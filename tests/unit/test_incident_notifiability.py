@@ -333,6 +333,80 @@ def test_a_new_database_has_the_columns_and_no_incident_is_notifiable_by_default
     assert columns["notifiable_severity"] is None  # no default: an incident may notify only if its evidence says so
 
 
+def beta1_advisory_agreed(severity: Severity = WARNING, n: int = 1, at_s: int = 2421) -> IncidentSignal:
+    """A detector agrees with the advisory that beta.1 opened last in its store (inc-smoke-dead; synthetic: nothing
+    produces detector-agreed fire evidence yet), in the same boot and inside its merge window."""
+    key = FrameKey(camera_id="cam-1", boot_id="boot-beta1", run_id="run-beta2", stream_epoch=1, frame_seq=7 + n)
+    return signal_from_hazard(HazardCandidate(
+        severity=severity, primary_signal=True, evidence_ids=(f"scene-beta2-{2 * n - 1}.observed", f"scene-beta2-{2 * n}.observed"),
+        first_source=key, last_source=key, observed_mono_ns=at_s * NS_PER_SECOND,
+        observed_utc=datetime(2026, 11, 16, 9, 40, 20, tzinfo=timezone.utc), people_count=0, reason="synthetic"))
+
+
+def beta1_upgraded(tmp_path: Path) -> tuple[Database, IncidentService]:
+    db = Database.open(beta1_store(tmp_path))  # the schema-4 upgrade
+    clock = FakeClock(boot_id="boot-beta1", mono_ns=2421 * NS_PER_SECOND,
+                      utc=datetime(2026, 11, 16, 9, 40, 20, tzinfo=timezone.utc))
+    return db, IncidentService(db, clock, incidents=IncidentsConfig(), notifications=TELEGRAM)
+
+
+def test_the_first_notice_of_a_beta1_advisory_is_not_lost_to_the_opening_beta1_queued_for_it(tmp_path: Path) -> None:
+    """A detector later agrees with an advisory that beta.1 opened. The outbox holds one alert per incident, channel,
+    policy and message kind, and beta.1's own "opened" row for the advisory is still there (refused by the provider
+    then). That is the only kind a released build wrote for an advisory: the scene model's candidates are always a
+    warning (VLM_ONLY_MAX_SEVERITY in every release), so an advisory never rose. The first notice that evidence which
+    may notify supports is queued once, as "opened-<severity>", and reads as an opening."""
+    db, incidents = beta1_upgraded(tmp_path)
+    try:
+        agreed = beta1_advisory_agreed()
+        result = incidents.record(agreed)
+        assert (result.outcome, result.incident_id) == (RecordOutcome.JOINED, "inc-smoke-dead")
+        assert len(result.outbox_ids) == 1  # queued, although an "opened" row of this incident and policy exists
+        rows = db.connection.execute("SELECT message_kind, status, withdrawn FROM outbox WHERE incident_id = "
+                                     "'inc-smoke-dead' ORDER BY outbox_id").fetchall()
+        assert rows == [("opened", "dead", None), ("opened-warning", "pending", None)]  # beta.1's row as it was
+        assert incidents.incident("inc-smoke-dead").notifiable_severity is WARNING
+        telegram = Telegram()
+        worker = OutboxWorker(db, FakeClock(utc=datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc)),
+                              {"telegram": telegram}, TELEGRAM)
+        worker.run_once()
+        sent = {message.incident_id: message for message in telegram.sent}
+        assert sorted(sent) == ["inc-door-queued", "inc-smoke-dead"]
+        assert sent["inc-smoke-dead"].text.startswith("[Sentinel] WARNING: ")  # an opening, not a rise
+        # handed in again: a duplicate, and nothing more is queued
+        assert incidents.record(agreed).outcome is RecordOutcome.DUPLICATE
+        assert db.connection.execute("SELECT count(*) FROM outbox WHERE incident_id = 'inc-smoke-dead'").fetchone()[0] == 2
+    finally:
+        db.close()
+
+
+def test_an_operator_retry_does_not_resend_an_opening_that_a_later_row_delivered(tmp_path: Path) -> None:
+    """Beta.1's refused opening of the advisory stays dead (the upgrade withdraws only waiting rows). Once the first
+    notice has gone out as "opened-<severity>", an operator's retry of that superseded row would send the opening a
+    second time: it is refused, as a retry of a withdrawn row is. A dead row with no later opening is retried as
+    before."""
+    db, incidents = beta1_upgraded(tmp_path)
+    try:
+        (superseded,) = db.connection.execute(
+            "SELECT outbox_id FROM outbox WHERE incident_id = 'inc-smoke-dead' AND message_kind = 'opened'").fetchone()
+        assert incidents.record(beta1_advisory_agreed()).outcome is RecordOutcome.JOINED
+        telegram = Telegram()
+        worker = OutboxWorker(db, FakeClock(utc=datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc)),
+                              {"telegram": telegram}, TELEGRAM)
+        worker.run_once()
+        assert not worker.retry_dead(superseded)
+        worker.run_once()
+        assert [m.message_kind for m in telegram.sent if m.incident_id == "inc-smoke-dead"] == ["opened-warning"]
+        assert db.connection.execute("SELECT status FROM outbox WHERE outbox_id = ?", (superseded,)).fetchone() == ("dead",)
+        # the new opening itself, refused by the provider and dead, may be retried: it is the incident's opening
+        db.connection.execute("UPDATE outbox SET status = 'dead' WHERE incident_id = 'inc-smoke-dead' "
+                              "AND message_kind = 'opened-warning'")
+        (opening,) = db.connection.execute("SELECT outbox_id FROM outbox WHERE message_kind = 'opened-warning'").fetchone()
+        assert worker.retry_dead(opening)
+    finally:
+        db.close()
+
+
 # ---------------------------------------------------------------- the strict evidence profile reads these pages
 
 

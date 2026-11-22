@@ -35,10 +35,14 @@ Notification (beta.2 S1/T2): only an observation that may notify
 here, where they are queued. The incident keeps ``notifiable_severity``, the
 highest severity such evidence has supported: its first notice is "opened",
 each rise above it is "escalated-<severity>", and both are subject to the
-channel policy's threshold. Evidence that may not notify (an advisory no
-detector confirmed) still creates, joins and raises the incident the device
-shows, and queues nothing: an incident that has only such evidence stays
-local (``notifiable_severity`` NULL).
+channel policy's threshold. When an earlier build already queued an "opened"
+row of the incident and policy for evidence that may not notify (beta.1 did,
+for the scene model's advisories), the first notice is "opened-<severity>", a
+kind no earlier build wrote, so that it is not dropped as a repeat of that
+row. Evidence that may not notify (an advisory no detector confirmed) still
+creates, joins and raises the incident the device shows, and queues nothing:
+an incident that has only such evidence stays local (``notifiable_severity``
+NULL).
 
 Lifecycle (guide ch. 9): candidate -> open -> acknowledged -> resolved, and
 dismissed from any unresolved state. Rule observations open incidents
@@ -272,7 +276,7 @@ class IncidentService:
         self._observation(c, signal, incident_id, RecordOutcome.CREATED, stamp)
         self._evidence(c, signal, incident_id)
         self._transition(c, incident_id, None, IncidentStatus.OPEN, 1, f"rule:{signal.observation_id}", signal.reason, stamp)
-        outbox = self._notify(c, incident_id, signal.severity, "opened", stamp) if signal.notifiable else ()
+        outbox = self._notify(c, incident_id, signal.severity, ("opened",), stamp) if signal.notifiable else ()
         return RecordResult(RecordOutcome.CREATED, incident_id, 1, outbox)
 
     def _join(self, c: sqlite3.Connection, incident: sqlite3.Row, signal: IncidentSignal, now: datetime) -> RecordResult:
@@ -304,9 +308,19 @@ class IncidentService:
         self._observation(c, signal, incident["incident_id"], RecordOutcome.JOINED, stamp)
         self._evidence(c, signal, incident["incident_id"])
         outbox: tuple[int, ...] = ()
-        if rises:  # the incident's first notice if it was local until now, otherwise a rise
-            message_kind = "opened" if notified is None else f"escalated-{signal.severity.value}"
-            outbox = self._notify(c, incident["incident_id"], signal.severity, message_kind, stamp)
+        if rises:
+            if notified is None:
+                # The incident's first notice: it was local until now. An earlier build may have queued an "opened"
+                # row of this incident and policy for evidence that may not notify (beta.1 did, for the scene
+                # model's advisories: sent then, or dead or withdrawn by the upgrade), and the outbox holds one row
+                # per incident, channel, policy and message kind. The first notice is not dropped as a repeat of
+                # that row: on such a channel it is "opened-<severity>", a kind no earlier build wrote, and it reads
+                # as an opening. "opened" is the only kind a released build wrote for an advisory: its candidates
+                # were always a warning (VLM_ONLY_MAX_SEVERITY), so an advisory never rose.
+                kinds: tuple[str, ...] = ("opened", f"opened-{signal.severity.value}")
+            else:
+                kinds = (f"escalated-{signal.severity.value}",)
+            outbox = self._notify(c, incident["incident_id"], signal.severity, kinds, stamp)
         return RecordResult(RecordOutcome.JOINED, incident["incident_id"], incident["revision"] + 1, outbox)
 
     def _note_end(self, c: sqlite3.Connection, signal: IncidentSignal, now: datetime) -> RecordResult:
@@ -383,20 +397,25 @@ class IncidentService:
         )
 
     def _notify(
-        self, c: sqlite3.Connection, incident_id: str, severity: Severity, message_kind: str, stamp: str
+        self, c: sqlite3.Connection, incident_id: str, severity: Severity, message_kinds: tuple[str, ...], stamp: str
     ) -> tuple[int, ...]:
+        """Queue at most one row per channel: under the first of ``message_kinds`` that the incident, channel and
+        policy have no row of yet. One that exists is kept as it is (UNIQUE; a repeat is not queued again)."""
         if not self._policy.notifies(severity):
             return ()
         ids = []
         for channel in self._policy.channels:
-            cursor = c.execute(
-                """INSERT OR IGNORE INTO outbox (incident_id, channel, policy_revision, message_kind, priority,
-                       status, next_attempt_utc, budget_start_utc, created_utc, updated_utc)
-                   VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)""",
-                (incident_id, channel, self._policy.revision, message_kind, PRIORITY[severity], stamp, stamp, stamp, stamp),
-            )
-            if cursor.rowcount == 1:
-                ids.append(cursor.lastrowid)
+            for message_kind in message_kinds:
+                cursor = c.execute(
+                    """INSERT OR IGNORE INTO outbox (incident_id, channel, policy_revision, message_kind, priority,
+                           status, next_attempt_utc, budget_start_utc, created_utc, updated_utc)
+                       VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)""",
+                    (incident_id, channel, self._policy.revision, message_kind, PRIORITY[severity],
+                     stamp, stamp, stamp, stamp),
+                )
+                if cursor.rowcount == 1:
+                    ids.append(cursor.lastrowid)
+                    break
         return tuple(ids)
 
     # ------------------------------------------------------------ enrichment

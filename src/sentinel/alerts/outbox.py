@@ -84,7 +84,7 @@ class Notifier(Protocol):
 def render(row: dict[str, object], message_kind: str) -> str:
     """Plain text; no images, footage or identity data (guide ch. 10: images only by policy)."""
     severity = str(row["severity"]).upper()
-    if message_kind == "opened":
+    if message_kind == "opened" or message_kind.startswith("opened-"):  # opened-<severity>: see IncidentService
         headline = f"[Sentinel] {severity}: {row['title']}"
     elif message_kind.startswith("escalated-"):
         headline = f"[Sentinel] escalated to {severity}: {row['title']}"
@@ -262,7 +262,9 @@ class OutboxWorker:
         """Operator retry of a dead row: a fresh attempt budget, due now.
 
         Refused (False) for a withdrawn row and for any row of an incident that may not notify: a retry is not a
-        way to send an advisory that is kept on the device.
+        way to send an advisory that is kept on the device. Refused too for an "opened" row once the incident's
+        opening was queued again as "opened-<severity>" on the same channel and policy (IncidentService: an earlier
+        build's opening of an advisory, superseded): retrying it would send the opening twice.
         """
         stamp = utc_text(self._clock.utc_now())
         with self._db.write() as c:
@@ -270,7 +272,11 @@ class OutboxWorker:
                 """UPDATE outbox SET status = 'pending', attempts = 0, next_attempt_utc = ?, budget_start_utc = ?,
                        updated_utc = ?
                    WHERE outbox_id = ? AND status = 'dead' AND withdrawn IS NULL
-                     AND incident_id IN (SELECT incident_id FROM incidents WHERE notifiable_severity IS NOT NULL)""",
+                     AND incident_id IN (SELECT incident_id FROM incidents WHERE notifiable_severity IS NOT NULL)
+                     AND NOT (message_kind = 'opened' AND EXISTS (
+                         SELECT 1 FROM outbox later WHERE later.incident_id = outbox.incident_id
+                           AND later.channel = outbox.channel AND later.policy_revision = outbox.policy_revision
+                           AND later.message_kind LIKE 'opened-%'))""",
                 (stamp, stamp, stamp, outbox_id),
             )
             return cursor.rowcount == 1

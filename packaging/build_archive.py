@@ -124,11 +124,13 @@ CHANGED_SINCE_ACCEPTED = {
         "which observations may notify a channel (revision 10, S1/T2): outbox rows are queued only for evidence that "
         "may notify, both when an incident opens and when its severity rises, and the incident records the highest "
         "severity such evidence supported (notifiable_severity). An advisory that no detector confirmed still opens, "
-        "joins and raises the incident shown on the device, and queues nothing. Severity thresholds, deduplication "
-        "and the lifecycle are unchanged. Correlation changes in one way (revision 10, E22): an entry observed under "
-        "another rule revision of the same zone, after the zone was edited, opens a linked successor incident "
-        "instead of joining the incident of the earlier definition; entries of one revision follow the merge window "
-        "as before, and the stored correlation key is unchanged", _NOTIFY_RUN_WITH),
+        "joins and raises the incident shown on the device, and queues nothing. The first notice of an incident "
+        "that an earlier build had already queued an \"opened\" alert for is queued as \"opened-<severity>\", so "
+        "that it is not dropped as a repeat. Severity thresholds, deduplication and the lifecycle are unchanged. "
+        "Correlation changes in one way (revision 10, E22): an entry observed under another rule revision of the "
+        "same zone, after the zone was edited, opens a linked successor incident instead of joining the incident of "
+        "the earlier definition; entries of one revision follow the merge window as before, and the stored "
+        "correlation key is unchanged", _NOTIFY_RUN_WITH),
     "src/sentinel/storage/database.py": (
         "incident database schema 4 (revision 10, S1/T2): incidents.notifiable_severity and outbox.withdrawn. The "
         "upgrade withdraws the alerts that an earlier build queued for a scene-model-only advisory and that were "
@@ -137,8 +139,9 @@ CHANGED_SINCE_ACCEPTED = {
         "database, as they refuse every newer schema", _NOTIFY_RUN_WITH),
     "src/sentinel/alerts/outbox.py": (
         "which observations may notify a channel (revision 10, S1/T2): a message states the severity that evidence "
-        "which may notify supports, and an operator's retry no longer revives a withdrawn row or a row of an "
-        "incident that has no such evidence. Leasing, retries, backoff and dead-lettering are unchanged",
+        "which may notify supports, an \"opened-<severity>\" alert reads as an opening, and an operator's retry no "
+        "longer revives a withdrawn row, a row of an incident that has no such evidence, or an earlier build's "
+        "opening that \"opened-<severity>\" superseded. Leasing, retries, backoff and dead-lettering are unchanged",
         _NOTIFY_RUN_WITH),
     "src/sentinel/status_page.py": (
         "which observations may notify a channel (revision 10, S1/T2): the dashboard shows a withdrawn alert as "
