@@ -55,6 +55,13 @@ ready (17/17 layers, or the count ``--scene-layers N/N`` names, and the vision e
 unavailable or admitted is not this run). ``--scene-layers`` (session 116, part 5) is for a scene model set whose
 model has another layer count (LFM3-VL-2B: 25/25); it must be fully offloaded, is recorded under ``parameters`` and is
 what the readings then require; without it nothing is recorded and 17/17 is required, as before.
+``--require-ready core`` (beta.2, enrollment-free core monitoring) works the same way for a run of the detector and
+tracker alone: no detector problem (the engine loaded and the tracker was built), the substream profile, and no face
+recognition, scene server or chat started; a run that started more is not this run. The runtime reports no detector
+problem only after its detector verified the engine's checksum, loaded it on the GPU and ran its warm-up frames
+through detection and tracking, so the requirement shows a working detector and tracker. It does not show the
+camera: frames are processed once the camera delivers them, which the status page shows. ``core_chat`` is the same
+with the scene server ready and chat available as a validation run, and still no face.
 
 At each ``--status-at SECONDS:NAME`` offset it saves ``status-NAME.json`` from the loopback status page, and it
 classifies the listeners on 18090 and 18081 as loopback, any or other. ``result.json`` holds numbers and fixed labels
@@ -100,8 +107,10 @@ KILL_GRACE_S = 5.0
 READY_TIMEOUT_S = 300.0
 READINESS = ("tracking_diagnostic", "landmark_diagnostic", "face_chat",  # --require-ready values
              "face_windows", "face_chat_windows",  # route B (session 116, part 17): main_single validation runs
-             "face_windows_capture_raw", "face_windows_shadow")  # the multi-pose comparison's B and E runs
+             "face_windows_capture_raw", "face_windows_shadow",  # the multi-pose comparison's B and E runs
+             "core", "core_chat")  # beta.2: the detector and tracker alone, or with visual chat; never a face
 ROUTE_B_READINESS = ("face_windows", "face_chat_windows", "face_windows_capture_raw", "face_windows_shadow")
+CORE_READINESS = ("core", "core_chat")
 # What the landmark diagnostic's startup marker must be before T0 (sentinel.identity.landmarks.marker(); kept equal by a
 # test; this script imports nothing from the runtime).
 LANDMARK_MARKER = {"version": 1, "score": 0.9, "min_eye_spacing_px": 4.0, "persons_max": 4}
@@ -579,6 +588,23 @@ def readiness_problem(required: str | None, startup: Any, scene_layers: str = SC
                 and server.get("layers") == scene_layers and server.get("vision_on_gpu") is True):
             return "scene_server_not_ready"
         chat = startup.get("chat")
+        if not isinstance(chat, dict):
+            return "chat_missing"
+        if chat != CHAT_VALIDATION_AVAILABLE:
+            return f"chat_not_available_as_validation_run:{chat.get('state')}"
+        return None
+    if required in CORE_READINESS:  # beta.2: the detector loaded and the tracker was built (no detector problem,
+        # above), on the substream (above), and no face recognition was started: no enrollment is read by such a run
+        if face is not None or "face_problem" in startup:
+            return "face_started"
+        server, chat = startup.get("scene_server"), startup.get("chat")
+        if required == "core":  # nothing else: no scene model, no chat
+            return "scene_or_chat_started" if server is not None or chat is not None else None
+        if startup.get("scene_problem") is not None:
+            return f"scene_problem:{startup.get('scene_problem')}"
+        if not (isinstance(server, dict) and server.get("state") == "ready" and server.get("problem") is None
+                and server.get("layers") == scene_layers and server.get("vision_on_gpu") is True):
+            return "scene_server_not_ready"
         if not isinstance(chat, dict):
             return "chat_missing"
         if chat != CHAT_VALIDATION_AVAILABLE:

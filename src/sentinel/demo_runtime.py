@@ -124,7 +124,9 @@ from .features import APPLIED, FEATURES, REFUSED, UNCHANGED, Change, FeatureCont
 from .alerts.telegram import NotifierUnavailable, TelegramNotifier
 from .config import STREAM_MAIN_SINGLE, WORKING_SIZE, CaptureConfig, NotificationsConfig, SentinelConfig
 from .contracts import FrameKey, FrameRef, StreamIdentity, TrackStatus
-from .device_artifacts import DeviceArtifacts, engine_problem, llama_problem, pinned_problem
+from .device_artifacts import CHAT as CHAT_FEATURE
+from .device_artifacts import FACE as FACE_FEATURE
+from .device_artifacts import DeviceArtifacts, engine_problem, feature_problem, llama_problem, pinned_problem
 from .identity.gallery import GalleryDocument, check_consent_date
 from .identity.association import AssociationGeometry
 from .identity.comparison import ComparisonPolicy, FullScaleComparator
@@ -1395,7 +1397,9 @@ class RunOptions:
     chat_validation: bool = False  # D77: --chat-validation: chat may ask the model in this guarded run, not admitted
     feature_controls: bool = False  # D99: --feature-controls: the page may pause and resume what this run started
     # Session 116, part 41: --device-artifacts: this device's own files, identified by a record instead of by the
-    # reference device's; --face-validation runs only. It admits nothing and measures nothing (device_artifacts).
+    # reference device's. For a run of the detector and tracker alone (beta.2 core monitoring), a --face-validation
+    # run, or scene analysis with chat as a --chat-validation run; never beyond the features the record names. It
+    # admits nothing and measures nothing (device_artifacts).
     device_artifacts: DeviceArtifacts | None = None
 
 
@@ -1850,13 +1854,26 @@ def assemble(
         source = devices.capture_source(config.capture)  # the URL is checked before any model loads
     except SourceError as exc:
         raise StartupRefused(exc.reason) from None
-    # Session 116, part 41: a device-artifacts record is for experimental validation runs alone, and its engine must
-    # be the package's own export and the file given; refused here, before anything opens or loads.
+    # Session 116, part 41: a device-artifacts record's engine must be the package's own export and the file given;
+    # refused here, before anything opens or loads. Beta.2: a record identifies the detector engine for a run of the
+    # detector and tracker alone (core monitoring: no face, no scene, no chat). Every optional feature on a record
+    # is still an experimental validation run: face recognition only with --face-validation, scene analysis only in
+    # such a run or with chat as a --chat-validation run. And never more than the record names: a record made for
+    # core monitoring identifies no face weights, no llama.cpp build and no scene model, whatever is on the device.
     artifacts = options.device_artifacts
     if artifacts is not None:
-        if options.face is None or not options.face.validation_run:
+        face_validation = options.face is not None and options.face.validation_run
+        core_only = options.face is None and options.scene is None and not options.chat
+        chat_validation = (options.face is None and options.scene is not None and options.chat
+                           and options.chat_validation)
+        if not (face_validation or core_only or chat_validation):
             raise StartupRefused("device_artifacts_needs_validation: a device-artifacts record identifies this "
-                                 "device's own files for --face --face-validation runs only; it admits nothing")
+                                 "device's own files for a run of the detector and tracker alone, for --face "
+                                 "--face-validation runs, or for --scene --chat --chat-validation; it admits nothing")
+        for feature, asked in ((FACE_FEATURE, options.face is not None), (CHAT_FEATURE, options.scene is not None)):
+            problem = feature_problem(artifacts, feature) if asked else None
+            if problem is not None:
+                raise StartupRefused(f"device_artifacts_profile: {problem}")
         problem = device_engine_problem(options.engine, artifacts)
         if problem is not None:
             raise StartupRefused(f"device_artifacts_refused: {problem}")
@@ -1959,7 +1976,8 @@ def assemble(
         shadow, experiment_capture = _experiment(options.face, gallery, devices, config.identity.match_threshold)
     startup: dict[str, Any] = {"memory_policy": policy.labels()}
     if artifacts is not None:  # part 41: said in the run's own first line: files identified, nothing validated
-        startup["device_artifacts"] = artifacts.startup_entry(scene=options.scene is not None)
+        startup["device_artifacts"] = artifacts.startup_entry(scene=options.scene is not None,
+                                                              face=options.face is not None)
     if thp_off:
         before_launch = {"runtime": ops.thp_enabled("self")}
         startup["thp_scope"] = {"before_launch": before_launch}

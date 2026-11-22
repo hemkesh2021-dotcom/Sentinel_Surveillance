@@ -68,6 +68,67 @@ incident, an edited one opens a linked successor, the beta.1 row untouched).
 **Not done here.** The visual zone editor. The page shows the revision's identifier, not the zone's earlier
 geometry: an incident's evidence keeps its revision, and nothing stores a retired definition's polygon.
 
+### 3. P1/E26/O2/O1: enrollment-free core monitoring from a clean install
+
+**Defect (observed first, on `a60c384`).** A blank installation with the detector weights fetched and the engine
+built could not pass `check.sh`: it demanded the scene model, its projector, both face weight files, the llama.cpp
+build and an enrollment, and `configure.sh` told the tester to enroll. The launcher asked for a gallery passphrase
+and required `face_chat_windows` readiness.
+
+**Change.** What a launch starts is what the tester's configuration enables, read by the runtime's own
+`config validate`: core monitoring always; face recognition and visual chat each only with its adapter.
+
+- *Runtime.* `device_artifacts.py`: record schema 2 names its features (core, face, chat) and holds exactly their
+  files; a schema-1 record is read as before, as the full profile's. `demo_runtime.assemble` and `cli.py` accept a
+  record for a run of the detector and tracker alone, and for scene analysis with chat as a `--chat-validation` run
+  without face; a feature the record does not name is refused (`device_artifacts_profile`). A face validation run on
+  a schema-1 record starts exactly as before. `step5_guard.py`: readiness `core` (detector loaded, substream, no
+  face, scene or chat started) and `core_chat`.
+- *Package.* The installed configuration template is core monitoring (no adapter, the substream, zones explained);
+  an existing configuration is never overwritten. `start.sh`: checks, assets, admission and the guard's readiness by
+  feature; for a launch without visual chat nothing is closed, stopped or dropped and sudo is never asked for;
+  memory is read against the guard's own start conditions (`lib/launch_gate.py` asks the guard's code), a shortage
+  is said with a bounded (300 s), cancellable wait and fresh readings, the operator may choose a launch without
+  visual chat when only that fits, and memory is read again after START, before the camera. An interrupt or a lost
+  terminal before that ends the launch. With visual chat the accepted CLOSE/PREPARE path and its three figures are
+  unchanged. `fetch-assets.sh`, `record-artifacts.sh`, `lib/artifacts.py`, `lib/beta.py`,
+  `lib/admission_check.py`, `lib/features.py` follow the selection. `QUICKSTART.md` and `README.md` follow the commands.
+
+**Nearby paths checked.** A waiting launch after cancellation, a hang-up or a closed terminal, also when memory
+recovers just afterwards: nothing starts. A memory spike between Ready and START: no camera. An existing
+full-profile installation (revision 9's configuration, kept): the whole existing launch suite now runs on that
+upgrade; its schema-1 record verifies and launches the full profile. One regression of this change was caught by
+that suite and fixed before commit (a relative record path was resolved after a directory change). A record made
+for core monitoring never starts a feature added later.
+
+**Decisions left open (maintainer's).**
+
+- *Core's memory figure.* No run of core monitoring alone has been measured. The launcher uses the guard's existing
+  start headroom, set for the full stack (MemFree ≥ 3.5 GB, MemAvailable ≥ 4.0 GB, in use < 2.0 GB). With a desktop
+  session running, the reference device read about 0.6 to 0.8 GB MemFree during this session, so a core launch
+  there would say NOT READY until memory is freed by hand. A core-specific figure needs the pending measurement.
+- *The device-artifacts option stays opt-in.* A core launch on a tester's device still types
+  `--device-artifacts FILE`; using the record by default was not decided here.
+- *Optional features are enabled by uncommenting lines of `live.yaml`.* No command edits the tester's file.
+- *The Python environment is still the full pinned set* (it includes the face libraries); slimming it for core
+  monitoring would change the pins and was not attempted.
+- *Snapshots stay off* in the launcher, as before.
+
+**Hardware checks pending** (none was made; Hemkesh operates the camera):
+
+1. A core-monitoring launch from this package on the reference device: readiness, frame progress, one zone entry,
+   stop, restart; MemFree, MemAvailable and the guard's readings before and during.
+2. Whether the guard's start conditions can be met for core monitoring with a desktop session running, and the
+   core-specific memory figure.
+3. The full profile on the reference device after this change (its launch has never been run from any revision).
+4. The supervised two-hour full-stack run.
+5. An installation on a second, independent Jetson.
+6. A real notification delivery (the tester launcher keeps channels off).
+
+**Next concrete task.** Run the full suite on the three commits under Python 3.12 as CI does; then the journey of
+the release plan's phase 2 on the packaged dashboard (an outside-zone pass, one entry, a coverage gap, reopening
+the case).
+
 ## Published beta and documentation checkpoint — 2026-11-17 (Codex)
 
 **v2.0.0-beta.1 was published on 2026-11-16.** The annotated tag identifies

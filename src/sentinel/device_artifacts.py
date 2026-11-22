@@ -24,6 +24,16 @@ The launch gates and the memory guard's limits remain limits; they are not evide
 Portable: reads the record and file metadata only; hashing is the caller's (``demo_runtime``), by the same rule as
 the default path (files up to STARTUP_HASH_LIMIT_BYTES by SHA-256, larger ones by name, size and modification time
 against the record; the package's own check hashes every file before a launch).
+
+Schema 2 (beta.2, enrollment-free core monitoring). A record names the features it was made for and holds the
+files of exactly those: ``core`` (the detector engine; in every record), ``face`` (the two face weight files) and
+``chat`` (the llama.cpp build, the scene model and its projector). A core record therefore needs no face weights,
+no llama.cpp build and no scene model, and ``sentinel run --device-artifacts FILE`` accepts it for a run that starts
+the detector and tracker alone. A record never covers more than it names: a run that asks for a feature the record
+was not made for is refused (``feature_problem``), whatever files happen to be on the device. A schema-1 record is
+read as before and is what it always was: the full profile's record (core, face and chat), usable for a run of any
+of its features. Nothing else about a record changes with the schema: it still measures nothing, and resource
+validation is still "pending".
 """
 
 from __future__ import annotations
@@ -40,9 +50,13 @@ from typing import Any
 
 from .adapters import FileFacts
 
-SCHEMA = "sentinel-device-artifacts/1"
+SCHEMA = "sentinel-device-artifacts/1"  # the full profile's record: every role, no feature list (beta.1)
+SCHEMA_V2 = "sentinel-device-artifacts/2"  # names its features and holds exactly their files
+SCHEMAS = (SCHEMA, SCHEMA_V2)
 PURPOSE = ("identifies this device's own files for experimental validation runs; it is not a resource profile and "
            "measures nothing")
+PURPOSE_V2 = ("identifies this device's own files for the features it names; it is not a resource profile and "
+              "measures nothing")
 RESOURCE_VALIDATION_PENDING = "pending"
 MAX_RECORD_BYTES = 262_144
 # What the package's tooling observed about a file (``provenance.observed``).
@@ -53,6 +67,18 @@ VERIFIED = "verified_against_pinned_checksum"  # an existing file equals the pin
 BUILT_ROLES = ("detector_engine", "llama_server")
 PINNED_ROLES = ("scene_model", "scene_mmproj", "face_model_weights", "face_detector_weights")
 ROLES = BUILT_ROLES + PINNED_ROLES
+# The features a record can be made for, in the order a record lists them, and the files each needs. Core monitoring
+# is the detector and tracker; a record without it does not exist.
+CORE, FACE, CHAT = "core", "face", "chat"
+FEATURES = (CORE, FACE, CHAT)
+FEATURE_ROLES: Mapping[str, tuple[str, ...]] = MappingProxyType({
+    CORE: ("detector_engine",),
+    FACE: ("face_model_weights", "face_detector_weights"),
+    CHAT: ("llama_server", "scene_model", "scene_mmproj"),
+})
+FEATURE_NAMES: Mapping[str, str] = MappingProxyType({
+    CORE: "core monitoring (the detector and tracker)", FACE: "face recognition",
+    CHAT: "visual chat (the scene model and its llama.cpp build)"})
 PREFLIGHT = ("verified_combination", "not_verified_acknowledged")
 PLATFORM_TEXT = ("device_model", "machine", "kernel", "l4t", "os", "cuda_toolkit", "tensorrt", "cudnn", "python")
 # The package's own tests read platform facts from a directory that stands in for "/"; such a record says so with
@@ -117,21 +143,29 @@ class DeviceArtifacts:
     created_utc: str
     package: str  # the package whose tooling wrote it
     platform: Mapping[str, Any]
-    files: Mapping[str, FileFacts]
-    libraries: tuple[FileFacts, ...]  # the llama.cpp build's libraries beside llama-server
+    files: Mapping[str, FileFacts]  # the roles of the record's features, and no other
+    libraries: tuple[FileFacts, ...]  # the llama.cpp build's libraries beside llama-server (empty without chat)
     provenance: Mapping[str, Mapping[str, Any]]
+    schema: str = SCHEMA
+    features: tuple[str, ...] = FEATURES  # what the record was made for; a schema-1 record is the full profile's
 
-    def startup_entry(self, *, scene: bool) -> dict[str, Any]:
+    def startup_entry(self, *, scene: bool, face: bool = True) -> dict[str, Any]:
         """What the runtime's starting line says about a run on a record: fixed labels and checksums only, and only
-        of what this run compared with the record (the llama.cpp build and the scene files only with ``scene``).
-        The platform's state is the record's own statement: the runtime does not read the platform (the package's
-        check before a launch compares it)."""
-        compared = ("detector_engine", "face_weights") + (("llama_build", "scene_model_files") if scene else ())
+        of what this run compared with the record (the face weights only with ``face``, the llama.cpp build and the
+        scene files only with ``scene``). The platform's state is the record's own statement: the runtime does not
+        read the platform (the package's check before a launch compares it).
+
+        A face validation run on a schema-1 record says exactly what it said before schema 2 existed. A schema-2
+        record also names its features; a run that starts the detector and tracker alone says so (``core_monitoring``)
+        instead of calling itself a validation run. Resource validation is pending in every form."""
+        compared = (("detector_engine",) + (("face_weights",) if face else ())
+                    + (("llama_build", "scene_model_files") if scene else ()))
         return {
-            "schema": SCHEMA,
+            "schema": self.schema,
             "record_sha256": self.record_sha256,
             "created_utc": self.created_utc,
-            "run": "experimental_validation_run_only",
+            **({"record_features": list(self.features)} if self.schema != SCHEMA else {}),
+            "run": "experimental_validation_run_only" if face or scene else "core_monitoring",
             "compared_with_the_record": list(compared),
             "resource_validation": RESOURCE_VALIDATION_PENDING,
             "resource_profile_measures_this_device": False,
@@ -271,12 +305,17 @@ def parse(data: bytes) -> DeviceArtifacts:
         document = json.loads(data.decode("utf-8"), object_pairs_hook=_unique, parse_constant=constant)
     except (UnicodeDecodeError, ValueError, RecursionError):
         raise _malformed("not a JSON document") from None
-    top = _keys(document, "the record", ("schema", "created_utc", "package", "purpose", "resource_validation",
-                                         "platform", "artifacts"))
-    if top["schema"] != SCHEMA:
-        raise _malformed(f"schema is not {SCHEMA}")
-    if top["purpose"] != PURPOSE:
+    if not isinstance(document, dict):
+        raise _malformed("the record is not an object")
+    schema = document.get("schema")
+    if schema not in SCHEMAS:
+        raise _malformed(f"schema is not one this build reads ({' or '.join(SCHEMAS)})")
+    common = ("schema", "created_utc", "package", "purpose", "resource_validation", "platform", "artifacts")
+    top = _keys(document, "the record", common if schema == SCHEMA else common + ("features",))
+    if top["purpose"] != (PURPOSE if schema == SCHEMA else PURPOSE_V2):
         raise _malformed("purpose is not the schema's own sentence")
+    features = FEATURES if schema == SCHEMA else _features(top["features"])
+    roles = tuple(role for role in ROLES if any(role in FEATURE_ROLES[feature] for feature in features))
     if top["resource_validation"] != RESOURCE_VALIDATION_PENDING:
         raise _malformed("resource_validation is not \"pending\": a record identifies files and validates nothing")
     platform = _plain(top["platform"], "platform")
@@ -294,11 +333,11 @@ def parse(data: bytes) -> DeviceArtifacts:
     if platform.get("test_fixture", TEST_FIXTURE) != TEST_FIXTURE or not set(platform) <= {
             *PLATFORM_TEXT, "packages", "preflight", "test_fixture"}:
         raise _malformed("platform does not hold exactly its versions, packages and preflight")
-    artifacts = _keys(top["artifacts"], "artifacts", ROLES)
+    artifacts = _keys(top["artifacts"], "artifacts", roles)  # exactly the files of its features: no more, no fewer
     files: dict[str, FileFacts] = {}
     provenance: dict[str, Mapping[str, Any]] = {}
     libraries: tuple[FileFacts, ...] = ()
-    for role in ROLES:
+    for role in roles:
         wanted = ("file", "libraries", "provenance") if role == "llama_server" else ("file", "provenance")
         item = _keys(artifacts[role], f"artifacts.{role}", wanted)
         files[role] = _file(item["file"], f"artifacts.{role}.file")
@@ -313,7 +352,15 @@ def parse(data: bytes) -> DeviceArtifacts:
     return DeviceArtifacts(
         record_sha256=hashlib.sha256(data).hexdigest(), created_utc=_time(top["created_utc"], "created_utc", _UTC),
         package=_text(top["package"], "package", _NAME), platform=platform, files=MappingProxyType(files),
-        libraries=libraries, provenance=MappingProxyType(provenance))
+        libraries=libraries, provenance=MappingProxyType(provenance), schema=schema, features=features)
+
+
+def _features(value: Any) -> tuple[str, ...]:
+    """A schema-2 record's features: core first, then any of the others, each once, in the schema's order."""
+    if (not isinstance(value, list) or not all(isinstance(item, str) for item in value)
+            or tuple(value) != tuple(feature for feature in FEATURES if feature in value) or CORE not in value):
+        raise _malformed("features is not a list of: " + ", ".join(FEATURES) + " (core first, each once, in that order)")
+    return tuple(value)
 
 
 def load(path: Path) -> DeviceArtifacts:
@@ -327,6 +374,15 @@ def load(path: Path) -> DeviceArtifacts:
 
 
 # ---------------------------------------------------------------- is the record one this build can use?
+
+
+def feature_problem(record: DeviceArtifacts, feature: str) -> str | None:
+    """None when ``record`` was made for ``feature``; else why a run that asks for it is refused. A record never
+    covers more than it names: files that are on the device but not in the record identify nothing."""
+    if feature in record.features:
+        return None
+    return (f"the record was made for {', '.join(record.features)} only: it does not identify the files of "
+            f"{FEATURE_NAMES.get(feature, feature)}; make a record that names it (record-artifacts.sh)")
 
 
 def engine_problem(record: DeviceArtifacts) -> str | None:
@@ -352,6 +408,9 @@ def engine_problem(record: DeviceArtifacts) -> str | None:
 def llama_problem(record: DeviceArtifacts, *, model_set: str, library_names: tuple[str, ...]) -> str | None:
     """None when the recorded llama.cpp build was made by the package's step at the commit pinned for ``model_set``
     with the pinned options, and consists of ``library_names`` (the accepted profile's build layout)."""
+    problem = feature_problem(record, CHAT)
+    if problem is not None:
+        return problem
     commit = LLAMA_COMMITS.get(model_set)
     if commit is None:
         return (f"scene model set {model_set} has no llama.cpp build pinned for this route (only: "
@@ -374,6 +433,9 @@ def llama_problem(record: DeviceArtifacts, *, model_set: str, library_names: tup
 def pinned_problem(record: DeviceArtifacts, role: str, pinned: FileFacts, label: str) -> str | None:
     """None when the record's file for ``role`` is the pinned one: the same name, size and SHA-256 (its modification
     time is this device's copy's own)."""
+    for feature, roles in FEATURE_ROLES.items():
+        if role in roles and feature_problem(record, feature) is not None:
+            return feature_problem(record, feature)
     recorded = record.files[role]
     if (recorded.name, recorded.bytes, recorded.sha256) != (pinned.name, pinned.bytes, pinned.sha256):
         return f"the recorded {label} is not the pinned {pinned.name}"

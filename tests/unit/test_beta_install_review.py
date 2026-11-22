@@ -603,12 +603,20 @@ PAGE_SCRIPT = "src/sentinel/web/dashboard.js"  # the sixth: one rule of the Ask 
 # Revision 10 (in development): which observations may notify a channel, and the incident database's schema 4
 NOTIFY = ("src/sentinel/alerts/outbox.py", "src/sentinel/chat_evidence.py", "src/sentinel/incidents/service.py",
           "src/sentinel/incidents/signals.py", "src/sentinel/status_page.py", "src/sentinel/storage/database.py")
-NEW_PACKAGE_FILES: tuple = ()  # since revision 9: none; two documents changed
+NEW_PACKAGE_FILES: tuple = ("lib/launch_gate.py",)  # since revision 9: the read-only reading of the guard's start conditions
+# Revision 10's launcher changes (enrollment-free core monitoring), with the two documents: what differs from revision 9
+CHANGED_PACKAGE_FILES: tuple = (
+    "QUICKSTART.md", "README.md", "check.sh", "configure.sh", "fetch-assets.sh", "install.sh", "lib/admission_check.py",
+    "lib/artifacts.py", "lib/beta.py", "lib/common.sh", "lib/features.py", "lib/launch_gate.py", "record-artifacts.sh",
+    "start.sh", "templates/live.yaml")
 SINCE_REAL_EVIDENCE: tuple = (  # the package's own files that revision 5, which ran for real, did not have in this form
-    "QUICKSTART.md", "README.md", "THIRD_PARTY_NOTICES.md", "build-engine.sh", "build-llama.sh", "fetch-assets.sh",
-    "guarded-build.sh", "identity.sh", "install.sh", "lib/beta.py", "lib/common.sh", "lib/guarded_build.py",
-    "lib/guarded_run.py", "preflight.sh", "record-artifacts.sh", "setup-env.sh", "start.sh", "uninstall.sh")
-REAL_RECORD = ("src/sentinel/demo_runtime.py", "src/sentinel/device_artifacts.py")  # ran once on a real record
+    "QUICKSTART.md", "README.md", "THIRD_PARTY_NOTICES.md", "build-engine.sh", "build-llama.sh", "check.sh",
+    "configure.sh", "fetch-assets.sh", "guarded-build.sh", "identity.sh", "install.sh", "lib/admission_check.py",
+    "lib/artifacts.py", "lib/beta.py", "lib/common.sh", "lib/features.py", "lib/guarded_build.py", "lib/guarded_run.py",
+    "lib/launch_gate.py", "preflight.sh", "record-artifacts.sh", "setup-env.sh", "start.sh", "templates/live.yaml",
+    "uninstall.sh")
+# Revision 5's form of these two read and judged a real record once; revision 10 changed both
+REAL_RECORD = ("src/sentinel/demo_runtime.py", "src/sentinel/device_artifacts.py")
 
 
 def builder():
@@ -709,13 +717,17 @@ def test_the_version_names_every_file_of_the_route_and_every_package_file_that_c
         assert any(line.startswith(f"changed_file_reason=app/{path}: ") and "device-artifacts route" in line
                    for line in version), path
         if path in REAL_RECORD:
-            # what read and judged the reference device's real record on 2026-11-15 was revision 5: the statement
-            # holds only while these are the same bytes that revision 5 packaged
-            assert packaged == sha256(build.git("show", f"{build.REAL_EVIDENCE_PACKAGE_COMMIT}:{path}")), path
+            # what read and judged the reference device's real record on 2026-11-15 was revision 5's form of the
+            # file. Revision 10 changed it, so the package no longer says that these bytes ran on a real record
+            assert packaged != sha256(build.git("show", f"{build.REAL_EVIDENCE_PACKAGE_COMMIT}:{path}")), path
             run_with = next(line for line in version if line.startswith(f"changed_file_run_with=app/{path}: "))
-            assert ("synthetic tests (temporary directories, synthetic files, stand-ins); and once on the reference "
-                    "device, with revision 5 and these same bytes:") in run_with, path
+            assert run_with.startswith(f"changed_file_run_with=app/{path}: synthetic tests only (temporary "
+                                       "directories, synthetic files, stand-ins) for the bytes packaged now, which "
+                                       "revision 10 changed. An earlier form of this file, revision 5's, ran once"), path
+            assert "these same bytes" not in run_with
             assert "no camera, no model loaded, no launch" in run_with and "Never on another device" in run_with
+            reason = next(line for line in version if line.startswith(f"changed_file_reason=app/{path}: "))
+            assert "Revision 10:" in reason and "the record does not name" in reason, path
         else:
             assert (f"changed_file_run_with=app/{path}: synthetic tests on the reference device only (temporary "
                     "directories, synthetic files, stand-ins); never on another device, and no run with a camera or "
@@ -745,13 +757,18 @@ def test_the_version_names_every_file_of_the_route_and_every_package_file_that_c
                sha256(build.git("show", f"{build.PREVIOUS_PACKAGE_COMMIT}:{build.PACKAGE_SOURCE}/{path}")))
         assert f"package_file_changed={path} previous_sha256={was} packaged_sha256={sha256(own[path])}" in version, path
         assert any(line.startswith(f"package_file_changed_reason={path}: ") and len(line) > len(path) + 40 for line in version)
-    assert differs == ["QUICKSTART.md", "README.md"]  # two documents only: every script, helper and pin is revision 9's
-    for path in ("THIRD_PARTY_NOTICES.md", "stop.sh", "check.sh", "configure.sh", "lib/hostprep.py", "lib/features.py", "templates/live.yaml",
-                 "lib/artifacts.py", "lib/admission_check.py", "manifest/assets.json", "manifest/requirements-pypi.txt",
-                 "manifest/requirements-jetson.txt", "start.sh", "install.sh", "uninstall.sh", "setup-env.sh",
-                 "fetch-assets.sh", "build-llama.sh", "build-engine.sh", "guarded-build.sh", "record-artifacts.sh",
-                 "identity.sh", "preflight.sh", "lib/beta.py", "lib/common.sh", "lib/guarded_build.py", "lib/guarded_run.py"):
+    assert differs == sorted(CHANGED_PACKAGE_FILES)  # the launcher's core monitoring, and the two documents
+    # every pin, build recipe, the process scan, the stop and the uninstall are revision 9's, byte for byte
+    for path in ("THIRD_PARTY_NOTICES.md", "stop.sh", "lib/hostprep.py", "manifest/assets.json",
+                 "manifest/requirements-pypi.txt", "manifest/requirements-jetson.txt", "uninstall.sh", "setup-env.sh",
+                 "build-llama.sh", "build-engine.sh", "guarded-build.sh", "identity.sh", "preflight.sh",
+                 "lib/guarded_build.py", "lib/guarded_run.py"):
         assert path in own and not any(line.startswith(f"package_file_changed={path} ") for line in version), path
+    for path in CHANGED_PACKAGE_FILES:
+        assert any(line.startswith(f"package_file_changed={path} ") for line in version), path
+    core = next(line for line in version if line.startswith("core_monitoring="))
+    assert "NEVER LAUNCHED on any device" in core and "on-device admission evidence pending" in core
+    assert "its memory need is not measured" in core
     # computed by the builder, not declared: what revision 5, the one revision that ran for real, did not have
     evidence = {path[len(build.PACKAGE_SOURCE) + 1:]: blob
                 for path, blob in build.blobs(build.REAL_EVIDENCE_PACKAGE_COMMIT, build.PACKAGE_SOURCE).items()}

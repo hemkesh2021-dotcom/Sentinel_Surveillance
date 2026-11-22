@@ -71,12 +71,37 @@ SITE_KEYS = ("ENGINE", "LLAMA_SERVER", "SCENE_MODEL", "SCENE_MMPROJ", "DEEPFACE_
 SITE_TEMPLATE = """# Your own settings for the Sentinel personal beta. The installer never overwrites this file.
 # Each line is KEY=absolute path, read as plain text (nothing here is executed). Leave a key out to use the file that
 # fetch-assets.sh or the build scripts put under <prefix>/assets. Change one with: bash configure.sh --set KEY=/path
-#   ENGINE         the TensorRT detector engine built on THIS device (build-engine.sh)
-#   LLAMA_SERVER   the llama-server binary built on THIS device at the pinned commit (build-llama.sh)
-#   SCENE_MODEL    the scene model file          SCENE_MMPROJ   its own projector
-#   DEEPFACE_HOME  the directory that holds .deepface/weights/
+#   ENGINE         the TensorRT detector engine built on THIS device (build-engine.sh); core monitoring needs only this
+#   LLAMA_SERVER   the llama-server binary built on THIS device at the pinned commit (build-llama.sh); visual chat only
+#   SCENE_MODEL    the scene model file          SCENE_MMPROJ   its own projector; visual chat only
+#   DEEPFACE_HOME  the directory that holds .deepface/weights/; face recognition only
 # Never put a camera address, a password or a passphrase in this file.
 """
+# What a launch starts is what the tester's configuration enables (the runtime reads it; start.sh asks the runtime):
+# core monitoring always, face recognition and visual chat each only with its own adapter. Each asset belongs to one
+# of them, and only the assets of the features in use are downloaded, checked or recorded: core monitoring needs the
+# detector engine (and, to build it, the detector weights) and nothing else. An asset this table does not know is
+# treated as needed by every launch.
+CORE, FACE, CHAT = "core", "face", "chat"
+FEATURES = (CORE, FACE, CHAT)
+FEATURE_NAMES = {CORE: "core monitoring (person detection and tracking, zones, incidents, the live view)",
+                 FACE: "face recognition", CHAT: "visual chat (scene analysis and chat)"}
+ASSET_FEATURE = {"detector_engine": CORE, "detector_weights": CORE, "llama_server": CHAT, "scene_model": CHAT,
+                 "scene_mmproj": CHAT, "face_weights": FACE, "face_detector": FACE}
+
+
+def parse_features(text: str) -> tuple[str, ...]:
+    """``core``, optionally with ``face`` and ``chat``, separated by commas or spaces; in the fixed order, each once.
+    Core monitoring is in every selection: no launch is without the detector and tracker."""
+    names = [name for name in text.replace(",", " ").split() if name]
+    unknown = [name for name in names if name not in FEATURES]
+    if unknown or not names:
+        raise Stop(f"features are named: {', '.join(FEATURES)} (got '{text}'). Core is always part of a selection")
+    return tuple(feature for feature in FEATURES if feature == CORE or feature in names)
+
+
+def needed(asset: dict, features: tuple[str, ...]) -> bool:
+    return ASSET_FEATURE.get(asset["id"], CORE) in features
 
 
 class Stop(Exception):
@@ -556,11 +581,17 @@ def command_configure(args: argparse.Namespace) -> int:
         paths = resolved_paths(Path(args.package))
     say(f"configuration file: {paths['CONFIG']}")
     say(f"your settings:      {paths['SITE']}")
-    for key in ("ENGINE", "LLAMA_SERVER", "SCENE_MODEL", "SCENE_MMPROJ", "WEIGHTS_DIR", "IDENT"):
-        there = "present" if Path(paths[key]).exists() else "MISSING"
-        say(f"  {key:<13} {paths[key]}  [{there}]")
+    # What each feature needs, and whether it is there. Which features a launch starts is what the configuration
+    # file enables (check.sh says it); core monitoring needs the detector engine and nothing below it in this list.
     enrolled = (Path(paths["IDENT"]) / "gallery.sealed").exists()
-    say(f"  enrollment    {'present' if enrolled else 'MISSING: enroll yourself first (QUICKSTART.md, Enrollment)'}")
+    for feature, keys in ((CORE, ("ENGINE",)), (CHAT, ("LLAMA_SERVER", "SCENE_MODEL", "SCENE_MMPROJ")),
+                          (FACE, ("WEIGHTS_DIR", "IDENT"))):
+        say(f"{FEATURE_NAMES[feature]}:" + ("" if feature == CORE else "  (optional; only if your configuration enables it)"))
+        for key in keys:
+            there = "present" if Path(paths[key]).exists() else ("MISSING" if feature == CORE else "not there")
+            say(f"  {key:<13} {paths[key]}  [{there}]")
+        if feature == FACE:
+            say(f"  enrollment    {'present' if enrolled else 'none (needed for face recognition only: QUICKSTART.md, Enrollment)'}")
     # where the installed libraries keep caches, settings and temporary files (shown only; the scripts make them)
     prefix = Path(paths["PREFIX"])
     for name, what in (("cache", "library caches and settings"), ("tmp", "temporary files")):
@@ -617,9 +648,14 @@ def download(url: str, target: Path, token: str | None) -> None:
 def command_fetch(args: argparse.Namespace) -> int:
     paths = resolved_paths(Path(args.package))
     manifest = Path(args.manifest) if args.manifest else Path(paths["PKG"]) / "manifest" / "assets.json"
+    features = parse_features(args.features)
     failed = 0
     for asset in load_assets(manifest):
         if asset.get("kind") != "download" or (args.only and asset["id"] != args.only):
+            continue
+        if not args.only and not needed(asset, features):  # --only names a file itself, whatever it is for
+            say(f"asset {asset['id']}: not downloaded: only {FEATURE_NAMES[ASSET_FEATURE[asset['id']]]} uses it "
+                f"(to get it: bash fetch-assets.sh --features {ASSET_FEATURE[asset['id']]})")
             continue
         target = asset_target(paths, asset)
         if check_file(asset, target) is None:
@@ -668,10 +704,16 @@ def command_fetch(args: argparse.Namespace) -> int:
 
 
 def command_verify(args: argparse.Namespace) -> int:
+    """Every asset the selected features need is there (a download: the pinned file). An asset of a feature that is
+    not selected is not looked at: it may be absent, and core monitoring needs none of the optional ones."""
     paths = resolved_paths(Path(args.package))
     manifest = Path(args.manifest) if args.manifest else Path(paths["PKG"]) / "manifest" / "assets.json"
+    features = parse_features(args.features)
     failed = 0
     for asset in load_assets(manifest):
+        if not needed(asset, features):
+            say(f"asset {asset['id']}: not needed ({FEATURE_NAMES[ASSET_FEATURE[asset['id']]]} is not selected)")
+            continue
         target = asset_target(paths, asset)
         if asset.get("kind") == "download":
             problem = check_file(asset, target)
@@ -1027,6 +1069,8 @@ def build_parser() -> argparse.ArgumentParser:
         sub = commands.add_parser(name)
         sub.add_argument("--package", required=True)
         sub.add_argument("--manifest", default="")
+        # verify-assets: every feature unless the caller names the launch's; fetch-assets: fetch-assets.sh names them
+        sub.add_argument("--features", default=",".join(FEATURES))
         if name == "fetch-assets":
             sub.add_argument("--only", default="")
     asset = commands.add_parser("asset")

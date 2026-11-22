@@ -4,9 +4,17 @@ Nothing is admitted, changed or bypassed here: a refusal is reported and the lau
 
 usage: PYTHONPATH=src python -B admission_check.py LIVE_YAML IDENTITY_DIR --engine FILE
            --llama-server FILE --scene-model FILE --scene-mmproj FILE --weights-dir DIR [--device-artifacts FILE]
+           [--features core[,face][,chat]]
 The five paths are this installation's own (the accepted launcher used the same files at their default places).
 The detector engine is compared with the accepted build's own pin, as the detector does when it loads: the accepted
 launcher left that to the run itself; here it is said before anything starts.
+
+--features names what the launch starts (the default is everything, as before the option existed, and then every
+line is what it was). Core monitoring is always decided: the stream profile, the notification channels and the
+detector engine. Face recognition's and visual chat's decisions are made only when the launch starts them: a core
+launch reads no face weights, no llama.cpp build, no scene model and no enrollment, and none of them can refuse it.
+The stream profile must be the one the selection runs on: main_single only with face recognition (the runtime
+refuses it otherwise), the substream for every other selection.
 
 With --device-artifacts FILE (the opt-in route for experimental validation runs on the tester's own device): the
 same decisions, made as the runtime makes them for a run on that record. The default admission's own answers are
@@ -23,9 +31,10 @@ import argparse
 import sys
 from pathlib import Path
 
-from sentinel.config import STREAM_MAIN_SINGLE, load_config
+from sentinel.config import STREAM_MAIN_SINGLE, STREAM_SUB, load_config
 from sentinel.demo_runtime import FaceOptions, SceneOptions, device_engine_problem, face_admission, scene_admission
-from sentinel.device_artifacts import RESOURCE_VALIDATION_PENDING, DeviceArtifactsError
+from sentinel.device_artifacts import CHAT, CORE, FACE, FEATURES, RESOURCE_VALIDATION_PENDING, DeviceArtifactsError
+from sentinel.device_artifacts import feature_problem
 from sentinel.device_artifacts import load as load_device_artifacts
 from sentinel.identity.retention import reported_numbers
 from sentinel.identity.vault import Secret
@@ -53,7 +62,14 @@ def main() -> int:
     parser.add_argument("--scene-mmproj", type=Path, required=True)
     parser.add_argument("--weights-dir", type=Path, required=True)
     parser.add_argument("--device-artifacts", type=Path, default=None)
+    parser.add_argument("--features", default=",".join(FEATURES))
     args = parser.parse_args()
+    named = args.features.replace(",", " ").split()
+    if not named or any(name not in FEATURES for name in named):
+        print(f"admission_check=failed:features (they are named: {', '.join(FEATURES)})")
+        return 1
+    features = tuple(feature for feature in FEATURES if feature == CORE or feature in named)
+    face, chat = FACE in features, CHAT in features
     record = None
     if args.device_artifacts is not None:
         try:
@@ -72,10 +88,19 @@ def main() -> int:
         if not ok:
             failed.append(name)
 
-    line("stream_profile", config.capture.stream_profile, config.capture.stream_profile == STREAM_MAIN_SINGLE)
+    if features != FEATURES:  # said only for a selection that is not everything: the full profile's lines are unchanged
+        print(f"profile={','.join(features)}")
+    wanted_stream = STREAM_MAIN_SINGLE if face else STREAM_SUB
+    line("stream_profile", config.capture.stream_profile, config.capture.stream_profile == wanted_stream)
+    if config.capture.stream_profile != wanted_stream:
+        print(f"stream_refusal: this selection runs on capture.stream_profile {wanted_stream}: "
+              + ("face recognition reads the camera's main stream (main_single)" if face else
+                 "main_single is for face recognition only, and the runtime refuses it without; core monitoring and "
+                 "visual chat read the substream (sub, the default: leave the capture line out)"), file=sys.stderr)
     line("notification_channels", len(config.notifications.channels), not config.notifications.channels)
-    numbers = {key: getattr(config.identity, key) for key in THRESHOLDS}
-    line("thresholds", "unchanged" if numbers == THRESHOLDS else "CHANGED", numbers == THRESHOLDS)
+    if face:
+        numbers = {key: getattr(config.identity, key) for key in THRESHOLDS}
+        line("thresholds", "unchanged" if numbers == THRESHOLDS else "CHANGED", numbers == THRESHOLDS)
 
     try:
         pinned = file_sha256(args.engine) == LEGACY_ENGINE_SHA256
@@ -83,28 +108,43 @@ def main() -> int:
         pinned = False
     chosen = scene_model_set(SET)
     options = SceneOptions(args.llama_server, args.scene_model, args.scene_mmproj, model_set=chosen.key)
-    problem, _ = scene_admission(config, options, policy=CANDIDATE_POLICY)
+    problem = scene_admission(config, options, policy=CANDIDATE_POLICY)[0] if chat else None
     if record is None:
         line("detector_engine", "the_pinned_engine" if pinned else "refused", pinned)
         if not pinned:
             print("detector_refusal: engine_hash_mismatch: the accepted build loads only the engine with SHA-256 "
                   f"{LEGACY_ENGINE_SHA256}; an engine built on this device is another file", file=sys.stderr)
-        line("scene_admission", "admitted" if problem is None else "refused", problem is None)
-        if problem is not None:
-            print(f"scene_refusal: {problem}", file=sys.stderr)
+        if chat:
+            line("scene_admission", "admitted" if problem is None else "refused", problem is None)
+            if problem is not None:
+                print(f"scene_refusal: {problem}", file=sys.stderr)
     else:  # the default admission's own answers, as they are; then the run on the record, as the runtime decides it
         print(f"default_admission_detector_engine={'the_pinned_engine' if pinned else 'refused'}")
-        print(f"default_admission_scene={'admitted' if problem is None else 'refused'}")
+        if chat:
+            print(f"default_admission_scene={'admitted' if problem is None else 'refused'}")
         print(f"device_artifacts_record_sha256={record.record_sha256}")
+        # A record covers only the features it names, as the runtime decides at startup: asked of the record first.
+        uncovered = [feature for feature in features if feature_problem(record, feature) is not None]
+        if features != FEATURES or uncovered:
+            line("device_artifacts_features", ",".join(record.features) if not uncovered else "refused", not uncovered)
+        for feature in uncovered:
+            print(f"device_artifacts_refusal: {feature_problem(record, feature)}", file=sys.stderr)
         problem = device_engine_problem(args.engine, record)
-        line("detector_engine", "the_recorded_engine_validation_run_only" if problem is None else "refused", problem is None)
+        # an optional feature on a record is an experimental validation run; the detector alone is core monitoring
+        recorded_engine = "the_recorded_engine_validation_run_only" if face or chat else "the_recorded_engine"
+        line("detector_engine", recorded_engine if problem is None else "refused", problem is None)
         if problem is not None:
             print(f"detector_refusal: {problem}", file=sys.stderr)
-        problem, _ = scene_admission(config, options, policy=CANDIDATE_POLICY, artifacts=record)
-        line("scene_admission", "files_as_recorded_validation_run_only" if problem is None else "refused", problem is None)
-        if problem is not None:
-            print(f"scene_refusal: {problem}", file=sys.stderr)
+        if chat and CHAT not in uncovered:
+            problem, _ = scene_admission(config, options, policy=CANDIDATE_POLICY, artifacts=record)
+            line("scene_admission", "files_as_recorded_validation_run_only" if problem is None else "refused", problem is None)
+            if problem is not None:
+                print(f"scene_refusal: {problem}", file=sys.stderr)
+        if FACE in uncovered:
+            face = False  # refused above; its weights are not in the record and are not compared with it
 
+    if not face:
+        return finish(failed, record, chat)
     weights = args.weights_dir
     secret = Secret("not-the-passphrase-no-gallery-is-opened")
     plain = face_admission(config, FaceOptions(identity_dir, secret, validation_run=False), policy=CANDIDATE_POLICY,
@@ -124,11 +164,19 @@ def main() -> int:
          plain_retention is not None)
     labels = len(config.identity.display_labels)
     line("display_labels", labels, labels == 0)  # nobody is named in chat's answers: "an enrolled person"
+    return finish(failed, record, chat)
 
-    line("chat_admitted", CHAT_ADMISSION.admitted, CHAT_ADMISSION.admitted is False)
-    line("chat_validation_run_allowed", CHAT_ADMISSION.validation_allowed, CHAT_ADMISSION.validation_allowed is True)
-    print(f"chat_reason={CHAT_ADMISSION.reason}")
 
+def finish(failed: list[str], record: object, chat: bool) -> int:
+    """Chat's own decision when the launch starts it, then the verdict."""
+    if chat:
+        for name, value, ok in (("chat_admitted", CHAT_ADMISSION.admitted, CHAT_ADMISSION.admitted is False),
+                                ("chat_validation_run_allowed", CHAT_ADMISSION.validation_allowed,
+                                 CHAT_ADMISSION.validation_allowed is True)):
+            print(f"{name}={value}")
+            if not ok:
+                failed.append(name)
+        print(f"chat_reason={CHAT_ADMISSION.reason}")
     if failed:
         print("admission_check=failed:" + ",".join(failed))
         return 1

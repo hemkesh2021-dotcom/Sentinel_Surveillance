@@ -7,12 +7,18 @@ or uses the network. Sub-commands (the shell scripts call them):
   note    --package DIR --step build-llama|build-engine [--export JSON]
               after a build step of this package has built something: what it built it from, with which settings
               and tools, and the SHA-256 of what it made. Written under <prefix>/assets/provenance/.
-  record  --package DIR [--accept-unverified-platform]
-              write <data dir>/config/device-artifacts.json: every file the launch uses (name, size, modification
-              time, SHA-256), what this package's steps observed about each, and this device's platform versions.
-  verify  --package DIR --record FILE
-              every file against the record, the record against this package's pins, the platform against the
-              record. Changes nothing. Exit 0 only when everything is as recorded.
+  record  --package DIR [--features core[,face][,chat]] [--accept-unverified-platform]
+              write <data dir>/config/device-artifacts.json: every file the named features use (name, size,
+              modification time, SHA-256), what this package's steps observed about each, and this device's platform
+              versions. Core monitoring is the detector engine alone: no face weights, no llama.cpp build, no scene
+              model is read or needed for it.
+  verify  --package DIR --record FILE [--features core[,face][,chat]]
+              every file the named features use against the record, the record against this package's pins, the
+              platform against the record. Changes nothing. Exit 0 only when everything is as recorded. A record
+              covers only the features it names: a launch that asks for another is refused here.
+
+A record names the features it was made for (schema 2). A schema-1 record, as earlier revisions wrote it, has no
+such list: it holds every file, is the full profile's record, and is still read and verified as that.
 
 What a record says, and what it cannot say:
   - Provenance is only what this package's own steps observed. A file made by build-llama.sh or build-engine.sh is
@@ -48,9 +54,12 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))  # -I leaves the
 import beta  # noqa: E402  (the package's bookkeeping, beside this file and checked with it)
 from beta import Stop, say  # noqa: E402
 
-SCHEMA = "sentinel-device-artifacts/1"
+SCHEMA = "sentinel-device-artifacts/1"  # the full profile's record, as earlier revisions wrote it: still read
+SCHEMA_V2 = "sentinel-device-artifacts/2"  # names its features and holds exactly their files: what is written now
 PURPOSE = ("identifies this device's own files for experimental validation runs; it is not a resource profile and "
            "measures nothing")
+PURPOSE_V2 = ("identifies this device's own files for the features it names; it is not a resource profile and "
+              "measures nothing")
 PENDING = "pending"
 INSPECTED_STATEMENT = ("only this file's checksum was read; how it was built was not observed by this package's "
                        "build step, so nothing is recorded about its source or settings")
@@ -69,6 +78,14 @@ BUILT_ROLES = {"detector_engine": "detector_engine", "llama_server": "llama_serv
 PINNED_ROLES = {"scene_model": "scene_model", "scene_mmproj": "scene_mmproj", "face_model_weights": "face_weights",
                 "face_detector_weights": "face_detector"}
 ROLES = (*BUILT_ROLES, *PINNED_ROLES)
+# Which files each feature needs (as the runtime's reader has it: sentinel.device_artifacts.FEATURE_ROLES; a test
+# keeps the two equal). Core monitoring is in every record.
+FEATURE_ROLES = {beta.CORE: ("detector_engine",), beta.FACE: ("face_model_weights", "face_detector_weights"),
+                 beta.CHAT: ("llama_server", "scene_model", "scene_mmproj")}
+
+
+def roles_of(features: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(role for role in ROLES if any(role in FEATURE_ROLES[feature] for feature in features))
 # What the provenance of a file may hold, by what was observed: exactly these keys (as the runtime's reader requires).
 PROVENANCE_KEYS = {
     ("detector_engine", "built_by_package_step"): ("observed", "step", "utc", "package", "weights_sha256", "export", "tools"),
@@ -381,11 +398,14 @@ def preflight(paths: dict[str, str]) -> tuple[int, str]:
 # ---------------------------------------------------------------- the record
 
 
-def artifact_entries(paths: dict[str, str], assets: dict[str, dict]) -> dict:
-    """Every role's file as it is now, with what this package's steps observed about it."""
+def artifact_entries(paths: dict[str, str], assets: dict[str, dict], roles: tuple[str, ...] = ROLES) -> dict:
+    """The file of each of ``roles`` as it is now, with what this package's steps observed about it. A role that is
+    not asked for is not read: its file may be absent."""
     where = role_paths(paths, assets)
     entries: dict[str, dict] = {}
     for role, asset_id in PINNED_ROLES.items():
+        if role not in roles:
+            continue
         asset, target = assets[asset_id], where[role]
         if not target.is_file():
             raise Stop(f"{role}: MISSING ({target}); nothing was recorded. {asset.get('how', '')}".rstrip())
@@ -405,6 +425,8 @@ def artifact_entries(paths: dict[str, str], assets: dict[str, dict]) -> dict:
                     "statement": VERIFIED_STATEMENT}
         entries[role] = {"file": found, "provenance": seen}
     for role, asset_id in BUILT_ROLES.items():
+        if role not in roles:
+            continue
         asset, target = assets[asset_id], where[role]
         if not target.is_file():
             raise Stop(f"{role}: MISSING ({target}); nothing was recorded. {asset.get('how', '')}".rstrip())
@@ -429,7 +451,7 @@ def artifact_entries(paths: dict[str, str], assets: dict[str, dict]) -> dict:
         else:
             entry["provenance"] = {"observed": INSPECTED, "statement": INSPECTED_STATEMENT}
         entries[role] = entry
-    return entries
+    return {role: entries[role] for role in ROLES if role in entries}  # in the schema's order
 
 
 def canonical(document: dict) -> str:
@@ -450,12 +472,15 @@ def command_record(args: argparse.Namespace) -> int:
                    f"bash {paths['PKG']}/record-artifacts.sh --accept-unverified-platform")
     platform = platform_facts(paths)
     platform["preflight"] = VERIFIED_COMBINATION if code == 0 else NOT_VERIFIED
-    document = {"schema": SCHEMA, "created_utc": utc_now(), "package": package_version(paths), "purpose": PURPOSE,
-                "resource_validation": PENDING, "platform": platform, "artifacts": artifact_entries(paths, assets)}
+    features = beta.parse_features(args.features)
+    roles = roles_of(features)
+    document = {"schema": SCHEMA_V2, "created_utc": utc_now(), "package": package_version(paths),
+                "purpose": PURPOSE_V2, "resource_validation": PENDING, "platform": platform,
+                "features": list(features), "artifacts": artifact_entries(paths, assets, roles)}
     target = Path(paths["DATA_DIR"]) / "config" / RECORD_NAME
     unusable = record_problems(document, assets)
     if unusable:  # said, and not written: a record that no launch could use would only stand in a later one's way
-        for role in ROLES:
+        for role in roles:
             entry = document["artifacts"][role]
             say(f"artifact {role}: {entry['file']['name']} SHA-256 {entry['file']['sha256']} [{entry['provenance']['observed']}]")
         for problem in unusable:
@@ -469,16 +494,22 @@ def command_record(args: argparse.Namespace) -> int:
             existing = None
         same = isinstance(existing, dict) and {**existing, "created_utc": ""} == {**document, "created_utc": ""}
         if not same or target.is_symlink():
-            raise Stop(f"{target} is already there and describes other files, another platform or another package: "
-                       f"it is not replaced. Move it away yourself (for example: mv '{target}' '{target}.old'), "
-                       "then run this again")
+            made_for = existing.get("features") if isinstance(existing, dict) else None
+            was = (f" (it was made for: {', '.join(made_for)})" if isinstance(made_for, list) and
+                   all(isinstance(item, str) for item in made_for) else
+                   " (a record of an earlier revision: the full profile's)" if isinstance(existing, dict)
+                   and existing.get("schema") == SCHEMA else "")
+            raise Stop(f"{target} is already there{was} and describes other files, other features, another platform "
+                       f"or another package: it is not replaced. Move it away yourself (for example: mv '{target}' "
+                       f"'{target}.old'), then run this again")
         document, kept = existing, True
     else:
         descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
             handle.write(canonical(document))
     say(f"device_artifacts_record={target}" + (" (already there and unchanged; kept)" if kept else " (written)"))
-    for role in ROLES:
+    say(f"record_features={','.join(features)} (the record identifies the files of these and of no other feature)")
+    for role in roles:
         entry = document["artifacts"][role]
         say(f"artifact {role}: {entry['file']['name']} SHA-256 {entry['file']['sha256']} [{entry['provenance']['observed']}]")
     say(f"platform: {platform_line(document['platform'])}")
@@ -549,12 +580,23 @@ def read_record(data: bytes) -> dict:
         document = json.loads(data.decode("utf-8"), object_pairs_hook=unique)
     except (UnicodeDecodeError, ValueError, RecursionError):
         raise Stop("the record is not a JSON document") from None
-    top = shape(document, "top level", ("schema", "created_utc", "package", "purpose", "resource_validation",
-                                        "platform", "artifacts"))
-    if top["schema"] != SCHEMA:
-        raise Stop(f"the record's schema is not {SCHEMA}")
-    if top["purpose"] != PURPOSE:
+    schema = document.get("schema") if isinstance(document, dict) else None
+    if schema not in (SCHEMA, SCHEMA_V2):
+        raise Stop(f"the record's schema is not {SCHEMA} or {SCHEMA_V2}")
+    common = ("schema", "created_utc", "package", "purpose", "resource_validation", "platform", "artifacts")
+    top = shape(document, "top level", common if schema == SCHEMA else common + ("features",))
+    if top["purpose"] != (PURPOSE if schema == SCHEMA else PURPOSE_V2):
         raise Stop("the record's purpose is not the schema's own sentence")
+    if schema == SCHEMA:  # as earlier revisions wrote it: every file, no list; the full profile's record
+        features = beta.FEATURES
+    else:
+        listed = top["features"]
+        if (not isinstance(listed, list) or not all(isinstance(item, str) for item in listed) or beta.CORE not in listed
+                or tuple(listed) != tuple(feature for feature in beta.FEATURES if feature in listed)):
+            raise Stop(f"the record's features is not a list of: {', '.join(beta.FEATURES)} (core first, each once, "
+                       "in that order)")
+        features = tuple(listed)
+    roles = roles_of(features)
     if top["resource_validation"] != PENDING:
         raise Stop("the record's resource_validation is not \"pending\": a record identifies files and validates nothing")
     if (not real_time(top["created_utc"], _UTC) or not isinstance(top["package"], str)
@@ -570,8 +612,8 @@ def read_record(data: bytes) -> dict:
             or platform.get("test_fixture", TEST_FIXTURE) != TEST_FIXTURE
             or not set(platform) <= {*PLATFORM_TEXT, "packages", "preflight", "test_fixture"}):
         raise Stop("the record's platform does not hold exactly its versions, packages and preflight")
-    artifacts = shape(top["artifacts"], "artifacts", ROLES)
-    for role in ROLES:
+    artifacts = shape(top["artifacts"], "artifacts", roles)  # exactly the files of its features
+    for role in roles:
         keys = ("file", "libraries", "provenance") if role == "llama_server" else ("file", "provenance")
         entry = shape(artifacts[role], f"artifacts.{role}", keys)
         file(entry["file"], f"artifacts.{role}.file")
@@ -581,29 +623,33 @@ def read_record(data: bytes) -> dict:
                 raise Stop("the record's artifacts.llama_server.libraries is not a list of files")
             for library in entry["libraries"]:
                 file(library, "artifacts.llama_server.libraries[]")
-    return top
+    return {**top, "features": list(features)}  # a schema-1 record's features are said here, never written into it
 
 
 def record_problems(document: dict, assets: dict[str, dict]) -> list[str]:
     """Why a launch cannot use this record with this package: a built file whose build was not observed, or settings
     that are not this package's pins. Empty when it can."""
     problems = []
-    artifacts = document["artifacts"]
+    artifacts = document["artifacts"]  # the files of the record's features: a role it does not hold is not judged
     for role, asset_id in PINNED_ROLES.items():
+        if role not in artifacts:
+            continue
         asset, recorded = assets[asset_id], artifacts[role]["file"]
         if (recorded["name"], recorded["bytes"], recorded["sha256"]) != (Path(asset["path"]).name, asset.get("size"),
                                                                         asset.get("sha256")):
             problems.append(f"{role}: the recorded file is not the pinned {Path(asset['path']).name}")
-    llama, engine = artifacts["llama_server"]["provenance"], artifacts["detector_engine"]["provenance"]
-    asset = assets["llama_server"]
-    if llama["observed"] != BUILT:
-        problems.append("llama_server: its build was not observed by this package's step. A checksum does not show "
-                        "how a file was built. Build it with: bash build-llama.sh, then record again")
-    elif not same([llama.get("repository"), llama.get("commit"), llama.get("cmake"), llama.get("target")],
-                  [asset.get("repo"), asset.get("commit"), asset.get("cmake"), asset.get("cmake_target")]):
-        problems.append("llama_server: it was not built from the pinned repository and commit with the pinned options")
-    if sorted(library["name"] for library in artifacts["llama_server"]["libraries"]) != library_names(assets):
-        problems.append("llama_server: the recorded libraries are not the ones the pinned build consists of")
+    engine = artifacts["detector_engine"]["provenance"]
+    if "llama_server" in artifacts:
+        llama, asset = artifacts["llama_server"]["provenance"], assets["llama_server"]
+        if llama["observed"] != BUILT:
+            problems.append("llama_server: its build was not observed by this package's step. A checksum does not "
+                            "show how a file was built. Build it with: bash build-llama.sh, then record again")
+        elif not same([llama.get("repository"), llama.get("commit"), llama.get("cmake"), llama.get("target")],
+                      [asset.get("repo"), asset.get("commit"), asset.get("cmake"), asset.get("cmake_target")]):
+            problems.append("llama_server: it was not built from the pinned repository and commit with the pinned "
+                            "options")
+        if sorted(library["name"] for library in artifacts["llama_server"]["libraries"]) != library_names(assets):
+            problems.append("llama_server: the recorded libraries are not the ones the pinned build consists of")
     asset = assets["detector_engine"]
     if engine["observed"] != BUILT:
         problems.append("detector_engine: its build was not observed by this package's step. A checksum does not "
@@ -635,10 +681,25 @@ def command_verify(args: argparse.Namespace) -> int:
     say(f"device_artifacts_record={record}")
     say(f"device_artifacts_record_sha256={hashlib.sha256(data).hexdigest()}")
     say(f"device_artifacts_created_utc={document['created_utc']} by {document['package']}")
-    problems = record_problems(document, assets)
+    made_for = tuple(document["features"])
+    say(f"record_features={','.join(made_for)}"
+        + (" (a record of an earlier revision: the full profile's)" if document["schema"] == SCHEMA else ""))
+    # What this launch asks for; without --features, everything the record was made for. A record covers only the
+    # features it names: the files of another feature may be on this device, and the record still says nothing of them.
+    asked = beta.parse_features(args.features) if args.features else made_for
+    problems = [f"features: the record was made for {', '.join(made_for)} only: it does not identify the files of "
+                f"{beta.FEATURE_NAMES[feature]}. Make a record that names it: move this one away, then "
+                f"bash {paths['PKG']}/record-artifacts.sh"
+                for feature in asked if feature not in made_for]
+    say(f"launch_features={','.join(asked)}")
+    problems += record_problems(document, assets)
     where = role_paths(paths, assets)
-    for role in ROLES:
+    checked = roles_of(tuple(feature for feature in asked if feature in made_for))
+    for role in roles_of(made_for):
         entry = document["artifacts"][role]
+        if role not in checked:  # recorded for a feature this launch does not start: its file is not needed now
+            say(f"artifact {role}: recorded; not used by this launch, not checked")
+            continue
         files = [(where[role], entry["file"])]
         files += [(where[role].parent / library["name"], library) for library in entry.get("libraries", [])]
         wrong = []
@@ -704,10 +765,12 @@ def build_parser() -> argparse.ArgumentParser:
     note.add_argument("--export", default="")
     record = commands.add_parser("record")
     record.add_argument("--package", required=True)
+    record.add_argument("--features", default=",".join(beta.FEATURES))
     record.add_argument("--accept-unverified-platform", action="store_true")
     verify = commands.add_parser("verify")
     verify.add_argument("--package", required=True)
     verify.add_argument("--record", required=True)
+    verify.add_argument("--features", default="")
     return parser
 
 

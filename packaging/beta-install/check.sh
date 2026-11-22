@@ -1,8 +1,10 @@
 #!/bin/bash
 # Sentinel personal beta: everything checked offline. No credentials, no sudo, no camera, no model.
 # It is start.sh's own checks and nothing else, so the check and the launch can never disagree:
-#   the package's checksums, the Python environment, every asset against the manifest, the llama.cpp build, your
-#   enrollment's presence, your configuration, the admission decisions, and the launch command up to the camera URL.
+#   the package's checksums, the Python environment, your configuration and what it starts (core monitoring; face
+#   recognition and visual chat only if it enables them), every asset those features need against the manifest, the
+#   admission decisions, and the launch command up to the camera URL. Only with visual chat: the llama.cpp build.
+#   Only with face recognition: your enrollment's presence. Core monitoring needs neither.
 # It ends with BETA_CHECK=passed, or with one STOP line that says what is missing and what to do.
 #   bash check.sh                            the default admission (the reference device's own files only)
 #   bash check.sh --device-artifacts FILE    the opt-in route: this device's own files, each checked whole against

@@ -1,0 +1,978 @@
+"""Enrollment-free core monitoring from a blank installation (beta.2 P1/E26/O2/O1), driven as a tester would, with
+Linux stand-ins.
+
+A blank installation is set up for core monitoring: person detection and tracking, the tester's zones, incidents on
+the device. This file follows its normal path: install, the selected assets, the engine build, the record, check.sh,
+an explicit START, the guard's readiness, one zone entry in the local history, a clean stop, an ordinary uninstall.
+Then what must refuse (bad core artifacts, occupied resources, a shortage of memory, a cancelled or lost wait, an
+unadmitted selection), with nothing started in any of them; an existing full-profile installation and its
+earlier record; and each optional feature added by itself.
+
+Nothing real is started. The launcher scripts are the package's own, with the launch tests' three substitutions
+(test_beta_install_launch.py) and two more that the shipped package does not have: the two wait figures of start.sh
+are shortened (300 s and 5 s there) so that a bounded wait ends within a test. The memory guard is a stand-in that
+judges readiness with the package's own guard function; the camera, the detector and sudo are stand-ins. In the
+journey test the runtime is the package's real one with synthetic devices (tests/support/core_runtime_standin.py);
+everywhere else it is the launch tests' recorder, which starts nothing and records what it was given.
+
+A pass here says the launcher's and the runtime's own logic behaves as written with stand-ins. It is not a launch,
+and it measures nothing about any device.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import signal
+import sqlite3
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+import pytest
+import yaml
+from beta_install_fixture import BETA1_LIVE_YAML, RELEASED_BETA1, REPO, said, stop_leftovers, tree
+
+sys.path.insert(0, str(Path(__file__).parent))  # the launch tests' device and terminal, beside this file
+from test_beta_install_launch import NVCC, PASSPHRASE, Launch, Terminal, sha  # noqa: E402
+
+SUB_URL = "rtsp://tester:s3cret-pw@10.9.8.7:554/sub-stream-XYZ"
+MAIN_URL = "rtsp://tester:s3cret-pw@10.9.8.7:554/main-stream-XYZ"
+ENOUGH = "MemTotal: 7802736 kB\nMemFree: 6300000 kB\nMemAvailable: 6600000 kB\n"
+SHORT = "MemTotal: 7802736 kB\nMemFree: 2000000 kB\nMemAvailable: 6600000 kB\n"  # MemFree below the guard's start headroom
+# With visual chat: enough for the guard to start, and below the accepted launcher's floor for the scene model.
+BELOW_THE_CHAT_FLOOR = "MemTotal: 7802736 kB\nMemFree: 4000000 kB\nMemAvailable: 6600000 kB\n"
+ZONE = ("zones:\n  - {zone_id: door, rule: restricted, polygon: [[0.5, 0.5], [1.0, 0.5], [1.0, 1.0], [0.5, 1.0]], "
+        "min_duration_s: 1.0}\n")
+SCENE_ADAPTER = "#   - {adapter_id: llama-lfm2-vl-scene,"
+FACE_ADAPTER = "#   - {adapter_id: legacy-deepface-facenet512-yunet,"
+# What the admission check prints for each selection on a record (the runtime's own decisions are tested with the
+# real script in test_device_artifacts.py; here the stand-in interpreter prints these).
+ADMISSION = {
+    "core": ("profile=core\nstream_profile=sub\nnotification_channels=0\ndefault_admission_detector_engine=refused\n"
+             "device_artifacts_features=core\ndetector_engine=the_recorded_engine\nresource_validation=pending\n"
+             "admission_check=as_expected_for_device_artifacts\n"),
+    "core,chat": ("profile=core,chat\nstream_profile=sub\nnotification_channels=0\n"
+                  "detector_engine=the_recorded_engine_validation_run_only\n"
+                  "scene_admission=files_as_recorded_validation_run_only\nchat_admitted=False\n"
+                  "chat_validation_run_allowed=True\nresource_validation=pending\n"
+                  "admission_check=as_expected_for_device_artifacts\n"),
+    "core,face": ("profile=core,face\nstream_profile=main_single\nnotification_channels=0\nthresholds=unchanged\n"
+                  "detector_engine=the_recorded_engine_validation_run_only\nface_admission_validation_run=allowed\n"
+                  "resource_validation=pending\nadmission_check=as_expected_for_device_artifacts\n"),
+}
+# The memory guard's stand-in for this file: it starts the command, and judges readiness as the guard does, with the
+# package's own function on the runtime's own starting line. A run that is not ready is stopped at once.
+GUARD = r'''"""Stand-in for the memory guard: runs the command after "--", judges readiness with step5_guard.readiness_problem."""
+import json, os, signal, subprocess, sys, time
+sys.path.insert(0, os.path.join(os.getcwd(), "benchmarks", "runner"))
+import step5_guard as real
+args = sys.argv[1:]
+head, command = args[:args.index("--")], args[args.index("--") + 1:]
+out = head[head.index("--out") + 1]
+required = head[head.index("--require-ready") + 1] if "--require-ready" in head else None
+layers = head[head.index("--scene-layers") + 1] if "--scene-layers" in head else real.SCENE_LAYERS
+os.makedirs(out, mode=0o700)
+json.dump({"guard_args": head}, open(os.path.join(os.environ["FIXTURE"], "guard.json"), "w"))
+state = {"interrupted": False, "refused": False}
+readiness = {"required": required, "met": False, "reason": "no_starting_line"}
+run = os.path.join(out, "run.jsonl")
+with open(run, "wb") as stdout, open(os.path.join(out, "run.err"), "wb") as stderr:
+    child = subprocess.Popen(command, stdout=stdout, stderr=stderr, stdin=subprocess.DEVNULL)
+    def stop(*_):
+        state["interrupted"] = True
+        child.send_signal(signal.SIGINT)
+    signal.signal(signal.SIGINT, stop)
+    started = time.monotonic()
+    while child.poll() is None:
+        if time.monotonic() - started > 180.0:  # a test's run never lasts this long: nothing is left running
+            child.kill()
+            break
+        if readiness["reason"] == "no_starting_line":
+            for line in open(run, errors="replace").read().splitlines():
+                try:
+                    item = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(item, dict) and item.get("run") == "starting":
+                    problem = real.readiness_problem(required, item.get("startup"), layers)
+                    readiness.update(met=problem is None, reason=problem)
+                    if problem is not None:
+                        state["refused"] = True
+                        child.send_signal(signal.SIGINT)
+                    break
+        time.sleep(0.05)
+    code = child.wait()
+errors = [line for line in open(os.path.join(out, "run.err"), errors="replace").read().splitlines() if line.startswith("run: ")]
+status = "readiness_refused" if state["refused"] else "operator_interrupt" if state["interrupted"] else "child_exited"
+json.dump({"status": status, "child": {"returncode": code}, "readiness": readiness,
+           "guard": {"trigger": None, "peak_pressure_bytes": 1}, "cleanup_clear": True,
+           "run_error_label": errors[-1][len("run: "):] if errors else None}, open(os.path.join(out, "result.json"), "w"))
+sys.exit(0 if status == "child_exited" and code == 0 else 1)
+'''
+
+
+class Blank(Launch):
+    """A device on which nothing of Sentinel exists yet: the package is installed into an empty prefix with a new data
+    directory. No optional file is there, nobody is enrolled, and the configuration is the one the installer wrote."""
+
+    EXISTING_FULL_PROFILE = False
+    OPTIONAL_FILES = False
+    ENROLLED = False
+    START_SUBSTITUTIONS = (("WAIT_MAX_S=300 ", "WAIT_MAX_S=6 "), ("WAIT_STEP_S=5 ", "WAIT_STEP_S=1 "))
+
+    def __init__(self, tmp: Path) -> None:
+        super().__init__(tmp)
+        self.fixture("meminfo", ENOUGH)
+        self.fixture("admission.out", ADMISSION["core"])
+
+    @property
+    def config(self) -> Path:
+        return self.data / "config/live.yaml"
+
+    def enable(self, *starts: str) -> None:
+        """Uncomment the lines of the installed configuration that begin so, as its own comments tell the tester to."""
+        text = self.config.read_text()
+        for start in starts:
+            assert sum(line.startswith(start) for line in text.splitlines()) == 1, start
+        self.config.write_text(uncommented(text, *starts))
+
+    def core_ready(self, zone: bool = False) -> Path:
+        """The core path up to its record: the detector weights fetched, the engine built by the package's step (a
+        stand-in export), the record written. Returns the record."""
+        if zone:
+            self.config.write_text(self.config.read_text() + ZONE)
+        for step in (self.fetch_assets(), self.build_engine(), self.record_artifacts()):
+            assert step.returncode == 0, said(step)
+        return self.record
+
+    def real_runtime(self) -> None:
+        """From here on `sentinel run` is the package's real runtime with synthetic devices, under a guard stand-in
+        that judges readiness with the package's own guard function."""
+        (self.tmp / "standin/runtime.py").write_text((REPO / "tests/support/core_runtime_standin.py").read_text())
+        (self.tmp / "standin/step5_guard.py").write_text(GUARD)
+
+    def nothing_started(self) -> bool:
+        return (not (self.tmp / "runtime.json").exists() and not (self.tmp / "guard.json").exists()
+                and not (self.tmp / "detector.loaded").exists())
+
+    def nothing_changed_on_the_device(self) -> bool:
+        """No sudo, no desktop command, no process closed: the stand-ins write each to calls.log."""
+        return self.calls() == []
+
+
+def uncommented(text: str, *starts: str) -> str:
+    lines = []
+    for line in text.splitlines():
+        if any(line.startswith(start) for start in starts):
+            line = line[2:]
+        lines.append(line)
+    return "\n".join(lines) + "\n"
+
+
+def device(kind: type, tmp_path: Path):
+    status = Path("/proc/self/status")
+    if not status.exists() or not re.search(r"^THP_enabled:\s*1$", status.read_text(), re.M):
+        pytest.skip("the launcher requires transparent huge pages enabled for the shell (Linux)")
+    return kind(tmp_path)
+
+
+@pytest.fixture
+def blank(tmp_path: Path):
+    yield device(Blank, tmp_path)
+    stop_leftovers(tmp_path)  # a test that failed half-way leaves no launcher, guard or runtime behind
+
+
+@pytest.fixture
+def full(tmp_path: Path):
+    yield device(Launch, tmp_path)
+    stop_leftovers(tmp_path)
+
+
+def needs_the_llama_build_step() -> None:
+    """build-llama.sh itself stops where the CUDA 12.6 compiler's path does not exist (it is never run as a compiler
+    here): on a machine that is not a Jetson, a test that runs that step is skipped, as the launch tests' are."""
+    if not os.access(NVCC, os.X_OK):
+        pytest.skip("build-llama.sh stops where the CUDA 12.6 compiler's path does not exist")
+
+
+def to_core_start(terminal: Terminal, url: str = SUB_URL) -> None:
+    assert terminal.wait_for(r"What opens the camera : only typing START"), terminal.text()
+    assert terminal.wait_for(r"READY: memory is sufficient for this launch on a fresh reading"), terminal.text()
+    assert terminal.wait_for(r"camera SUB-stream URL \(hidden, never saved\): "), terminal.text()
+    terminal.type(url)
+    assert terminal.wait_for(r"THE NEXT STEP OPENS THE CAMERA"), terminal.text()
+    assert terminal.wait_for(r"type START to open the camera now, or press Enter to stop without opening it: ")
+
+
+def incidents(db: Path) -> list[tuple]:
+    connection = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        return connection.execute("SELECT kind, zone_id, severity, status, notifiable_severity FROM incidents").fetchall()
+    except sqlite3.OperationalError:
+        return []
+    finally:
+        connection.close()
+
+
+def wait_until(check, seconds: float = 40.0):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        value = check()
+        if value:
+            return value
+        time.sleep(0.2)
+    return check()
+
+
+# ---------------------------------------------------------------- the journey
+
+
+def test_a_blank_installation_is_core_monitoring_and_needs_no_enrollment_or_optional_file(blank: Blank) -> None:
+    launch = blank
+    # what the installer wrote and said: core monitoring, and no step of enrollment in its path
+    said_at_install = launch.installed_said
+    assert f"wrote: {launch.config}" in said_at_install
+    for told in ("A new installation is set up for CORE MONITORING", "It needs no enrollment, no passphrase and no optional model",
+                 "Next, for core monitoring, in this order", "bash fetch-assets.sh    the detector weights",
+                 "Optional, each by itself, each an experimental validation-run feature"):
+        assert told in said_at_install, told
+    core_steps = said_at_install[said_at_install.index("Next, for core monitoring"):said_at_install.index("Optional, each by itself")]
+    assert "identity.sh" not in core_steps and "llama" not in core_steps and "enroll" not in core_steps
+    text = launch.config.read_text()
+    assert text == (REPO / "packaging/beta-install/templates/live.yaml").read_text()
+    assert "adapters:" not in [line.strip() for line in text.splitlines()] and "\ncapture:" not in text
+    # the settings: each path under the feature that needs it; nobody is told to enroll for core monitoring
+    shown = launch.run("configure.sh", package=launch.installed)
+    assert shown.returncode == 0, said(shown)
+    assert "core monitoring (person detection and tracking, zones, incidents, the live view):" in shown.stdout
+    assert "face recognition:  (optional; only if your configuration enables it)" in shown.stdout
+    assert "enrollment    none (needed for face recognition only" in shown.stdout
+    assert "enroll yourself first" not in shown.stdout and "MISSING" in shown.stdout  # the engine, not built yet
+    # the selected assets: the detector weights, and nothing of an optional feature
+    fetched = launch.fetch_assets()
+    assert fetched.returncode == 0, said(fetched)
+    assert "asset detector_weights: ok" in fetched.stdout
+    for other, feature in (("scene_model", "chat"), ("scene_mmproj", "chat"), ("face_weights", "face"), ("face_detector", "face")):
+        assert f"asset {other}: not downloaded: only" in fetched.stdout, other
+        assert f"bash fetch-assets.sh --features {feature})" in fetched.stdout
+    assets = sorted(str(path.relative_to(launch.prefix / "assets")) for path in (launch.prefix / "assets").rglob("*") if path.is_file())
+    assert assets == ["engine/yolov8n.pt", "provenance/detector_weights.json"]
+    # before the engine is built, the check says what is missing, and for core monitoring only that
+    early = launch.check()
+    assert early.returncode == 1 and "asset detector_engine: MISSING" in said(early)
+    for name in ("scene_model", "scene_mmproj", "llama_server", "face_weights", "face_detector"):
+        assert f"asset {name}: not needed (" in said(early), name
+    assert "enrollment" not in said(early) and "llama.cpp build this package needs" not in said(early)
+
+
+def test_the_core_journey_install_check_start_ready_one_zone_entry_stop_uninstall(blank: Blank) -> None:
+    launch = blank
+    beside_prefix, beside_data = launch.prefix.parent / "beside the prefix", launch.data.parent / "beside the data"
+    beside_prefix.write_text("not the installer's")
+    beside_data.write_text("not the tester's data directory")
+    outside = tree(launch.home)
+    record = launch.core_ready(zone=True)  # the tester configured one zone: the lower right of the picture
+
+    # the record: made for core monitoring, and it holds the detector engine alone
+    document = json.loads(record.read_text())
+    assert document["schema"] == "sentinel-device-artifacts/2" and document["features"] == ["core"]
+    assert sorted(document["artifacts"]) == ["detector_engine"]
+    assert document["artifacts"]["detector_engine"]["provenance"]["observed"] == "built_by_package_step"
+    assert document["resource_validation"] == "pending"
+
+    # check.sh: everything offline, and nothing of an optional feature is asked for
+    check = launch.check("--device-artifacts", str(record))
+    assert check.returncode == 0, said(check)
+    out = check.stdout
+    assert "BETA_CHECK_PROFILE=core (core monitoring; not selected, and nothing of it is needed: face recognition, visual chat)" in out
+    assert "camera stream: SUB; zones configured: 1" in out
+    assert "record_features=core" in out and "launch_features=core" in out
+    assert "artifact detector_engine: ok (" in out and "artifact_verification=passed" in out
+    assert "launch_memory_now=sufficient" in out
+    assert out.count("on_device_admission_evidence=pending") == 1 and "resource_validation=pending" in out
+    assert out.rstrip().endswith("BETA_CHECK=passed (no credentials asked, no sudo, the camera was not opened, no model was loaded)")
+    asked = json.loads((launch.tmp / "runtime-check.json").read_text())
+    for flag in ("--scene", "--face", "--face-validation", "--chat", "--identity-retention", "--identity-dir",
+                 "--llama-server", "--scene-model"):
+        assert flag not in asked["argv"], flag
+    for flag in ("--engine", "--workload-thp-disable", "--post-load-release", "--live-preview", "--feature-controls",
+                 "--device-artifacts"):
+        assert flag in asked["argv"], flag
+    assert asked["passphrase_sha256"] is None  # no passphrase exists for core monitoring, not even a placeholder
+    given = (launch.tmp / "admission.args").read_text().split("\n")
+    assert given[given.index("--features") + 1] == "core"
+    assert launch.observations() == [] and launch.nothing_changed_on_the_device()
+
+    # the launch: read only until START; the package's real runtime with synthetic devices from here on
+    launch.real_runtime()
+    (launch.tmp / "runtime-check.json").unlink()
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    to_core_start(terminal)
+    shown = terminal.text()
+    assert "What starts           : core monitoring" in shown
+    assert "Not selected          : face recognition, visual chat (nothing of it is needed)" in shown
+    assert "gallery passphrase" not in shown and "PREPARE" not in shown and "CLOSE" not in shown
+    assert "No face recognition: nobody is enrolled, compared or named, and no gallery is opened." in shown
+    assert launch.nothing_started() and launch.observations() == []  # nothing yet, not even a folder: START was not typed
+    terminal.type("START")
+    assert terminal.wait_for(r"Start nothing else on this device until OBS_exit"), terminal.text()
+    (observation,) = wait_until(launch.observations)
+    # the detector loaded the recorded engine, and the guard counted the run as ready on the runtime's own starting line
+    assert wait_until((launch.tmp / "detector.loaded").exists)
+    recorded_engine = document["artifacts"]["detector_engine"]["file"]["sha256"]
+    assert (launch.tmp / "detector.loaded").read_text().strip() == recorded_engine
+    # one zone entry reaches the local history: the person stands in the configured zone
+    found = wait_until(lambda: incidents(observation / "db/sentinel.db"))
+    assert found == [("zone.restricted_entry", "door", "warning", "open", "warning")], terminal.text()
+    port = int((launch.tmp / "status.port").read_text())
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/status.json", timeout=5) as response:
+        status = json.loads(response.read())
+    assert status["incidents"]["unresolved"] == 1 and status["incidents"]["recent"][0]["zone_id"] == "door"
+    assert status["delivery"]["totals"] == {"queued": 0, "attempted": 0, "delivered": 0, "failed": 0, "ambiguous": 0}
+    time.sleep(1.5)  # the person stays: still one incident, the entry is not recorded again
+    assert len(incidents(observation / "db/sentinel.db")) == 1
+    # a clean stop from the window
+    terminal.interrupt()
+    assert terminal.finish() == 0, terminal.text()
+    text = terminal.text()
+    assert re.search(r"Observation ended: status=operator_interrupt returncode=0 ready=True ready_reason=None .* camera_opened=yes clean=yes", text), text
+    assert "ended_by=you (Ctrl-C or stop.sh)" in text and "enrollment=not_used" in text and "OBS_exit=0" in text
+    assert "the incidents of this run are in db/sentinel.db" in text
+    # what the launch says it started: core monitoring is on, and what was not selected is not called unavailable
+    summary = text[text.index("Features this run started with:"):text.index("Observation ended:")]
+    assert "core monitoring (person detection and tracking, your zones, incidents on this device): on" in summary
+    assert "face recognition: not selected for this launch (nobody is enrolled, compared or named)" in summary
+    assert "visual chat (scene analysis and chat): not selected for this launch" in summary
+    assert "UNAVAILABLE" not in summary and "identity retention" not in summary and "chat extras" not in summary
+    assert "live view: on" in summary and "feature controls: on (live_view)" in summary
+    lines = [json.loads(line) for line in (observation / "guard/run.jsonl").read_text().splitlines()]
+    startup = lines[0]["startup"]
+    assert startup["detector_problem"] is None and "face" not in startup and "scene_server" not in startup
+    assert startup["device_artifacts"]["run"] == "core_monitoring"
+    assert startup["device_artifacts"]["compared_with_the_record"] == ["detector_engine"]
+    assert startup["device_artifacts"]["resource_validation"] == "pending"
+    assert lines[-1]["run"] == "stopped" and lines[-1]["database_closed"] is True
+    guard = json.loads((launch.tmp / "guard.json").read_text())["guard_args"]
+    assert guard[guard.index("--require-ready") + 1] == "core" and "--scene-layers" not in guard
+    assert "--step4-headroom" in guard and guard[guard.index("--duration-s") + 1] == "3600"
+    result = json.loads((observation / "guard/result.json").read_text())
+    assert result["readiness"] == {"required": "core", "met": True, "reason": None}
+    seen = json.loads((launch.tmp / "runtime.json").read_text())
+    assert seen["url_sha256"] == sha(SUB_URL) and seen["passphrase_sha256"] is None and seen["hup_ignored"]
+    assert seen["argv"][seen["argv"].index("--device-artifacts") + 1] == str(observation / "device-artifacts.json")
+    for flag in ("--scene", "--face", "--chat"):
+        assert flag not in seen["argv"], flag
+    launched = (observation / "launch.txt").read_text()
+    for line in ("features_configured=core", "features_launched=core", "guard_readiness_required=core",
+                 "on_device_admission_evidence=pending", "resource_validation=pending", "enrollment=not_used",
+                 "display_manager_stopped_by_launcher=0"):
+        assert line in launched.splitlines(), line
+    assert not (observation / "identity-before.txt").exists() and not (observation / "desktop.txt").exists()
+    # nowhere: the camera address; nothing of the desktop or of another process was touched
+    assert SUB_URL not in text and "s3cret-pw" not in text and launch.secrets_in_files() == []
+    assert launch.nothing_changed_on_the_device() and "stand-in scan" not in text
+    # the incident is still there after the stop, with its evidence, readable by this build
+    assert incidents(observation / "db/sentinel.db") == [("zone.restricted_entry", "door", "warning", "open", "warning")]
+
+    # an ordinary uninstall: the installation goes, the tester's data stays as it is, the neighbours were never written
+    data = tree(launch.data)
+    removed = launch.run("uninstall.sh", "--yes", package=launch.installed)
+    assert removed.returncode == 0, said(removed)
+    assert not (launch.prefix / "package").exists() and not (launch.prefix / "assets").exists()
+    assert tree(launch.data) == data and (observation / "db/sentinel.db").is_file() and launch.config.is_file()
+    assert f"NOT removed, yours to keep or delete: {launch.data}" in removed.stdout
+    assert beside_prefix.read_text() == "not the installer's" and beside_data.read_text() == "not the tester's data directory"
+    assert tree(launch.home) == outside
+
+
+def test_tracking_with_no_zone_runs_ready_and_records_no_incident(blank: Blank) -> None:
+    launch = blank
+    record = launch.core_ready()  # the configuration as installed: no zone
+    check = launch.check("--device-artifacts", str(record))
+    assert check.returncode == 0, said(check)
+    assert "zones configured: 0" in check.stdout
+    assert f"zones=none (people are detected and tracked; no zone alert can occur until you add a zone to {launch.config})" in check.stdout
+    launch.real_runtime()
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    to_core_start(terminal)
+    assert "Zones: none configured. People are detected and tracked; no zone alert can occur" in terminal.text()
+    terminal.type("START")
+    assert terminal.wait_for(r"Start nothing else on this device until OBS_exit"), terminal.text()
+    (observation,) = wait_until(launch.observations)
+    port = int(wait_until((launch.tmp / "status.port").exists) and (launch.tmp / "status.port").read_text())
+
+    def tracked() -> dict | None:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/status.json", timeout=5) as response:
+                status = json.loads(response.read())
+        except OSError:
+            return None
+        return status if (status.get("live") or {}).get("people") else None
+
+    status = wait_until(tracked)
+    assert status is not None, terminal.text()
+    assert status["live"]["people"] == 1 and status["incidents"] == {"unresolved": 0, "recent": []}  # one tracked person
+    terminal.interrupt()
+    assert terminal.finish() == 0, terminal.text()
+    assert incidents(observation / "db/sentinel.db") == []
+    result = json.loads((observation / "guard/result.json").read_text())
+    assert result["readiness"]["met"] is True and "OBS_exit=0" in terminal.text()
+
+
+# ---------------------------------------------------------------- refusals: nothing is started
+
+
+def refused(launch: Blank, *args: str, expected: str) -> str:
+    """check.sh and start.sh both stop with ``expected``, before any prompt, and nothing is started or changed."""
+    check = launch.check(*args)
+    assert check.returncode == 1 and expected in said(check), said(check)
+    assert "The camera was not opened." in check.stdout and "BETA_CHECK=passed" not in check.stdout
+    terminal = Terminal(launch, *args)
+    assert terminal.finish() == 1
+    text = terminal.text()
+    assert expected in text and "type START" not in text and "camera SUB-stream URL" not in text
+    assert launch.nothing_started() and launch.observations() == [] and launch.nothing_changed_on_the_device()
+    return said(check)
+
+
+def test_bad_core_artifacts_refuse_the_check_and_the_launch(blank: Blank) -> None:
+    launch = blank
+    record = launch.core_ready()
+    engine = launch.prefix / "assets/engine/yolov8n.engine"
+    original = engine.read_bytes()
+    # the engine was rebuilt or replaced after it was recorded
+    engine.write_bytes(b"another engine, built later")
+    told = refused(launch, "--device-artifacts", str(record), expected="this device's files are not as the record says")
+    assert "artifact detector_engine: NOT AS RECORDED" in told and "has CHANGED since it was recorded" in told
+    # the engine is gone
+    engine.unlink()
+    refused(launch, "--device-artifacts", str(record), expected="asset detector_engine: MISSING")
+    engine.write_bytes(original)
+    os.utime(engine, (1_900_000_000, 1_900_000_000))  # the recorded bytes, written again: not the recorded file
+    told = refused(launch, "--device-artifacts", str(record), expected="this device's files are not as the record says")
+    assert "another modification time" in told
+    # a record somebody edited to claim a validation
+    document = json.loads(record.read_text())
+    record.write_text(json.dumps({**document, "resource_validation": "passed"}))
+    refused(launch, "--device-artifacts", str(record), expected='resource_validation is not "pending"')
+    # no record at all, and the default admission: an engine built here is not the reference device's
+    refused(launch, "--device-artifacts", str(launch.data / "config/absent.json"), expected="there is no device-artifacts record at")
+    launch.fixture("admission.out", "profile=core\nstream_profile=sub\nnotification_channels=0\ndetector_engine=refused\n"
+                                    "admission_check=failed:detector_engine\n")
+    launch.fixture("admission.rc", "1\n")
+    told = refused(launch, expected="an admission decision is not as this package expects")
+    assert "detector_engine=refused" in told and "the opt-in device-artifacts route" in told
+
+
+def test_an_engine_the_packages_step_did_not_build_is_never_recorded(blank: Blank) -> None:
+    launch = blank
+    assert launch.fetch_assets().returncode == 0
+    (launch.prefix / "assets/engine/yolov8n.engine").write_bytes(b"an engine copied from somewhere")
+    recorded = launch.record_artifacts()
+    assert recorded.returncode == 1 and not launch.record.exists()
+    assert "artifact detector_engine: yolov8n.engine SHA-256" in recorded.stdout and "[inspected_only]" in recorded.stdout
+    assert "NOT USABLE FOR A LAUNCH: detector_engine: its build was not observed by this package's step" in recorded.stdout
+    assert "llama_server" not in said(recorded)  # nothing of an optional feature is looked for or missed
+
+
+def test_a_record_covers_only_the_features_it_names(blank: Blank) -> None:
+    needs_the_llama_build_step()
+    launch = blank
+    record = launch.core_ready()
+    # the tester then enables visual chat and puts its files in place, without making a new record
+    launch.enable("# adapters:", SCENE_ADAPTER)
+    assert launch.fetch_assets("--features", "chat").returncode == 0
+    built = launch.run("build-llama.sh", package=launch.installed)
+    assert built.returncode == 0, said(built)
+    launch.fixture("admission.out", ADMISSION["core,chat"])
+    told = refused(launch, "--device-artifacts", str(record), expected="this device's files are not as the record says")
+    assert ("REFUSED: features: the record was made for core only: it does not identify the files of visual chat "
+            "(scene analysis and chat). Make a record that names it") in told
+    assert "record_features=core" in told and "launch_features=core,chat" in told
+    # the earlier record is never replaced; moved away, a new one names both
+    kept = launch.record_artifacts()
+    assert kept.returncode == 1 and "is already there (it was made for: core) and describes other files, other features" in kept.stderr
+    record.rename(record.with_suffix(".core"))
+    assert launch.record_artifacts().returncode == 0
+    assert json.loads(record.read_text())["features"] == ["core", "chat"]
+    check = launch.check("--device-artifacts", str(record))
+    assert check.returncode == 0, said(check)
+    assert "BETA_CHECK_PROFILE=core,chat (core monitoring + visual chat; not selected, and nothing of it is needed: face recognition)" in check.stdout
+    # and the core record still starts core monitoring once the configuration is core again
+    launch.config.write_text((REPO / "packaging/beta-install/templates/live.yaml").read_text())
+    launch.fixture("admission.out", ADMISSION["core"])
+    again = launch.check("--device-artifacts", str(record.with_suffix(".core")))
+    assert again.returncode == 0 and "BETA_CHECK_PROFILE=core (core monitoring;" in again.stdout
+    # the record that names more also covers the launch of less: only what the launch uses is checked
+    more = launch.check("--device-artifacts", str(record))
+    assert more.returncode == 0, said(more)
+    assert "record_features=core,chat" in more.stdout and "launch_features=core" in more.stdout
+    assert "artifact llama_server: recorded; not used by this launch, not checked" in more.stdout
+
+
+@pytest.mark.parametrize(("case", "expected"), [
+    ("port", "port 18090 or 18081 is already in use"),
+    ("runtime", "a Sentinel runtime is running: stop it first"),
+    ("model_server", "a llama-server is running: stop it first"),
+])
+def test_occupied_resources_refuse_before_any_prompt(blank: Blank, case: str, expected: str) -> None:
+    launch = blank
+    record = launch.core_ready()
+    if case == "port":
+        launch.command("ss", 'echo "LISTEN 0 5 127.0.0.1:18090 0.0.0.0:*"')
+    elif case == "runtime":
+        launch.command("pgrep", 'case " $* " in *" -f "*) exit 0 ;; esac; exit 1')
+    else:
+        launch.command("pgrep", 'case " $* " in *" -x llama-server "*) exit 0 ;; esac; exit 1')
+    refused(launch, "--device-artifacts", str(record), expected=expected)
+
+
+def test_a_shortage_of_memory_is_said_and_nothing_is_closed_stopped_or_started(blank: Blank) -> None:
+    launch = blank
+    record = launch.core_ready()
+    launch.fixture("meminfo", SHORT)
+    launch.fixture("desktop", "active\n")  # a desktop is running: the launcher leaves it alone
+    check = launch.check("--device-artifacts", str(record))  # the offline check still passes, and says how memory stands
+    assert check.returncode == 0, said(check)
+    assert ("launch_memory_now=short: MemFree is 2048000000 B; the guard starts with it at least 3500000000 B "
+            "(the memory guard's own start conditions)") in check.stdout
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    assert terminal.wait_for(r"NOT READY: MemFree is 2048000000 B; the guard starts with it at least 3500000000 B"), terminal.text()
+    assert terminal.wait_for(r"type WAIT to wait for memory \(at most 6 s; a fresh reading every 1 s\), or press Enter to stop: ")
+    terminal.type("")
+    assert terminal.finish() == 1
+    text = terminal.text()
+    assert "STOP: not ready: MemFree is 2048000000 B" in text and "Nothing was started" in text
+    assert "The camera was not opened." in text and "Nothing was started, closed or changed." in text
+    for never in ("PREPARE", "CLOSE", "LIGHTER", "camera SUB-stream URL", "type START", "sudo"):
+        assert never not in text, never
+    assert launch.nothing_started() and launch.observations() == [] and launch.nothing_changed_on_the_device()
+
+
+def test_a_wait_returns_to_ready_when_memory_recovers_and_start_is_still_the_operators(blank: Blank) -> None:
+    launch = blank
+    record = launch.core_ready()
+    launch.fixture("meminfo", SHORT)
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    assert terminal.wait_for(r"type WAIT to wait for memory"), terminal.text()
+    terminal.type("WAIT")
+    assert terminal.wait_for(r"Waiting for memory, at most 6 s, with a fresh reading every 1 s\. Nothing is closed or changed\."), terminal.text()
+    assert terminal.wait_for(r"still short: MemFree is 2048000000 B"), terminal.text()
+    launch.fixture("meminfo", ENOUGH)  # the tester closed something in another shell
+    assert terminal.wait_for(r"READY: memory is sufficient for this launch on a fresh reading \(MemFree 6451200000 B"), terminal.text()
+    assert launch.nothing_started()  # ready is not started: the address and START are still asked for
+    assert terminal.wait_for(r"camera SUB-stream URL \(hidden, never saved\): ")
+    terminal.type(SUB_URL)
+    assert terminal.wait_for(r"type START to open the camera now, or press Enter to stop without opening it: ")
+    terminal.type("")
+    assert terminal.finish() == 1 and "STOP: you did not type START" in terminal.text()
+    assert launch.nothing_started() and launch.observations() == [] and launch.nothing_changed_on_the_device()
+
+
+def test_a_wait_is_bounded_and_can_be_cancelled(blank: Blank) -> None:
+    launch = blank
+    record = launch.core_ready()
+    launch.fixture("meminfo", SHORT)
+    # it ends by itself: memory never recovers
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    assert terminal.wait_for(r"type WAIT to wait for memory")
+    started = time.monotonic()
+    terminal.type("WAIT")
+    assert terminal.finish(30.0) == 1
+    assert 5.0 <= time.monotonic() - started < 20.0
+    text = terminal.text()
+    assert "Memory did not recover within 6 s." in text and "STOP: not ready: MemFree is 2048000000 B" in text
+    assert text.count("still short:") >= 4 and "type START" not in text
+    # Enter cancels it at once
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    assert terminal.wait_for(r"type WAIT to wait for memory")
+    terminal.type("WAIT")
+    assert terminal.wait_for(r"Press Enter to stop waiting\.")
+    started = time.monotonic()
+    terminal.type("")
+    assert terminal.finish() == 1 and time.monotonic() - started < 4.0
+    assert "The wait was cancelled." in terminal.text() and "type START" not in terminal.text()
+    # so does Ctrl-C
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    assert terminal.wait_for(r"type WAIT to wait for memory")
+    terminal.type("WAIT")
+    assert terminal.wait_for(r"Press Enter to stop waiting\.")
+    terminal.interrupt()
+    assert terminal.finish() == 1
+    assert "STOP: interrupted before the camera was opened; nothing was started" in terminal.text()
+    assert launch.nothing_started() and launch.observations() == [] and launch.nothing_changed_on_the_device()
+
+
+@pytest.mark.parametrize("lost", ["hangup", "closed"])
+def test_losing_the_controlling_shell_while_waiting_starts_nothing_even_when_memory_then_recovers(
+        blank: Blank, lost: str) -> None:
+    launch = blank
+    record = launch.core_ready()
+    launch.fixture("meminfo", SHORT)
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    assert terminal.wait_for(r"type WAIT to wait for memory")
+    terminal.type("WAIT")
+    assert terminal.wait_for(r"still short: MemFree"), terminal.text()
+    if lost == "hangup":  # the SSH session ends: its processes are hung up
+        os.killpg(terminal.process.pid, signal.SIGHUP)
+    else:  # the terminal itself goes away under the launcher
+        os.close(terminal.master)
+    launch.fixture("meminfo", ENOUGH)  # memory recovers just afterwards: nobody is there to start anything
+    deadline = time.monotonic() + 20.0
+    while terminal.process.poll() is None and time.monotonic() < deadline:
+        if lost == "hangup":
+            terminal.pump()
+        else:
+            time.sleep(0.1)
+    assert terminal.process.poll() == 1
+    time.sleep(1.5)  # nothing follows it
+    assert launch.nothing_started() and launch.observations() == [] and launch.nothing_changed_on_the_device()
+    if lost == "hangup":
+        while terminal.pump(0.2):  # what it said as it ended
+            pass
+        assert "the terminal was lost before the camera was opened; nothing was started" in terminal.text()
+        os.close(terminal.master)
+
+
+def test_memory_is_read_again_after_start_and_a_spike_opens_no_camera(blank: Blank) -> None:
+    launch = blank
+    record = launch.core_ready()
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    to_core_start(terminal)
+    launch.fixture("meminfo", SHORT)  # something else took the memory between Ready and START
+    terminal.type("START")
+    assert terminal.finish() == 1
+    text = terminal.text()
+    assert "STOP: MemFree is 2048000000 B; the guard starts with it at least 3500000000 B" in text
+    assert "The camera was not opened." in text
+    assert launch.nothing_started() and launch.nothing_changed_on_the_device()
+    assert SUB_URL not in text and launch.secrets_in_files() == []
+
+
+@pytest.mark.parametrize("answer", ["", "start", "START now", "WAIT", "LIGHTER"])
+def test_core_monitoring_opens_no_camera_unless_start_is_typed(blank: Blank, answer: str) -> None:
+    launch = blank
+    record = launch.core_ready()
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    to_core_start(terminal)
+    terminal.type(answer)
+    assert terminal.finish() == 1
+    assert "STOP: you did not type START" in terminal.text() and "The camera was not opened." in terminal.text()
+    assert launch.nothing_started() and launch.observations() == [] and launch.nothing_changed_on_the_device()
+
+
+def test_a_detector_that_does_not_load_never_counts_as_ready(blank: Blank) -> None:
+    """The record is right and every check passes; then the engine the runtime is given at launch is not the recorded
+    one (replaced after the launcher's last look). The real runtime's detector refuses it, the guard's own readiness
+    function sees a detector problem on the starting line, and the run is stopped at once."""
+    launch = blank
+    record = launch.core_ready(zone=True)
+    launch.real_runtime()
+    guard = launch.tmp / "standin/step5_guard.py"
+    engine = launch.prefix / "assets/engine/yolov8n.engine"
+    guard.write_text(guard.read_text().replace(
+        'os.makedirs(out, mode=0o700)', f'os.makedirs(out, mode=0o700)\nopen({str(engine)!r}, "wb").write(b"X" * 40)'))
+    runtime = launch.tmp / "standin/runtime.py"
+    # the runtime's own refusal of a changed engine comes before anything loads; to reach the detector's own check
+    # the stand-in lets that first comparison pass, as if the file changed between the two
+    runtime.write_text(runtime.read_text().replace(
+        "    cli.load_device_artifacts = without_fixture_marker(cli.load_device_artifacts)\n",
+        "    cli.load_device_artifacts = without_fixture_marker(cli.load_device_artifacts)\n"
+        "    from sentinel import demo_runtime\n"
+        "    demo_runtime.device_engine_problem = lambda engine, artifacts: None\n"))
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    to_core_start(terminal)
+    terminal.type("START")
+    assert terminal.finish() == 1, terminal.text()
+    text = terminal.text()
+    assert re.search(r"Observation ended: status=readiness_refused .* ready=False ready_reason=detector_problem:engine_hash_mismatch", text), text
+    assert "ended_by=the guard: the run did not become ready" in text and "OBS_exit=1" in text
+    (observation,) = launch.observations()
+    assert not (launch.tmp / "detector.loaded").exists() and incidents(observation / "db/sentinel.db") == []
+
+
+# ---------------------------------------------------------------- an existing full-profile installation
+
+
+def as_revision_9_wrote_it(record: Path) -> None:
+    """Rewrite a record as revision 9 (v2.0.0-beta.1) wrote one: schema 1, no feature list, every file."""
+    document = json.loads(record.read_text())
+    assert document["features"] == ["core", "face", "chat"]
+    del document["features"]
+    document["schema"] = "sentinel-device-artifacts/1"
+    document["purpose"] = ("identifies this device's own files for experimental validation runs; it is not a resource "
+                           "profile and measures nothing")
+    record.write_text(json.dumps(document, indent=1, sort_keys=True) + "\n")
+
+
+def test_the_configuration_revision_9_wrote_is_the_full_profile_and_is_kept(full: Launch) -> None:
+    released = subprocess.run(["git", "-C", str(REPO), "show", f"{RELEASED_BETA1}:packaging/beta-install/templates/live.yaml"],
+                              capture_output=True, check=True).stdout.decode()
+    assert BETA1_LIVE_YAML == released  # the fixture's configuration is the released template
+    assert (full.data / "config/live.yaml").read_text() == BETA1_LIVE_YAML  # installing over it changed nothing
+    check = full.check()
+    assert check.returncode == 0, said(check)
+    assert "BETA_CHECK_PROFILE=core,face,chat (core monitoring + face recognition + visual chat); camera stream: MAIN" in check.stdout
+    argv = json.loads((full.tmp / "runtime-check.json").read_text())["argv"]
+    for flag in ("--scene", "--face", "--face-validation", "--identity-retention", "--chat", "--chat-validation"):
+        assert flag in argv, flag
+    given = (full.tmp / "admission.args").read_text().split("\n")
+    assert given[given.index("--features") + 1] == "core,face,chat"
+
+
+def test_installing_again_keeps_the_configuration_the_enrollment_the_record_and_the_runs(full: Launch) -> None:
+    needs_the_llama_build_step()
+    launch = full
+    record = launch.recorded()
+    (launch.data / "observe/obs-20261116T090000Z").mkdir(parents=True)
+    (launch.data / "observe/obs-20261116T090000Z/launch.txt").write_text("an earlier run's record\n")
+    (launch.data / "config/site.conf").write_text(f"ENGINE={launch.prefix / 'assets/engine/yolov8n.engine'}\n")
+    before = tree(launch.data)
+    again = launch.install()
+    assert again.returncode == 0, said(again)
+    assert tree(launch.data) == before  # nothing of the tester's was rewritten, the core template least of all
+    assert f"kept: {launch.data / 'config/live.yaml'} (your configuration is never overwritten)" in again.stdout
+    assert f"kept: {launch.data / 'identity'} (an enrollment is there; the installer never reads or changes it)" in again.stdout
+    assert "An installation that was already configured keeps its configuration, and with it what it starts." in " ".join(again.stdout.split())
+    check = launch.check("--device-artifacts", str(record))
+    assert check.returncode == 0 and "BETA_CHECK_PROFILE=core,face,chat" in check.stdout, said(check)
+
+
+def test_an_existing_full_profile_record_is_still_verified_and_launched_as_the_full_profile(full: Launch) -> None:
+    needs_the_llama_build_step()
+    launch = full
+    record = launch.recorded()
+    as_revision_9_wrote_it(record)
+    check = launch.check("--device-artifacts", str(record))
+    assert check.returncode == 0, said(check)
+    assert "record_features=core,face,chat (a record of an earlier revision: the full profile's)" in check.stdout
+    assert "launch_features=core,face,chat" in check.stdout
+    for role in ("detector_engine", "llama_server", "scene_model", "scene_mmproj", "face_model_weights", "face_detector_weights"):
+        assert f"artifact {role}: ok (" in check.stdout, role
+    assert "artifact_verification=passed" in check.stdout
+    # the runtime's own reader takes it as it always did
+    from sentinel import device_artifacts
+
+    read = device_artifacts.load(record)
+    assert (read.schema, read.features) == ("sentinel-device-artifacts/1", ("core", "face", "chat"))
+    # the launch is the full profile's, with the accepted launcher's prompts and the guard's full requirement
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    assert terminal.wait_for(r"What starts           : core monitoring \+ face recognition \+ visual chat"), terminal.text()
+    assert terminal.wait_for(r"camera MAIN-stream URL \(hidden, never saved\): "), terminal.text()
+    terminal.type(MAIN_URL)
+    assert terminal.wait_for(r"gallery passphrase \(hidden, never saved\): ")
+    terminal.type(PASSPHRASE)
+    assert terminal.wait_for(r"type START to open the camera now")
+    terminal.type("START")
+    assert terminal.wait_for(r"Features this run started with:", 30), terminal.text()
+    terminal.interrupt()
+    assert terminal.finish() == 0, terminal.text()
+    guard = json.loads((launch.tmp / "guard.json").read_text())["guard_args"]
+    assert guard[guard.index("--require-ready") + 1] == "face_chat_windows" and guard[guard.index("--scene-layers") + 1] == "25/25"
+    seen = json.loads((launch.tmp / "runtime.json").read_text())
+    for flag in ("--scene", "--face", "--face-validation", "--identity-retention", "--chat", "--chat-validation"):
+        assert flag in seen["argv"], flag
+    assert seen["passphrase_sha256"] == sha(PASSPHRASE) and "enrollment=unchanged" in terminal.text()
+    (observation,) = launch.observations()
+    assert "features_launched" not in (observation / "launch.txt").read_text()  # the full selection: its record is as it was
+
+
+def test_the_full_profile_never_becomes_lighter_by_itself_and_the_operator_may_choose_it(full: Launch) -> None:
+    launch = full
+    launch.fixture("meminfo", BELOW_THE_CHAT_FLOOR)
+    terminal = Terminal(launch)
+    assert terminal.wait_for(r"type PREPARE to do that now"), terminal.text()  # with visual chat: the accepted preparation
+    terminal.type("PREPARE")
+    assert terminal.wait_for(r"NOT READY: MemFree 4096000000 B is below the launch floor 5680693248 B"), terminal.text()
+    assert terminal.wait_for(r"A lighter launch fits now: the same without visual chat\. Not available in it: scene analysis and chat\.")
+    assert terminal.wait_for(r"Face recognition would still start\.")
+    assert terminal.wait_for(r"nothing is chosen for you\.")
+    assert terminal.wait_for(r"type LIGHTER to launch without visual chat this once, WAIT to wait for memory \(at most 300 s\), or press Enter to stop: ")
+    assert not (launch.tmp / "runtime.json").exists()
+    terminal.type("")  # not chosen: nothing is launched in its place
+    assert terminal.finish() == 1
+    assert "STOP: not ready: MemFree 4096000000 B is below the launch floor" in terminal.text()
+    assert not (launch.tmp / "runtime.json").exists() and not (launch.tmp / "guard.json").exists()
+    time.sleep(1.1)  # observation folders are named by the second
+    terminal = Terminal(launch)
+    assert terminal.wait_for(r"type PREPARE to do that now")
+    terminal.type("PREPARE")
+    assert terminal.wait_for(r"type LIGHTER to launch without visual chat this once")
+    terminal.type("LIGHTER")
+    assert terminal.wait_for(r"This launch: without visual chat \(your configuration is unchanged; the next launch asks again\)\.")
+    assert terminal.wait_for(r"camera MAIN-stream URL \(hidden, never saved\): "), terminal.text()
+    terminal.type(MAIN_URL)
+    assert terminal.wait_for(r"gallery passphrase \(hidden, never saved\): ")
+    terminal.type(PASSPHRASE)
+    assert terminal.wait_for(r"LIGHTER LAUNCH, as you chose: visual chat is left out this once\.")
+    assert terminal.wait_for(r"type START to open the camera now")
+    terminal.type("START")
+    assert terminal.wait_for(r"Start nothing else on this device until OBS_exit"), terminal.text()
+    assert wait_until((launch.tmp / "runtime.json").exists)
+    terminal.interrupt()
+    assert terminal.finish() == 0, terminal.text()
+    seen = json.loads((launch.tmp / "runtime.json").read_text())
+    for flag in ("--face", "--face-validation", "--identity-retention"):
+        assert flag in seen["argv"], flag
+    for flag in ("--scene", "--chat", "--chat-validation", "--llama-server"):
+        assert flag not in seen["argv"], flag
+    guard = json.loads((launch.tmp / "guard.json").read_text())["guard_args"]
+    assert guard[guard.index("--require-ready") + 1] == "face_windows" and "--scene-layers" not in guard
+    observation = launch.observations()[-1]
+    launched = (observation / "launch.txt").read_text().splitlines()
+    assert "features_configured=core,face,chat" in launched and "features_launched=core,face" in launched
+    assert (launch.data / "config/live.yaml").read_text() == BETA1_LIVE_YAML  # the configuration is the tester's
+
+
+# ---------------------------------------------------------------- each optional feature, by itself
+
+
+def test_visual_chat_is_added_by_itself_with_its_own_files_and_no_enrollment(blank: Blank) -> None:
+    needs_the_llama_build_step()
+    launch = blank
+    launch.core_ready()
+    launch.enable("# adapters:", SCENE_ADAPTER)
+    launch.fixture("admission.out", ADMISSION["core,chat"])
+    # its own requirements, each said by itself: the scene files, then the llama.cpp build
+    missing = launch.check()
+    assert missing.returncode == 1 and "asset scene_model: MISSING" in said(missing)
+    assert "asset face_weights: not needed (face recognition is not selected)" in said(missing)
+    fetched = launch.fetch_assets("--features", "chat")
+    assert fetched.returncode == 0 and "asset scene_model: ok" in fetched.stdout, said(fetched)
+    assert "asset face_weights: not downloaded" in fetched.stdout
+    missing = launch.check()
+    assert missing.returncode == 1 and "asset llama_server: MISSING" in said(missing)
+    assert launch.run("build-llama.sh", package=launch.installed).returncode == 0
+    launch.record.rename(launch.record.with_suffix(".core"))
+    assert launch.record_artifacts().returncode == 0
+    document = json.loads(launch.record.read_text())
+    assert document["features"] == ["core", "chat"]
+    assert sorted(document["artifacts"]) == ["detector_engine", "llama_server", "scene_mmproj", "scene_model"]
+    check = launch.check("--device-artifacts", str(launch.record))
+    assert check.returncode == 0, said(check)
+    assert "camera stream: SUB" in check.stdout and "launch_floor_bytes=5680693248" in check.stdout
+    argv = json.loads((launch.tmp / "runtime-check.json").read_text())["argv"]
+    for flag in ("--scene", "--chat", "--chat-validation", "--llama-server", "--scene-model", "--scene-mmproj"):
+        assert flag in argv, flag
+    for flag in ("--face", "--face-validation", "--identity-retention", "--identity-dir"):
+        assert flag not in argv, flag
+    terminal = Terminal(launch, "--device-artifacts", str(launch.record))
+    assert terminal.wait_for(r"What starts           : core monitoring \+ visual chat"), terminal.text()
+    assert terminal.wait_for(r"camera SUB-stream URL \(hidden, never saved\): "), terminal.text()
+    terminal.type(SUB_URL)
+    assert terminal.wait_for(r"type START to open the camera now")
+    assert "gallery passphrase" not in terminal.text()
+    terminal.type("START")
+    assert wait_until((launch.tmp / "guard.json").exists)
+    terminal.interrupt()
+    terminal.finish()
+    guard = json.loads((launch.tmp / "guard.json").read_text())["guard_args"]
+    assert guard[guard.index("--require-ready") + 1] == "core_chat" and guard[guard.index("--scene-layers") + 1] == "25/25"
+    assert json.loads((launch.tmp / "runtime.json").read_text())["passphrase_sha256"] is None
+
+
+def test_face_recognition_is_added_by_itself_with_its_own_enrollment_and_no_scene_model(blank: Blank) -> None:
+    launch = blank
+    launch.core_ready()
+    launch.enable("# adapters:", FACE_ADAPTER)
+    launch.fixture("admission.out", ADMISSION["core,face"].replace("stream_profile=main_single", "stream_profile=sub"))
+    # its own requirements, each said by itself: the face weights, the enrollment, the main stream
+    missing = launch.check()
+    assert missing.returncode == 1 and "asset face_weights: MISSING" in said(missing)
+    assert "asset scene_model: not needed (visual chat (scene analysis and chat) is not selected)" in said(missing)
+    assert launch.fetch_assets("--features", "face").returncode == 0
+    unenrolled = launch.check()
+    assert unenrolled.returncode == 1 and "there is no enrollment at" in said(unenrolled)
+    assert "Core monitoring needs none: remove the face adapter's line" in said(unenrolled)
+    launch.enroll()
+    # the main stream is face recognition's: without its line the selection is refused, and it says which stream
+    told = launch.check()
+    assert told.returncode == 1 and "the stream profile is 'sub' in" in said(told)
+    assert "reads 'main_single'" in said(told)
+    launch.enable("# capture: {stream_profile: main_single}")
+    launch.fixture("admission.out", ADMISSION["core,face"])
+    launch.record.rename(launch.record.with_suffix(".core"))
+    assert launch.record_artifacts().returncode == 0
+    document = json.loads(launch.record.read_text())
+    assert document["features"] == ["core", "face"]
+    assert sorted(document["artifacts"]) == ["detector_engine", "face_detector_weights", "face_model_weights"]
+    check = launch.check("--device-artifacts", str(launch.record))
+    assert check.returncode == 0, said(check)
+    assert "BETA_CHECK_PROFILE=core,face (core monitoring + face recognition; not selected, and nothing of it is needed: visual chat); camera stream: MAIN" in check.stdout
+    argv = json.loads((launch.tmp / "runtime-check.json").read_text())
+    assert argv["passphrase_sha256"] == sha("check-only-not-a-passphrase")
+    for flag in ("--face", "--face-validation", "--identity-retention", "--identity-dir"):
+        assert flag in argv["argv"], flag
+    for flag in ("--scene", "--chat", "--llama-server"):
+        assert flag not in argv["argv"], flag
+    terminal = Terminal(launch, "--device-artifacts", str(launch.record))
+    assert terminal.wait_for(r"What starts           : core monitoring \+ face recognition"), terminal.text()
+    assert terminal.wait_for(r"camera MAIN-stream URL \(hidden, never saved\): "), terminal.text()
+    terminal.type(MAIN_URL)
+    assert terminal.wait_for(r"gallery passphrase \(hidden, never saved\): ")
+    terminal.type(PASSPHRASE)
+    assert terminal.wait_for(r"type START to open the camera now")
+    assert "PREPARE" not in terminal.text() and "CLOSE" not in terminal.text()  # only visual chat has that preparation
+    terminal.type("START")
+    assert wait_until((launch.tmp / "guard.json").exists)
+    terminal.interrupt()
+    terminal.finish()
+    guard = json.loads((launch.tmp / "guard.json").read_text())["guard_args"]
+    assert guard[guard.index("--require-ready") + 1] == "face_windows" and "--scene-layers" not in guard
+    assert "enrollment=unchanged" in terminal.text() and launch.nothing_changed_on_the_device()
+
+
+def test_the_installed_configuration_enables_each_feature_by_its_own_lines() -> None:
+    """The template's comment lines, uncommented as it says, are valid and select exactly what they name."""
+    from sentinel.config import parse_config
+
+    template = (REPO / "packaging/beta-install/templates/live.yaml").read_text()
+    core = parse_config(yaml.safe_load(template))
+    assert core.adapters == [] and core.capture.stream_profile == "sub" and core.zones == [] and not core.notifications.channels
+    chat = parse_config(yaml.safe_load(uncommented(template, "# adapters:", SCENE_ADAPTER)))
+    assert [a.adapter_id for a in chat.adapters] == ["llama-lfm2-vl-scene"] and chat.capture.stream_profile == "sub"
+    face = parse_config(yaml.safe_load(uncommented(template, "# adapters:", FACE_ADAPTER, "# capture: {stream_profile")))
+    assert [a.adapter_id for a in face.adapters] == ["legacy-deepface-facenet512-yunet"]
+    assert face.capture.stream_profile == "main_single"
+    both = parse_config(yaml.safe_load(uncommented(template, "# adapters:", SCENE_ADAPTER, FACE_ADAPTER, "# capture: {stream_profile")))
+    released = parse_config(yaml.safe_load(BETA1_LIVE_YAML))
+    assert both.adapters == released.adapters and both.capture == released.capture  # the full profile, as revision 9 had it
+    zoned = parse_config(yaml.safe_load(uncommented(template, "# zones:", "#   - {zone_id: door")))
+    assert [zone.zone_id for zone in zoned.zones] == ["door"] and zoned.adapters == []
+
+
+def test_the_guide_says_what_the_launcher_does_for_core_monitoring() -> None:
+    """The tester's guide and the launcher are changed together: the figures and words a tester is told are the ones
+    the script has."""
+    package = REPO / "packaging/beta-install"
+    script, guide = (package / "start.sh").read_text(), " ".join((package / "QUICKSTART.md").read_text().split())
+    assert "WAIT_MAX_S=300 " in script and "WAIT_STEP_S=5 " in script
+    assert "reads memory again every 5 s for at most 300 s and returns to READY as soon as a reading fits" in guide
+    for told in ("**A new installation starts core monitoring:**", "**Nobody is enrolled for it:**",
+                 "**Core monitoring** is then two questions: the camera's **sub-stream URL** (hidden, never saved), and last **START**.",
+                 "it closes no program, stops no desktop, drops no cache and never asks for sudo",
+                 "Enter, Ctrl-C or a lost SSH session ends the wait; so does the time limit.",
+                 "After START memory is read once more, immediately before the camera is opened.",
+                 "offers **LIGHTER** for this one launch. It never makes that choice for you",
+                 "**no figure has been measured for core monitoring alone**",
+                 "MemFree ≥ 3,500,000,000 B, MemAvailable ≥ 4,000,000,000 B and memory in use below 2,000,000,000 B",
+                 "**A record covers only the features it names:**",
+                 "`bash fetch-assets.sh --features face`", "`bash fetch-assets.sh --features chat`",
+                 "**Core monitoring and visual chat need no enrollment: skip this section unless you enable face recognition**",
+                 "Every check ends with `on_device_admission_evidence=pending`",
+                 "**core monitoring on any device**: no launch, no memory measurement"):
+        assert told in guide, told
+    for word in ("READY: memory is sufficient", "NOT READY: ", "type WAIT to wait for memory", "type LIGHTER to launch without visual chat",
+                 'echo "on_device_admission_evidence=pending', "BETA_CHECK_PROFILE="):
+        assert word in script, word
+    # before START the core path has no command that changes the device: every sudo, desktop and process-closing
+    # line of the launcher is inside the block that runs only with visual chat
+    chat_block = script[script.index('if [ "$HAS_CHAT" = 1 ]; then\n  # ---- with visual chat'):script.index("# ---- Ready, or not yet")]
+    outside = script.replace(chat_block, "")
+    before_launch = outside[:outside.index("CAMERA_STARTED=1")]
+    for changing in ("sudo systemctl stop", "drop_caches", '"${HOSTPREP[@]}" close', "sudo -v"):
+        assert changing in chat_block and changing not in before_launch, changing

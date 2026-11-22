@@ -498,10 +498,12 @@ def main(
     )
     run.add_argument(
         "--device-artifacts", type=Path, default=None, metavar="FILE",
-        help="session 116, part 41 (off by default; experimental validation runs only: needs --face "
-        "--face-validation): identify the detector engine, the llama.cpp build and the model files by FILE, a record "
-        "of this device's own files written by the personal-beta package's download and build steps, instead of by "
-        "the reference device's records. It admits nothing and measures nothing: every other rule applies unchanged, "
+        help="session 116, part 41 (off by default): identify the detector engine, and for the optional features the "
+        "llama.cpp build and the model files, by FILE, a record of this device's own files written by the "
+        "personal-beta package's download and build steps, instead of by the reference device's records. For a run "
+        "of the detector and tracker alone (core monitoring), or for experimental validation runs only: --face "
+        "--face-validation, or --scene --chat --chat-validation. A record covers only the features it names. It "
+        "admits nothing and measures nothing: every other rule applies unchanged, "
         "a changed, missing or incompatible file is refused, no accepted measurement is of this device, and the "
         "starting line says that resource validation is pending",
     )
@@ -900,9 +902,12 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
         print("run: --feature-controls needs the status page (--status-port other than 0)", file=sys.stderr)
         return 1
     artifacts = None
-    if args.device_artifacts is not None:  # part 41: for experimental validation runs alone; read before anything opens
-        if not (args.face and args.face_validation):
-            print("run: --device-artifacts needs --face --face-validation", file=sys.stderr)
+    if args.device_artifacts is not None:  # part 41; beta.2: also the detector alone. Read before anything opens
+        core_only = not (args.face or args.scene or args.chat)
+        chat_validation = not args.face and args.scene and args.chat and args.chat_validation
+        if not (core_only or (args.face and args.face_validation) or chat_validation):
+            print("run: --device-artifacts needs a run of the detector alone, --face --face-validation, or --scene "
+                  "--chat --chat-validation", file=sys.stderr)
             return 1
         try:
             artifacts = load_device_artifacts(args.device_artifacts.expanduser())

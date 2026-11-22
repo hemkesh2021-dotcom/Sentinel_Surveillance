@@ -11,13 +11,17 @@ only the summary.
 
 ## What you should know first
 
+- **A new installation starts core monitoring, and nobody is enrolled for it.** Person detection and tracking,
+  the zones you write into your configuration (none are needed), incidents kept on the device and the live view.
+  It needs the detector engine you build on your device, and no photos, gallery, passphrase or optional model.
+  Face recognition and visual chat are optional, each by itself (`QUICKSTART.md`, section 7).
 - **Experimental, and it validates nothing.** Face recognition, identity retention and chat run only as
   experimental validation-run features. Nothing here is accepted for production, and no feature is admitted for
   normal use.
 - **The default check and launch refuse on your device.** The default admission accepts only the exact files of
   the reference device, and those are not in this archive. Your own files can be used only through the opt-in
-  device-artifacts route (`--device-artifacts FILE`), for experimental validation runs. `QUICKSTART.md`, section 1,
-  says what that route does and does not do.
+  device-artifacts route (`--device-artifacts FILE`): for core monitoring, and for experimental validation runs of
+  the optional features. `QUICKSTART.md`, section 1, says what that route does and does not do.
 - **What has actually been run:**
   - Revision 5 of this package completed a camera-free build rehearsal on the reference device (one Jetson Orin
     Nano 8 GB): installation, the Python environment, the downloads, the llama.cpp build, the detector engine
@@ -29,9 +33,12 @@ only the summary.
     checked **offline only**, with tests, temporary directories and stand-ins; the dashboard's script in a test
     browser.
   - This revision, 10, is **in development and not released**: the archive of v2.0.0-beta.1 is revision 9. It
-    changes six application files: the scene model's own unconfirmed fire/smoke warning stays on the device and is
-    no longer queued for a notification channel (synthetic tests only; the launcher keeps channels off), and the
-    first entry after a zone is edited opens a new incident linked to the earlier one (synthetic tests only).
+    changes ten application files and the launcher. The scene model's own unconfirmed fire/smoke warning stays on
+    the device and is no longer queued for a notification channel (synthetic tests only; the launcher keeps
+    channels off). The first entry after a zone is edited opens a new incident linked to the earlier one (synthetic
+    tests only). And a new installation starts core monitoring with no enrollment: the launcher changes nothing
+    on the device before START, says when memory is short and offers a bounded wait (stand-ins only: **no launch
+    of core monitoring has been made on any device**, and its memory need has not been measured).
   - **Never run:** a complete launch from this package; the complete check on real builds; anything on another
     Jetson.
 - **Stock JetPack is unverified.** The reference device runs L4T R36.4.7 with an Ubuntu 24.04 userland. On stock
@@ -45,9 +52,9 @@ only the summary.
 | In it | Not in it: you supply or make these yourself |
 |---|---|
 | Scripts and helpers, the pinned manifests, `QUICKSTART.md` | Your configuration (the camera address is typed at launch and never saved) |
-| The application source under `app/` | Your enrollment: photos of yourself, sealed with your own passphrase |
-| `VERSION` (exactly what this package is) and `SHA256SUMS` | The model files (downloaded from upstream by `fetch-assets.sh`) |
-| `LICENSE` and `THIRD_PARTY_NOTICES.md` | The llama.cpp build and the detector engine (built on your device), and the record of them |
+| The application source under `app/` | The detector weights (downloaded from upstream by `fetch-assets.sh`) and the detector engine (built on your device), and the record of it: all that core monitoring needs |
+| `VERSION` (exactly what this package is) and `SHA256SUMS` | Only for face recognition: your enrollment (photos of yourself, sealed with your own passphrase) and the face weights |
+| `LICENSE` and `THIRD_PARTY_NOTICES.md` | Only for visual chat: the scene model files and the llama.cpp build (built on your device) |
 
 No gallery, enrollment, credential, model, engine, device-artifacts record, recording or observation data of
 anybody comes with it.
@@ -58,11 +65,13 @@ anybody comes with it.
 |---|---|---|---|
 | Check the device | `bash preflight.sh` | no | none |
 | Install | `bash install.sh` | no | none |
-| Python environment, model downloads | `bash setup-env.sh`, `bash fetch-assets.sh` | no | none (two face *model* files are downloaded; they describe nobody) |
-| The two builds, under a memory monitor | `bash guarded-build.sh llama --jobs 2`, `bash guarded-build.sh engine` | no | none |
-| Your enrollment | `bash identity.sh enroll me --consent-confirmed --consent-date YYYY-MM-DD` | no | **yes: reads your photos and writes your sealed enrollment** |
-| Record your files, then check | `bash record-artifacts.sh`, `bash check.sh --device-artifacts FILE` | no | none (the check only looks whether an enrollment exists) |
-| Launch | `bash start.sh --device-artifacts FILE` | **yes, only after you type START** | **yes: faces in view are compared with your enrollment** |
+| Python environment, the detector weights | `bash setup-env.sh`, `bash fetch-assets.sh` | no | none |
+| The engine build, under a memory monitor | `bash guarded-build.sh engine` | no | none |
+| Record your files, then check | `bash record-artifacts.sh`, `bash check.sh --device-artifacts FILE` | no | none |
+| Launch | `bash start.sh --device-artifacts FILE` | **yes, only after you type START** | core monitoring: none. With face recognition: **yes: faces in view are compared with your enrollment** |
+| *Optional, visual chat:* its files and build | `bash fetch-assets.sh --features chat`, `bash guarded-build.sh llama --jobs 2` | no | none |
+| *Optional, face recognition:* its files | `bash fetch-assets.sh --features face` | no | none (two face *model* files are downloaded; they describe nobody) |
+| *Optional, face recognition:* your enrollment | `bash identity.sh enroll me --consent-confirmed --consent-date YYYY-MM-DD` | no | **yes: reads your photos and writes your sealed enrollment** |
 | Stop | Ctrl-C once, or `bash stop.sh` | ends the run | none |
 | Remove | `bash uninstall.sh` | no | none (your data directory is kept) |
 

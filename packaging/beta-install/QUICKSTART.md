@@ -3,7 +3,8 @@
 > **READ THIS FIRST.** On any Jetson but the reference device, the default `check.sh` and `start.sh` are refused:
 > the default admission admits only the exact files it was measured with on the reference device, and those files
 > are not in this package. Your own files can be used only through the **opt-in device-artifacts route**
-> (`--device-artifacts FILE`), for **experimental validation runs**. That route checks that your files are the ones
+> (`--device-artifacts FILE`): for **core monitoring**, which is what a new installation starts, and for
+> **experimental validation runs** of the two optional features. That route checks that your files are the ones
 > your own record names. It validates **nothing** about your device's memory use, speed or stability, and it has
 > **never been run on another device**. Section 1 says exactly what it does and does not do. Nothing in this package
 > works around admission, and you must not either (no copied private files, no changed file times, no edited record).
@@ -14,20 +15,30 @@ admits nothing: face recognition, identity retention and chat run as experimenta
 as in the build it was made from (code `949da67`). Snapshots and external notifications are off. Testing with more
 than one person is deferred.
 
+**A new installation starts core monitoring:** person detection and tracking, the zones you draw in your
+configuration (none are needed), incidents kept on this device, and the live view. **Nobody is enrolled for it:**
+it needs no photos, no gallery, no passphrase, no face weights, no llama.cpp build and no scene model, only the
+detector engine you build here. Face recognition and visual chat are optional, each by itself, each with its own
+requirements (section 7). An installation that an earlier revision configured keeps its configuration, and with it
+what it starts.
+
 **Nothing private comes with it:** no gallery or enrollment, no camera address or credential, no detector engine, no
-llama.cpp build, no device-artifacts record, no observation data. You download the pinned model files, build the
-two device-specific files and record your own artifacts on your own device.
+llama.cpp build, no device-artifacts record, no observation data. For core monitoring you download the detector
+weights, build the detector engine and record it, on your own device; an optional feature adds its own files.
 
 **Twelve application files are not the accepted build's.** The package's name carries a modification mark (`-mod…`)
 for that reason, and `VERSION` names each of them with the accepted and the packaged SHA-256, and every file of the
 package itself that changed since revision 9. Everything else under `app/` equals `949da67`.
 
 - The memory guard (`app/benchmarks/runner/step5_guard.py`): when a run ends it signals only the processes that run
-  started, and no longer every `llama-server` of your user. Its memory limits, readiness checks and deadlines are
-  the accepted ones.
+  started, and no longer every `llama-server` of your user. Its memory limits and deadlines are the accepted ones.
+  Revision 10 adds two readiness requirements to the accepted ones: a run of the detector and tracker alone
+  (`core`), and the same with visual chat (`core_chat`).
 - The device-artifacts route: `app/src/sentinel/device_artifacts.py` (a new file) and its wiring in
   `app/src/sentinel/demo_runtime.py` and `app/src/sentinel/cli.py`. Without `--device-artifacts` the runtime decides
-  exactly as the accepted build does.
+  exactly as the accepted build does. Revision 10: a record names the features it was made for and holds only
+  their files; a record of the detector engine alone starts core monitoring, with no face recognition; a record
+  never covers a feature it does not name. A record an earlier revision wrote is still read as it was.
 - The version string (`app/src/sentinel/__init__.py`): `2.0.0b1`. `sentinel --version` prints it; nothing else
   reads it.
 - The dashboard's script (`app/src/sentinel/web/dashboard.js`): in the Ask panel, a scroll that the page makes
@@ -53,14 +64,18 @@ installation's own cache locations, `guarded-build.sh`). Revision 7 changed the 
 and notice files. Revision 8 corrected the release designation and the version string, and how two documents name
 the licence file. Revision 9, the archive of the pre-release v2.0.0-beta.1, changed one file of the application:
 the dashboard's script (above). This revision, 10, is in development after that archive and has not been released;
-it changes six files of the application: which observations may notify a channel (above). `VERSION`
+it changes ten files of the application (the six that decide which observations may notify a channel, and the
+guard and the three files of the device-artifacts route, all above) and the launcher: core monitoring from a new
+installation, with no enrollment (sections 7 to 9). `VERSION`
 lists the files; **those changes were verified offline only**, with temporary directories and stand-ins, the
-dashboard's script in a test browser, and revision 10's files with synthetic databases and a stand-in notifier. No
+dashboard's script in a test browser, and revision 10's files with synthetic databases, a stand-in notifier and
+stand-ins for the camera, the detector and the memory guard. No
 guarded run with a camera or a model has used the changed guard, and no launch has ever been made from this package.
 
-The steps, in order: prerequisites (2) → install (3) → environment and downloads (4) → the two builds (5) → your
-enrollment (6) → settings (7) → record and check (8) → launch (9). Sections 10 to 15: limits, uninstall, which
-steps touch a camera or face data, reporting a problem, what was verified, and the licences.
+The steps for core monitoring, in order: prerequisites (2) → install (3) → environment and the detector weights
+(4) → the engine build (5) → your configuration and zones (7) → record and check (8) → launch (9). Your enrollment
+(6) is for face recognition only. Sections 10 to 15: limits, uninstall, which steps touch a camera or face data,
+reporting a problem, what was verified, and the licences.
 
 ## 1. Your own device: what the default refuses, and the opt-in route
 
@@ -74,27 +89,33 @@ The accepted code compares three kinds of file with records made on the referenc
 | llama.cpp build (`llama-server` and its libraries) | SHA-256 of the reference device's own build; one large library by size and build time | `scene_admission=refused`: a build made on your device, or in another directory, has other bytes |
 | Scene model, its projector, the face weights | name, size and **modification time** of the reference device's copies | refused even though `fetch-assets.sh` proved your copies equal the pinned SHA-256: a download has another time |
 
-### The opt-in device-artifacts route (experimental validation runs only)
+### The opt-in device-artifacts route
 
-`record-artifacts.sh` writes a record of your own files. `check.sh --device-artifacts FILE` and
+`record-artifacts.sh` writes a record of your own files, for the features your configuration enables: the detector
+engine alone for core monitoring; the face weights too with face recognition; the llama.cpp build, the scene model
+and its projector too with visual chat. The record names those features. `check.sh --device-artifacts FILE` and
 `start.sh --device-artifacts FILE` then identify your files by that record instead of by the reference device's.
-Nothing uses the route unless you type the option.
+Nothing uses the route unless you type the option. **A record covers only the features it names:** to start a
+feature it does not name, enable the feature, move the record away and record again.
 
 Checked every time, before anything starts:
 
 - **The record itself**: its format, and that it claims nothing but `pending` for resource validation.
-- **How each built file was made.** The llama.cpp build must be `build-llama.sh`'s own, at the pinned commit with the
-  pinned options; the engine must be `build-engine.sh`'s own, from the pinned `yolov8n.pt` with the pinned settings
-  and tool versions. Each script notes what it built when it finishes. A file made any other way is "inspected
+- **How each built file was made.** The engine must be `build-engine.sh`'s own, from the pinned `yolov8n.pt` with
+  the pinned settings and tool versions; with visual chat, the llama.cpp build must be `build-llama.sh`'s own, at
+  the pinned commit with the pinned options. Each script notes what it built when it finishes. A file made any other way is "inspected
   only": its checksum is known, how it was built is not, no record is written for it and nothing launches with it.
   Running a build script through `guarded-build.sh` (section 5) is running that script: the note is the same.
-- **The downloaded files**: the model, its projector and the two face weight files must equal the pinned SHA-256.
+- **The downloaded files** of the optional features in use: the model, its projector and the two face weight files
+  must equal the pinned SHA-256. Core monitoring uses none of them, and none is looked for.
 - **Every file, whole**, against the record's SHA-256, size and modification time. A missing, changed, rebuilt or
   re-copied file is refused: run its step again, move the old record away and record again.
 - **The platform** against the record: the device, L4T, CUDA, TensorRT, cuDNN, the kernel, the Python packages.
-- **Everything the default requires besides file identity**, unchanged: your configuration's thresholds, stream
-  profile and adapters; face recognition, retention and chat only as validation-run features; no snapshots and no
-  notifications. The runtime itself refuses a record outside a `--face-validation` run.
+- **Everything the default requires besides file identity**, unchanged: your configuration's stream profile and
+  adapters, and with face recognition its thresholds; face recognition, retention and chat only as validation-run
+  features; no snapshots and no notifications. The runtime itself accepts a record for a run of the detector and
+  tracker alone, for face recognition only as a `--face-validation` run, and for visual chat only as a
+  `--chat-validation` run, and for nothing the record does not name.
 
 What the route does **not** do:
 
@@ -176,8 +197,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod9ecdfd3-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod9ecdfd3-r10.tar.gz && cd sentinel-personal-beta-949da67-mod9ecdfd3-r10
+sha256sum -c sentinel-personal-beta-949da67-mod486c560-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod486c560-r10.tar.gz && cd sentinel-personal-beta-949da67-mod486c560-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -232,19 +253,24 @@ From the installed package (`cd ~/sentinel-beta/package`), in this order:
 
 ```bash
 bash setup-env.sh        # a new Python 3.10 environment with the pinned packages (downloads about 1.5 GB)
-bash fetch-assets.sh     # the model files (about 1.35 GB), each checked against its SHA-256
+bash fetch-assets.sh     # core monitoring: the detector weights (about 6.5 MB), checked against their SHA-256
 ```
+
+An optional feature's files are fetched only when you ask for them, now or later (the script only ever adds):
+`bash fetch-assets.sh --features face` (the two face weight files, about 95 MB), `bash fetch-assets.sh --features
+chat` (the scene model and its projector, about 1.25 GB), or `--features face,chat`.
 
 Every Python package is pinned to one version and to its files' SHA-256 (`manifest/requirements-pypi.txt`,
 `manifest/requirements-jetson.txt`); every model file has its upstream source, revision, licence and SHA-256 in
 `manifest/assets.json`. A file that does not match is never used. `setup-env.sh` ends by importing the GPU and face
 libraries once; no model is loaded. On the reference device, with its network, the two took about eight and seven
-minutes; yours will differ.
+minutes with every optional file (about 1.35 GB); yours will differ.
 
 ## 5. Building on this device
 
-Two files are built where they run: `llama-server` (llama.cpp at the pinned commit) and the detector's TensorRT
-engine. Remember section 1: the default admission refuses both; only the opt-in route can use them, and only when
+Core monitoring needs one file built where it runs: the detector's TensorRT engine. Visual chat needs a second:
+`llama-server` (llama.cpp at the pinned commit); skip that build unless you enable visual chat (section 7).
+Remember section 1: the default admission refuses both; only the opt-in route can use them, and only when
 the package's own scripts built them. Each script notes what it built when it finishes (under
 `assets/provenance/`); if a build is interrupted, run it again rather than finishing it by hand.
 
@@ -303,10 +329,10 @@ running again.
 ### Run the builds under the memory monitor
 
 ```bash
-bash guarded-build.sh --check llama --jobs 2    # the start conditions only; starts nothing
+bash guarded-build.sh --check engine            # the start conditions only; starts nothing
+bash guarded-build.sh engine                    # asks BUILD; uses the GPU. Core monitoring needs only this build
+bash guarded-build.sh --check llama --jobs 2    # only for visual chat
 bash guarded-build.sh llama --jobs 2            # asks BUILD
-bash guarded-build.sh --check engine
-bash guarded-build.sh engine                    # asks BUILD; uses the GPU
 ```
 
 `guarded-build.sh` starts the build script itself, unchanged, and a monitor beside it that reads the device's
@@ -357,7 +383,10 @@ end and the monitor ends the rest.
 - **If you cannot log in at all:** nothing was disabled, so a restart of the device brings back whatever starts at
   boot. A restart during a build ends that build; run the step again afterwards.
 
-## 6. Your own enrollment
+## 6. Your own enrollment (face recognition only)
+
+**Core monitoring and visual chat need no enrollment: skip this section unless you enable face recognition**
+(section 7). Without it nobody is enrolled, compared or named, and no gallery or passphrase exists.
 
 **This step collects face data: your own.** No camera is used.
 
@@ -384,37 +413,65 @@ runs on the CPU for a few seconds per photo. To withdraw: `bash identity.sh list
 `bash identity.sh revoke idn-…`; to delete everything: `bash identity.sh purge --yes`. The enrollment records the
 versions of the face libraries: if the Python environment is ever rebuilt with other versions, enrol again.
 
-## 7. Settings
+## 7. Settings, zones and the optional features
 
-`bash configure.sh` shows every path in use and whether it is there. Your settings are in
-`~/sentinel-beta-data/config/` and are never overwritten: `live.yaml` (you may change the camera's id; `check.sh`
-refuses a file whose thresholds, stream profile, notifications, labels or adapters differ from the accepted ones) and
-`site.conf` (`bash configure.sh --set ENGINE=/abs/path` and the like, if an asset is somewhere else). Neither holds
-the camera address or the passphrase, and nothing in them is executed.
+`bash configure.sh` shows every path in use, under the feature that needs it, and whether it is there. Your settings
+are in `~/sentinel-beta-data/config/` and are never overwritten: `live.yaml` (your configuration) and `site.conf`
+(`bash configure.sh --set ENGINE=/abs/path` and the like, if an asset is somewhere else). Neither holds the camera
+address or a passphrase, and nothing in them is executed.
+
+**`live.yaml` decides what a launch starts.** As the installer writes it, that is core monitoring, on the camera's
+**sub stream**. `check.sh` says what your file starts (`BETA_CHECK_PROFILE=`) and refuses a file whose notification
+channels, or with face recognition whose thresholds or display labels, differ from the accepted ones. You may change
+the camera's id.
+
+**Zones are optional.** With none, people are still detected and tracked and the dashboard shows them; no zone
+alert can occur. A zone is a polygon in fractions of the picture; a person is in it while the bottom centre of
+their box is. The file's own comments give an example. The whole view is a zone like any other, and only if you
+write it. Editing a zone changes its rule revision: the next entry opens a new incident linked to the earlier one.
+
+**The two optional features**, each an experimental validation-run feature, each added by itself by uncommenting
+its lines in `live.yaml` exactly as they are:
+
+| Feature | Its lines in `live.yaml` | What it needs besides | Camera stream |
+|---|---|---|---|
+| Visual chat (scene analysis and chat) | `adapters:` and the `llama-lfm2-vl-scene` line | `bash fetch-assets.sh --features chat`; `bash guarded-build.sh llama --jobs 2`; the accepted launcher's memory preparation at launch (section 9) | sub |
+| Face recognition | `adapters:`, the `legacy-deepface-facenet512-yunet` line and the `capture:` line | `bash fetch-assets.sh --features face`; your own enrollment (section 6); the gallery passphrase at each launch | **main** |
+
+After enabling a feature, move your record away and record again (section 8): a record covers only the features it
+names. To go back to core monitoring, comment the lines out again. An adapter line that is there but changed is
+refused, never silently left out.
 
 ## 8. Record your files, then check (no credentials, no sudo, no camera, no model)
 
-After the builds of section 5:
+After the engine build of section 5:
 
 ```bash
 bash record-artifacts.sh
 ```
 
-It reads each file whole (about 1.6 GB, a minute or two), changes none, and writes
-`~/sentinel-beta-data/config/device-artifacts.json`: each file's name, size, modification time and SHA-256, what this
-package's steps observed about it, and your platform's versions. It prints the record's path. A record that is
-already there is never replaced: after a rebuild, move the old one away and record again. On a platform the
-preflight calls NOT VERIFIED it records only with `--accept-unverified-platform`, and the record says so. The record
-does not need your enrollment; the check does.
+It reads each file your configuration's features use, whole (the detector engine alone for core monitoring: a few
+seconds; about 1.6 GB and a minute or two with visual chat), changes none, and writes
+`~/sentinel-beta-data/config/device-artifacts.json`: the features it was made for, each file's name, size,
+modification time and SHA-256, what this package's steps observed about it, and your platform's versions. It
+prints the record's path. A record that is already there is never replaced: after a rebuild, or after enabling a
+feature, move the old one away and record again. On a platform the preflight calls NOT VERIFIED it records only
+with `--accept-unverified-platform`, and the record says so. The record never needs your enrollment; with face
+recognition enabled, the check does.
 
 ```bash
 bash check.sh --device-artifacts ~/sentinel-beta-data/config/device-artifacts.json
 ```
 
-It ends with `BETA_CHECK=passed`, or with one `STOP:` line that says what is missing and what to do. Without an
-enrollment it stops at `there is no enrollment`: that is a refusal, not a pass, whatever the lines above it say.
+It ends with `BETA_CHECK=passed`, or with one `STOP:` line that says what is missing and what to do. It says what
+your configuration starts (`BETA_CHECK_PROFILE=core …` for core monitoring), how many zones it has, and how memory
+stands now. Core monitoring is checked without any enrollment, face weight, llama.cpp build or scene model: none is
+looked for. With face recognition enabled and no enrollment it stops at `there is no enrollment`: that is a
+refusal, not a pass, whatever the lines above it say.
 With the route it also prints `artifact_verification=passed`, `resource_validation=pending` and a
 `BETA_CHECK_ROUTE=` line: your files equal your record, and nothing about your device's resources was validated.
+Every check ends with `on_device_admission_evidence=pending`: no run of your selection has been measured on your
+device.
 Plain `bash check.sh` is the default admission: on a device other than the reference device it stops at "an
 admission decision is not as this package expects" (section 1).
 
@@ -435,17 +492,45 @@ bash ~/sentinel-beta/package/start.sh --device-artifacts ~/sentinel-beta-data/co
 ```
 
 (Plain `start.sh`, without the option, is the default admission and launches on the reference device only.) It first
-checks every file against your record again, then asks, in order: **CLOSE** (only if Claude Code, Codex, VS Code server, update-manager or a VNC desktop run; each is
-listed first), **PREPARE** (only if needed: stops the desktop until the run ends and drops the page cache; sudo asks
-your password), the camera's **main-stream URL** (hidden, never saved), the **gallery passphrase** (hidden, never
-saved), and last **START**. **Only typing START opens the camera.** Pressing Enter at any prompt stops without
-opening it. Nothing is closed, stopped or released unless you type the word that asks for it. The models load first
-(1-2 minutes); a run lasts at most 60 minutes after that and stops by itself. Start nothing else on the Jetson
-until `OBS_exit`.
+checks every file your launch uses against your record again, and says what it will start.
+
+**Core monitoring** is then two questions: the camera's **sub-stream URL** (hidden, never saved), and last
+**START**. **Only typing START opens the camera.** Pressing Enter at any prompt stops without opening it. Before
+START the launcher changes nothing on your device: it closes no program, stops no desktop, drops no cache and
+never asks for sudo. It reads memory and says **READY** or **NOT READY**:
+
+- **NOT READY** names what is short, with the reading. You may type **WAIT**: the launcher then reads memory again
+  every 5 s for at most 300 s and returns to READY as soon as a reading fits. Enter, Ctrl-C or a lost SSH session
+  ends the wait; so does the time limit. Nothing is started by a wait, and what you free is your own step, in
+  another shell (section 5, "Prepare memory yourself", describes the choices).
+- After START memory is read once more, immediately before the camera is opened. If it no longer fits, the launch
+  stops there, with the camera closed.
+
+What memory a launch needs is in section 10. No run of core monitoring alone has been measured on any device: the
+figures are the memory guard's existing ones, and they are limits, not evidence.
+
+**With an optional feature** the launcher asks more, each only for its feature:
+
+- *Face recognition:* the camera's **main-stream URL** instead of the sub stream's, and the **gallery passphrase**
+  (hidden, never saved).
+- *Visual chat:* the accepted launcher's memory preparation, before the questions above: **CLOSE** (only if Claude
+  Code, Codex, VS Code server, update-manager or a VNC desktop run; each is listed first) and **PREPARE** (only if
+  needed: stops the desktop until the run ends and drops the page cache; sudo asks your password). Nothing is
+  closed, stopped or released unless you type the word that asks for it. If the launch still does not fit and the
+  same launch without visual chat does, the launcher says so, names what would be missing (scene analysis and
+  chat) and offers **LIGHTER** for this one launch. It never makes that choice for you, and your configuration is
+  not changed.
+
+The models load first (1-2 minutes); a run lasts at most 60 minutes after that and stops by itself. The run counts
+as ready when the detector has loaded your recorded engine on the GPU and run its warm-up frames through detection
+and tracking, and nothing you did not select was started; a run that does not become ready is stopped at once.
+That shows a working detector and tracker, not yet the camera: the dashboard shows whether frames arrive. Start
+nothing else on the Jetson until `OBS_exit`.
 
 - **Dashboard (your browser):** http://127.0.0.1:18090/dashboard on the workstation, through the tunnel above. It
-  shows the live view and the experimental face labels; the page is served on the Jetson's 127.0.0.1 only.
-- **Feature-control key** (to pause or resume face, scene, chat or the live view in Settings → Features), from
+  shows the live view, the people being tracked and the incidents of your zones (with face recognition, also the
+  experimental face labels); the page is served on the Jetson's 127.0.0.1 only.
+- **Feature-control key** (to pause or resume the live view, and face, scene or chat where they run, in Settings → Features), from
   another SSH shell once the run is ready: `cat "$(ls -d ~/sentinel-beta-data/observe/obs-*/ | sort | tail -n 1)db/control-key"`
 - **Clean stop:** Ctrl-C **once** in the Jetson window, then wait for `OBS_exit` (up to about 2 minutes; press no
   other key). Then close the tunnel with Ctrl-C.
@@ -460,13 +545,20 @@ run's folder also keeps the record it used (`device-artifacts.json`) and `launch
 
 ## 10. Operating limits (the accepted build's, unchanged)
 
-- **Memory.** Launch needs MemFree ≥ 5,680,693,248 B, MemAvailable ≥ 4,000,000,000 B and memory in use below
-  1,294,012,416 B (numbers from one run on the reference device). The guard stops the run at memory pressure
+- **Memory.** With visual chat, launch needs MemFree ≥ 5,680,693,248 B, MemAvailable ≥ 4,000,000,000 B and memory
+  in use below 1,294,012,416 B (numbers from one run on the reference device). Without visual chat (core
+  monitoring, with or without face recognition) launch needs what the memory guard itself needs to start: MemFree
+  ≥ 3,500,000,000 B, MemAvailable ≥ 4,000,000,000 B and memory in use below 2,000,000,000 B. That is the guard's
+  existing start headroom, set for the full stack: **no figure has been measured for core monitoring alone**, on
+  any device, and with a desktop session running a device may not reach it until you free memory yourself. The
+  guard stops the run at memory pressure
   ≥ 4,800,000,000 B, MemFree < 1 GiB, MemAvailable < 2 GiB, any swap activity or a sampling gap over 0.5 s.
   On your device these are the same limits, kept as limits: they were derived from the reference device's
   measurements, and nothing shows yet that a run on your device stays inside them.
-- **Time.** At most 60 minutes per run after readiness; readiness within 300 s.
-- **Scope.** One camera (its main stream), one enrolled person, one person in view. Recognition is context only.
+- **Time.** At most 60 minutes per run after readiness; readiness within 300 s. A wait for memory before START:
+  at most 300 s.
+- **Scope.** One camera: its sub stream for core monitoring and visual chat, its main stream with face
+  recognition. With face recognition: one enrolled person, one person in view; recognition is context only.
 - **Chat.** Advisory answers about one frame; one question at a time, at most 300 characters. Monitoring comes first.
 - **Other programs.** When a run ends, the memory guard stops a `llama-server` only if that run started it (it
   descends from the guard; checked by process number and start time). Another `llama-server` of your user is counted
@@ -508,10 +600,10 @@ window with `stop.sh` (section 9).
 | `identity.sh enroll … --dry-run` | no | reads your photos; stores nothing |
 | `identity.sh enroll …` | no | reads your photos, writes the sealed enrollment, deletes the copies in the inbox |
 | `identity.sh list`, `revoke`, `purge` | no | reads or changes the sealed enrollment |
-| `check.sh` | no | none: it only looks whether an enrollment is there; nothing is opened |
+| `check.sh` | no | none: with face recognition enabled it only looks whether an enrollment is there; nothing is opened |
 | `start.sh`, before START | no | none |
-| `start.sh`, after you type START | **yes: the camera's main stream** | **yes**: faces in view are compared with your enrollment; per-face numbers are recorded, no pictures |
-| The dashboard, during a run | shows the live view, to your workstation through your SSH tunnel only | shows the experimental labels |
+| `start.sh`, after you type START | **yes: the camera's main stream** with face recognition, its sub stream without | core monitoring: **none** (nobody is enrolled, compared or named). With face recognition: **yes**, faces in view are compared with your enrollment; per-face numbers are recorded, no pictures |
+| The dashboard, during a run | shows the live view, to your workstation through your SSH tunnel only | with face recognition, shows the experimental labels |
 | `stop.sh` | no (it ends a run) | none |
 
 Nothing is enrolled, opened or sent anywhere automatically. Snapshots and external notifications stay off.
@@ -558,13 +650,17 @@ anchoring switched off for the conversation; not in a browser that has no scroll
 (in development, not released): which observations may notify a channel, checked with synthetic incident databases,
 synthetic observations, a stand-in notifier and the upgrade of a synthetic database written by the released
 v2.0.0-beta.1 code; no notification provider was called. And the linked successor incident after a zone edit,
-checked with synthetic zone observations and the same synthetic database. **Nothing that
+checked with synthetic zone observations and the same synthetic database. And core monitoring from a new
+installation: the launcher, the record's features, the admission check and the guard's `core` readiness, checked
+on Linux with temporary installations and stand-ins for the camera, the detector, the memory guard and sudo; in
+one test the package's own runtime ran with synthetic devices and recorded one synthetic zone entry. **Nothing that
 revisions 6, 7, 8, 9 or 10 changed has run a download, a build, an export, a model or a camera on any device.**
 
 **Not verified:** anything on another device; stock JetPack 6 on Ubuntu 22.04 (JetPack's `python3-libnvinfer`
 installed with apt, cuDSS from NVIDIA's repository); the complete `check.sh` on real builds (the rehearsal has no
 enrollment, so it stopped there as it should); an enrollment made with this package; any launch from this package,
-with or without the route; the changed memory guard in a guarded run with a camera or a model (its ownership of
+with or without the route; **core monitoring on any device**: no launch, no memory measurement, no figure for
+whether its start conditions can be met with a desktop running; the changed memory guard in a guarded run with a camera or a model (its ownership of
 processes is covered by synthetic tests and by tests with small stand-in processes only); the least memory and the
 time the builds need; **any device's resources but the reference device's**: no resource profile, memory level,
 frame rate or stability figure exists for another Jetson. Tests with stand-ins are not an installation on a clean

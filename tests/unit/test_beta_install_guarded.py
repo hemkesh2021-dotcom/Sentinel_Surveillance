@@ -540,7 +540,9 @@ def test_the_guide_describes_this_package_and_keeps_the_three_memory_figures_apa
     assert "Revision 9: the dashboard's script, checked in a test browser with synthetic data" in flat
     assert ("This revision, 10 (in development, not released): which observations may notify a channel, checked with "
             "synthetic incident databases") in flat and "no notification provider was called" in flat
-    assert "Without an enrollment it stops at `there is no enrollment`: that is a refusal, not a pass" in flat
+    assert ("With face recognition enabled and no enrollment it stops at `there is no enrollment`: that is a refusal, "
+            "not a pass") in flat
+    assert "Core monitoring is checked without any enrollment, face weight, llama.cpp build or scene model" in flat
 
 
 def test_no_file_of_the_package_names_anybodys_account_device_or_rehearsal() -> None:

@@ -208,6 +208,22 @@ class Device:
             },
         }
 
+    def document_for(self, *features: str) -> dict[str, Any]:
+        """A schema-2 record made for ``features``: it names them and holds the files of exactly those."""
+        document = self.document()
+        roles = [role for feature in features for role in device_artifacts.FEATURE_ROLES[feature]]
+        return {**document, "schema": device_artifacts.SCHEMA_V2, "purpose": device_artifacts.PURPOSE_V2,
+                "features": list(features),
+                "artifacts": {role: item for role, item in document["artifacts"].items() if role in roles}}
+
+    def made_for(self, *features: str, change=None) -> device_artifacts.DeviceArtifacts:
+        document = self.document_for(*features)
+        if change is not None:
+            change(document)
+        path = self.tmp / f"device-artifacts-{'-'.join(features)}.json"
+        path.write_text(json.dumps(document, indent=1, sort_keys=True) + "\n")
+        return device_artifacts.load(path)
+
     def record(self, change=None) -> Path:
         document = self.document()
         if change is not None:
@@ -228,7 +244,8 @@ class Device:
                               profiles=self.profiles, admissions=self.admissions, policy=CANDIDATE_POLICY,
                               weights_dir=self.weights, artifacts=artifacts)
 
-    def assemble(self, artifacts=None, *, face: bool = True, validation: bool = True, scene: bool = True):
+    def assemble(self, artifacts=None, *, face: bool = True, validation: bool = True, scene: bool = True,
+                 chat: bool = False, chat_validation: bool = False):
         """assemble() with stand-ins for every device-side part; what was called, and with what, is recorded."""
         calls: list[Any] = []
 
@@ -257,7 +274,7 @@ class Device:
         options = RunOptions(
             self.tmp / "data", self.engine, scene=self.scene if scene else None,
             face=FaceOptions(self.tmp / "identity", fakes.SECRET, validation_run=validation) if face else None,
-            memory_policy=CANDIDATE_POLICY, device_artifacts=artifacts)
+            memory_policy=CANDIDATE_POLICY, device_artifacts=artifacts, chat=chat, chat_validation=chat_validation)
         (self.tmp / "data").mkdir(exist_ok=True)
         return (lambda: assemble(self.config(), options, devices, FakeClock(), profiles=self.profiles,
                                  face_admissions=self.admissions)), calls
@@ -313,7 +330,11 @@ def _put(value: Any, *keys: str):
 
 
 MALFORMED = [
-    (_put("sentinel-device-artifacts/2", "schema"), "schema is not sentinel-device-artifacts/1"),
+    (_put("sentinel-device-artifacts/3", "schema"),
+     "schema is not one this build reads (sentinel-device-artifacts/1 or sentinel-device-artifacts/2)"),
+    # schema 2 names its features: this schema-1 body under its name is not one
+    (_put("sentinel-device-artifacts/2", "schema"), "the record does not hold exactly: schema, created_utc, package, "
+                                                    "purpose, resource_validation, platform, artifacts, features"),
     (_put("passed", "resource_validation"), 'resource_validation is not "pending"'),
     (_put("validated", "resource_validation"), "a record identifies files and validates nothing"),
     (_put(None, "resource_validation"), 'resource_validation is not "pending"'),
@@ -563,8 +584,14 @@ def test_a_scene_model_set_without_a_pinned_build_for_the_route_is_refused(devic
 # ---------------------------------------------------------------- validation runs only, and said in the run's own line
 
 
-@pytest.mark.parametrize("run", [{"face": False}, {"validation": False}, {"face": False, "scene": False}])
-def test_a_record_is_refused_outside_a_face_validation_run_before_anything_opens(device: Device, run: dict) -> None:
+@pytest.mark.parametrize("run", [
+    {"face": False},  # scene analysis with no validation run of any kind
+    {"validation": False},  # face recognition without its validation flag
+    {"face": False, "chat": True},  # chat without its validation flag
+    {"validation": False, "chat": True, "chat_validation": True},  # a chat validation run does not cover the face
+])
+def test_an_optional_feature_on_a_record_is_refused_outside_a_validation_run_before_anything_opens(
+        device: Device, run: dict) -> None:
     start, calls = device.assemble(device.artifacts(), **run)
     with pytest.raises(StartupRefused) as refused:
         start()
@@ -636,9 +663,13 @@ def test_the_run_command_takes_a_record_only_with_the_validation_flags_and_refus
                     meminfo=lambda: {"MemFree": 7_000_000_000, "MemAvailable": 7_000_000_000})
         return code, capsys.readouterr().err.strip()
 
-    assert run("--device-artifacts", str(record)) == (1, "run: --device-artifacts needs --face --face-validation")
-    assert run("--device-artifacts", str(record), "--face") == (1, "run: --device-artifacts needs --face --face-validation")
-    assert run("--device-artifacts", str(record), "--scene") == (1, "run: --device-artifacts needs --face --face-validation")
+    needs = ("run: --device-artifacts needs a run of the detector alone, --face --face-validation, or --scene --chat "
+             "--chat-validation")
+    assert run("--device-artifacts", str(record), "--face") == (1, needs)
+    assert run("--device-artifacts", str(record), "--scene") == (1, needs)
+    assert run("--device-artifacts", str(record), "--scene", "--chat", "--status-port", "18090") == (1, needs)
+    assert run("--device-artifacts", str(record), "--face", "--scene", "--chat", "--chat-validation",
+               "--status-port", "18090") == (1, needs)  # a chat validation run does not cover the face
     flags = ("--face", "--face-validation")
     assert run("--device-artifacts", str(tmp_path / "absent.json"), *flags) == (
         1, "run: device_artifacts_unreadable: FileNotFoundError")
@@ -650,7 +681,27 @@ def test_the_run_command_takes_a_record_only_with_the_validation_flags_and_refus
         main(["run", "--help"])
     text = " ".join(capsys.readouterr().out.split())
     assert "--device-artifacts FILE" in text and "experimental validation runs only" in text
+    assert "For a run of the detector and tracker alone (core monitoring)" in text
+    assert "A record covers only the features it names" in text
     assert "It admits nothing and measures nothing" in text and "resource validation is pending" in text
+
+
+def test_the_run_command_takes_a_record_for_the_detector_alone(device: Device, tmp_path, capsys, monkeypatch) -> None:
+    """Beta.2: `sentinel run --device-artifacts FILE` with no optional feature is accepted up to the camera's address,
+    which is checked before anything is opened or loaded."""
+    from sentinel.media.capture import SourceError
+
+    def no_address(capture: Any) -> Any:
+        raise SourceError("rtsp_url_missing")
+
+    config = tmp_path / "config.yaml"
+    config.write_text("config_version: 1\ncamera: {id: cam-1}\n")
+    code = main(["run", str(config), "--data-dir", str(tmp_path / "db"), "--engine", str(device.engine),
+                 "--status-port", "0", "--device-artifacts", str(device.record())], capture_source=no_address,
+                tracker_backend=lambda engine, **k: pytest.fail("the detector was constructed"),
+                meminfo=lambda: {"MemFree": 7_000_000_000, "MemAvailable": 7_000_000_000})
+    assert (code, capsys.readouterr().err.strip()) == (1, "run: rtsp_url_missing")
+    assert not (tmp_path / "db").exists()
 
 
 def test_the_real_detector_is_given_the_recorded_checksum_and_refuses_another_engine(device: Device) -> None:
@@ -672,7 +723,8 @@ def test_the_real_detector_is_given_the_recorded_checksum_and_refuses_another_en
 # ---------------------------------------------------------------- the package's admission check, for a run on a record
 
 
-def admission_check(device: Device, monkeypatch, capsys, *extra: str) -> tuple[int, list[str], str]:
+def admission_check(device: Device, monkeypatch, capsys, *extra: str,
+                    document: dict | None = None) -> tuple[int, list[str], str]:
     """packaging/beta-install/lib/admission_check.py's own main(), on the synthetic device and its synthetic
     registry (the script's decisions are the runtime's functions; only the registry they read is the fixture's)."""
     import functools
@@ -689,8 +741,9 @@ def admission_check(device: Device, monkeypatch, capsys, *extra: str) -> tuple[i
     monkeypatch.setattr(module, "face_admission", functools.partial(face_admission, profiles=device.profiles,
                                                                     admissions=device.admissions))
     config = device.tmp / "live.yaml"
-    config.write_text(yaml.safe_dump({"config_version": 1, "camera": {"id": "cam-1"},
-                                      "capture": {"stream_profile": "main_single"}, "adapters": device.manifests}))
+    config.write_text(yaml.safe_dump(document or {"config_version": 1, "camera": {"id": "cam-1"},
+                                                  "capture": {"stream_profile": "main_single"},
+                                                  "adapters": device.manifests}))
     monkeypatch.setattr(sys, "argv", [
         "admission_check.py", str(config), str(device.tmp / "identity"), "--engine", str(device.engine),
         "--llama-server", str(device.binary), "--scene-model", str(device.model), "--scene-mmproj", str(device.mmproj),
@@ -738,6 +791,132 @@ def test_the_admission_check_decides_as_the_runtime_does_and_never_calls_a_recor
     assert code == 1 and "detector_engine=refused" in out and "the detector engine was only inspected" in err
 
 
+def test_the_admission_check_decides_core_monitoring_without_any_optional_file_or_enrollment(
+        device: Device, monkeypatch, capsys) -> None:
+    """Beta.2: with --features core the check makes core monitoring's decisions and no other. Nothing of the scene
+    model, the llama.cpp build, the face weights or an enrollment can refuse it, because none of them is read."""
+    core = {"config_version": 1, "camera": {"id": "cam-1"}}  # as the installer writes it: no adapter, the substream
+    record = device.tmp / "core.json"
+    record.write_text(json.dumps(device.document_for("core")))
+    for path in (device.binary, device.model, device.mmproj, *sorted(device.weights.iterdir())):
+        path.unlink()  # every optional file is gone from the device
+    code, out, err = admission_check(device, monkeypatch, capsys, "--device-artifacts", str(record), "--features", "core",
+                                     document=core)
+    assert code == 0 and err == "", (out, err)
+    assert out == ["profile=core", "stream_profile=sub", "notification_channels=0",
+                   "default_admission_detector_engine=refused",
+                   f"device_artifacts_record_sha256={hashlib.sha256(record.read_bytes()).hexdigest()}",
+                   "device_artifacts_features=core", "detector_engine=the_recorded_engine",
+                   "resource_validation=pending", "admission_check=as_expected_for_device_artifacts"]
+    # without a record: the default admission, which admits the reference device's engine only
+    code, out, err = admission_check(device, monkeypatch, capsys, "--features", "core", document=core)
+    assert (code, out) == (1, ["profile=core", "stream_profile=sub", "notification_channels=0",
+                               "detector_engine=refused", "admission_check=failed:detector_engine"])
+    assert "engine_hash_mismatch" in err and "scene" not in err and "face" not in err
+    # the engine changed since the record: the runtime's own refusal
+    device.engine.write_bytes(b"X" * 12)
+    code, out, err = admission_check(device, monkeypatch, capsys, "--device-artifacts", str(record), "--features", "core",
+                                     document=core)
+    assert code == 1 and out[-1] == "admission_check=failed:detector_engine"
+    assert "detector_refusal: detector engine yolov8n.engine does not have the recorded SHA-256" in err
+
+
+def test_the_admission_check_refuses_a_stream_or_a_feature_that_the_selection_and_the_record_do_not_cover(
+        device: Device, monkeypatch, capsys) -> None:
+    core_record = device.tmp / "core.json"
+    core_record.write_text(json.dumps(device.document_for("core")))
+    full_record = device.record()
+    main_stream = {"config_version": 1, "camera": {"id": "cam-1"}, "capture": {"stream_profile": "main_single"}}
+    # core monitoring on the main stream: the runtime refuses that stream without face recognition, and so does this
+    code, out, err = admission_check(device, monkeypatch, capsys, "--device-artifacts", str(core_record),
+                                     "--features", "core", document=main_stream)
+    assert code == 1 and "stream_profile=main_single" in out and out[-1] == "admission_check=failed:stream_profile"
+    assert "main_single is for face recognition only" in err
+    # face recognition on the substream: its stream is the main one
+    sub = {"config_version": 1, "camera": {"id": "cam-1"}, "adapters": device.manifests}
+    code, out, err = admission_check(device, monkeypatch, capsys, "--device-artifacts", str(full_record),
+                                     "--features", "core,face", document=sub)
+    assert code == 1 and "stream_profile" in out[-1] and "face recognition reads the camera's main stream" in err
+    # the full selection on a record made for core monitoring: every file is on the device, and the record still decides
+    code, out, err = admission_check(device, monkeypatch, capsys, "--device-artifacts", str(core_record))
+    assert code == 1 and "device_artifacts_features=refused" in out
+    assert out[-1].startswith("admission_check=failed:device_artifacts_features")
+    for feature in ("face recognition", "visual chat (the scene model and its llama.cpp build)"):
+        assert (f"device_artifacts_refusal: the record was made for core only: it does not identify the files of "
+                f"{feature}") in err
+    assert "resource_validation=pending" not in out
+    # each optional feature by itself, on the full profile's record: only its own decisions are made
+    code, out, err = admission_check(device, monkeypatch, capsys, "--device-artifacts", str(full_record),
+                                     "--features", "core,chat", document=sub)
+    assert code == 0 and err == "", (out, err)
+    assert out[0] == "profile=core,chat" and "scene_admission=files_as_recorded_validation_run_only" in out
+    assert "chat_validation_run_allowed=True" in out and not any(line.startswith(("face_", "thresholds", "identity_"))
+                                                               for line in out)
+    code, out, err = admission_check(device, monkeypatch, capsys, "--device-artifacts", str(full_record),
+                                     "--features", "core,face")
+    assert code == 0 and err == "", (out, err)
+    assert out[0] == "profile=core,face" and "face_admission_validation_run=allowed" in out
+    assert not any(line.startswith(("scene_", "chat_", "default_admission_scene")) for line in out)
+    code, out, err = admission_check(device, monkeypatch, capsys, "--features", "everything")
+    assert code == 1 and out == ["admission_check=failed:features (they are named: core, face, chat)"]
+
+
+def test_the_packages_tools_name_the_features_and_their_files_as_the_runtime_does() -> None:
+    import importlib.util
+
+    loaded = {}
+    for name in ("beta", "artifacts"):
+        spec = importlib.util.spec_from_file_location(f"packaged_{name}_for_features",
+                                                      REPO / "packaging/beta-install/lib" / f"{name}.py")
+        loaded[name] = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(loaded[name])
+    beta, artifacts = loaded["beta"], loaded["artifacts"]
+    assert beta.FEATURES == device_artifacts.FEATURES == ("core", "face", "chat")
+    assert {feature: tuple(roles) for feature, roles in artifacts.FEATURE_ROLES.items()} == dict(device_artifacts.FEATURE_ROLES)
+    assert (artifacts.SCHEMA, artifacts.SCHEMA_V2) == (device_artifacts.SCHEMA, device_artifacts.SCHEMA_V2)
+    assert (artifacts.PURPOSE, artifacts.PURPOSE_V2) == (device_artifacts.PURPOSE, device_artifacts.PURPOSE_V2)
+    assert artifacts.roles_of(("core",)) == ("detector_engine",) and artifacts.roles_of(beta.FEATURES) == device_artifacts.ROLES
+    # every asset of the manifest belongs to one feature, and core monitoring's are the detector's two alone
+    manifest = json.loads((REPO / "packaging/beta-install/manifest/assets.json").read_text())
+    assert {asset["id"] for asset in manifest["assets"]} == set(beta.ASSET_FEATURE)
+    assert sorted(name for name, feature in beta.ASSET_FEATURE.items() if feature == "core") == [
+        "detector_engine", "detector_weights"]
+    assert beta.parse_features("core") == ("core",) and beta.parse_features("chat,face") == ("core", "face", "chat")
+    with pytest.raises(beta.Stop):
+        beta.parse_features("core,everything")
+    # the launcher's reading of memory restates the guard's start headroom in words: the figures are the guard's
+    spec = importlib.util.spec_from_file_location("packaged_launch_gate", REPO / "packaging/beta-install/lib/launch_gate.py")
+    gate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gate)
+    import sys
+
+    sys.path.insert(0, str(REPO / "benchmarks" / "runner"))
+    import operator_check as guard
+
+    total = 8_000_000_000
+    # one reading for each figure in which only that figure is at its limit (the other two have room)
+    readings = {"in_use": {"MemTotal": total, "MemFree": 6_000_000_000},
+                "MemFree": {"MemTotal": total, "MemAvailable": 7_000_000_000},
+                "MemAvailable": {"MemTotal": 5_000_000_000, "MemFree": 3_600_000_000}}
+    assert [key for _, key, _, _ in gate.HEADROOM] == list(readings)
+    for what, key, kept, limit in gate.HEADROOM:
+        for value, fits in ((limit, kept != "below"), (limit - 1, kept == "below")):
+            sample = {**readings[key], "pswpin": 0, "pswpout": 0}
+            if key == "in_use":
+                sample["MemAvailable"] = sample["MemTotal"] - value
+            else:
+                sample[key] = value
+            label, said = gate.unmet(guard, sample)
+            assert (guard.baseline_problem(sample) is None) is fits, (what, value)
+            assert (label is None) is fits and (len(said) == 1) is not fits, (what, value, said)
+            if not fits:
+                assert label == "initial_headroom_refused" and said[0].startswith(f"{what} is {value} B; the guard starts")
+    stopped = {"MemTotal": total, "MemFree": 500_000_000, "MemAvailable": 7_000_000_000, "pswpin": 0, "pswpout": 0}
+    assert gate.unmet(guard, stopped) == ("free_or_available_stop", [
+        "MemFree is 500000000 B; the guard stops a run at < 1073741824 B"])
+    assert gate.unmet(guard, {"MemTotal": total})[0] == "telemetry_unavailable"
+
+
 # ---------------------------------------------------------------- the pins are the package's, and the build's own
 
 
@@ -777,3 +956,146 @@ def test_the_evidence_profile_knows_the_starting_lines_new_entry(device: Device)
         assert f"device_artifacts.{key}{'[]' if isinstance(value, list) else ''}" in face_evidence.OPTIONAL_STARTUP, key
         assert face_evidence.RUN.known(f"startup.device_artifacts.{key}{'[]' if isinstance(value, list) else ''}"), key
     assert len([key for key in face_evidence.OPTIONAL_STARTUP if key.startswith("device_artifacts.")]) == len(entry_)
+
+
+# ---------------------------------------------------------------- beta.2: a record names its features (schema 2)
+
+
+def guard_module():
+    import importlib
+    import sys
+
+    runner = str(REPO / "benchmarks" / "runner")
+    if runner not in sys.path:
+        sys.path.insert(0, runner)
+    return importlib.import_module("step5_guard")
+
+
+def test_a_core_record_names_its_feature_and_holds_the_detector_engine_alone(device: Device) -> None:
+    record = device.made_for("core")
+    assert (record.schema, record.features) == ("sentinel-device-artifacts/2", ("core",))
+    assert set(record.files) == {"detector_engine"} and record.libraries == () and set(record.provenance) == {"detector_engine"}
+    assert record.startup_entry(scene=False, face=False) == {
+        "schema": "sentinel-device-artifacts/2", "record_sha256": record.record_sha256,
+        "created_utc": "2026-11-13T22:00:00Z", "record_features": ["core"], "run": "core_monitoring",
+        "compared_with_the_record": ["detector_engine"], "resource_validation": "pending",
+        "resource_profile_measures_this_device": False, "recorded_platform_preflight": "not_verified_acknowledged",
+        "detector_engine_sha256": hashed(device.engine).sha256}
+    assert "for the features it names" in device_artifacts.PURPOSE_V2 and "measures nothing" in device_artifacts.PURPOSE_V2
+    # each optional feature adds its own files, and only those
+    assert set(device.made_for("core", "face").files) == {"detector_engine", "face_model_weights", "face_detector_weights"}
+    assert set(device.made_for("core", "chat").files) == {"detector_engine", "llama_server", "scene_model", "scene_mmproj"}
+    full = device.made_for("core", "face", "chat")
+    assert set(full.files) == set(device_artifacts.ROLES) and full.features == device_artifacts.FEATURES
+    # the schema-1 record is what it always was: the full profile's, with no feature list of its own
+    old = device.artifacts()
+    assert (old.schema, old.features) == ("sentinel-device-artifacts/1", ("core", "face", "chat"))
+    assert "record_features" not in old.startup_entry(scene=True)
+
+
+@pytest.mark.parametrize(("features", "change", "told"), [
+    (("core",), _put([], "features"), "features is not a list of: core, face, chat"),
+    (("core",), _put(["face"], "features"), "features is not a list of: core, face, chat"),  # no record without core
+    (("core", "face"), _put(["face", "core"], "features"), "core first, each once, in that order"),
+    (("core",), _put(["core", "core"], "features"), "core first, each once, in that order"),
+    (("core",), _put(["core", "everything"], "features"), "features is not a list of: core, face, chat"),
+    (("core",), _put("core", "features"), "features is not a list of: core, face, chat"),
+    (("core",), _drop("features"), "the record does not hold exactly: "),
+    # a record never holds more than its features' files, and never fewer
+    (("core", "face"), _put(["core"], "features"), "artifacts does not hold exactly: detector_engine"),
+    (("core",), _put(["core", "chat"], "features"),
+     "artifacts does not hold exactly: detector_engine, llama_server, scene_model, scene_mmproj"),
+    (("core", "chat"), _drop("artifacts", "llama_server"), "artifacts does not hold exactly: "),
+    (("core",), _put(device_artifacts.PURPOSE, "purpose"), "purpose is not the schema's own sentence"),
+    (("core",), _put("passed", "resource_validation"), 'resource_validation is not "pending"'),
+    (("core",), _put(device_artifacts.SCHEMA, "schema"), "the record does not hold exactly: "),  # not a schema-1 record
+])
+def test_a_schema_2_record_that_does_not_hold_exactly_its_features_files_is_refused(
+        device: Device, features: tuple, change, told: str) -> None:
+    with pytest.raises(DeviceArtifactsError) as refused:
+        device.made_for(*features, change=change)
+    assert refused.value.label.startswith("device_artifacts_malformed: ") and told in refused.value.label
+
+
+@pytest.mark.parametrize("features", [("core",), ("core", "face"), ("core", "chat"), ("core", "face", "chat"), None])
+def test_a_run_of_the_detector_alone_starts_on_any_record_and_says_core_monitoring(device: Device, features) -> None:
+    record = device.artifacts() if features is None else device.made_for(*features)  # None: the schema-1 record
+    start, calls = device.assemble(record, face=False, scene=False)
+    assembly = start()
+    try:
+        # the detector's pin is the recorded engine's checksum; no scene server, face backend or gallery was touched
+        assert calls == [("tracker", {"expected_sha256": hashed(device.engine).sha256})]
+        startup = assembly.startup
+        assert startup["device_artifacts"] == record.startup_entry(scene=False, face=False)
+        assert startup["device_artifacts"]["run"] == "core_monitoring"
+        assert startup["device_artifacts"]["compared_with_the_record"] == ["detector_engine"]
+        assert startup["device_artifacts"]["resource_validation"] == "pending"
+        assert startup["detector_problem"] is None and "face" not in startup and "scene_server" not in startup
+        # what the memory guard requires of such a run before it counts as ready
+        assert guard_module().readiness_problem("core", startup) is None
+    finally:
+        assembly.database.close()
+
+
+@pytest.mark.parametrize(("features", "run", "feature"), [
+    (("core",), {"scene": False}, "face recognition"),
+    (("core",), {"face": False, "chat": True, "chat_validation": True}, "visual chat (the scene model and its llama.cpp build)"),
+    (("core", "chat"), {}, "face recognition"),
+    (("core", "face"), {}, "visual chat (the scene model and its llama.cpp build)"),
+    (("core", "face"), {"face": False, "chat": True, "chat_validation": True},
+     "visual chat (the scene model and its llama.cpp build)"),
+])
+def test_a_record_never_starts_a_feature_it_was_not_made_for(device: Device, features: tuple, run: dict,
+                                                             feature: str) -> None:
+    """Every file of every feature is on this device and is the pinned or the package-built one. The record still
+    decides: what it does not name, it does not identify."""
+    start, calls = device.assemble(device.made_for(*features), **run)
+    with pytest.raises(StartupRefused) as refused:
+        start()
+    assert refused.value.label == (
+        f"device_artifacts_profile: the record was made for {', '.join(features)} only: it does not identify the "
+        f"files of {feature}; make a record that names it (record-artifacts.sh)")
+    assert calls == [] and not (device.tmp / "data" / "sentinel.db").exists()  # nothing was opened or loaded
+
+
+def test_each_optional_feature_starts_on_a_record_made_for_it_as_a_validation_run(device: Device) -> None:
+    # face recognition alone: the face weights are compared, no llama.cpp build
+    start, calls = device.assemble(device.made_for("core", "face"), scene=False)
+    assembly = start()
+    try:
+        entry = assembly.startup["device_artifacts"]
+        assert entry["compared_with_the_record"] == ["detector_engine", "face_weights"]
+        assert entry["run"] == "experimental_validation_run_only" and entry["record_features"] == ["core", "face"]
+        assert assembly.startup["face"] == {"validation_run": True, "identities_enrolled": 1}
+        assert "scene_server" not in calls
+    finally:
+        assembly.database.close()
+    # visual chat alone, as a chat validation run: the llama.cpp build and the scene files, no face weights, no gallery
+    start, calls = device.assemble(device.made_for("core", "chat"), face=False, chat=True, chat_validation=True)
+    assembly = start()
+    try:
+        entry = assembly.startup["device_artifacts"]
+        assert entry["compared_with_the_record"] == ["detector_engine", "llama_build", "scene_model_files"]
+        assert entry["run"] == "experimental_validation_run_only" and entry["record_features"] == ["core", "chat"]
+        assert "face" not in assembly.startup and calls[0] == "scene_server"
+        assert entry["llama_server_sha256"] == hashed(device.binary).sha256
+    finally:
+        assembly.database.close()
+
+
+def test_a_changed_engine_refuses_a_core_run_before_anything_opens(device: Device) -> None:
+    record = device.made_for("core")
+    device.engine.write_bytes(b"X" * 12)  # another engine of the same size at the recorded place
+    start, calls = device.assemble(record, face=False, scene=False)
+    with pytest.raises(StartupRefused) as refused:
+        start()
+    assert refused.value.label == ("device_artifacts_refused: detector engine yolov8n.engine does not have the "
+                                   "recorded SHA-256")
+    assert calls == [] and not (device.tmp / "data" / "sentinel.db").exists()
+    inspected = device.made_for("core", change=_put(dict(INSPECTED), "artifacts", "detector_engine", "provenance"))
+    start, calls = device.assemble(inspected, face=False, scene=False)
+    with pytest.raises(StartupRefused) as refused:
+        start()
+    assert refused.value.label.startswith("device_artifacts_refused: device artifacts: the detector engine was only "
+                                          "inspected")
+    assert calls == []

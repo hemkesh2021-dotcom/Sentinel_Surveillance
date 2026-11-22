@@ -273,7 +273,10 @@ def test_settings_are_shown_changed_only_when_asked_and_read_as_text_never_execu
     assert shown.returncode == 0, said(shown)
     assert f"configuration file: {world.data / 'config/live.yaml'}" in shown.stdout
     assert f"ENGINE        {world.prefix / 'assets/engine/yolov8n.engine'}  [MISSING]" in shown.stdout
-    assert "enrollment    MISSING: enroll yourself first" in shown.stdout
+    # each path under the feature that needs it; nobody is told to enroll for what a new installation starts
+    assert "core monitoring (person detection and tracking, zones, incidents, the live view):" in shown.stdout
+    assert "enrollment    none (needed for face recognition only: QUICKSTART.md, Enrollment)" in shown.stdout
+    assert "enroll yourself first" not in shown.stdout
     engine = world.tmp / "my engines" / "yolov8n.engine"
     engine.parent.mkdir()
     engine.write_text("x")

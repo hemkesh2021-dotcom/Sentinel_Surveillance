@@ -1,7 +1,11 @@
 """Prints, once, which features this observation run actually started with (from the runtime's own starting line in the
 guard's run.jsonl). Standard library only; reads no secret; prints fixed labels and counts, never an identity ID.
 
-usage: python3 -I -B features.py OBS_DIR
+usage: python3 -I -B features.py OBS_DIR [LAUNCHED]
+
+LAUNCHED names what this launch was asked to start ("core", "core,face", "core,chat" or "core,face,chat"; everything
+when it is not given, as before the argument existed). A feature the launch did not ask for is said to be not
+selected, never unavailable: core monitoring without the two optional features is a complete launch, not a degraded one.
 """
 
 from __future__ import annotations
@@ -44,24 +48,34 @@ def main() -> int:
         print("features: the runtime reported no starting line (still loading, or it stopped before starting)", flush=True)
         return 0
     say = lambda text: print("  " + text, flush=True)  # noqa: E731
+    launched = sys.argv[2].split(",") if len(sys.argv) > 2 else ["core", "face", "chat"]
+    with_face, with_chat = "face" in launched, "chat" in launched
     print("\nFeatures this run started with:", flush=True)
+    detector = startup.get("detector_problem")
+    if not (with_face and with_chat):  # said first when it is the launch's main part
+        say("core monitoring (person detection and tracking, your zones, incidents on this device): "
+            + (f"UNAVAILABLE ({detector})" if detector else "on"))
     face, problem = startup.get("face"), startup.get("face_problem")
-    if problem or not isinstance(face, dict):
+    if not with_face:
+        say("face recognition: not selected for this launch (nobody is enrolled, compared or named)")
+    elif problem or not isinstance(face, dict):
         say(f"face recognition: UNAVAILABLE ({problem or 'not started'})")
     else:
         say(f"face recognition: on (main stream, {face.get('detection')}; EXPERIMENTAL: a validation run, admission "
             f"pending; identities enrolled: {face.get('identities_enrolled')})")
     server, problem = startup.get("scene_server"), startup.get("scene_problem")
-    if problem or not isinstance(server, dict) or server.get("state") != "ready":
-        say(f"scene analysis: UNAVAILABLE ({problem or 'the scene server is not ready'})")
-    else:
-        say(f"scene analysis: on (capped LFM3-VL, layers {server.get('layers')}, vision on GPU: {server.get('vision_on_gpu')})")
     chat = startup.get("chat")
-    if isinstance(chat, dict) and chat.get("state") == "available":
-        say(f"chat: on, EXPERIMENTAL ({chat.get('reason')})")
+    if not with_chat:
+        say("visual chat (scene analysis and chat): not selected for this launch")
     else:
-        say("chat: UNAVAILABLE (" + str((chat or {}).get("reason") if isinstance(chat, dict) else "not started") + ")")
-    detector = startup.get("detector_problem")
+        if problem or not isinstance(server, dict) or server.get("state") != "ready":
+            say(f"scene analysis: UNAVAILABLE ({problem or 'the scene server is not ready'})")
+        else:
+            say(f"scene analysis: on (capped LFM3-VL, layers {server.get('layers')}, vision on GPU: {server.get('vision_on_gpu')})")
+        if isinstance(chat, dict) and chat.get("state") == "available":
+            say(f"chat: on, EXPERIMENTAL ({chat.get('reason')})")
+        else:
+            say("chat: UNAVAILABLE (" + str((chat or {}).get("reason") if isinstance(chat, dict) else "not started") + ")")
     say("person detection: " + (f"UNAVAILABLE ({detector})" if detector else "on"))
     say("live view: " + ("on, in the dashboard (it shows its own live, stale or offline state; nothing is saved)"
                          if startup.get("live_preview") else "UNAVAILABLE"))
@@ -69,12 +83,14 @@ def main() -> int:
     say("feature controls: " + ("on (" + ", ".join(k for k, v in controls.items() if v) + "); the key is in db/control-key"
                                 if isinstance(controls, dict) else "UNAVAILABLE"))
     retention = startup.get("identity_retention")
-    say("identity retention: " + (
-        f"on, EXPERIMENTAL (PROPOSED values, unvalidated): an established identity is kept on a continuously followed "
-        f"track for at most {retention.get('max_since_match_s'):g} s after its last match, and says 'retained'"
-        if isinstance(retention, dict) else "OFF (the run did not start with --identity-retention)"))
-    say("chat extras, EXPERIMENTAL: recorded-fact answers, follow-ups, Analyse again, automatic refresh (off until "
-        "started), zoom into a region and scan (held pictures: memory only, never saved)")
+    if with_face:
+        say("identity retention: " + (
+            f"on, EXPERIMENTAL (PROPOSED values, unvalidated): an established identity is kept on a continuously followed "
+            f"track for at most {retention.get('max_since_match_s'):g} s after its last match, and says 'retained'"
+            if isinstance(retention, dict) else "OFF (the run did not start with --identity-retention)"))
+    if with_chat:
+        say("chat extras, EXPERIMENTAL: recorded-fact answers, follow-ups, Analyse again, automatic refresh (off until "
+            "started), zoom into a region and scan (held pictures: memory only, never saved)")
     say("incident snapshots: off; external notifications: none configured")
     return 0
 

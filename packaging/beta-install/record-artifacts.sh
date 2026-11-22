@@ -3,11 +3,18 @@
 #
 #   bash record-artifacts.sh [--accept-unverified-platform]
 #
-# Writes <data dir>/config/device-artifacts.json: for the detector engine, the llama.cpp build (llama-server and its
-# libraries), the scene model, its projector and the two face weight files, the name, size, modification time and
-# SHA-256 of the file this installation uses; what this package's own steps observed about it; and this device's
-# platform versions. Run it after fetch-assets.sh, build-llama.sh and build-engine.sh. It reads the files whole
-# (about 1.6 GB; a minute or two) and changes none of them. No sudo, no network, no camera, no model.
+# Writes <data dir>/config/device-artifacts.json for the features your configuration enables (the record names
+# them): the name, size, modification time and SHA-256 of each file they use on this installation; what this
+# package's own steps observed about it; and this device's platform versions.
+#   core monitoring   the detector engine, and nothing else: run it after build-engine.sh
+#   face recognition  also the two face weight files (fetch-assets.sh --features face)
+#   visual chat       also the llama.cpp build (llama-server and its libraries), the scene model and its projector
+#                     (fetch-assets.sh --features chat, build-llama.sh)
+# It reads those files whole (seconds for core monitoring; a minute or two with visual chat, about 1.6 GB) and
+# changes none of them. No sudo, no network, no camera, no model.
+#
+# A record covers only the features it names. To add a feature later: enable it in your configuration, move this
+# record away and run this again; the earlier record cannot be used for a launch that starts more than it names.
 #
 # What the record is for, and what it is not (QUICKSTART.md, section 1):
 #   - It lets `check.sh --device-artifacts FILE` and `start.sh --device-artifacts FILE` identify YOUR files by your
@@ -25,6 +32,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 beta_verify_package "$HERE"
 beta_load_paths "$HERE"
 beta_local_env "$HERE"
+beta_features  # what the configuration enables: the record is made for exactly that
 ACCEPT=()
 case "${1:-}" in
   "") ;;
@@ -32,4 +40,4 @@ case "${1:-}" in
   *) echo "usage: bash record-artifacts.sh [--accept-unverified-platform]"; exit 2 ;;
 esac
 [ $# -le 1 ] || { echo "usage: bash record-artifacts.sh [--accept-unverified-platform]"; exit 2; }
-exec python3 -I -B "$PKG/lib/artifacts.py" record --package "$PKG" "${ACCEPT[@]}"
+exec python3 -I -B "$PKG/lib/artifacts.py" record --package "$PKG" --features "$FEATURES" "${ACCEPT[@]}"

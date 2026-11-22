@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 
 import pytest
-from beta_install_fixture import World, said, tree
+from beta_install_fixture import World, beta1_installation, said, stop_leftovers, tree
 
 URL = "rtsp://tester:s3cret-pw@10.9.8.7:554/main-stream-XYZ"
 PASSPHRASE = "an-invented-Passphrase-987"
@@ -178,7 +178,16 @@ def sealed_again(package: Path) -> None:
 
 
 class Launch(World):
-    """A synthetic device with the package installed and every stand-in in place: ready for check.sh and start.sh."""
+    """A synthetic device with the package installed and every stand-in in place: ready for check.sh and start.sh.
+
+    As it is, an existing full-profile installation (revision 9's configuration, every optional file, an enrollment)
+    with this package installed over it. A subclass turns each of the three off for a blank installation, which the
+    installer sets up for core monitoring (tests/unit/test_beta_install_core.py)."""
+
+    EXISTING_FULL_PROFILE = True  # revision 9 made the data directory and its configuration before this package came
+    OPTIONAL_FILES = True  # the scene model, its projector, the llama.cpp build and the face weights are in place
+    ENROLLED = True  # a gallery placeholder is in the identity directory
+    START_SUBSTITUTIONS: tuple[tuple[str, str], ...] = ()  # further one-line substitutions in start.sh, if any
 
     def __init__(self, tmp: Path) -> None:
         super().__init__(tmp)
@@ -190,8 +199,11 @@ class Launch(World):
         # machine the tests run on: only a Jetson has that file. What the runtime is given to preload stays the path.
         start = (self.package / "start.sh").read_text()
         assert start.count('[ -e "$L4T_LIBCUDA" ]') == 1
-        (self.package / "start.sh").write_text(
-            start.replace('[ -e "$L4T_LIBCUDA" ]', '[ -e "${SENTINEL_BETA_FACTS_ROOT:-}$L4T_LIBCUDA" ]'))
+        start = start.replace('[ -e "$L4T_LIBCUDA" ]', '[ -e "${SENTINEL_BETA_FACTS_ROOT:-}$L4T_LIBCUDA" ]')
+        for shipped, tested in self.START_SUBSTITUTIONS:  # a subclass's own, each named where it is declared
+            assert start.count(shipped) == 1, shipped
+            start = start.replace(shipped, tested)
+        (self.package / "start.sh").write_text(start)
         files = {"scene_model": ("models/lfm3-vl/model.gguf", b"model"), "scene_mmproj": ("models/lfm3-vl/mmproj.gguf", b"mmproj"),
                  "face_weights": ("deepface-home/.deepface/weights/weights.h5", b"weights"),
                  "face_detector": ("deepface-home/.deepface/weights/detector.onnx", b"detector"),
@@ -210,19 +222,30 @@ class Launch(World):
                     "tools": {"ultralytics": "8.4.25", "tensorrt": "10.3.0"}, "how": "Run: bash build-engine.sh"}]
         (self.package / "manifest/assets.json").write_text(json.dumps({"schema": "sentinel-beta-assets/1", "assets": assets}))
         sealed_again(self.package)
+        # An existing full-profile installation: revision 9 (v2.0.0-beta.1) made its data directory and wrote its
+        # configuration, which enables face recognition and visual chat on the main stream. This package is then
+        # installed over it, and keeps the configuration: every test on this fixture runs on that upgrade.
+        if self.EXISTING_FULL_PROFILE:
+            beta1_installation(self.data)
         installed = self.install()
         assert installed.returncode == 0, said(installed)
+        kept = f"kept: {self.data / 'config/live.yaml'} (your configuration is never overwritten)"
+        assert (kept in installed.stdout) is self.EXISTING_FULL_PROFILE
+        self.installed_said = installed.stdout
         owned = subprocess.run([str(self.bin / "python3"), "-I", "-B", str(self.installed / "lib/beta.py"), "own", "--prefix",
                                 str(self.prefix), "assets"], env=self.env, capture_output=True, text=True, timeout=60)
         assert owned.returncode == 0, said(owned)  # recorded as the installer's before it is made, as the scripts do
-        for path, content in files.values():
+        for key, (path, content) in files.items():
+            if not self.OPTIONAL_FILES:  # a blank installation: nothing is there until the tester's own steps put it
+                continue
             target = self.prefix / "assets" / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(content)
-        (self.prefix / "assets/engine").mkdir(parents=True, exist_ok=True)
-        (self.prefix / "assets/engine/yolov8n.engine").write_bytes(b"engine")
-        self.script(self.prefix / "assets/llama.cpp/build/bin/llama-server",
-                    '#!/bin/bash\necho "version: 0.7.0-dev (build 11938, commit $(cat "$FIXTURE/llama.commit"))"\n')
+        if self.OPTIONAL_FILES:
+            (self.prefix / "assets/engine").mkdir(parents=True, exist_ok=True)
+            (self.prefix / "assets/engine/yolov8n.engine").write_bytes(b"engine")
+            self.script(self.prefix / "assets/llama.cpp/build/bin/llama-server",
+                        '#!/bin/bash\necho "version: 0.7.0-dev (build 11938, commit $(cat "$FIXTURE/llama.commit"))"\n')
         self.script(self.prefix / "venv/bin/python", INTERPRETER)
         (tmp / "standin").mkdir()
         (tmp / "standin/step5_guard.py").write_text(GUARD)
@@ -245,9 +268,8 @@ class Launch(World):
             self.fixture(name, text)
         self.script(self.bin / "git", GIT)
         self.script(self.bin / "cmake", CMAKE)
-        (self.data / "identity/gallery.sealed").write_bytes(b"a placeholder, not an enrollment")
-        (self.data / "identity/gallery.sealed").chmod(0o600)
-        (self.data / "identity/audit.jsonl").write_text("{}\n")
+        if self.ENROLLED:
+            self.enroll()
         real = {tool: os.path.realpath(self.bin / tool) for tool in ("bash",)}
         self.env = {**self.env, "PATH": f"{self.bin}:/usr/bin:/bin", "REAL_PYTHON": sys.executable,
                     "REAL_SYSTEM_PYTHON": real_system_python, "TERM": "xterm", "LANG": "C.UTF-8", "BASH": real["bash"]}
@@ -256,6 +278,12 @@ class Launch(World):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text)
         path.chmod(0o755)
+
+    def enroll(self) -> None:
+        """A gallery placeholder where an enrollment would be (never a face, an embedding or a passphrase)."""
+        (self.data / "identity/gallery.sealed").write_bytes(b"a placeholder, not an enrollment")
+        (self.data / "identity/gallery.sealed").chmod(0o600)
+        (self.data / "identity/audit.jsonl").write_text("{}\n")
 
     def check(self, *args: str, **env: str) -> subprocess.CompletedProcess:
         return self.run("check.sh", *args, package=self.installed, **env)
@@ -275,6 +303,9 @@ class Launch(World):
     def build_engine(self) -> subprocess.CompletedProcess:
         (self.prefix / "assets/engine/yolov8n.engine").unlink(missing_ok=True)
         return self.run("build-engine.sh", package=self.installed, stdin="BUILD\n")
+
+    def fetch_assets(self, *args: str) -> subprocess.CompletedProcess:
+        return self.run("fetch-assets.sh", *args, package=self.installed)
 
     def record_artifacts(self, *args: str) -> subprocess.CompletedProcess:
         return self.run("record-artifacts.sh", *args, package=self.installed)
@@ -366,11 +397,12 @@ class Terminal:
 
 
 @pytest.fixture
-def launch(tmp_path: Path) -> Launch:
+def launch(tmp_path: Path):
     status = Path("/proc/self/status")
     if not status.exists() or not re.search(r"^THP_enabled:\s*1$", status.read_text(), re.M):
         pytest.skip("the launcher requires transparent huge pages enabled for the shell (Linux)")
-    return Launch(tmp_path)
+    yield Launch(tmp_path)
+    stop_leftovers(tmp_path)  # a test that failed half-way leaves no launcher or stand-in behind for the next one
 
 
 def sha(text: str) -> str:
@@ -442,6 +474,19 @@ def missing(launch: Launch, case: str) -> dict[str, str]:
     elif case == "face_adapter_removed":
         path = launch.data / "config/live.yaml"
         path.write_text("".join(line for line in path.read_text().splitlines(True) if "legacy-deepface" not in line))
+    elif case == "face_adapter_changed":  # still there, but not as this package expects it: never silently left out
+        path = launch.data / "config/live.yaml"
+        path.write_text(path.read_text().replace("resource_profile_id: step4cand-demo-20261007T090339Z",
+                                                 "resource_profile_id: a-profile-nobody-accepted"))
+    elif case == "scene_adapter_disabled":
+        path = launch.data / "config/live.yaml"
+        text = path.read_text()
+        scene = next(line for line in text.splitlines() if "llama-lfm2-vl-scene" in line)
+        path.write_text(text.replace(scene, scene.replace("enabled: true", "enabled: false")))
+    elif case == "another_adapter":
+        path = launch.data / "config/live.yaml"
+        path.write_text(path.read_text() + '  - {adapter_id: an-adapter-of-somebody, contract_version: 1, '
+                        'implementation_revision: "1", enabled: true, input_kinds: [frame], output_kinds: [scene.report], timeout_ms: 1000}\n')
     elif case == "notifications_added":
         path = launch.data / "config/live.yaml"
         path.write_text(path.read_text() + "this_is_not_a_setting: true\n")
@@ -463,7 +508,11 @@ def missing(launch: Launch, case: str) -> dict[str, str]:
     ("edited_package", "differ from their checksums"),
     ("stray_module", "files that are not part of it: app/src/sentinel/extra.py"),
     ("no_configuration", "your configuration is not at"),
-    ("face_adapter_removed", "the face adapter is not as expected"),
+    # without its adapter face recognition is not selected, and the main stream this configuration names is its alone
+    ("face_adapter_removed", "the stream profile is 'main_single' in"),
+    ("face_adapter_changed", "the face adapter is not as expected"),
+    ("scene_adapter_disabled", "the scene adapter is not enabled"),
+    ("another_adapter", "the configuration names an adapter this package does not start"),
     ("notifications_added", "the configuration did not validate"),
 ])
 def test_whatever_is_missing_or_refused_stops_the_check_and_the_launch_with_what_to_do(
@@ -709,7 +758,11 @@ def test_the_build_steps_note_what_they_built_and_the_record_holds_only_what_was
     assert launch.record.stat().st_mode & 0o777 == 0o600
     text = launch.record.read_text()
     document = json.loads(text)
-    assert sorted(document) == ["artifacts", "created_utc", "package", "platform", "purpose", "resource_validation", "schema"]
+    assert sorted(document) == ["artifacts", "created_utc", "features", "package", "platform", "purpose",
+                                "resource_validation", "schema"]
+    # made for what this installation's configuration enables (the full profile here), and it says so
+    assert document["features"] == ["core", "face", "chat"] and document["schema"] == "sentinel-device-artifacts/2"
+    assert "record_features=core,face,chat" in recorded.stdout
     assert document["resource_validation"] == "pending" and "it is not a resource profile and measures nothing" in document["purpose"]
     for word in ("steady", "peak", "fps", "profile_id", "criteria", str(launch.prefix), str(launch.data), str(launch.home)):
         assert word not in text.replace("resource profile", ""), word  # no measurement and no path of the installation
@@ -738,7 +791,8 @@ def test_the_build_steps_note_what_they_built_and_the_record_holds_only_what_was
     read = device_artifacts.load(launch.record)
     assert read.files["detector_engine"].sha256 == digest(engine)
     assert read.startup_entry(scene=True)["resource_validation"] == "pending"
-    assert device_artifacts.PURPOSE == document["purpose"] and device_artifacts.SCHEMA == document["schema"]
+    assert device_artifacts.PURPOSE_V2 == document["purpose"] and device_artifacts.SCHEMA_V2 == document["schema"]
+    assert read.features == device_artifacts.FEATURES and set(read.files) == set(device_artifacts.ROLES)
     assert device_artifacts.llama_problem(read, model_set="lfm3-vl", library_names=tuple(LIBRARIES)) == (
         "the llama.cpp build is not https://github.com/ggml-org/llama.cpp at the pinned commit "
         "19cce6919992fdffd92e0ac152caaf1e2b8f254e")  # read, and judged by the runtime's own pins (the fixture's repository)
@@ -1143,7 +1197,8 @@ def test_a_launch_with_a_record_keeps_every_gate_and_says_that_nothing_was_valid
     script = (launch.installed / "start.sh").read_text()  # the gates and limits are the accepted launcher's, as they were
     for line in ("DURATION_S=3600  # the guard's own maximum", "FLOOR=$((5647138816 + HELD_PICTURES_BYTES))",
                  "IN_USE_LIMIT=$((1327566848 - HELD_PICTURES_BYTES))", '[ "$A" = START ] || stop_now "you did not type START"',
-                 '--require-ready face_chat_windows --scene-layers 25/25 --duration-s "$DURATION_S" --ready-timeout-s 300'):
+                 "11) READY=(--require-ready face_chat_windows --scene-layers 25/25) ;;",
+                 '"${G[@]}" --out "$OBS/guard" "${READY[@]}" --duration-s "$DURATION_S" --ready-timeout-s 300 -- \\'):
         assert line in script, line
     declined = Terminal(launch, "--device-artifacts", str(record))
     to_the_start_prompt(declined)

@@ -54,22 +54,27 @@ python3 -I -B "$HERE/lib/beta.py" install --source "$HERE" --prefix "$PREFIX" --
 cat <<NEXT
 
 Installed. Nothing was started, and nothing starts by itself.
+A new installation is set up for CORE MONITORING: person detection and tracking, your zones, incidents kept on this
+device and the live view. It needs no enrollment, no passphrase and no optional model. An installation that was
+already configured keeps its configuration, and with it what it starts.
 NOTE: on a Jetson other than the reference device, the default check and launch are REFUSED: the default admission
-admits only the reference device's own detector engine, llama.cpp build and model-file copies. Your own files can be
-used only through the opt-in device-artifacts route, for experimental validation runs: it identifies your files by a
-record made here, and validates nothing about this device's resources. It has never been run on another device.
-QUICKSTART.md, section 1, explains.
-Next, in this order (QUICKSTART.md explains each; all run from $PREFIX/package):
+admits only the reference device's own detector engine. Your own engine can be used only through the opt-in
+device-artifacts route: it identifies your files by a record made here, and validates nothing about this device's
+resources. It has never been run on another device. QUICKSTART.md, section 1, explains.
+Next, for core monitoring, in this order (QUICKSTART.md explains each; all run from $PREFIX/package):
   bash setup-env.sh       the Python environment (downloads the pinned packages)
-  bash fetch-assets.sh    the model files (downloads, each checked against its checksum)
-  bash guarded-build.sh llama --jobs 2   llama.cpp at the pinned commit, built on this device, under the memory monitor
+  bash fetch-assets.sh    the detector weights (a download, checked against its checksum)
   bash guarded-build.sh engine           the detector's TensorRT engine, built on this device, under the memory monitor
-                          (prepare memory yourself first: QUICKSTART.md, 'Building on this device'; the two build
-                          scripts can also be run by themselves: bash build-llama.sh, bash build-engine.sh)
-  bash identity.sh ...    your own enrollment, with your recorded consent
+                          (prepare memory yourself first: QUICKSTART.md, 'Building on this device'; the build script
+                          can also be run by itself: bash build-engine.sh)
   bash record-artifacts.sh                the record of this device's own files (reads them; changes nothing)
   bash check.sh --device-artifacts FILE   everything checked offline; the camera stays closed
   bash start.sh --device-artifacts FILE   the manual launch; the camera opens only after you type START
 (FILE is the record's path, which record-artifacts.sh prints. Without --device-artifacts, check.sh and start.sh use
 the default admission, which passes on the reference device only.)
+Optional, each by itself, each an experimental validation-run feature (QUICKSTART.md, section 7):
+  face recognition   bash fetch-assets.sh --features face; bash identity.sh ... (your own enrollment, with your
+                     recorded consent); its two lines in your configuration; a new record
+  visual chat        bash fetch-assets.sh --features chat; bash guarded-build.sh llama --jobs 2; its line in your
+                     configuration; a new record
 NEXT

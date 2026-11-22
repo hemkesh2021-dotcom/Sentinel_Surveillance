@@ -1,11 +1,31 @@
 # Sentinel personal beta: your configuration (written once by install.sh, never overwritten).
-# It holds no address, password or passphrase: start.sh asks for those, hidden, at each launch.
-# You may change the camera's id. check.sh refuses a file whose thresholds, stream profile, notification channels,
-# display labels or adapters differ from the accepted build's: the two adapters below name the resource profiles the
-# accepted build admits, and are not yours to edit.
+# It holds no address, password or passphrase: start.sh asks for the camera address, hidden, at each launch.
+#
+# This file decides what a launch starts. As written it is CORE MONITORING: person detection and tracking, your
+# zones, incidents kept on this device, and the live view. Nobody is enrolled, no gallery or passphrase exists, and
+# no optional model is downloaded, built or loaded. It reads the camera's SUB stream.
+#
+# You may change the camera's id and add zones. check.sh refuses a file whose notification channels, or (with face
+# recognition) thresholds or display labels, differ from the accepted build's.
 config_version: 1
 camera: {id: cam-1}
-capture: {stream_profile: main_single}
-adapters:
-  - {adapter_id: llama-lfm2-vl-scene, contract_version: 1, implementation_revision: "1", enabled: true, input_kinds: [frame], output_kinds: [scene.report], model_revision: lfm3-vl-2b-qad-q4_0, resource_profile_id: step4cand-lfm3cap-20261028T174508Z, timeout_ms: 8000}
-  - {adapter_id: legacy-deepface-facenet512-yunet, contract_version: 1, implementation_revision: "1", enabled: true, input_kinds: [frame], output_kinds: [face.observation], model_revision: facenet512-yunet-deepface-0.0.99, resource_profile_id: step4cand-demo-20261007T090339Z, timeout_ms: 3000}
+
+# Zones are optional: with none, people are still detected and tracked, and no zone alert can occur. A zone is a
+# polygon in fractions of the picture ([x, y]; x to the right, y downwards). A person is in it while the bottom
+# centre of their box is. "restricted" records an incident when a person stays in the zone for min_duration_s.
+# The whole view is a zone like any other, and only if you write it: polygon [[0, 0], [1, 0], [1, 1], [0, 1]].
+# Editing a zone changes its rule revision: the next entry opens a new incident linked to the earlier one.
+# zones:
+#   - {zone_id: door, rule: restricted, polygon: [[0.5, 0.5], [1.0, 0.5], [1.0, 1.0], [0.5, 1.0]], min_duration_s: 1.0}
+
+# Optional features. Each is an experimental validation-run feature with its own requirements (QUICKSTART.md,
+# section 7), and each is started only if its line below is uncommented. The adapter lines name the resource
+# profiles the accepted build admits: uncomment them exactly as they are, they are not yours to edit.
+#   - Visual chat (scene analysis and chat): needs the llama.cpp build and the scene model. Uncomment "adapters:" and
+#     the llama-lfm2-vl-scene line.
+#   - Face recognition: needs your own enrollment and the face weights, and reads the camera's MAIN stream.
+#     Uncomment "adapters:", the legacy-deepface-facenet512-yunet line and the capture line.
+# capture: {stream_profile: main_single}
+# adapters:
+#   - {adapter_id: llama-lfm2-vl-scene, contract_version: 1, implementation_revision: "1", enabled: true, input_kinds: [frame], output_kinds: [scene.report], model_revision: lfm3-vl-2b-qad-q4_0, resource_profile_id: step4cand-lfm3cap-20261028T174508Z, timeout_ms: 8000}
+#   - {adapter_id: legacy-deepface-facenet512-yunet, contract_version: 1, implementation_revision: "1", enabled: true, input_kinds: [frame], output_kinds: [face.observation], model_revision: facenet512-yunet-deepface-0.0.99, resource_profile_id: step4cand-demo-20261007T090339Z, timeout_ms: 3000}

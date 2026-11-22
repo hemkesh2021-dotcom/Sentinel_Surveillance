@@ -699,7 +699,65 @@ def test_readiness_met_needs_the_whole_marker_and_the_keys_are_the_runtimes(mod)
     assert mod.TRACKING_SETTING_KEYS == SETTING_KEYS
     assert mod.READINESS == ("tracking_diagnostic", "landmark_diagnostic", "face_chat",  # sessions 90 and 103 added two
                              "face_windows", "face_chat_windows",  # route B (session 116, part 17) added two
-                             "face_windows_capture_raw", "face_windows_shadow")  # the multi-pose comparison's two
+                             "face_windows_capture_raw", "face_windows_shadow",  # the multi-pose comparison's two
+                             "core", "core_chat")  # beta.2: the detector and tracker alone, or with visual chat
+
+
+# ---------------------------------------------------------------- beta.2: core readiness (no face, no enrollment)
+
+CORE_STARTING = {"run": "starting", "startup": {
+    "memory_policy": {"thp": "workload_disabled", "model_file_release": "post_load"},
+    "detector_memory_before": {"MemFree": 4_000_000_000}, "detector_problem": None, "scene_problem": None,
+    "notifier_problems": {}, "live_preview": {"max_width": 640}, "feature_controls": {"live_view": True}}}
+
+
+def test_core_readiness_is_a_loaded_detector_on_the_substream_with_nothing_else_started(mod, tmp_path) -> None:
+    startup = CORE_STARTING["startup"]
+    assert mod.readiness_problem("core", startup) is None
+    for change, told in (
+            ({"detector_problem": "engine_hash_mismatch"}, "detector_problem:engine_hash_mismatch"),
+            ({"detector_problem": "memfree_below_minimum"}, "detector_problem:memfree_below_minimum"),
+            ({"face": {"validation_run": True, "identities_enrolled": 1}}, "face_started"),
+            ({"face_problem": "no_identities_enrolled"}, "face_started"),
+            ({"scene_server": {"state": "ready", "problem": None, "layers": "25/25", "vision_on_gpu": True}},
+             "scene_or_chat_started"),
+            ({"chat": dict(mod.CHAT_VALIDATION_AVAILABLE)}, "scene_or_chat_started"),
+            ({"stream": {"profile": "main_single"}}, "stream_profile_inconsistent")):
+        assert mod.readiness_problem("core", {**startup, **change}) == told, change
+    assert mod.readiness_problem("core", None) == "startup_missing"
+    # a full-profile run is not a core run, and a core run is none of the others
+    full = {**startup, "face": dict(mod.WINDOWS_FACE), "stream": {"profile": "main_single"}}
+    assert mod.readiness_problem("core", full) == "stream_profile_main_single"
+    for other in ("face_chat", "face_windows", "face_chat_windows", "tracking_diagnostic", "landmark_diagnostic"):
+        assert mod.readiness_problem(other, startup) is not None, other
+    # supervised: met counts from the starting line; a detector that did not load is stopped at once, exit 1
+    for name in ("met", "broken"):
+        (tmp_path / name).mkdir()
+    result, _ = run(mod, tmp_path / "met", FakeBackend(ready_s=3, stop_s=1, starting=CORE_STARTING), duration_s=10.0,
+                    require_ready="core")
+    assert result["status"] == "duration_stop" and result["readiness"] == {
+        "required": "core", "met": True, "reason": None, "starting_after_s": result["readiness"]["starting_after_s"]}
+    broken = {"run": "starting", "startup": {**startup, "detector_problem": "engine_hash_mismatch"}}
+    result, _ = run(mod, tmp_path / "broken", FakeBackend(ready_s=3, stop_s=1, starting=broken), duration_s=10.0,
+                    require_ready="core")
+    assert result["status"] == "readiness_refused"
+    assert result["readiness"]["reason"] == "detector_problem:engine_hash_mismatch"
+
+
+def test_core_chat_readiness_adds_the_scene_server_and_chat_and_still_no_face(mod) -> None:
+    server = {"state": "ready", "problem": None, "layers": "25/25", "vision_on_gpu": True}
+    startup = {**CORE_STARTING["startup"], "scene_server": server, "chat": dict(mod.CHAT_VALIDATION_AVAILABLE)}
+    assert mod.readiness_problem("core_chat", startup, "25/25") is None
+    assert mod.readiness_problem("core_chat", startup) == "scene_server_not_ready"  # 17/17 unless the count is given
+    assert mod.readiness_problem("core", startup) == "scene_or_chat_started"
+    for change, told in (
+            ({"scene_problem": "server_failed:exit"}, "scene_problem:server_failed:exit"),
+            ({"scene_server": {**server, "vision_on_gpu": False}}, "scene_server_not_ready"),
+            ({"scene_server": None}, "scene_server_not_ready"),
+            ({"chat": None}, "chat_missing"),
+            ({"chat": {"state": "paused", "reason": "x"}}, "chat_not_available_as_validation_run:paused"),
+            ({"face": {"validation_run": True, "identities_enrolled": 1}}, "face_started")):
+        assert mod.readiness_problem("core_chat", {**startup, **change}, "25/25") == told, change
 
 
 def test_a_clean_exit_before_the_starting_line_never_meets_the_requirement(mod, tmp_path, monkeypatch) -> None:

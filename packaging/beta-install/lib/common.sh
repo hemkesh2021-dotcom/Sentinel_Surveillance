@@ -42,6 +42,22 @@ beta_load_paths() {
   [ -d "$DATA_DIR" ] || beta_stop "the data directory recorded at installation is not there: $DATA_DIR"
 }
 
+# beta_features: after beta_load_paths and beta_local_env, where the Python environment exists. What a launch starts
+# is what the tester's configuration enables, as the runtime itself reads the file (`sentinel config validate`; nothing
+# is opened or loaded): core monitoring always, face recognition and visual chat each only with its adapter enabled.
+# Sets FEATURES ("core", "core,face", "core,chat" or "core,face,chat"). start.sh makes the same reading, and also
+# refuses an adapter that is in the file but is not as this package expects it.
+beta_features() {
+  local valid
+  [ -x "$RT_PY" ] || beta_stop "the Python environment is not there ($VENV). Run: bash $PKG/setup-env.sh"
+  [ -f "$CONFIG" ] || beta_stop "your configuration is not at $CONFIG. Run install.sh again from the extracted archive: it writes the file when it is missing"
+  valid="$(cd "$APP" && env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src "DEEPFACE_HOME=$DEEPFACE_HOME_DIR" "$RT_PY" -m sentinel.cli config validate "$CONFIG" 2>&1)" \
+    || { printf '%s\n' "$valid" >&2; beta_stop "the configuration did not validate ($CONFIG)"; }
+  FEATURES=core
+  if grep -q '^  adapter legacy-deepface-facenet512-yunet: enabled ' <<<"$valid"; then FEATURES="$FEATURES,face"; fi
+  if grep -q '^  adapter llama-lfm2-vl-scene: enabled ' <<<"$valid"; then FEATURES="$FEATURES,chat"; fi
+}
+
 # beta_local_env PKG: after beta_load_paths, in every script that downloads, builds, imports a library or launches.
 # Every cache, settings and temporary location the installed libraries support is given a directory inside this
 # installation (<prefix>/cache/..., <prefix>/tmp; lib/beta.py local-env makes and checks them), exported for this

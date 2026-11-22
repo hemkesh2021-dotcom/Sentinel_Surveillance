@@ -50,12 +50,14 @@ APP_TREE = "src/sentinel"
 # package ships the accepted code only.
 _ROUTE_RUN_WITH = ("synthetic tests on the reference device only (temporary directories, synthetic files, stand-ins); "
                    "never on another device, and no run with a camera or a model has used it")
-# The two files that read and judge a record: besides those tests, the same bytes ran once on real files.
-_ROUTE_RUN_ON_A_REAL_RECORD = (
-    "synthetic tests (temporary directories, synthetic files, stand-ins); and once on the reference device, with "
-    "revision 5 and these same bytes: the record of that device's own real builds was read and the route's "
-    "decisions made for it by lib/admission_check.py (2026-11-15; no camera, no model loaded, no launch). Never on "
-    "another device, and no run with a camera or a model has used it")
+# The two files that read and judge a record. Revision 5's form of each ran once on real files; revision 10 changed
+# both (a record names its features; a run of the detector alone), so the bytes packaged now have synthetic tests only.
+_ROUTE_RUN_AFTER_A_REAL_RECORD = (
+    "synthetic tests only (temporary directories, synthetic files, stand-ins) for the bytes packaged now, which "
+    "revision 10 changed. An earlier form of this file, revision 5's, ran once on the reference device: the record "
+    "of that device's own real builds was read and the route's decisions made for it by lib/admission_check.py "
+    "(2026-11-15; no camera, no model loaded, no launch). Never on another device, and no run with a camera or a "
+    "model has used it")
 # Revision 10, which observations may notify a channel (the beta.2 fix S1/T2): the same statement for each file.
 _NOTIFY_RUN_WITH = (
     "synthetic tests on the reference device only: temporary databases, synthetic observations, a stand-in notifier, "
@@ -65,26 +67,37 @@ CHANGED_SINCE_ACCEPTED = {
     "benchmarks/runner/step5_guard.py": (
         "process ownership in the memory guard (session 116, part 40): after a run it signals only processes that "
         "descend from it, by number and start time through a process handle; another llama-server of the same user "
-        "is reported and never signalled; memory limits, readiness checks and deadlines are unchanged",
+        "is reported and never signalled; memory limits and deadlines are unchanged. Revision 10 adds two readiness "
+        "requirements beside the accepted ones, which are unchanged: core (the detector loaded and the tracker was "
+        "built, on the substream, with no face recognition, scene server or chat started) and core_chat (the same "
+        "with the scene server ready and chat available as a validation run)",
         "synthetic and stand-in-process tests on the reference device only; no guarded run with a camera or a model "
         "has used this guard"),
     "src/sentinel/device_artifacts.py": (
         "a new file (session 116, part 41), the device-artifacts route: reads a record of the tester's own detector "
         "engine, llama.cpp build and model files, strictly; refuses a record that is malformed, that claims more "
         "than 'pending' for resource validation, or whose built files were not made by the package's own steps with "
-        "the pinned source, options and tools; it admits nothing and measures nothing", _ROUTE_RUN_ON_A_REAL_RECORD),
+        "the pinned source, options and tools; it admits nothing and measures nothing. Revision 10: a record names "
+        "the features it was made for (schema 2: core, face, chat) and holds exactly their files, so core "
+        "monitoring's record is the detector engine alone; a run that asks for a feature the record does not name "
+        "is refused; a schema-1 record is read as before, as the full profile's", _ROUTE_RUN_AFTER_A_REAL_RECORD),
     "src/sentinel/demo_runtime.py": (
         "the device-artifacts route (session 116, part 41): only with a record, and only in a --face-validation run, "
         "the engine, the llama.cpp build, the model files and the face weights are compared with the device's own "
         "record instead of the reference device's records, by the same startup rule; every other admission rule, "
         "the configuration checks against the accepted profile and the memory policy are unchanged; the starting "
-        "line then says that resource validation is pending. Without a record nothing differs",
-        _ROUTE_RUN_ON_A_REAL_RECORD),
+        "line then says that resource validation is pending. Without a record nothing differs. Revision 10: a "
+        "record is also accepted for a run of the detector and tracker alone (core monitoring: no face, scene or "
+        "chat) and for scene analysis with chat as a --chat-validation run without face recognition, and never "
+        "for a feature the record does not name; a face validation run on a schema-1 record starts as before",
+        _ROUTE_RUN_AFTER_A_REAL_RECORD),
     "src/sentinel/cli.py": (
         "the device-artifacts route (session 116, part 41): the option --device-artifacts FILE of `sentinel run`, "
         "refused without --face --face-validation and for a record that cannot be read; the detector is then given "
         "the recorded engine's SHA-256 as its pin. Without the option the command decides as before, with one "
-        "difference in how it is typed: the abbreviation --d, which used to select --data-dir, is now ambiguous",
+        "difference in how it is typed: the abbreviation --d, which used to select --data-dir, is now ambiguous. "
+        "Revision 10: the option is also taken for a run of the detector alone and for --scene --chat "
+        "--chat-validation without --face",
         _ROUTE_RUN_WITH),
     VERSION_FILE: (
         "the version string only (session 116, parts 48 and 49): 2.0.0b1, for the pre-release v2.0.0-beta.1, where "
@@ -147,15 +160,55 @@ PREVIOUS_PACKAGE_NAME = "sentinel-personal-beta-949da67-mod960fcc3-r9"
 # VERSION names every file of the package that differs from it: those files have real-device evidence from nobody.
 REAL_EVIDENCE_PACKAGE_COMMIT = "34809141654f4d7729e72cb6a5ce0eb6fadf1125"
 REAL_EVIDENCE_PACKAGE_NAME = "sentinel-personal-beta-949da67-mod79c18d4-r5"
+# Revision 10, enrollment-free core monitoring (beta.2 P1/E26/O2/O1): the same statement for each launcher file.
+_CORE_RUN_WITH = ("offline only: the package's tests with temporary directories, synthetic files and stand-ins for the "
+                  "runtime, the memory guard and the camera. No launch, on any device, has used it")
 PACKAGE_FILES_CHANGED = {
-    "QUICKSTART.md": "twelve application files, not six, are named as not the accepted build's: the six of "
-                     "revision 10 decide which observations may notify a channel, and two of them keep an incident "
-                     "to one rule revision after a zone edit; this revision's name in the two "
-                     "lines that check and unpack the archive; which revision changed what, and that revision 10 is "
-                     "in development and not released. No step, command, limit or figure of the procedure is changed",
-    "README.md": "what revisions 6 to 10 changed: revision 10 is in development, not released, and changes six "
-                 "application files (which observations may notify a channel; an incident per rule revision after "
-                 "a zone edit), checked with synthetic tests only",
+    "QUICKSTART.md": "revision 10, in development and not released: core monitoring is what a new installation "
+                     "starts, with no enrollment, passphrase or optional model; the two optional features, each by "
+                     "itself; the read-only Ready state, the bounded wait and the lighter launch; a record that "
+                     "names its features; twelve application files, not six, named as not the accepted build's; "
+                     "this revision's name in the two lines that check and unpack the archive",
+    "README.md": "what revisions 6 to 10 changed: revision 10 is in development, not released; a new installation "
+                 "is core monitoring and needs no enrollment; which steps an optional feature adds; twelve changed "
+                 "application files, checked with synthetic tests only",
+    "start.sh": "a launch starts what the configuration enables: core monitoring always, face recognition and "
+                "visual chat each only with its adapter. Core monitoring needs the detector engine alone: no "
+                "enrollment, passphrase, face weights, llama.cpp build or scene model is looked for, and the guard "
+                "is told to require a loaded detector (core) instead of face and chat. Before START nothing is "
+                "closed, stopped or dropped for a launch without visual chat: memory is read, a shortage is said "
+                "with a bounded, cancellable wait and a fresh reading, a lighter launch is offered only for the "
+                "operator to choose, and memory is read again immediately before the camera is opened. An "
+                "interrupt or a lost terminal before that ends the launch with nothing started. With visual chat "
+                "the accepted launcher's preparation (CLOSE, PREPARE) and its three memory figures are unchanged",
+    "check.sh": "its description only: what the check covers for each feature (start.sh makes the checks)",
+    "configure.sh": "its description only: paths are shown by the feature that needs them (lib/beta.py)",
+    "fetch-assets.sh": "downloads the files of the features asked for: by default the detector weights alone (core "
+                       "monitoring); --features face, chat or both adds an optional feature's files",
+    "record-artifacts.sh": "the record is made for the features the configuration enables, and names them: for core "
+                           "monitoring the detector engine alone",
+    "install.sh": "the closing text only: a new installation is core monitoring, the steps it needs, and what each "
+                  "optional feature adds; installation itself is unchanged",
+    "templates/live.yaml": "the configuration written into a new data directory is core monitoring: no adapter, "
+                           "the substream, zones explained; the two optional features' lines are there as comments. "
+                           "An existing configuration is never overwritten and keeps what it enables",
+    "lib/beta.py": "assets by feature: verify-assets and fetch-assets take --features and leave the files of a "
+                   "feature that is not selected alone; configure shows each path under the feature that needs it "
+                   "and no longer tells a core user to enroll",
+    "lib/artifacts.py": "the device-artifacts record names its features (schema 2) and holds exactly their files; "
+                        "a schema-1 record of an earlier revision is still read and verified as the full profile's; "
+                        "verify takes the launch's features, refuses a launch of a feature the record does not "
+                        "name, and checks only the files the launch uses",
+    "lib/admission_check.py": "takes the launch's features: core monitoring's decisions always (stream profile, "
+                              "notification channels, the detector engine), face recognition's and visual chat's "
+                              "only when the launch starts them; a record that does not name a feature refuses it. "
+                              "For the full selection every line is what it was",
+    "lib/common.sh": "beta_features: what the configuration enables, read by the runtime's own `config validate`",
+    "lib/features.py": "the summary a launch prints of what it started is given what the launch asked for: a feature "
+                       "that was not selected is said to be not selected, not unavailable, and core monitoring is "
+                       "named first; for the full selection the summary is what it was",
+    "lib/launch_gate.py": "a new file: whether the memory guard would start a run now, asked of the guard's own "
+                          "code with one reading; changes nothing and defines no limit of its own",
 }
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
@@ -307,8 +360,13 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
                "(THIRD_PARTY_NOTICES.md)\n"
                "launch=the default admission admits only the reference device's own detector engine, llama.cpp build "
                "and model-file copies, and REFUSES on another Jetson. The opt-in device-artifacts route "
-               "(QUICKSTART.md, section 1) identifies a tester's own files for experimental validation runs and "
+               "(QUICKSTART.md, section 1) identifies a tester's own files, for core monitoring (the detector "
+               "engine alone; no enrollment) and for experimental validation runs of the optional features, and "
                "validates nothing about that device's resources (resource validation pending)\n"
+               "core_monitoring=what a new installation starts: person detection and tracking, zones, incidents on "
+               "the device, the live view; face recognition and visual chat only if the tester's configuration "
+               "enables them. NEVER LAUNCHED on any device: its memory need is not measured, and the launcher uses "
+               "the memory guard's existing start conditions for it (on-device admission evidence pending)\n"
                "route_verified=with revision 5, once, on the reference device's own real builds: the record, its "
                "verification and the route's decisions for that record (2026-11-15; no camera, no model loaded). "
                "check.sh stopped there at the missing enrollment, as it must: the complete check and a launch through "
@@ -326,10 +384,13 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
                "(one file of the application, the dashboard's script: how the Ask panel's conversation is followed "
                "while it is resized) and for this revision's changes (six files of the application: which "
                "observations may notify a channel, the incident database's schema 4, and a linked successor incident "
-               "after a zone's rule is edited) alike: no file of this "
+               "after a zone's rule is edited; the guard's core readiness and the route's record of features; the "
+               "launcher's core monitoring without enrollment, its read-only Ready state and bounded wait) alike: "
+               "no file of this "
                "revision that differs from revision 5 (package_files_without_real_device_evidence above, the "
-               "application's version file, the dashboard's script and those six files) has run a download, a "
-               "build, an export, a model, a camera or a notification on any device\n")
+               "application's version file, the dashboard's script, those six files, the guard and the route's "
+               "three files) has run a download, a build, an export, a model, a camera or a notification on any "
+               "device in the form packaged here\n")
     members["VERSION"] = version.encode()
     sums = "".join(f"{hashlib.sha256(members[path]).hexdigest()}  {path}\n" for path in sorted(members))
     members["SHA256SUMS"] = sums.encode()
