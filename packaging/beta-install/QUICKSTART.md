@@ -41,6 +41,10 @@ package itself that changed since revision 9. Everything else under `app/` equal
   for a notification channel; a confirmed zone entry is, as before. The incident database moves to schema 4 the
   first time this revision opens it, and earlier revisions then refuse that database. This package's launcher
   keeps notification channels off, so nothing here changes what a launch from it sends: nothing.
+- An incident per rule definition (revision 10; in two of those six files, `incidents/service.py` and
+  `status_page.py`): after you edit a zone, the first entry seen under the new definition opens a new incident
+  linked to the earlier one instead of joining it, and an incident's page names its rule revision. Entries under
+  one definition are grouped by the merge window as before.
 
 **What has run where.** Revision 5 of this package ran for real on the reference device, without a camera: the
 installation, the Python environment, the downloads, both builds, the record of the built files, its verification
@@ -172,8 +176,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod3e9afea-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod3e9afea-r10.tar.gz && cd sentinel-personal-beta-949da67-mod3e9afea-r10
+sha256sum -c sentinel-personal-beta-949da67-mod9ecdfd3-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod9ecdfd3-r10.tar.gz && cd sentinel-personal-beta-949da67-mod9ecdfd3-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -553,7 +557,8 @@ the dashboard's script, checked in a test browser with synthetic data (headless 
 anchoring switched off for the conversation; not in a browser that has no scroll anchoring). This revision, 10
 (in development, not released): which observations may notify a channel, checked with synthetic incident databases,
 synthetic observations, a stand-in notifier and the upgrade of a synthetic database written by the released
-v2.0.0-beta.1 code; no notification provider was called. **Nothing that
+v2.0.0-beta.1 code; no notification provider was called. And the linked successor incident after a zone edit,
+checked with synthetic zone observations and the same synthetic database. **Nothing that
 revisions 6, 7, 8, 9 or 10 changed has run a download, a build, an export, a model or a camera on any device.**
 
 **Not verified:** anything on another device; stock JetPack 6 on Ubuntu 22.04 (JetPack's `python3-libnvinfer`

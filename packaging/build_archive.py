@@ -111,8 +111,11 @@ CHANGED_SINCE_ACCEPTED = {
         "which observations may notify a channel (revision 10, S1/T2): outbox rows are queued only for evidence that "
         "may notify, both when an incident opens and when its severity rises, and the incident records the highest "
         "severity such evidence supported (notifiable_severity). An advisory that no detector confirmed still opens, "
-        "joins and raises the incident shown on the device, and queues nothing. Severity thresholds, deduplication, "
-        "correlation and the lifecycle are unchanged", _NOTIFY_RUN_WITH),
+        "joins and raises the incident shown on the device, and queues nothing. Severity thresholds, deduplication "
+        "and the lifecycle are unchanged. Correlation changes in one way (revision 10, E22): an entry observed under "
+        "another rule revision of the same zone, after the zone was edited, opens a linked successor incident "
+        "instead of joining the incident of the earlier definition; entries of one revision follow the merge window "
+        "as before, and the stored correlation key is unchanged", _NOTIFY_RUN_WITH),
     "src/sentinel/storage/database.py": (
         "incident database schema 4 (revision 10, S1/T2): incidents.notifiable_severity and outbox.withdrawn. The "
         "upgrade withdraws the alerts that an earlier build queued for a scene-model-only advisory and that were "
@@ -127,8 +130,9 @@ CHANGED_SINCE_ACCEPTED = {
     "src/sentinel/status_page.py": (
         "which observations may notify a channel (revision 10, S1/T2): the dashboard shows a withdrawn alert as "
         "withdrawn, not failed, counts it apart, and says on an incident's page when the incident is kept on the "
-        "device. It still reads a database of an earlier schema without migrating it. Nothing else of the page is "
-        "changed", _NOTIFY_RUN_WITH),
+        "device. It still reads a database of an earlier schema without migrating it. An incident's page also names "
+        "the rule revision its evidence was observed under (revision 10, E22). Nothing else of the page is changed",
+        _NOTIFY_RUN_WITH),
     "src/sentinel/chat_evidence.py": (
         "which observations may notify a channel (revision 10, S1/T2): chat's recorded-fact answer about alerts "
         "names a withdrawn alert as withdrawn, not failed. It still reads a database of an earlier schema",
@@ -145,11 +149,13 @@ REAL_EVIDENCE_PACKAGE_COMMIT = "34809141654f4d7729e72cb6a5ce0eb6fadf1125"
 REAL_EVIDENCE_PACKAGE_NAME = "sentinel-personal-beta-949da67-mod79c18d4-r5"
 PACKAGE_FILES_CHANGED = {
     "QUICKSTART.md": "twelve application files, not six, are named as not the accepted build's: the six of "
-                     "revision 10 decide which observations may notify a channel; this revision's name in the two "
+                     "revision 10 decide which observations may notify a channel, and two of them keep an incident "
+                     "to one rule revision after a zone edit; this revision's name in the two "
                      "lines that check and unpack the archive; which revision changed what, and that revision 10 is "
                      "in development and not released. No step, command, limit or figure of the procedure is changed",
     "README.md": "what revisions 6 to 10 changed: revision 10 is in development, not released, and changes six "
-                 "application files (which observations may notify a channel), checked with synthetic tests only",
+                 "application files (which observations may notify a channel; an incident per rule revision after "
+                 "a zone edit), checked with synthetic tests only",
 }
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
@@ -319,7 +325,8 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
                "designation and version string, how two documents name the licence file), for revision 9's change "
                "(one file of the application, the dashboard's script: how the Ask panel's conversation is followed "
                "while it is resized) and for this revision's changes (six files of the application: which "
-               "observations may notify a channel, and the incident database's schema 4) alike: no file of this "
+               "observations may notify a channel, the incident database's schema 4, and a linked successor incident "
+               "after a zone's rule is edited) alike: no file of this "
                "revision that differs from revision 5 (package_files_without_real_device_evidence above, the "
                "application's version file, the dashboard's script and those six files) has run a download, a "
                "build, an export, a model, a camera or a notification on any device\n")

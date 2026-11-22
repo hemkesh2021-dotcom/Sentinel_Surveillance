@@ -680,6 +680,12 @@ def test_the_package_ships_the_corrected_guard_and_names_it_as_changed() -> None
         assert "keeps notification channels off" in run_with, path
     reason = next(line for line in version if line.startswith("changed_file_reason=app/src/sentinel/storage/database.py: "))
     assert "schema 4" in reason and "marked, never deleted" in reason and "Earlier builds refuse a schema-4 database" in reason
+    # and E22, in two of them: an incident per rule revision after a zone edit, named on its page
+    reason = next(line for line in version if line.startswith("changed_file_reason=app/src/sentinel/incidents/service.py: "))
+    assert "(revision 10, E22)" in reason and "opens a linked successor incident" in reason
+    assert "the stored correlation key is unchanged" in reason
+    reason = next(line for line in version if line.startswith("changed_file_reason=app/src/sentinel/status_page.py: "))
+    assert "names the rule revision its evidence was observed under (revision 10, E22)" in reason
     # the beta name is a release designation: the package says so, and its status line is what it was
     assert ("release_designation=v2.0.0-beta.1: the name of a pre-release only. It records no new validation result, "
             "no acceptance and no change of any feature's status") in version
@@ -794,6 +800,7 @@ def test_the_version_names_every_file_of_the_route_and_every_package_file_that_c
     for path in NOTIFY:
         assert f"`app/{path}`" in guide, path
     assert "This revision, 10, is in development after that archive and has not been released" in " ".join(guide.split())
+    assert "opens a new incident linked to the earlier one instead of joining it" in " ".join(guide.split())
     for said_in_the_guide in ("**never been run on another device**", "**It does not validate your device.**",
                               "**The launch gates and the guard's limits are limits, not evidence**",
                               "**Only typing START opens the camera.**", "bash record-artifacts.sh",

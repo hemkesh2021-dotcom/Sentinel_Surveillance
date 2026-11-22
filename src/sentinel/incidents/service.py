@@ -15,11 +15,17 @@ process dies after COMMIT but before that, the retried observation is a
 duplicate and creates nothing new.
 
 Correlation: an ENTERED observation joins the latest unresolved incident with
-the same camera, rule kind and zone when that incident's latest observation is
-from the same boot and at most ``merge_window`` earlier on the monotonic clock
-(tracker ID switches and several people make several episodes of one
-condition). Otherwise it opens a new incident, linked to the previous one with
-that key. Joining never adds severities together: the incident keeps the
+the same camera, rule kind and zone when that incident was opened under the
+same rule revision and its latest observation is from the same boot and at
+most ``merge_window`` earlier on the monotonic clock (tracker ID switches and
+several people make several episodes of one condition). Otherwise it opens a
+new incident, linked to the previous one with that key. An incident therefore
+holds evidence of one rule definition (beta.2 E22): the first entry after a
+zone is edited opens a linked successor, however soon it comes, and so does
+the first after the edit is reverted. Only the latest incident with the key
+is ever a candidate, so an earlier one is never taken up again. The stored
+correlation key is unchanged (camera, kind, zone): the link runs through
+every revision of a zone. Joining never adds severities together: the incident keeps the
 highest severity it has seen, and a rise is notified once per level. An ENDED
 observation is evidence on the incident its episode joined; it does not change
 the incident's status (acknowledged is not resolved, guide ch. 9).
@@ -333,6 +339,8 @@ class IncidentService:
         ).fetchone()
         if row is None or row["last_boot_id"] != signal.boot_id:
             return None  # monotonic times from another boot are not comparable: open a new incident
+        if row["rule_revision"] != signal.rule_revision:
+            return None  # E22: observed under another rule definition (the zone was edited): a linked successor
         if signal.observed_mono_ns - row["last_mono_ns"] > self._merge_window_ns:
             return None
         return row

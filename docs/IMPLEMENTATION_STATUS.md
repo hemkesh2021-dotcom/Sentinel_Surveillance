@@ -47,6 +47,27 @@ package sources now describe revision 10, in development, against revision 9 (th
 `QUICKSTART.md` and `README.md` name the twelve changed application files. The release designation, the version
 string and the archive are the release step's: not changed here.
 
+### 2. E22 (with S3): an incident holds evidence of one rule definition
+
+**Defect (reproduced first).** A zone's rule was edited and, one second later, an entry under the new definition
+joined the open incident of the old one (`IncidentService._correlated` compared camera, kind and zone only). That
+incident kept showing the old rule revision above evidence of both.
+
+**Change.** `_correlated` joins only when the latest unresolved incident with the key was opened under the
+signal's rule revision; otherwise `_create` opens a successor, linked as before to the latest incident with the
+key. Only the latest incident is ever a candidate, so a revert opens another successor and never takes up the
+earlier incident. The stored correlation key (camera, kind, zone) and `_note_end` are unchanged: an end is noted
+on its own episode's incident. No schema change (`incidents.rule_revision` exists since schema 1). The incident
+page and document name the rule revision.
+
+**Checked** (each fails before the change): a replayed zone edit one second after an entry
+(`tests/replay/test_v2_14_incident_flow.py`); same-revision entries inside and beyond the merge window; edit then
+revert; an end after the successor opened; replays; the synthetic beta.1 database (a same-revision entry joins its
+incident, an edited one opens a linked successor, the beta.1 row untouched).
+
+**Not done here.** The visual zone editor. The page shows the revision's identifier, not the zone's earlier
+geometry: an incident's evidence keeps its revision, and nothing stores a retired definition's polygon.
+
 ## Published beta and documentation checkpoint — 2026-11-17 (Codex)
 
 **v2.0.0-beta.1 was published on 2026-11-16.** The annotated tag identifies

@@ -30,7 +30,8 @@ only the summary.
     browser.
   - This revision, 10, is **in development and not released**: the archive of v2.0.0-beta.1 is revision 9. It
     changes six application files: the scene model's own unconfirmed fire/smoke warning stays on the device and is
-    no longer queued for a notification channel (synthetic tests only; the launcher keeps channels off).
+    no longer queued for a notification channel (synthetic tests only; the launcher keeps channels off), and the
+    first entry after a zone is edited opens a new incident linked to the earlier one (synthetic tests only).
   - **Never run:** a complete launch from this package; the complete check on real builds; anything on another
     Jetson.
 - **Stock JetPack is unverified.** The reference device runs L4T R36.4.7 with an Ubuntu 24.04 userland. On stock

@@ -176,3 +176,36 @@ def test_model_only_smoke_warning_stays_local_and_a_zone_entry_queues_exactly_on
         assert totals["delivered"] == 1 and sum(totals.values()) == 1
     finally:
         db.close()
+
+
+def test_a_zone_edit_one_second_after_an_entry_opens_a_linked_successor_incident(tmp_path: Path) -> None:
+    # Beta.2 E22. A person stands in the zone; the zone's rule is edited (here its entry persistence) and the runtime
+    # restarts with it in the same boot. Beta.1 joined the entry under the new rule to the incident of the old one,
+    # which went on showing the old rule revision.
+    def present(from_ms: int, to_ms: int) -> object:
+        return (TimelineBuilder().connect(0).frames_until(from_ms, persons=0)
+                .frames_until(to_ms, persons=person(IN_ZONE, track=1)).build())
+
+    before = run_zones(present(0, 3000), zones=[zone()], utc_start=UTC_START)
+    after = run_zones(present(1000, 4000), zones=[zone(min_duration_s=0.5)], utc_start=UTC_START)
+    [(_, old)], [(_, new)] = before.entered, after.entered
+    assert old.zone_id == new.zone_id == "door" and old.zone_revision != new.zone_revision
+    assert old.track.boot_id == new.track.boot_id and 0 < new.last_mono_ns - old.last_mono_ns <= 1_000_000_000
+
+    db, incidents = _service(tmp_path / "sentinel.db")
+    try:
+        first = incidents.record(signal_from_zone(old))
+        second = incidents.record(signal_from_zone(new))
+        assert (first.outcome, second.outcome) == (RecordOutcome.CREATED, RecordOutcome.CREATED)
+        assert incidents.incident(second.incident_id).linked_incident_id == first.incident_id
+        rows = db.connection.execute("SELECT incident_id, rule_revision FROM incidents ORDER BY rowid").fetchall()
+        assert rows == [(first.incident_id, old.zone_revision), (second.incident_id, new.zone_revision)]
+        # Each incident's evidence is of its own rule definition, and a replay of both changes nothing.
+        for result, observation in ((first, old), (second, new)):
+            [shown] = read_incident(tmp_path / "sentinel.db", result.incident_id)["evidence"]["shown"]
+            assert shown["source"]["zone_revision"] == observation.zone_revision
+        assert [incidents.record(signal_from_zone(o)).outcome for o in (old, new)] == [RecordOutcome.DUPLICATE] * 2
+        assert db.connection.execute("SELECT COUNT(*) FROM incidents").fetchone()[0] == 2
+        assert db.connection.execute("SELECT COUNT(*) FROM outbox").fetchone()[0] == 2  # one "opened" each
+    finally:
+        db.close()

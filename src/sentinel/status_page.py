@@ -459,6 +459,7 @@ def read_incident(db_path: Path, incident_id: str) -> dict[str, Any]:
 INCIDENT_COLUMNS = (
     "incident_id", "camera_id", "kind", "zone_id", "severity", "status", "revision", "title", "linked_incident_id",
     "first_observed_utc", "last_observed_utc", "created_utc", "updated_utc",
+    "rule_revision",  # beta.2 E22: the one rule definition the incident's evidence was observed under
 )
 EVIDENCE_COLUMNS = (
     "evidence_seq", "observation_id", "episode_id", "kind", "phase", "severity", "observed_utc", "reason", "payload",
@@ -2224,7 +2225,8 @@ def incident_regions(detail: Mapping[str, Any], *, theme: Look | str | None = No
     later = _Markup(", ".join(_e(_incident_link(i, theme)) for i in linked["later"])) if linked["later"] else None
     local_only = incident.get("notification") == "local_only"  # only a schema-4 database says so (read_incident)
     summary = _rows([
-        ("rule", incident["kind"]), ("zone", incident["zone_id"]), ("severity", incident["severity"]),
+        ("rule", incident["kind"]), ("rule revision", incident.get("rule_revision")), ("zone", incident["zone_id"]),
+        ("severity", incident["severity"]),
         ("status", incident["status"]), ("revision", incident["revision"]),
         ("first seen (UTC)", _Markup(_clock(incident["first_observed_utc"], date=True))),
         ("latest (UTC)", _Markup(_clock(incident["last_observed_utc"], date=True))),
