@@ -505,6 +505,8 @@ never asks for sudo. It reads memory and says **READY** or **NOT READY**:
   another shell (section 5, "Prepare memory yourself", describes the choices).
 - After START memory is read once more, immediately before the camera is opened. If it no longer fits, the launch
   stops there, with the camera closed.
+- A reading that cannot be understood (a figure missing or not a whole number of kB, or more memory free or available
+  than the total) is NOT READY, never a pass.
 
 What memory a launch needs is in section 10. No run of core monitoring alone has been measured on any device: the
 figures are the memory guard's existing ones, and they are limits, not evidence.
@@ -516,10 +518,11 @@ figures are the memory guard's existing ones, and they are limits, not evidence.
 - *Visual chat:* the accepted launcher's memory preparation, before the questions above: **CLOSE** (only if Claude
   Code, Codex, VS Code server, update-manager or a VNC desktop run; each is listed first) and **PREPARE** (only if
   needed: stops the desktop until the run ends and drops the page cache; sudo asks your password). Nothing is
-  closed, stopped or released unless you type the word that asks for it. If the launch still does not fit and the
-  same launch without visual chat does, the launcher says so, names what would be missing (scene analysis and
-  chat) and offers **LIGHTER** for this one launch. It never makes that choice for you, and your configuration is
-  not changed.
+  closed, stopped or released unless you type the word that asks for it. If the same launch without visual chat
+  fits as things are, the launcher says so at these prompts, before anything is closed or stopped (also in a
+  terminal inside the desktop, where PREPARE cannot be done), and again if the launch still does not fit after
+  the preparation: it names what would be missing (scene analysis and chat) and offers **LIGHTER** for this one
+  launch. It never makes that choice for you, and your configuration is not changed.
 
 The models load first (1-2 minutes); a run lasts at most 60 minutes after that and stops by itself. The run counts
 as ready when the detector has loaded your recorded engine on the GPU and run its warm-up frames through detection

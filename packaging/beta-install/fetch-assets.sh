@@ -19,11 +19,16 @@ beta_verify_package "$HERE"
 beta_load_paths "$HERE"
 beta_local_env "$HERE"
 ONLY=(); WANTED=core
+USAGE="usage: bash fetch-assets.sh [--features face|chat|face,chat | --only ID]"  # one selection, or none (core)
 case "${1:-}" in
-  "") ;;
-  --only) [ $# -ge 2 ] || beta_stop "--only needs an asset id"; ONLY=(--only "$2") ;;
-  --features) [ $# -ge 2 ] || beta_stop "--features needs a list: face, chat or face,chat (core is always included)"; WANTED="core,$2" ;;
-  *) echo "usage: bash fetch-assets.sh [--features face|chat|face,chat] [--only ID]"; exit 2 ;;
+  "") [ $# -le 1 ] || { echo "$USAGE"; exit 2; } ;;  # nothing, or one empty argument: core; nothing may follow it
+  --only) [ $# -ge 2 ] || beta_stop "--only needs an asset id"
+          [ $# -eq 2 ] || { echo "$USAGE"; exit 2; }
+          ONLY=(--only "$2") ;;
+  --features) [ $# -ge 2 ] || beta_stop "--features needs a list: face, chat or face,chat (core is always included)"
+              [ $# -eq 2 ] || { echo "$USAGE"; exit 2; }
+              WANTED="core,$2" ;;
+  *) echo "$USAGE"; exit 2 ;;
 esac
 python3 -I -B "$PKG/lib/beta.py" own --prefix "$PREFIX" assets || exit 1  # recorded before it is made
 mkdir -p "$ASSETS" || exit 1

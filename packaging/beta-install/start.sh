@@ -49,7 +49,9 @@ WAIT_STEP_S=5   # while waiting, a fresh reading this often
 
 CAMERA_STARTED=0; DM_STOPPED=0; KEEP_DESKTOP_DOWN=0; OBS=""; TMPCHECK=""
 stop_now() { printf '\a'; echo "STOP: $*"; [ "$CAMERA_STARTED" = 1 ] || echo "The camera was not opened."; exit 1; }
-meminfo() { awk -v k="$1:" '$1==k {print $2*1024}' "$MEMINFO"; }
+# One figure of $MEMINFO in bytes, only from a line as the kernel writes it ("Key: <digits> kB"). Any other line gives
+# nothing, never a number awk would make of it (0 for "abc" or a missing figure, 6300000 for "6300000abc").
+meminfo() { awk -v k="$1:" '$1==k && NF==3 && $2 ~ /^[0-9]+$/ && $3=="kB" {print $2*1024}' "$MEMINFO"; }
 # What happens to the desktop is written to the observation's desktop.txt as it happens, so that stop.sh can still
 # say what to do after this window is lost.
 desktop_note() { [ -z "$OBS" ] || echo "$1 utc=$(date -u +%FT%TZ)" >> "$OBS/desktop.txt"; }
@@ -202,20 +204,28 @@ set_launch
 
 # A fresh memory reading against what a launch needs: gate 1 with visual chat, gate 0 without. Sets FREE, AVAIL, IN_USE
 # and SHORT (empty when it fits; else what is short, with the reading). It reads; it changes nothing.
+# It fails closed. SHORT is set first and is cleared only where every figure was read as a whole number of bytes and
+# every comparison was made and passed: a figure that is missing or is not a whole number of kB (an awk that prints
+# 7.9872e+09, a file cut short, another unit), and a total that is zero or below what is said to be free or
+# available (the guard's own telemetry_invalid), are refusals, and so is any error on the way. The released launcher
+# stopped on such a reading; a reading that is not understood never passes here either.
 gate() {
-  local k out code
-  SHORT=""
-  for k in MemTotal MemFree MemAvailable; do [ -n "$(meminfo "$k")" ] || { SHORT="memory could not be read"; return 0; }; done
-  FREE="$(meminfo MemFree)"; AVAIL="$(meminfo MemAvailable)"; IN_USE=$(( $(meminfo MemTotal) - AVAIL ))
+  local k out code total
+  SHORT="memory could not be read ($MEMINFO did not give MemTotal, MemFree and MemAvailable as whole numbers of kB, with MemFree and MemAvailable at most MemTotal)"
+  total="$(meminfo MemTotal)"; FREE="$(meminfo MemFree)"; AVAIL="$(meminfo MemAvailable)"
+  for k in "$total" "$FREE" "$AVAIL"; do [[ "$k" =~ ^[0-9]{1,15}$ ]] || return 0; done
+  [ "$total" -gt 0 ] && [ "$FREE" -le "$total" ] && [ "$AVAIL" -le "$total" ] || return 0
+  IN_USE=$(( total - AVAIL ))
   if [ "$1" = 1 ]; then
     if [ "$FREE" -lt "$FLOOR" ]; then SHORT="MemFree $FREE B is below the launch floor $FLOOR B: rerun start.sh (it offers PREPARE) after closing what is running"
     elif [ "$AVAIL" -lt 4000000000 ]; then SHORT="MemAvailable $AVAIL B is below 4,000,000,000 B: close what is running, then rerun start.sh"
     elif [ "$IN_USE" -ge "$IN_USE_LIMIT" ]; then SHORT="memory in use $IN_USE B is at or above $IN_USE_LIMIT B: the rise measured on the reference device would reach the guard's 4.8 GB stop; close what is running, then rerun start.sh"
+    else SHORT=""
     fi
   else
     out="$(python3 -I -B "$PKG/lib/launch_gate.py" --app "$APP" --meminfo "$MEMINFO")"; code=$?
     case "$code" in
-      0) ;;
+      0) SHORT="" ;;
       3) SHORT="$(sed -n 's/^guard_gate_short=//p' <<<"$out" | paste -sd '|' - | sed 's/|/; /g')"
          SHORT="${SHORT:-the memory guard would refuse to start} (the memory guard's own start conditions)" ;;
       *) SHORT="the memory guard's start conditions could not be read" ;;
@@ -308,39 +318,77 @@ make_obs() {
   echo "observation folder: $OBS"
 }
 
+DONE=""  # what was done before START on the operator's typed word (only with visual chat): CLOSE, PREPARE
 if [ "$HAS_CHAT" = 1 ]; then
   # ---- with visual chat: the accepted launcher's memory preparation, each step only on the operator's typed word ----
   make_obs
+  # Would the same launch without visual chat fit as things are? Then it is offered at each preparation prompt,
+  # before anything is closed, stopped or dropped: a launch that does not need the preparation is not made to go
+  # through it first. It is offered, never chosen: only the typed word LIGHTER takes it, and only where it was offered.
+  # Each prompt decides on a reading taken there: what CLOSE frees, or what is used up while a prompt waits, changes
+  # what fits.
+  lighter_now() { gate 0; LIGHTER_NOW=0; [ -n "$SHORT" ] || LIGHTER_NOW=1; }
+  lighter_now
+  offer_lighter() {
+    [ "$LIGHTER_NOW" = 1 ] || return 0
+    echo "Or type LIGHTER: the same launch without visual chat fits in memory as things are, and needs none of this. Not available in it: scene analysis and chat.$([ "$RUN_FACE" != 1 ] || echo ' Face recognition would still start.') Nothing is chosen for you."
+  }
+  go_lighter() { RUN_CHAT=0; set_launch; echo "This launch: without visual chat (your configuration is unchanged; the next launch asks again)."; }
   # optional processes: the memory limits were measured without them; closed only on your word
   "${HOSTPREP[@]}" scan --out "$OBS/optional-processes.json"; SCAN=$?
   case "$SCAN" in
     0) ;;
     3) echo "(Block names such as i-C, i-R or i-H printed above come from this helper's original package: here, rerun start.sh instead.)"
+       offer_lighter
        read -rp 'type CLOSE to close the processes listed under "will be closed", or press Enter to stop without closing them: ' A
-       [ "$A" = CLOSE ] || stop_now "nothing was closed: the run needs them closed"
-       "${HOSTPREP[@]}" close --plan "$OBS/optional-processes.json" --record "$OBS/optional-processes-closed.txt" || stop_now "closing them failed (the reason is above)" ;;
+       if [ "$A" = LIGHTER ] && [ "$LIGHTER_NOW" = 1 ]; then go_lighter
+       else
+         [ "$A" = CLOSE ] || stop_now "nothing was closed: the run needs them closed"
+         "${HOSTPREP[@]}" close --plan "$OBS/optional-processes.json" --record "$OBS/optional-processes-closed.txt" || stop_now "closing them failed (the reason is above)"
+         DONE=CLOSE
+       fi ;;
     *) stop_now "the process scan stopped (the reason is above); use a plain SSH shell, then rerun start.sh" ;;
   esac
 
   # memory preparation: the operator's own step, typed
   DM_STATE="$(systemctl is-active display-manager 2>/dev/null || true)"
-  if [ "$DM_STATE" = active ] || [ "$(meminfo MemFree)" -lt "$FLOOR" ]; then
+  # (an unreadable MemFree asks for no preparation: the gate below refuses that reading)
+  if [ "$RUN_CHAT" = 1 ] && { [ "$DM_STATE" = active ] || [ "$(meminfo MemFree)" -lt "$FLOOR" ] 2>/dev/null; }; then
     echo "Memory needs preparing: the desktop is $DM_STATE, MemFree is $(meminfo MemFree) B, the launch floor is $FLOOR B."
     echo "PREPARE stops the desktop (it restarts when this ends) and drops the page cache once: sync; sudo sysctl -w vm.drop_caches=1."
+    INSIDE=""
     case "${XDG_SESSION_TYPE:-}" in x11|wayland)
-      [ "$DM_STATE" != active ] || stop_now "this shell runs inside the desktop that PREPARE would stop. Use a plain SSH shell from another machine, then rerun start.sh" ;;
+      [ "$DM_STATE" != active ] || INSIDE="this shell runs inside the desktop that PREPARE would stop. Use a plain SSH shell from another machine, then rerun start.sh" ;;
     esac
-    read -rp 'type PREPARE to do that now (sudo may ask your password), or press Enter to stop: ' A
-    [ "$A" = PREPARE ] || stop_now "not prepared; the desktop and the page cache were left as they were"
-    sudo -v || stop_now "sudo was not authenticated; the desktop and the page cache were left as they were"
-    if [ "$DM_STATE" = active ]; then
-      desktop_note "stopped_by_launcher"; DM_STOPPED=1
-      sudo systemctl stop display-manager || stop_now "the desktop did not stop"
+    lighter_now  # a fresh reading for this prompt
+    if [ -n "$INSIDE" ]; then
+      # PREPARE cannot be done from here. The launch without visual chat needs no preparation: offered when it fits.
+      [ "$LIGHTER_NOW" = 1 ] || stop_now "$INSIDE"
+      echo "PREPARE cannot be done from here: $INSIDE."
+      offer_lighter
+      read -rp 'type LIGHTER to launch without visual chat this once, or press Enter to stop: ' A || A=""
+      [ "$A" = LIGHTER ] || stop_now "$INSIDE"
+      go_lighter
+    else
+      offer_lighter
+      read -rp 'type PREPARE to do that now (sudo may ask your password), or press Enter to stop: ' A
+      if [ "$A" = LIGHTER ] && [ "$LIGHTER_NOW" = 1 ]; then go_lighter
+      else
+        [ "$A" = PREPARE ] || stop_now "not prepared; the desktop and the page cache were left as they were"
+        sudo -v || stop_now "sudo was not authenticated; the desktop and the page cache were left as they were"
+        if [ "$DM_STATE" = active ]; then
+          desktop_note "stopped_by_launcher"; DM_STOPPED=1
+          sudo systemctl stop display-manager || stop_now "the desktop did not stop"
+        fi
+        sync && sudo sysctl -w vm.drop_caches=1 >/dev/null || stop_now "the page cache was not dropped"
+        DONE="${DONE:+$DONE, }PREPARE"
+      fi
     fi
-    sync && sudo sysctl -w vm.drop_caches=1 >/dev/null || stop_now "the page cache was not dropped"
   fi
-  "${HOSTPREP[@]}" check --record "$OBS/optional-processes-check.txt" \
-    || stop_now "not prepared: an optional process is still running or the desktop is not stopped (above); close it, then rerun start.sh"
+  if [ "$RUN_CHAT" = 1 ]; then
+    "${HOSTPREP[@]}" check --record "$OBS/optional-processes-check.txt" \
+      || stop_now "not prepared: an optional process is still running or the desktop is not stopped (above); close it, then rerun start.sh"
+  fi
 fi
 
 # ---- Ready, or not yet: a fresh reading; nothing is closed, stopped, dropped or chosen for the operator ----
@@ -366,7 +414,8 @@ if [ -n "$SHORT" ]; then
   echo "NOT READY: $SHORT"
   NEED="$SHORT"; LIGHTER_FITS=0
   if [ "$RUN_CHAT" = 1 ]; then gate 0; [ -n "$SHORT" ] || LIGHTER_FITS=1; fi
-  echo "Nothing was started, closed or changed. What you can do yourself, in another shell: close programs you do not need."
+  if [ -z "$DONE" ]; then echo "Nothing was started, closed or changed. What you can do yourself, in another shell: close programs you do not need."
+  else echo "Nothing was started. (What you typed above was done: $DONE.) What you can do yourself, in another shell: close programs you do not need."; fi
   if [ "$LIGHTER_FITS" = 1 ]; then
     echo "A lighter launch fits now: the same without visual chat. Not available in it: scene analysis and chat."
     [ "$RUN_FACE" != 1 ] || echo "Face recognition would still start."
@@ -377,6 +426,8 @@ if [ -n "$SHORT" ]; then
   fi
   case "$A" in
     LIGHTER) [ "$LIGHTER_FITS" = 1 ] || stop_now "not ready, and nothing lighter was offered: $NEED"
+             # read again for the launch chosen: the reading that offered it was taken before the prompt waited
+             gate 0; [ -z "$SHORT" ] || stop_now "not ready for the launch without visual chat either: $SHORT. Nothing was started"
              RUN_CHAT=0; set_launch
              echo "This launch: without visual chat (your configuration is unchanged; the next launch asks again)." ;;
     WAIT) wait_for_memory "$RUN_CHAT" || stop_now "not ready: $NEED. Nothing was started" ;;

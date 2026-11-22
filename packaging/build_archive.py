@@ -183,13 +183,18 @@ PACKAGE_FILES_CHANGED = {
                 "is told to require a loaded detector (core) instead of face and chat. Before START nothing is "
                 "closed, stopped or dropped for a launch without visual chat: memory is read, a shortage is said "
                 "with a bounded, cancellable wait and a fresh reading, a lighter launch is offered only for the "
-                "operator to choose, and memory is read again immediately before the camera is opened. An "
-                "interrupt or a lost terminal before that ends the launch with nothing started. With visual chat "
-                "the accepted launcher's preparation (CLOSE, PREPARE) and its three memory figures are unchanged",
+                "operator to choose, and memory is read again immediately before the camera is opened; a reading "
+                "that cannot be understood (a figure missing or not a whole number of kB, a total of zero or below "
+                "what is free) is never a pass. An interrupt or a lost terminal before that ends the launch with "
+                "nothing started. With visual chat the accepted launcher's preparation (CLOSE, PREPARE) and its "
+                "three memory figures are unchanged; when the launch without visual chat fits on a reading taken "
+                "at the prompt, it is offered there, before anything is done, also in a terminal inside the "
+                "desktop that PREPARE would stop, and memory is read again for it once it is chosen",
     "check.sh": "its description only: what the check covers for each feature (start.sh makes the checks)",
     "configure.sh": "its description only: paths are shown by the feature that needs them (lib/beta.py)",
     "fetch-assets.sh": "downloads the files of the features asked for: by default the detector weights alone (core "
-                       "monitoring); --features face, chat or both adds an optional feature's files",
+                       "monitoring); --features face, chat or both adds an optional feature's files; one selection "
+                       "at a time (--features or --only), extra arguments are refused, also after an empty one",
     "record-artifacts.sh": "the record is made for the features the configuration enables, and names them: for core "
                            "monitoring the detector engine alone",
     "install.sh": "the closing text only: a new installation is core monitoring, the steps it needs, and what each "

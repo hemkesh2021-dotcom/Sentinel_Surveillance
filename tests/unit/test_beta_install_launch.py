@@ -94,12 +94,17 @@ record = {"argv": sys.argv[1:], "url_sha256": digest("SENTINEL_RTSP_URL"), "pass
           "telegram": bool(os.environ.get("SENTINEL_TELEGRAM_BOT_TOKEN")), "cwd": os.getcwd(),
           "hup_ignored": signal.getsignal(signal.SIGHUP) == signal.SIG_IGN}
 name = "runtime.json" if url else "runtime-check.json"
-json.dump(record, open(os.path.join(os.environ["FIXTURE"], name), "w"))
+# Ctrl-C is handled before the record exists: a test may interrupt the moment it sees the record. The record is
+# written to a temporary name and renamed, so it never exists half-written.
+stop = {"now": False}
+signal.signal(signal.SIGINT, lambda *_: stop.update(now=True))
+path = os.path.join(os.environ["FIXTURE"], name)
+with open(path + ".tmp", "w") as out:
+    json.dump(record, out)
+os.replace(path + ".tmp", path)
 if not url:
     print("run: rtsp_url_missing", file=sys.stderr)
     sys.exit(1)
-stop = {"now": False}
-signal.signal(signal.SIGINT, lambda *_: stop.update(now=True))
 print(json.dumps({"run": "starting", "startup": {"face": {"validation_run": True, "identities_enrolled": 1, "detection": "head_windows"},
                                                  "scene_server": {"state": "ready", "layers": "25/25", "vision_on_gpu": True},
                                                  "chat": {"state": "available", "reason": "a stand-in"}, "live_preview": {},
@@ -191,6 +196,7 @@ class Launch(World):
 
     def __init__(self, tmp: Path) -> None:
         super().__init__(tmp)
+        self.terminals: list = []  # every launcher started on a terminal by this device's test
         for script in ("start.sh", "build-engine.sh"):  # the memory reading of both comes from the fixture file
             text = (self.package / script).read_text()
             assert text.count("MEMINFO=/proc/meminfo\n") == 1
@@ -323,6 +329,21 @@ class Launch(World):
     def calls(self) -> list[str]:
         return (self.tmp / "calls.log").read_text().splitlines()
 
+    def end_terminals(self) -> None:
+        """After a test: whatever it started on a terminal is ended and collected; then whatever else of it is left."""
+        for terminal in self.terminals:
+            if terminal.process.poll() is None:
+                try:
+                    os.killpg(terminal.process.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            try:
+                terminal.process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                pass
+            terminal.close()
+        stop_leftovers(self.tmp)
+
     def secrets_in_files(self) -> list[str]:
         found = []
         for path in self.tmp.rglob("*"):
@@ -334,15 +355,38 @@ class Launch(World):
 
 
 class Terminal:
-    """start.sh on a pseudo-terminal, as in an SSH shell: prompts are read, answers are typed."""
+    """start.sh on a pseudo-terminal, as in an SSH shell: prompts are read, answers are typed.
 
-    def __init__(self, launch: Launch, *args: str) -> None:
+    The launcher starts with SIGHUP, SIGINT, SIGQUIT and SIGTERM as a login shell has them (at their default, not
+    ignored), whatever the test runner inherited: under nohup SIGHUP is ignored, a background job of a script has
+    SIGINT and SIGQUIT ignored, and a shell cannot trap a signal that was ignored when it started.
+    ``hangup_ignored`` starts it with SIGHUP ignored on purpose. Every terminal of a device is ended and collected
+    when its test ends (``end_terminals``), so a test that fails half-way leaves no process, and no process object,
+    behind."""
+
+    def __init__(self, launch: Launch, *args: str, hangup_ignored: bool = False) -> None:
         self.master, slave = pty.openpty()
+        hangup = signal.SIG_IGN if hangup_ignored else signal.SIG_DFL
+
+        def as_a_login_shell_has_them() -> None:
+            for number in (signal.SIGINT, signal.SIGQUIT, signal.SIGTERM):
+                signal.signal(number, signal.SIG_DFL)
+            signal.signal(signal.SIGHUP, hangup)
+
         self.process = subprocess.Popen(["bash", str(launch.installed / "start.sh"), *args], stdin=slave, stdout=slave,
-                                        stderr=slave, env=launch.env, cwd=launch.tmp, start_new_session=True)
+                                        stderr=slave, env=launch.env, cwd=launch.tmp, start_new_session=True,
+                                        preexec_fn=as_a_login_shell_has_them)
         os.close(slave)
         self.seen = b""
         self.at = 0
+        self.closed = False
+        launch.terminals.append(self)
+
+    def close(self) -> None:
+        """The terminal goes away. Once only: afterwards its number may be another file's."""
+        if not self.closed:
+            self.closed = True
+            os.close(self.master)
 
     def pump(self, wait: float = 0.1) -> bool:
         ready, _, _ = select.select([self.master], [], [], wait)
@@ -389,7 +433,7 @@ class Terminal:
         if self.process.poll() is None:
             os.killpg(self.process.pid, signal.SIGKILL)
             raise AssertionError(f"the launcher did not end:\n{self.text()[-1500:]}")
-        os.close(self.master)
+        self.close()
         return self.process.returncode
 
     def text(self) -> str:
@@ -401,8 +445,9 @@ def launch(tmp_path: Path):
     status = Path("/proc/self/status")
     if not status.exists() or not re.search(r"^THP_enabled:\s*1$", status.read_text(), re.M):
         pytest.skip("the launcher requires transparent huge pages enabled for the shell (Linux)")
-    yield Launch(tmp_path)
-    stop_leftovers(tmp_path)  # a test that failed half-way leaves no launcher or stand-in behind for the next one
+    device = Launch(tmp_path)
+    yield device
+    device.end_terminals()  # a test that failed half-way leaves no launcher or stand-in behind for the next one
 
 
 def sha(text: str) -> str:
@@ -644,10 +689,45 @@ def test_declining_close_or_prepare_stops_without_closing_preparing_or_opening_a
 def test_a_shell_inside_the_desktop_is_told_to_use_ssh_before_prepare_would_stop_it(launch: Launch) -> None:
     launch.fixture("desktop", "active\n")
     launch.env["XDG_SESSION_TYPE"] = "wayland"
+    # memory too short for the launch without visual chat too (the guard's start conditions): nothing to offer
+    launch.fixture("meminfo", "MemTotal: 7802736 kB\nMemFree: 2000000 kB\nMemAvailable: 6600000 kB\n")
     terminal = Terminal(launch)
     assert terminal.finish() == 1
     assert "this shell runs inside the desktop that PREPARE would stop" in terminal.text()
+    assert "LIGHTER" not in terminal.text()
     assert not any(call.startswith("sudo") for call in launch.calls())
+    # the lighter launch fits: it is offered there, and Enter still stops with the same advice, nothing done
+    time.sleep(1.1)
+    launch.fixture("meminfo", "MemTotal: 7802736 kB\nMemFree: 6300000 kB\nMemAvailable: 6600000 kB\n")
+    terminal = Terminal(launch)
+    assert terminal.wait_for(r"PREPARE cannot be done from here: this shell runs inside the desktop"), terminal.text()
+    assert terminal.wait_for(r"type LIGHTER to launch without visual chat this once, or press Enter to stop: ")
+    terminal.type("")
+    assert terminal.finish() == 1
+    assert "STOP: this shell runs inside the desktop that PREPARE would stop" in terminal.text()
+    assert not any(call.startswith("sudo") for call in launch.calls())
+    assert not (launch.tmp / "runtime.json").exists()
+
+
+def test_the_runtime_stand_in_handles_ctrl_c_from_the_moment_its_record_exists(tmp_path: Path) -> None:
+    """A test may interrupt as soon as runtime.json exists. By then the stand-in handles SIGINT (no KeyboardInterrupt,
+    no lost signal), so an interrupt right after START ends its run cleanly, as the guard stand-in expects."""
+    script = tmp_path / "runtime.py"
+    script.write_text(RUNTIME)
+    env = {**os.environ, "FIXTURE": str(tmp_path), "SENTINEL_RTSP_URL": "rtsp://stand-in.invalid/stream"}
+    record = tmp_path / "runtime.json"
+    for attempt in range(20):
+        record.unlink(missing_ok=True)
+        process = subprocess.Popen([sys.executable, "-I", str(script), "run"], env=env, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, start_new_session=True)
+        deadline = time.monotonic() + 10.0
+        while not record.exists() and time.monotonic() < deadline:
+            pass  # no sleep: the interrupt comes the moment the record exists
+        os.killpg(process.pid, signal.SIGINT)
+        out, err = process.communicate(timeout=10)
+        assert process.returncode == 0, (attempt, process.returncode, err.decode()[-400:])
+        assert b'"run": "stopped"' in out, (attempt, out)
+        assert json.loads(record.read_text())["url_sha256"] == sha("rtsp://stand-in.invalid/stream")
 
 
 def test_stop_sh_signals_nothing_when_nothing_runs_and_stops_a_running_observation_cleanly(launch: Launch) -> None:
