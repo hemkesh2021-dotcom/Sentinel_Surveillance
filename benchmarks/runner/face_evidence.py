@@ -248,7 +248,8 @@ GUARD_STATUS = Either((vocab("duration_stop", "child_exited", "cleanup_failed", 
                              "ready_timeout", "operator_interrupt", "readiness_refused"), template(r"refused:(.+)")))
 STOP_BY = maybe(vocab("duration_elapsed", "guard_stop", "ready_timeout", "operator_interrupt", "readiness_refused"))
 READINESS = vocab("tracking_diagnostic", "landmark_diagnostic", "face_chat", "face_windows", "face_chat_windows",
-                  "face_windows_capture_raw", "face_windows_shadow")  # step5_guard.READINESS (80, 90, 103)
+                  "face_windows_capture_raw", "face_windows_shadow",  # step5_guard.READINESS (80, 90, 103)
+                  "core", "core_chat")  # beta.2: a launch without face recognition (and so without enrollment)
 CAPTURE_RESULT = Either((vocab("saved", "too_large", "not_json", "not_reached"), template(r"unavailable:(.+)")))
 LISTENER = {"port": INT, "family": vocab("tcp", "tcp6"), "scope": vocab("loopback", "any", "other")}
 
@@ -410,8 +411,12 @@ OPTIONAL_STARTUP = {  # assemble's startup fields for the live view, snapshots a
     "feature_controls.*": BOOL,  # D99
     # Session 116, part 41 (--device-artifacts runs only; device_artifacts.DeviceArtifacts.startup_entry): fixed
     # labels and checksums. The run is a validation run on the device's own files; nothing of it is a measurement.
-    "device_artifacts.schema": vocab("sentinel-device-artifacts/1"), "device_artifacts.record_sha256": HEX64,
-    "device_artifacts.created_utc": ISO, "device_artifacts.run": vocab("experimental_validation_run_only"),
+    # Beta.2: a record that names its features (schema 2, which the package writes now) says them here, and a run
+    # of the detector and tracker alone on a record says core_monitoring.
+    "device_artifacts.schema": vocab("sentinel-device-artifacts/1", "sentinel-device-artifacts/2"),
+    "device_artifacts.record_sha256": HEX64, "device_artifacts.record_features[]": vocab("core", "face", "chat"),
+    "device_artifacts.created_utc": ISO,
+    "device_artifacts.run": vocab("experimental_validation_run_only", "core_monitoring"),
     "device_artifacts.compared_with_the_record[]": vocab("detector_engine", "face_weights", "llama_build",
                                                          "scene_model_files"),
     "device_artifacts.resource_validation": vocab("pending"),
@@ -859,7 +864,8 @@ STATUS = JsonProfile({  # demo_runtime.DemoRuntime.snapshot through status_page.
     "components.notifications.worker.counters.*": INT,
     "database.state": CAPABILITY, "database.problem": maybe(TEXT), "degraded[]": DEGRADED,
     "incidents.unresolved": INT, "incidents.recent[].incident_id": INCIDENT_ID, "incidents.recent[].kind": TEXT,
-    "incidents.recent[].zone_id": TEXT, "incidents.recent[].severity": SEVERITY,
+    # zone_id: null for an incident of no zone, such as the scene model's fire/smoke advisory (signal_from_hazard)
+    "incidents.recent[].zone_id": maybe(TEXT), "incidents.recent[].severity": SEVERITY,
     "incidents.recent[].status": INCIDENT_STATUS, "incidents.recent[].title": INCIDENT_TITLE,
     "incidents.recent[].first_observed_utc": ISO, "incidents.recent[].last_observed_utc": ISO,
     "incidents.recent[].annotations": INT,
@@ -868,6 +874,9 @@ STATUS = JsonProfile({  # demo_runtime.DemoRuntime.snapshot through status_page.
     "delivery.recent[].attempts": INT, "delivery.recent[].in_flight": BOOL, "delivery.recent[].ambiguous": BOOL,
     "delivery.recent[].next_attempt_utc": maybe(ISO), "delivery.recent[].updated_utc": ISO,
     "delivery.recent[].last_error": maybe(TEXT),
+    # status_page._delivery_row: whether the provider confirmed delivery (D67), on every row; and, on a row that the
+    # schema-4 upgrade withdrew (beta.2 S1/T2), why (status_page.WITHDRAWN_REASONS)
+    "delivery.recent[].provider_confirmed": BOOL, "delivery.recent[].withdrawn": vocab("model_only"),
     **OPTIONAL_STATUS,
 }, keys={
     **OPTIONAL_STATUS_KEYS,
@@ -910,7 +919,7 @@ STATUS = JsonProfile({  # demo_runtime.DemoRuntime.snapshot through status_page.
                                                   for d in COMPARISON_DISPOSITIONS)),
     "components.notifications.channels": CHANNELS,
     "components.notifications.worker.counters": vocab("sent", "retry", "dead", "late_outcome", "lease_expired"),
-    "delivery.totals": vocab("queued", "attempted", "delivered", "failed", "ambiguous"),
+    "delivery.totals": vocab("queued", "attempted", "delivered", "failed", "withdrawn", "ambiguous"),
 })
 
 F2_PROVENANCE = KeyValueProfile({

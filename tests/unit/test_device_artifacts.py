@@ -955,7 +955,22 @@ def test_the_evidence_profile_knows_the_starting_lines_new_entry(device: Device)
     for key, value in entry_.items():
         assert f"device_artifacts.{key}{'[]' if isinstance(value, list) else ''}" in face_evidence.OPTIONAL_STARTUP, key
         assert face_evidence.RUN.known(f"startup.device_artifacts.{key}{'[]' if isinstance(value, list) else ''}"), key
-    assert len([key for key in face_evidence.OPTIONAL_STARTUP if key.startswith("device_artifacts.")]) == len(entry_)
+    # every form of the entry fits the strict profile, key and value: a record that names its features (schema 2,
+    # which the package writes now) in a face validation run, with and without scene analysis, and a core run
+    declared = {key for key in face_evidence.OPTIONAL_STARTUP if key.startswith("device_artifacts.")}
+    seen = set()
+    for said in (entry_, device.made_for("core", "face", "chat").startup_entry(scene=True),
+                 device.made_for("core", "face").startup_entry(scene=False),
+                 device.made_for("core", "chat").startup_entry(scene=True, face=False),
+                 device.made_for("core").startup_entry(scene=False, face=False),
+                 device.artifacts().startup_entry(scene=False, face=False)):
+        for key, value in said.items():
+            name = f"device_artifacts.{key}{'[]' if isinstance(value, list) else ''}"
+            assert name in declared, (name, said["schema"])
+            seen.add(name)
+            for item in value if isinstance(value, list) else [value]:
+                assert face_evidence.OPTIONAL_STARTUP[name].fit(item)[0], (name, item)
+    assert seen == declared  # and the profile declares nothing the runtime never says
 
 
 # ---------------------------------------------------------------- beta.2: a record names its features (schema 2)

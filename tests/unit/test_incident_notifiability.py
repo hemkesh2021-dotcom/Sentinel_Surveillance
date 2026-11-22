@@ -7,7 +7,9 @@ that beta.1 queued before the upgrade. Detector events keep their notifications,
 
 from __future__ import annotations
 
+import json
 import sqlite3
+import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -25,7 +27,8 @@ from sentinel.incidents.signals import IncidentSignal, signal_from_hazard, signa
 from sentinel.media.clock import NS_PER_SECOND, FakeClock
 from sentinel.rules.scene_hazard import HazardCandidate, Severity
 from sentinel.rules.zones import ZoneObservation, ZonePhase
-from sentinel.status_page import delivery_state, incident_regions, read_incident, read_store
+from sentinel.status_page import (DELIVERY_STATES, WITHDRAWN, WITHDRAWN_REASONS, build_status, delivery_state,
+                                  incident_regions, read_incident, read_store)
 from sentinel.storage.database import SCHEMA_VERSION, Database
 
 T0 = datetime(2026, 11, 22, 6, 0, tzinfo=timezone.utc)
@@ -328,3 +331,55 @@ def test_a_new_database_has_the_columns_and_no_incident_is_notifiable_by_default
         db.connection.execute("UPDATE incidents SET notifiable_severity = 'loud'")
     columns = {r[1]: r[4] for r in db.connection.execute("PRAGMA table_info(incidents)")}
     assert columns["notifiable_severity"] is None  # no default: an incident may notify only if its evidence says so
+
+
+# ---------------------------------------------------------------- the strict evidence profile reads these pages
+
+
+def evidence_profile():
+    runner = str(Path(__file__).resolve().parents[2] / "benchmarks" / "runner")
+    if runner not in sys.path:
+        sys.path.insert(0, runner)
+    import face_evidence
+    return face_evidence
+
+
+def status_not_fitting(tmp_path: Path, db_path: Path) -> list[str]:
+    """The locations of a status page over ``db_path`` that the strict evidence profile (F2 status) does not accept."""
+    status = build_status({"runtime": {"state": "running", "updated_utc": T0.isoformat()}}, read_store(db_path), T0)
+    page = tmp_path / "status-n1.json"
+    page.write_text(json.dumps(status))
+    return evidence_profile().read(page, "f2").nonconforming
+
+
+def test_a_status_page_listing_a_scene_model_advisory_fits_the_evidence_profile(db: Database, tmp_path: Path) -> None:
+    """The scene model's fire/smoke advisory belongs to no zone (zone_id null): a page that lists it is read by the
+    strict profile like any other, so a counted run with scene analysis is not nonconforming for holding one."""
+    assert service(db).record(hazard(1, at_s=10)).outcome is RecordOutcome.CREATED
+    assert status_not_fitting(tmp_path, tmp_path / "state" / "sentinel.db") == []
+
+
+def test_a_status_page_with_an_alert_row_fits_the_evidence_profile(db: Database, tmp_path: Path) -> None:
+    """Every delivery row says whether the provider confirmed it (provider_confirmed): a page with one alert row, queued
+    or delivered, fits the profile."""
+    assert len(service(db).record(zone_entry()).outbox_ids) == 1
+    assert status_not_fitting(tmp_path, tmp_path / "state" / "sentinel.db") == []
+    worker = OutboxWorker(db, FakeClock(utc=T0 + timedelta(seconds=5)), {"telegram": Telegram()}, TELEGRAM)
+    worker.run_once()
+    assert read_store(tmp_path / "state" / "sentinel.db")["delivery"]["totals"]["delivered"] == 1
+    assert status_not_fitting(tmp_path, tmp_path / "state" / "sentinel.db") == []
+
+
+def test_the_status_page_of_an_upgraded_beta1_store_fits_the_evidence_profile(tmp_path: Path) -> None:
+    """After the schema-4 upgrade a withdrawn alert is counted apart and marked on its row: both are declared, with
+    the reason the page writes. (The fixture's incident IDs are synthetic, not the runtime's form: left out here.)"""
+    path = beta1_store(tmp_path)
+    Database.open(path).close()
+    assert read_store(path)["delivery"]["totals"][WITHDRAWN] == 3
+    assert [where for where in status_not_fitting(tmp_path, path) if not where.endswith(".incident_id")] == []
+
+
+def test_the_evidence_profile_knows_the_delivery_words_the_page_writes() -> None:
+    profile = evidence_profile().STATUS
+    assert profile.keys["delivery.totals"].values == frozenset({*DELIVERY_STATES, WITHDRAWN, "ambiguous"})
+    assert profile.fields["delivery.recent[].withdrawn"].values == frozenset(WITHDRAWN_REASONS)

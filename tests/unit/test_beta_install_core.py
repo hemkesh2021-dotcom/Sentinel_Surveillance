@@ -333,6 +333,7 @@ def test_the_core_journey_install_check_start_ready_one_zone_entry_stop_uninstal
         status = json.loads(response.read())
     assert status["incidents"]["unresolved"] == 1 and status["incidents"]["recent"][0]["zone_id"] == "door"
     assert status["delivery"]["totals"] == {"queued": 0, "attempted": 0, "delivered": 0, "failed": 0, "ambiguous": 0}
+    (launch.tmp / "status-n1.json").write_text(json.dumps(status))  # kept: read against the evidence profile below
     time.sleep(1.5)  # the person stays: still one incident, the entry is not recorded again
     assert len(incidents(observation / "db/sentinel.db")) == 1
     # a clean stop from the window
@@ -356,6 +357,14 @@ def test_the_core_journey_install_check_start_ready_one_zone_entry_stop_uninstal
     assert startup["device_artifacts"]["compared_with_the_record"] == ["detector_engine"]
     assert startup["device_artifacts"]["resource_validation"] == "pending"
     assert lines[-1]["run"] == "stopped" and lines[-1]["database_closed"] is True
+    # what the real runtime wrote in a core run, every line, key and value, and the status page it served with the
+    # incident open, fit the strict evidence profile: a core run's evidence can be read by the tools that read a run
+    runner = str(REPO / "benchmarks/runner")
+    if runner not in sys.path:
+        sys.path.insert(0, runner)
+    import face_evidence
+    assert face_evidence.read(observation / "guard/run.jsonl", "f2").nonconforming == []
+    assert face_evidence.read(launch.tmp / "status-n1.json", "f2").nonconforming == []
     guard = json.loads((launch.tmp / "guard.json").read_text())["guard_args"]
     assert guard[guard.index("--require-ready") + 1] == "core" and "--scene-layers" not in guard
     assert "--step4-headroom" in guard and guard[guard.index("--duration-s") + 1] == "3600"

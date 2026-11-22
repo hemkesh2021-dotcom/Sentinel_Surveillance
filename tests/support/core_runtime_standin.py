@@ -99,9 +99,14 @@ class Detector:
 
 
 def memory_ops() -> MemoryOps:
+    """The memory-policy calls, answered as a device answers them, in the records' real shape (memory_policy.py):
+    what the runtime writes of them in its starting line is then what a run writes, and fits the evidence profile."""
     thp = {"off": False}
     return MemoryOps(
-        disable_thp=lambda: thp.update(off=True) or {"verified": True},
+        disable_thp=lambda: thp.update(off=True) or {
+            "t_mono": round(time.monotonic(), 3), "requested": True, "model_modules_loaded": [], "set_rc": 0,
+            "set_errno": None, "get_value": 1, "thp_enabled": 0, "anon_huge_pages_bytes": 0, "verified": True,
+            "reason": None},
         thp_enabled=lambda who: (0 if thp["off"] else 1) if who == "self" else 1,
         release=lambda path: {"result": "returned_0", "returncode": 0, "bytes": 1, "elapsed_s": 0.0, "error": None},
         sleep=lambda seconds: None)
