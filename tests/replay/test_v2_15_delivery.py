@@ -27,7 +27,7 @@ SIGNAL = IncidentSignal(
     observation_id="zone-x.entered", episode_id="zone-x", camera_id="cam-1", kind="zone.restricted_entry",
     phase=SignalPhase.ENTERED, zone_id="door", rule_revision="rev1", severity=Severity.WARNING,
     title="Person in restricted zone 'door'", observed_utc=T0, boot_id="boot-1", observed_mono_ns=1,
-    reason="test", payload="{}",
+    reason="test", payload="{}", notifiable=True,
 )
 
 

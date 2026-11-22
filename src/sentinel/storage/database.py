@@ -169,6 +169,31 @@ MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX snapshots_retention ON incident_snapshots (state, recorded_utc);
     """,
+    # 4: which incidents may notify a channel (beta.2 S1/T2). notifiable_severity is the highest severity seen from
+    # evidence that may notify; NULL keeps the incident on the device. Until this version every observation was
+    # queued for the channels, the scene model's own unconfirmed fire/smoke candidates among them (no other kind
+    # was model-only, and no fire detector existed to confirm one). Their alerts that are still waiting, or were
+    # in flight when the writer stopped (this runs before anything else writes, so no worker holds a lease), are
+    # withdrawn where they stand: marked, never deleted, with their attempts kept. An in-flight one may have
+    # reached the provider, so it is also flagged ambiguous, as an expired lease is. Sent and dead rows are
+    # history and stay as they were.
+    """
+    ALTER TABLE incidents ADD COLUMN notifiable_severity TEXT
+        CHECK (notifiable_severity IS NULL OR notifiable_severity IN ('info', 'warning', 'critical'));
+    UPDATE incidents SET notifiable_severity = severity WHERE kind <> 'scene.fire_smoke_candidate';
+    ALTER TABLE outbox ADD COLUMN withdrawn TEXT;
+    UPDATE delivery_attempts SET outcome = 'abandoned', finished_utc = strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'
+        WHERE outcome = 'started' AND outbox_id IN (
+            SELECT o.outbox_id FROM outbox o JOIN incidents i ON i.incident_id = o.incident_id
+            WHERE o.status = 'leased' AND i.notifiable_severity IS NULL);
+    UPDATE outbox SET ambiguous = 1
+        WHERE status = 'leased'
+          AND incident_id IN (SELECT incident_id FROM incidents WHERE notifiable_severity IS NULL);
+    UPDATE outbox SET status = 'dead', withdrawn = 'model_only', lease_owner = NULL, lease_expires_utc = NULL,
+            updated_utc = strftime('%Y-%m-%dT%H:%M:%f', 'now') || '000Z'
+        WHERE status IN ('pending', 'leased')
+          AND incident_id IN (SELECT incident_id FROM incidents WHERE notifiable_severity IS NULL);
+    """,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

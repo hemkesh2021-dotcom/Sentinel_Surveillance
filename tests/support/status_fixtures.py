@@ -161,7 +161,7 @@ def incident_store(path: Path, *, count: int = 3, long_titles: bool = False, sna
             severity=Severity.CRITICAL if n == 1 else Severity.WARNING, title=title, observed_utc=clock.utc_now(),
             boot_id="boot-1", observed_mono_ns=clock.monotonic_ns(),
             reason="track 3 stayed in the zone for 1.0 s (at least 1.0 s)" + (" " + "y" * 150 if long_titles else ""),
-            payload="{}")
+            payload="{}", notifiable=True)
         ids.append(service.record(signal).incident_id)
         worker.run_once(limit=1)
     if acknowledge:

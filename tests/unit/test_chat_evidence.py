@@ -148,7 +148,7 @@ def store(tmp_path: Path, *, channels: tuple[str, ...] = ("telegram",), count: i
             observation_id=f"zone-{n}.entered", episode_id=f"zone-{n}", camera_id="cam-1", kind="zone.restricted_entry",
             phase=SignalPhase.ENTERED, zone_id=f"zone-{n}", rule_revision="rev1", severity=Severity.WARNING,
             title=title, observed_utc=clock.utc_now(), boot_id="boot-1", observed_mono_ns=clock.monotonic_ns(),
-            reason="track 3 stayed in the zone", payload="{}")).incident_id)
+            reason="track 3 stayed in the zone", payload="{}", notifiable=True)).incident_id)
     db.close()
     return path, ids, clock
 

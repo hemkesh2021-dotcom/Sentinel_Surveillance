@@ -10,6 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from beta1_store import beta1_store
 
 import sentinel
 from sentinel.config import IncidentsConfig, NotificationsConfig
@@ -26,7 +27,6 @@ from sentinel.incidents.signals import IncidentSignal, SignalPhase
 from sentinel.media.clock import NS_PER_SECOND, FakeClock
 from sentinel.media.frames import FrameStamper
 from sentinel.rules.scene_hazard import Severity
-from sentinel.storage import database
 from sentinel.storage.database import SCHEMA_VERSION, Database, DatabaseError, WriterBusy, connect_reader
 
 SRC = Path(sentinel.__file__).resolve().parents[1]
@@ -58,7 +58,7 @@ def signal(
         boot_id=boot_id,
         observed_mono_ns=round(at_s * NS_PER_SECOND),
         reason="confirmed track 1 in restricted zone 'door' for 1.0 s",
-        payload='{"synthetic": true}',
+        payload='{"synthetic": true}', notifiable=True,
     )
 
 
@@ -90,7 +90,7 @@ def service(db: Database, notifications: NotificationsConfig = TELEGRAM, **incid
 
 def test_new_database_is_migrated_with_durable_settings(db: Database, db_path: Path) -> None:
     c = db.connection
-    assert c.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 3
+    assert c.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 4
     assert c.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert c.execute("PRAGMA synchronous").fetchone()[0] == 2  # FULL
     assert c.execute("PRAGMA busy_timeout").fetchone()[0] == 5000
@@ -281,7 +281,7 @@ def test_channels_are_off_by_default_and_low_severity_is_not_sent(db: Database) 
 def test_a_changed_notification_policy_may_notify_again(db: Database) -> None:
     first = service(db).record(signal("zone-a"))
     stricter = NotificationsConfig(channels=["telegram"], min_severity="info")
-    db.connection.execute("UPDATE incidents SET severity = 'info'")
+    db.connection.execute("UPDATE incidents SET severity = 'info', notifiable_severity = 'info'")
     raised = service(db, notifications=stricter).record(signal("zone-b", at_s=20, severity=Severity.WARNING))
     assert raised.incident_id == first.incident_id and len(raised.outbox_ids) == 1
     revisions = {r[0] for r in db.connection.execute("SELECT policy_revision FROM outbox")}
@@ -457,18 +457,15 @@ def test_resolved_incident_keeps_its_status_when_a_timeout_or_late_result_arrive
     assert count(db, "incidents") == 2 and count(db, "outbox") == 2
 
 
-def test_version_1_database_is_upgraded_in_place(db_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    with monkeypatch.context() as patch:  # a database written by the V2-14 build
-        patch.setattr(database, "MIGRATIONS", database.MIGRATIONS[:1])
-        patch.setattr(database, "SCHEMA_VERSION", 1)
-        old = Database.open(db_path)
-        incident_id = service(old).record(signal()).incident_id
-        assert old.connection.execute("PRAGMA user_version").fetchone()[0] == 1
-        old.close()
+def test_version_1_database_is_upgraded_in_place(tmp_path: Path) -> None:
+    db_path, incident_id = beta1_store(tmp_path, schema=1), "inc-door-queued"  # as the V2-14 build left one
+    old = sqlite3.connect(db_path)
+    assert old.execute("PRAGMA user_version").fetchone()[0] == 1
+    old.close()
 
     db = Database.open(db_path)
     try:
-        assert db.connection.execute("PRAGMA user_version").fetchone()[0] == 3
+        assert db.connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
         incidents = service(db)
         assert incidents.incident(incident_id).status is IncidentStatus.OPEN
         assert incidents.annotate(scene_evidence(incident_id), Applicability.EXPIRED).outcome is AnnotationOutcome.ANNOTATED

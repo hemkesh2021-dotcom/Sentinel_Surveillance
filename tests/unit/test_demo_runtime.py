@@ -822,7 +822,7 @@ def stored_incident(directory: Path) -> str:
         observation_id="ep-1.entered", episode_id="ep-1", camera_id="cam-1", kind="zone.restricted_entry",
         phase=SignalPhase.ENTERED, zone_id="yard", rule_revision="rev1", severity=Severity.WARNING,
         title="Person in restricted zone 'yard'", observed_utc=T0, boot_id="boot-1", observed_mono_ns=1,
-        reason="test", payload="{}")).incident_id
+        reason="test", payload="{}", notifiable=True)).incident_id
     db.close()
     return incident_id
 

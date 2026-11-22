@@ -175,12 +175,17 @@ def read_alerts(db_path: Path, since_utc: datetime) -> dict[str, Any]:
             deliveries: dict[str, list[dict[str, Any]]] = {}
             if incidents:
                 marks = ",".join("?" * len(incidents))
-                for incident_id, channel, status, attempts, flagged, confirmed in connection.execute(
-                        f"""SELECT incident_id, channel, status, attempts, ambiguous, provider_message_id IS NOT NULL
+                # Schema 4 marks withdrawn alerts; a database no beta.2 runtime has opened yet has no such column.
+                mark = "withdrawn" if connection.execute("PRAGMA user_version").fetchone()[0] >= 4 else "NULL"
+                for incident_id, channel, status, attempts, flagged, confirmed, withdrawn in connection.execute(
+                        f"""SELECT incident_id, channel, status, attempts, ambiguous, provider_message_id IS NOT NULL,
+                                   {mark} IS NOT NULL
                             FROM outbox WHERE incident_id IN ({marks}) ORDER BY outbox_id""",
                         [item["incident_id"] for item in incidents]):
                     deliveries.setdefault(incident_id, []).append({
-                        "channel": channel, "state": delivery_state(status, attempts, bool(flagged), bool(confirmed)),
+                        "channel": channel,
+                        "state": delivery_state(status, attempts, bool(flagged), bool(confirmed),
+                                                withdrawn=bool(withdrawn)),
                         "attempts": attempts})
         finally:
             connection.execute("COMMIT")
@@ -198,18 +203,20 @@ DELIVERY_WORDS = {
     "delivered": "delivered (the provider confirmed it)",
     "sent_unconfirmed": "sent, without a confirmation ID from the provider", "failed": "failed (given up)",
     "ambiguous": "ambiguous: it may or may not have arrived",
+    "withdrawn": "withdrawn: kept on this device and not sent (an advisory no detector confirmed)",
 }
 
 
-def delivery_state(status: str, attempts: int, ambiguous: bool, confirmed: bool) -> str:
-    """One outbox row's state for an answer: queued, retrying, sending, delivered, sent_unconfirmed, failed or
-    ambiguous (an attempt whose outcome is not known, whatever its row says next)."""
+def delivery_state(status: str, attempts: int, ambiguous: bool, confirmed: bool, *, withdrawn: bool = False) -> str:
+    """One outbox row's state for an answer: queued, retrying, sending, delivered, sent_unconfirmed, failed,
+    withdrawn (taken out of the queue on purpose, not a failure) or ambiguous (an attempt whose outcome is not
+    known, whatever its row says next)."""
     if status == "sent":
         return "delivered" if confirmed else "sent_unconfirmed"
     if ambiguous:
         return "ambiguous"
     if status == "dead":
-        return "failed"
+        return "withdrawn" if withdrawn else "failed"
     if status == "leased":
         return "sending"
     return "retrying" if attempts > 0 else "queued"

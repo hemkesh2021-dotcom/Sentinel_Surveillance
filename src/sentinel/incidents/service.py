@@ -24,6 +24,16 @@ highest severity it has seen, and a rise is notified once per level. An ENDED
 observation is evidence on the incident its episode joined; it does not change
 the incident's status (acknowledged is not resolved, guide ch. 9).
 
+Notification (beta.2 S1/T2): only an observation that may notify
+(``IncidentSignal.notifiable``) queues outbox rows, and the decision is made
+here, where they are queued. The incident keeps ``notifiable_severity``, the
+highest severity such evidence has supported: its first notice is "opened",
+each rise above it is "escalated-<severity>", and both are subject to the
+channel policy's threshold. Evidence that may not notify (an advisory no
+detector confirmed) still creates, joins and raises the incident the device
+shows, and queues nothing: an incident that has only such evidence stays
+local (``notifiable_severity`` NULL).
+
 Lifecycle (guide ch. 9): candidate -> open -> acknowledged -> resolved, and
 dismissed from any unresolved state. Rule observations open incidents
 directly: their persistence already happened in the rule. Operators move
@@ -192,6 +202,7 @@ class Incident:
     linked_incident_id: str | None
     first_observed_utc: str
     last_observed_utc: str
+    notifiable_severity: Severity | None = None  # highest severity from evidence that may notify; None: local only
 
 
 def utc_text(value: datetime) -> str:
@@ -243,32 +254,38 @@ class IncidentService:
         c.execute(
             """INSERT INTO incidents (incident_id, camera_id, kind, zone_id, correlation_key, rule_revision,
                    severity, status, revision, title, linked_incident_id, first_observed_utc, last_observed_utc,
-                   last_boot_id, last_mono_ns, created_utc, updated_utc)
-               VALUES (?, ?, ?, ?, ?, ?, ?, 'open', 1, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   last_boot_id, last_mono_ns, created_utc, updated_utc, notifiable_severity)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'open', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 incident_id, signal.camera_id, signal.kind, signal.zone_id, signal.correlation_key,
                 signal.rule_revision, signal.severity.value, signal.title,
                 previous[0] if previous else None, observed, observed, signal.boot_id,
-                signal.observed_mono_ns, stamp, stamp,
+                signal.observed_mono_ns, stamp, stamp, signal.severity.value if signal.notifiable else None,
             ),
         )
         self._observation(c, signal, incident_id, RecordOutcome.CREATED, stamp)
         self._evidence(c, signal, incident_id)
         self._transition(c, incident_id, None, IncidentStatus.OPEN, 1, f"rule:{signal.observation_id}", signal.reason, stamp)
-        outbox = self._notify(c, incident_id, signal.severity, "opened", stamp)
+        outbox = self._notify(c, incident_id, signal.severity, "opened", stamp) if signal.notifiable else ()
         return RecordResult(RecordOutcome.CREATED, incident_id, 1, outbox)
 
     def _join(self, c: sqlite3.Connection, incident: sqlite3.Row, signal: IncidentSignal, now: datetime) -> RecordResult:
         old = Severity(incident["severity"])
         severity = signal.severity if SEVERITY_RANK[signal.severity] > SEVERITY_RANK[old] else old
+        # What the channels may hear follows the evidence that may notify, not what the device shows: a rise that
+        # only an unconfirmed advisory supports is not notified, and one a detector supports is, whichever came first.
+        notified = None if incident["notifiable_severity"] is None else Severity(incident["notifiable_severity"])
+        rises = signal.notifiable and (notified is None or SEVERITY_RANK[signal.severity] > SEVERITY_RANK[notified])
+        notifiable = signal.severity if rises else notified
         stamp = utc_text(now)
         newer = signal.observed_mono_ns >= incident["last_mono_ns"]
         cursor = c.execute(
-            """UPDATE incidents SET severity = ?, last_observed_utc = ?, last_mono_ns = ?, updated_utc = ?,
-                   revision = revision + 1
+            """UPDATE incidents SET severity = ?, notifiable_severity = ?, last_observed_utc = ?, last_mono_ns = ?,
+                   updated_utc = ?, revision = revision + 1
                WHERE incident_id = ? AND revision = ?""",
             (
                 severity.value,
+                None if notifiable is None else notifiable.value,
                 utc_text(signal.observed_utc) if newer else incident["last_observed_utc"],
                 signal.observed_mono_ns if newer else incident["last_mono_ns"],
                 stamp,
@@ -281,8 +298,9 @@ class IncidentService:
         self._observation(c, signal, incident["incident_id"], RecordOutcome.JOINED, stamp)
         self._evidence(c, signal, incident["incident_id"])
         outbox: tuple[int, ...] = ()
-        if severity is not old:
-            outbox = self._notify(c, incident["incident_id"], severity, f"escalated-{severity.value}", stamp)
+        if rises:  # the incident's first notice if it was local until now, otherwise a rise
+            message_kind = "opened" if notified is None else f"escalated-{signal.severity.value}"
+            outbox = self._notify(c, incident["incident_id"], signal.severity, message_kind, stamp)
         return RecordResult(RecordOutcome.JOINED, incident["incident_id"], incident["revision"] + 1, outbox)
 
     def _note_end(self, c: sqlite3.Connection, signal: IncidentSignal, now: datetime) -> RecordResult:
@@ -496,7 +514,8 @@ class IncidentService:
     def _load(c: sqlite3.Connection, incident_id: str) -> Incident:
         row = c.execute(
             """SELECT incident_id, camera_id, kind, zone_id, severity, status, revision, title, linked_incident_id,
-                      first_observed_utc, last_observed_utc FROM incidents WHERE incident_id = ?""",
+                      first_observed_utc, last_observed_utc, notifiable_severity
+               FROM incidents WHERE incident_id = ?""",
             (incident_id,),
         ).fetchone()
         if row is None:
@@ -505,4 +524,5 @@ class IncidentService:
             incident_id=row[0], camera_id=row[1], kind=row[2], zone_id=row[3], severity=Severity(row[4]),
             status=IncidentStatus(row[5]), revision=row[6], title=row[7], linked_incident_id=row[8],
             first_observed_utc=row[9], last_observed_utc=row[10],
+            notifiable_severity=None if row[11] is None else Severity(row[11]),
         )

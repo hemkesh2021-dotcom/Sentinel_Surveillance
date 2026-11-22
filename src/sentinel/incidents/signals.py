@@ -6,6 +6,13 @@ candidates). Each is converted here into one signal with a stable
 ``episode_id`` (one continuous condition), a correlation key (camera, kind,
 zone) and its source time on the monotonic clock of its boot. The original
 observation is kept as a bounded JSON payload for the incident's evidence.
+
+Each conversion also says whether its observation may notify the configured
+channels (``notifiable``). A detector event may: a confirmed track's presence
+in a zone. An advisory that no detector confirmed may not: the scene model's
+own fire/smoke candidate is recorded and shown on the device, and the incident
+service queues nothing for it (beta.2 S1/T2). The field has no default, so a
+new kind of observation cannot reach a channel, or miss one, by omission.
 """
 
 from __future__ import annotations
@@ -45,6 +52,9 @@ class IncidentSignal(Contract):
     observed_mono_ns: NonNegativeInt
     reason: Annotated[str, StringConstraints(min_length=1, max_length=300)]
     payload: Annotated[str, StringConstraints(max_length=MAX_PAYLOAD_CHARS)]
+    # May this observation, by itself, notify the configured channels (subject to their severity threshold)?
+    # False keeps it on the device: it still creates, joins and raises the incident that the dashboard shows.
+    notifiable: bool
 
     @property
     def correlation_key(self) -> str:
@@ -69,11 +79,16 @@ def signal_from_zone(observation: ZoneObservation) -> IncidentSignal:
         observed_mono_ns=observation.last_mono_ns,
         reason=observation.reason,
         payload=observation.model_dump_json(),
+        notifiable=True,  # a confirmed, measured track: the detector event the channels are for
     )
 
 
 def signal_from_hazard(candidate: HazardCandidate) -> IncidentSignal:
-    """A VLM-only fire/smoke candidate (D17): at most a warning, titled as unconfirmed."""
+    """A VLM-only fire/smoke candidate (D17): at most a warning, titled as unconfirmed, and kept on the device.
+
+    It may notify a channel only if an independent, evaluated fire detector agreed (``primary_signal``). No such
+    detector exists today, so every candidate the runtime produces is local only.
+    """
     digest = hashlib.sha256("|".join(candidate.evidence_ids).encode()).hexdigest()[:24]
     episode = f"hazard-{digest}"
     source = candidate.last_source
@@ -92,4 +107,5 @@ def signal_from_hazard(candidate: HazardCandidate) -> IncidentSignal:
         observed_mono_ns=candidate.observed_mono_ns,
         reason=candidate.reason[:300],
         payload=candidate.model_dump_json(),
+        notifiable=candidate.primary_signal,
     )

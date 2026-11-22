@@ -43,7 +43,7 @@ def signal(zone: str) -> IncidentSignal:
         observation_id=f"zone-{zone}.entered", episode_id=f"zone-{zone}", camera_id="cam-1",
         kind="zone.restricted_entry", phase=SignalPhase.ENTERED, zone_id=zone, rule_revision="rev1",
         severity=Severity.WARNING, title=f"Person in restricted zone {zone!r}", observed_utc=T0, boot_id="boot-1",
-        observed_mono_ns=NS_PER_SECOND, reason="test", payload="{}",
+        observed_mono_ns=NS_PER_SECOND, reason="test", payload="{}", notifiable=True,
     )
 
 

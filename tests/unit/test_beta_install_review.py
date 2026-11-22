@@ -600,7 +600,10 @@ GUARD = "benchmarks/runner/step5_guard.py"
 ROUTE = ("src/sentinel/cli.py", "src/sentinel/demo_runtime.py", "src/sentinel/device_artifacts.py")
 VERSION_FILE = "src/sentinel/__init__.py"  # the fifth changed file: the version string only
 PAGE_SCRIPT = "src/sentinel/web/dashboard.js"  # the sixth: one rule of the Ask panel's conversation, while it is resized
-NEW_PACKAGE_FILES: tuple = ()  # since revision 8: none; two documents changed
+# Revision 10 (in development): which observations may notify a channel, and the incident database's schema 4
+NOTIFY = ("src/sentinel/alerts/outbox.py", "src/sentinel/chat_evidence.py", "src/sentinel/incidents/service.py",
+          "src/sentinel/incidents/signals.py", "src/sentinel/status_page.py", "src/sentinel/storage/database.py")
+NEW_PACKAGE_FILES: tuple = ()  # since revision 9: none; two documents changed
 SINCE_REAL_EVIDENCE: tuple = (  # the package's own files that revision 5, which ran for real, did not have in this form
     "QUICKSTART.md", "README.md", "THIRD_PARTY_NOTICES.md", "build-engine.sh", "build-llama.sh", "fetch-assets.sh",
     "guarded-build.sh", "identity.sh", "install.sh", "lib/beta.py", "lib/common.sh", "lib/guarded_build.py",
@@ -629,12 +632,12 @@ def test_the_package_ships_the_corrected_guard_and_names_it_as_changed() -> None
     assert b"PR_SET_CHILD_SUBREAPER" in packaged and b"llama_server_unresolved" in packaged
     assert b"backend.kill(pid, signum)" in accepted and b"backend.kill(" not in packaged  # the cleanup by name is gone
     version = members["VERSION"].decode().splitlines()
-    changed = sorted([GUARD, *ROUTE, VERSION_FILE, PAGE_SCRIPT])
-    assert sorted(build.CHANGED_SINCE_ACCEPTED) == changed
+    changed = sorted([GUARD, *ROUTE, VERSION_FILE, PAGE_SCRIPT, *NOTIFY])
+    assert sorted(build.CHANGED_SINCE_ACCEPTED) == changed and len(changed) == 12
     mark = build.modification_mark({path: sha256(members[f"app/{path}"]) for path in changed})
     assert name == f"sentinel-personal-beta-949da67-mod{mark[:7]}-r0-worktree" and version[0] == name
     assert f"accepted_code_commit={build.ACCEPTED}" in version and f"modification_mark={mark}" in version
-    assert ("application=the accepted code with 6 file(s) changed or added after acceptance (below); this is NOT the "
+    assert ("application=the accepted code with 12 file(s) changed or added after acceptance (below); this is NOT the "
             "unchanged accepted build") in version
     assert f"changed_file=app/{GUARD} accepted_sha256={sha256(accepted)} packaged_sha256={sha256(packaged)}" in version
     assert any(line.startswith(f"changed_file_reason=app/{GUARD}: process ownership") for line in version)
@@ -644,7 +647,7 @@ def test_the_package_ships_the_corrected_guard_and_names_it_as_changed() -> None
     # every other application file is the accepted commit's, by content
     application = {path[len("app/"):]: content for path, content in members.items() if path.startswith("app/")}
     assert build.differing(build.blobs(build.ACCEPTED, build.APP_TREE, *build.GUARD_FILES), application) == changed
-    assert (f"unchanged_from_accepted={len(application) - 6} application files: every other file under app/src/sentinel "
+    assert (f"unchanged_from_accepted={len(application) - 12} application files: every other file under app/src/sentinel "
             "and app/benchmarks/runner") in version
     # the fifth: one line of one file, the version string, and the package says so
     was, now = build.git("show", f"{build.ACCEPTED}:{VERSION_FILE}").decode(), members[f"app/{VERSION_FILE}"].decode()
@@ -664,9 +667,25 @@ def test_the_package_ships_the_corrected_guard_and_names_it_as_changed() -> None
     assert any(line.startswith(f"changed_file_run_with=app/{PAGE_SCRIPT}: browser tests on the reference device only")
                and "not run in a browser that has no scroll anchoring" in line
                and "no run with a camera or a model has used it" in line for line in version)
+    # revision 10's six: each named with both checksums, what changed, and that only synthetic tests have run it
+    for path in NOTIFY:
+        was, now = build.git("show", f"{build.ACCEPTED}:{path}"), members[f"app/{path}"]
+        assert now == (REPO / path).read_bytes() != was
+        assert f"changed_file=app/{path} accepted_sha256={sha256(was)} packaged_sha256={sha256(now)}" in version, path
+        assert any(line.startswith(f"changed_file_reason=app/{path}: ") and "(revision 10, S1/T2)" in line
+                   for line in version), path
+        run_with = next(line for line in version if line.startswith(f"changed_file_run_with=app/{path}: "))
+        assert run_with.startswith(f"changed_file_run_with=app/{path}: synthetic tests on the reference device only")
+        assert "No run with a camera, a model or a notification provider has used it" in run_with, path
+        assert "keeps notification channels off" in run_with, path
+    reason = next(line for line in version if line.startswith("changed_file_reason=app/src/sentinel/storage/database.py: "))
+    assert "schema 4" in reason and "marked, never deleted" in reason and "Earlier builds refuse a schema-4 database" in reason
     # the beta name is a release designation: the package says so, and its status line is what it was
     assert ("release_designation=v2.0.0-beta.1: the name of a pre-release only. It records no new validation result, "
             "no acceptance and no change of any feature's status") in version
+    # a revision after that pre-release's archive says that it is not part of it and is not released
+    assert ("revision_status=in development: that pre-release's archive is revision 9. Every later revision is made "
+            "after it, is not part of it, and has been neither built for release nor published under any name") in version
     assert "The accepted guard itself has already stopped" not in members["start.sh"].decode()
 
 
@@ -695,8 +714,13 @@ def test_the_version_names_every_file_of_the_route_and_every_package_file_that_c
             assert (f"changed_file_run_with=app/{path}: synthetic tests on the reference device only (temporary "
                     "directories, synthetic files, stand-ins); never on another device, and no run with a camera or "
                     "a model has used it") in version, path
-    # the package's own files against revision 8's (the previous one), and against revision 5's (which ran for real)
-    assert build.PREVIOUS_PACKAGE_NAME == "sentinel-personal-beta-949da67-mod9ff5262-r8"
+    # the package's own files against revision 9's (the previous one, the archive of v2.0.0-beta.1: built from this
+    # commit, and the tag's packaged paths are the same), and against revision 5's (which ran for real)
+    assert build.PREVIOUS_PACKAGE_NAME == "sentinel-personal-beta-949da67-mod960fcc3-r9"
+    assert build.PREVIOUS_PACKAGE_COMMIT == "5a1238a10d764b54a184969734715298338bf43d"
+    released_commit = "59be4065060b3a755dca86ee1852d20ffa47d42a"  # what the tag v2.0.0-beta.1 names
+    assert build.git("diff", "--stat", build.PREVIOUS_PACKAGE_COMMIT, released_commit, "--", build.PACKAGE_SOURCE,
+                     build.APP_TREE, *build.GUARD_FILES, build.LICENSE_FILE) == b""
     assert build.REAL_EVIDENCE_PACKAGE_NAME == "sentinel-personal-beta-949da67-mod79c18d4-r5"
     for commit in (build.PREVIOUS_PACKAGE_COMMIT, build.REAL_EVIDENCE_PACKAGE_COMMIT):
         assert build.git("rev-parse", "--verify", f"{commit}^{{commit}}").decode().strip() == commit
@@ -715,7 +739,7 @@ def test_the_version_names_every_file_of_the_route_and_every_package_file_that_c
                sha256(build.git("show", f"{build.PREVIOUS_PACKAGE_COMMIT}:{build.PACKAGE_SOURCE}/{path}")))
         assert f"package_file_changed={path} previous_sha256={was} packaged_sha256={sha256(own[path])}" in version, path
         assert any(line.startswith(f"package_file_changed_reason={path}: ") and len(line) > len(path) + 40 for line in version)
-    assert differs == ["QUICKSTART.md", "README.md"]  # two documents only: every script, helper and pin is revision 8's
+    assert differs == ["QUICKSTART.md", "README.md"]  # two documents only: every script, helper and pin is revision 9's
     for path in ("THIRD_PARTY_NOTICES.md", "stop.sh", "check.sh", "configure.sh", "lib/hostprep.py", "lib/features.py", "templates/live.yaml",
                  "lib/artifacts.py", "lib/admission_check.py", "manifest/assets.json", "manifest/requirements-pypi.txt",
                  "manifest/requirements-jetson.txt", "start.sh", "install.sh", "uninstall.sh", "setup-env.sh",
@@ -762,11 +786,14 @@ def test_the_version_names_every_file_of_the_route_and_every_package_file_that_c
     # the guide a tester reads names this package, and says what is not the accepted build's and what is not validated
     released, _ = build.package_members(build.DEFAULT_REVISION, worktree=True)
     released = released[:-len("-worktree")]
-    assert released.endswith("-r9") and build.DEFAULT_REVISION == 9
+    assert released.endswith("-r10") and build.DEFAULT_REVISION == 10
     guide = members["QUICKSTART.md"].decode()
     assert f"sha256sum -c {released}.tar.gz.sha256\ntar -xzf {released}.tar.gz && cd {released}\n" in guide
-    assert "**Six application files are not the accepted build's.**" in guide and "stops every `llama-server`" not in guide
-    assert "`app/src/sentinel/web/dashboard.js`" in guide and "mod9ff5262" not in guide  # revision 8's name is not this one's
+    assert "**Twelve application files are not the accepted build's.**" in guide and "stops every `llama-server`" not in guide
+    assert "`app/src/sentinel/web/dashboard.js`" in guide and "mod960fcc3" not in guide  # revision 9's name is not this one's
+    for path in NOTIFY:
+        assert f"`app/{path}`" in guide, path
+    assert "This revision, 10, is in development after that archive and has not been released" in " ".join(guide.split())
     for said_in_the_guide in ("**never been run on another device**", "**It does not validate your device.**",
                               "**The launch gates and the guard's limits are limits, not evidence**",
                               "**Only typing START opens the camera.**", "bash record-artifacts.sh",
@@ -785,7 +812,7 @@ def test_the_version_names_every_file_of_the_route_and_every_package_file_that_c
     ("CHANGED_SINCE_ACCEPTED", "drop:src/sentinel/web/dashboard.js", "changed but not declared: src/sentinel/web/dashboard.js"),
     ("CHANGED_SINCE_ACCEPTED", "add:src/sentinel/config.py", "declared but identical: src/sentinel/config.py"),
     ("PACKAGE_FILES_CHANGED", "drop:README.md",
-     "the package's own files that differ from sentinel-personal-beta-949da67-mod9ff5262-r8 are not exactly the ones "
+     "the package's own files that differ from sentinel-personal-beta-949da67-mod960fcc3-r9 are not exactly the ones "
      "this package declares as changed; changed but not declared: README.md"),
     ("PACKAGE_FILES_CHANGED", "drop:QUICKSTART.md", "changed but not declared: QUICKSTART.md"),
     ("PACKAGE_FILES_CHANGED", "add:stop.sh", "declared but identical: stop.sh"),

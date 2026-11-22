@@ -68,7 +68,7 @@ def signal(zone: str) -> IncidentSignal:
         observation_id=f"zone-{zone}.entered", episode_id=f"zone-{zone}", camera_id="cam-1",
         kind="zone.restricted_entry", phase=SignalPhase.ENTERED, zone_id=zone, rule_revision="rev1",
         severity=Severity.WARNING, title=f"Person in restricted zone {zone!r}", observed_utc=T0, boot_id="boot-1",
-        observed_mono_ns=NS_PER_SECOND, reason="test", payload="{}",
+        observed_mono_ns=NS_PER_SECOND, reason="test", payload="{}", notifiable=True,
     )
 
 
@@ -501,21 +501,16 @@ def test_snapshot_requests_need_get_and_the_loopback_host(rig: Rig, served: Stat
     assert served.address[0] == "127.0.0.1"
 
 
-def test_a_database_from_before_snapshots_reads_none(tmp_path: Path, monkeypatch) -> None:
-    from sentinel.storage import database
+def test_a_database_from_before_snapshots_reads_none(tmp_path: Path) -> None:
+    from beta1_store import beta1_store
+    from sentinel.storage.database import SCHEMA_VERSION
 
-    with monkeypatch.context() as patch:
-        patch.setattr(database, "MIGRATIONS", database.MIGRATIONS[:2])
-        patch.setattr(database, "SCHEMA_VERSION", 2)
-        db = Database.open(tmp_path / "sentinel.db")
-        service = IncidentService(db, FakeClock(utc=T0), incidents=IncidentsConfig(),
-                                  notifications=NotificationsConfig())
-        incident_id = service.record(signal("old")).incident_id
-        db.close()
+    assert beta1_store(tmp_path, schema=2) == tmp_path / "sentinel.db"  # as a build before snapshots left one
+    incident_id = "inc-door-queued"
     detail = read_incident(tmp_path / "sentinel.db", incident_id)  # the page never migrates
     assert detail["snapshot"] == {"state": "none", "text": detail["snapshot"]["text"]}
     assert "none recorded for this incident" in render_incident_html({**detail, "generated_utc": "x"})
     assert read_snapshot(tmp_path / "sentinel.db", incident_id) == ("none", None)
-    db = Database.open(tmp_path / "sentinel.db")  # the next writer migrates it to schema 3
-    assert db.connection.execute("PRAGMA user_version").fetchone()[0] == 3
+    db = Database.open(tmp_path / "sentinel.db")  # the next writer migrates it to the current schema
+    assert db.connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     db.close()

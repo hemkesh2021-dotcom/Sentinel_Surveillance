@@ -18,6 +18,13 @@ out of attempts or age, and permanent failures (bad token or chat, blocked
 bot), become *dead* and wait for an operator retry. Every error stored or shown
 is redacted and bounded.
 
+Which observations queue a row is the incident service's decision. A row for
+an incident that may not notify (beta.2 S1/T2: one queued by an earlier build
+for a scene-model-only advisory) was *withdrawn* by the schema upgrade: dead,
+marked, with its attempts kept. An operator retry does not revive such a row,
+or any row of an incident that has no evidence that may notify. A message
+states the severity that evidence supports (``notifiable_severity``).
+
 Lease and retry times are UTC wall-clock times, because they must survive a
 restart (monotonic time does not). A wall-clock step can expire a lease early
 or late; the result is a retry, which at-least-once delivery already allows.
@@ -139,7 +146,8 @@ class OutboxWorker:
         with self._db.write() as c:
             rows = c.execute(
                 f"""SELECT o.outbox_id, o.incident_id, o.channel, o.message_kind, o.status, o.attempts,
-                           o.budget_start_utc, i.severity, i.title, i.status, i.camera_id,
+                           o.budget_start_utc, COALESCE(i.notifiable_severity, i.severity), i.title, i.status,
+                           i.camera_id,
                            i.first_observed_utc, i.last_observed_utc
                     FROM outbox o JOIN incidents i ON i.incident_id = o.incident_id
                     WHERE o.channel IN ({",".join("?" * len(channels))})
@@ -251,12 +259,18 @@ class OutboxWorker:
     # ------------------------------------------------------------ operator action
 
     def retry_dead(self, outbox_id: int) -> bool:
-        """Operator retry of a dead row: a fresh attempt budget, due now."""
+        """Operator retry of a dead row: a fresh attempt budget, due now.
+
+        Refused (False) for a withdrawn row and for any row of an incident that may not notify: a retry is not a
+        way to send an advisory that is kept on the device.
+        """
         stamp = utc_text(self._clock.utc_now())
         with self._db.write() as c:
             cursor = c.execute(
                 """UPDATE outbox SET status = 'pending', attempts = 0, next_attempt_utc = ?, budget_start_utc = ?,
-                       updated_utc = ? WHERE outbox_id = ? AND status = 'dead'""",
+                       updated_utc = ?
+                   WHERE outbox_id = ? AND status = 'dead' AND withdrawn IS NULL
+                     AND incident_id IN (SELECT incident_id FROM incidents WHERE notifiable_severity IS NOT NULL)""",
                 (stamp, stamp, stamp, outbox_id),
             )
             return cursor.rowcount == 1

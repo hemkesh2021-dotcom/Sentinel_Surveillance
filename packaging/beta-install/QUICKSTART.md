@@ -18,9 +18,9 @@ than one person is deferred.
 llama.cpp build, no device-artifacts record, no observation data. You download the pinned model files, build the
 two device-specific files and record your own artifacts on your own device.
 
-**Six application files are not the accepted build's.** The package's name carries a modification mark (`-mod…`)
+**Twelve application files are not the accepted build's.** The package's name carries a modification mark (`-mod…`)
 for that reason, and `VERSION` names each of them with the accepted and the packaged SHA-256, and every file of the
-package itself that changed since revision 8. Everything else under `app/` equals `949da67`.
+package itself that changed since revision 9. Everything else under `app/` equals `949da67`.
 
 - The memory guard (`app/benchmarks/runner/step5_guard.py`): when a run ends it signals only the processes that run
   started, and no longer every `llama-server` of your user. Its memory limits, readiness checks and deadlines are
@@ -34,16 +34,25 @@ package itself that changed since revision 8. Everything else under `app/` equal
   itself is no longer taken for your own scrolling. Before, while a window was being resized in a browser that does
   not keep the view in place itself, the newest question could be left above the view. Nothing else of the page is
   changed.
+- Which observations may notify a channel (revision 10; six files): `app/src/sentinel/incidents/signals.py`,
+  `app/src/sentinel/incidents/service.py`, `app/src/sentinel/storage/database.py`,
+  `app/src/sentinel/alerts/outbox.py`, `app/src/sentinel/status_page.py` and `app/src/sentinel/chat_evidence.py`.
+  The scene model's own unconfirmed fire/smoke warning is recorded and shown on the device and is no longer queued
+  for a notification channel; a confirmed zone entry is, as before. The incident database moves to schema 4 the
+  first time this revision opens it, and earlier revisions then refuse that database. This package's launcher
+  keeps notification channels off, so nothing here changes what a launch from it sends: nothing.
 
 **What has run where.** Revision 5 of this package ran for real on the reference device, without a camera: the
 installation, the Python environment, the downloads, both builds, the record of the built files, its verification
 and the route's admission decision (section 14 has the details). Revision 6 changed the packaging (the
 installation's own cache locations, `guarded-build.sh`). Revision 7 changed the documentation and added the licence
 and notice files. Revision 8 corrected the release designation and the version string, and how two documents name
-the licence file. This revision, 9, changes one file of the application: the dashboard's script (above). `VERSION`
-lists the files; **those changes were verified offline only**, with temporary directories and stand-ins, and the
-dashboard's script in a test browser. No guarded run with a camera or a model has used the changed guard, and no
-launch has ever been made from this package.
+the licence file. Revision 9, the archive of the pre-release v2.0.0-beta.1, changed one file of the application:
+the dashboard's script (above). This revision, 10, is in development after that archive and has not been released;
+it changes six files of the application: which observations may notify a channel (above). `VERSION`
+lists the files; **those changes were verified offline only**, with temporary directories and stand-ins, the
+dashboard's script in a test browser, and revision 10's files with synthetic databases and a stand-in notifier. No
+guarded run with a camera or a model has used the changed guard, and no launch has ever been made from this package.
 
 The steps, in order: prerequisites (2) → install (3) → environment and downloads (4) → the two builds (5) → your
 enrollment (6) → settings (7) → record and check (8) → launch (9). Sections 10 to 15: limits, uninstall, which
@@ -163,8 +172,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod960fcc3-r9.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod960fcc3-r9.tar.gz && cd sentinel-personal-beta-949da67-mod960fcc3-r9
+sha256sum -c sentinel-personal-beta-949da67-mod3e9afea-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod3e9afea-r10.tar.gz && cd sentinel-personal-beta-949da67-mod3e9afea-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -535,14 +544,17 @@ under the monitor that is now `lib/guarded_run.py`; the device-artifacts record 
 verification, and the route's admission decision for that record. In that rehearsal the caches and temporary files
 were kept inside its own directory by a file of the rehearsal's, not by the package.
 
-**The changes of revisions 6, 7, 8 and 9, offline only** (temporary directories, synthetic files, stand-ins; the
+**The changes of revisions 6, 7, 8, 9 and 10, offline only** (temporary directories, synthetic files, stand-ins; the
 package's tests). Revision 6: the installation's own cache, settings and temporary locations in every script;
 `guarded-build.sh` and its front end, with the monitor unchanged; uninstall removing `cache/` and `tmp/`. Revision 7:
 this guide's wording, `README.md`, `LICENSE` and `THIRD_PARTY_NOTICES.md`. Revision 8: the release designation
-`v2.0.0-beta.1` with the version string `2.0.0b1`, and how two documents name the licence file. This revision, 9:
+`v2.0.0-beta.1` with the version string `2.0.0b1`, and how two documents name the licence file. Revision 9:
 the dashboard's script, checked in a test browser with synthetic data (headless Chromium with its own scroll
-anchoring switched off for the conversation; not in a browser that has no scroll anchoring). **Nothing that
-revisions 6, 7, 8 or 9 changed has run a download, a build, an export, a model or a camera on any device.**
+anchoring switched off for the conversation; not in a browser that has no scroll anchoring). This revision, 10
+(in development, not released): which observations may notify a channel, checked with synthetic incident databases,
+synthetic observations, a stand-in notifier and the upgrade of a synthetic database written by the released
+v2.0.0-beta.1 code; no notification provider was called. **Nothing that
+revisions 6, 7, 8, 9 or 10 changed has run a download, a build, an export, a model or a camera on any device.**
 
 **Not verified:** anything on another device; stock JetPack 6 on Ubuntu 22.04 (JetPack's `python3-libnvinfer`
 installed with apt, cuDSS from NVIDIA's repository); the complete `check.sh` on real builds (the rehearsal has no

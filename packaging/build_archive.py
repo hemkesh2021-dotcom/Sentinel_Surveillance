@@ -56,6 +56,11 @@ _ROUTE_RUN_ON_A_REAL_RECORD = (
     "revision 5 and these same bytes: the record of that device's own real builds was read and the route's "
     "decisions made for it by lib/admission_check.py (2026-11-15; no camera, no model loaded, no launch). Never on "
     "another device, and no run with a camera or a model has used it")
+# Revision 10, which observations may notify a channel (the beta.2 fix S1/T2): the same statement for each file.
+_NOTIFY_RUN_WITH = (
+    "synthetic tests on the reference device only: temporary databases, synthetic observations, a stand-in notifier, "
+    "and the upgrade of a synthetic database that the released v2.0.0-beta.1 code wrote. No run with a camera, a "
+    "model or a notification provider has used it, and this package's launcher keeps notification channels off")
 CHANGED_SINCE_ACCEPTED = {
     "benchmarks/runner/step5_guard.py": (
         "process ownership in the memory guard (session 116, part 40): after a run it signals only processes that "
@@ -97,24 +102,56 @@ CHANGED_SINCE_ACCEPTED = {
         "browser tests on the reference device only (headless Chromium with its own scroll anchoring switched off "
         "for the list, synthetic data); not run in a browser that has no scroll anchoring, and no run with a camera "
         "or a model has used it"),
+    "src/sentinel/incidents/signals.py": (
+        "which observations may notify a channel (revision 10, S1/T2): every incident signal now says so itself "
+        "(notifiable, with no default). A confirmed track's zone observation may; the scene model's own unconfirmed "
+        "fire/smoke candidate may not, unless an independent fire detector agreed, and none exists. Nothing else of "
+        "a signal is changed", _NOTIFY_RUN_WITH),
+    "src/sentinel/incidents/service.py": (
+        "which observations may notify a channel (revision 10, S1/T2): outbox rows are queued only for evidence that "
+        "may notify, both when an incident opens and when its severity rises, and the incident records the highest "
+        "severity such evidence supported (notifiable_severity). An advisory that no detector confirmed still opens, "
+        "joins and raises the incident shown on the device, and queues nothing. Severity thresholds, deduplication, "
+        "correlation and the lifecycle are unchanged", _NOTIFY_RUN_WITH),
+    "src/sentinel/storage/database.py": (
+        "incident database schema 4 (revision 10, S1/T2): incidents.notifiable_severity and outbox.withdrawn. The "
+        "upgrade withdraws the alerts that an earlier build queued for a scene-model-only advisory and that were "
+        "still waiting or in flight: marked, never deleted, attempts kept, an in-flight one also flagged ambiguous. "
+        "Sent and dead rows and every delivery attempt stay as they were. Earlier builds refuse a schema-4 "
+        "database, as they refuse every newer schema", _NOTIFY_RUN_WITH),
+    "src/sentinel/alerts/outbox.py": (
+        "which observations may notify a channel (revision 10, S1/T2): a message states the severity that evidence "
+        "which may notify supports, and an operator's retry no longer revives a withdrawn row or a row of an "
+        "incident that has no such evidence. Leasing, retries, backoff and dead-lettering are unchanged",
+        _NOTIFY_RUN_WITH),
+    "src/sentinel/status_page.py": (
+        "which observations may notify a channel (revision 10, S1/T2): the dashboard shows a withdrawn alert as "
+        "withdrawn, not failed, counts it apart, and says on an incident's page when the incident is kept on the "
+        "device. It still reads a database of an earlier schema without migrating it. Nothing else of the page is "
+        "changed", _NOTIFY_RUN_WITH),
+    "src/sentinel/chat_evidence.py": (
+        "which observations may notify a channel (revision 10, S1/T2): chat's recorded-fact answer about alerts "
+        "names a withdrawn alert as withdrawn, not failed. It still reads a database of an earlier schema",
+        _NOTIFY_RUN_WITH),
 }
 # The package's own files (under PACKAGE_SOURCE) that differ from the previous revision's, or that it did not have:
 # path -> what changed. The builder refuses unless exactly these differ from PREVIOUS_PACKAGE_COMMIT.
-PREVIOUS_PACKAGE_COMMIT = "705eddb449743551fd993871dfb4812f30f1d623"
-PREVIOUS_PACKAGE_NAME = "sentinel-personal-beta-949da67-mod9ff5262-r8"
+# Revision 9: the archive of the pre-release v2.0.0-beta.1 (built from this commit; the tag's packaged paths equal it).
+PREVIOUS_PACKAGE_COMMIT = "5a1238a10d764b54a184969734715298338bf43d"
+PREVIOUS_PACKAGE_NAME = "sentinel-personal-beta-949da67-mod960fcc3-r9"
 # The one revision that ran for real (the camera-free rehearsal on the reference device, 2026-11-13 to 2026-11-15).
 # VERSION names every file of the package that differs from it: those files have real-device evidence from nobody.
 REAL_EVIDENCE_PACKAGE_COMMIT = "34809141654f4d7729e72cb6a5ce0eb6fadf1125"
 REAL_EVIDENCE_PACKAGE_NAME = "sentinel-personal-beta-949da67-mod79c18d4-r5"
 PACKAGE_FILES_CHANGED = {
-    "QUICKSTART.md": "six application files, not five, are named as not the accepted build's: the dashboard's "
-                     "script is the sixth, with what was changed in it; this revision's name in the two lines that "
-                     "check and unpack the archive; which revision changed what. No step, command, limit or figure "
-                     "of the procedure is changed",
-    "README.md": "what revisions 6, 7, 8 and 9 changed: this revision's change is one file of the application, the "
-                 "dashboard's script, checked in a test browser only",
+    "QUICKSTART.md": "twelve application files, not six, are named as not the accepted build's: the six of "
+                     "revision 10 decide which observations may notify a channel; this revision's name in the two "
+                     "lines that check and unpack the archive; which revision changed what, and that revision 10 is "
+                     "in development and not released. No step, command, limit or figure of the procedure is changed",
+    "README.md": "what revisions 6 to 10 changed: revision 10 is in development, not released, and changes six "
+                 "application files (which observations may notify a channel), checked with synthetic tests only",
 }
-DEFAULT_REVISION = 9
+DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]
 
@@ -254,6 +291,9 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
                "status=experimental tester pre-release; validates and admits nothing; not accepted for production\n"
                "release_designation=v2.0.0-beta.1: the name of a pre-release only. It records no new validation "
                "result, no acceptance and no change of any feature's status\n"
+               "revision_status=in development: that pre-release's archive is revision 9. Every later revision is "
+               "made after it, is not part of it, and has been neither built for release nor published under any "
+               "name\n"
                f"license=MIT for the files in this package ({LICENSE_FILE}, sha256 {hashlib.sha256(licence).hexdigest()}: "
                "the repository's own licence file at the package commit). The Python packages and model files that "
                "its scripts download, and what is built on the device, are not in this package and keep their own "
@@ -276,11 +316,13 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
                "files and stand-ins, and for the dashboard's script the repository's tests in a test browser. That "
                "holds for revision 6's packaging changes (the installation's own cache locations, guarded-build.sh), "
                "for revision 7's documents, licence and notice files, for revision 8's corrections (the release "
-               "designation and version string, how two documents name the licence file) and for this revision's "
-               "change (one file of the application, the dashboard's script: how the Ask panel's conversation is "
-               "followed while it is resized) alike: no file of this revision that differs from revision 5 "
-               "(package_files_without_real_device_evidence above, the application's version file and the "
-               "dashboard's script) has run a download, a build, an export, a model or a camera on any device\n")
+               "designation and version string, how two documents name the licence file), for revision 9's change "
+               "(one file of the application, the dashboard's script: how the Ask panel's conversation is followed "
+               "while it is resized) and for this revision's changes (six files of the application: which "
+               "observations may notify a channel, and the incident database's schema 4) alike: no file of this "
+               "revision that differs from revision 5 (package_files_without_real_device_evidence above, the "
+               "application's version file, the dashboard's script and those six files) has run a download, a "
+               "build, an export, a model, a camera or a notification on any device\n")
     members["VERSION"] = version.encode()
     sums = "".join(f"{hashlib.sha256(members[path]).hexdigest()}  {path}\n" for path in sorted(members))
     members["SHA256SUMS"] = sums.encode()

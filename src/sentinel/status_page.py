@@ -268,6 +268,14 @@ HEAD_SCRIPT_PATH = "/assets/appearance.js"  # D96: the saved appearance, before 
 HEAD_SCRIPT = head_script()
 PAGE_PATHS = ("/", "/dashboard")  # D96: the dashboard at its own name too; "/" and every existing link unchanged
 DELIVERY_STATES = ("queued", "attempted", "delivered", "failed")
+# Beta.2 S1/T2: an incident with no evidence that may notify (notifiable_severity NULL) queues no alert, and an alert
+# an earlier build queued for one is withdrawn at the upgrade. What says so is in the documents only where it applies
+# (a "withdrawn" total and a row's "withdrawn" mark only for withdrawn rows; an incident's "notification" only when
+# it is kept on the device), as every new output key: every other document is what it was (evidence profiles are strict).
+WITHDRAWN = "withdrawn"
+LOCAL_ONLY = ("kept on this device: no detector confirmed it, so no alert is queued for a notification channel")
+WITHDRAWN_REASONS = {"model_only": "queued by an earlier build for a scene-model-only advisory; withdrawn at the "
+                                   "upgrade and never sent again"}
 # Shown even before the runtime publishes its own wording (D43 limitation).
 PENDING_DURABILITY_FALLBACK = (
     "rule observations waiting to be recorded are held in memory only; "
@@ -313,12 +321,15 @@ def remove_control_key(path: Path) -> bool:
     return True
 
 
-def delivery_state(status: str, attempts: int) -> str:
-    """queued, attempted, delivered or failed, from an outbox row's status and attempt count."""
+def delivery_state(status: str, attempts: int, withdrawn: bool = False) -> str:
+    """queued, attempted, delivered, failed or withdrawn, from an outbox row's status, attempt count and mark.
+
+    Withdrawn is not failed: the row was taken out of the queue on purpose (an alert for an advisory that is kept
+    on the device) and needs nothing from the operator."""
     if status == "sent":
         return "delivered"
     if status == "dead":
-        return "failed"
+        return WITHDRAWN if withdrawn else "failed"
     return "attempted" if attempts > 0 else "queued"
 
 
@@ -348,14 +359,17 @@ def read_store(db_path: Path) -> dict[str, Any]:
             ]
             totals = {state: 0 for state in DELIVERY_STATES}
             ambiguous = 0
-            for status, attempted, flagged, count in connection.execute(
-                "SELECT status, attempts > 0, ambiguous, count(*) FROM outbox GROUP BY 1, 2, 3"
+            columns = _outbox_columns(connection)
+            for status, attempted, flagged, withdrawn, count in connection.execute(
+                f"SELECT status, attempts > 0, ambiguous, {_withdrawn_mark(connection)} IS NOT NULL, count(*) "
+                "FROM outbox GROUP BY 1, 2, 3, 4"
             ):
-                totals[delivery_state(status, attempted)] += count
+                state = delivery_state(status, attempted, bool(withdrawn))
+                totals[state] = totals.get(state, 0) + count
                 ambiguous += count if flagged else 0
             deliveries = [
                 _delivery_row(*row) for row in connection.execute(
-                    f"SELECT {OUTBOX_COLUMNS} FROM outbox ORDER BY outbox_id DESC LIMIT ?", (MAX_DELIVERIES,)
+                    f"SELECT {columns} FROM outbox ORDER BY outbox_id DESC LIMIT ?", (MAX_DELIVERIES,)
                 )
             ]
         finally:
@@ -375,20 +389,37 @@ OUTBOX_COLUMNS = (
     "outbox_id, incident_id, channel, message_kind, status, attempts, ambiguous, last_error, next_attempt_utc, "
     "updated_utc, provider_message_id IS NOT NULL"
 )
+NOTIFIABILITY_SCHEMA = 4  # the schema that records which incidents may notify and which alerts were withdrawn
+
+
+def _records_notifiability(c: sqlite3.Connection) -> bool:
+    """The page never migrates. A database no beta.2 runtime has opened yet (schema 3 or older) has neither column:
+    no alert reads as withdrawn, and whether an incident is kept on the device is not stated."""
+    return c.execute("PRAGMA user_version").fetchone()[0] >= NOTIFIABILITY_SCHEMA
+
+
+def _withdrawn_mark(c: sqlite3.Connection) -> str:
+    """The SQL for an outbox row's withdrawal mark: its column, or NULL where the database does not record one."""
+    return "withdrawn" if _records_notifiability(c) else "NULL"
+
+
+def _outbox_columns(c: sqlite3.Connection) -> str:
+    """``OUTBOX_COLUMNS`` and, last, the row's withdrawal mark."""
+    return f"{OUTBOX_COLUMNS}, {_withdrawn_mark(c)}"
 
 
 def _delivery_row(
     outbox_id: int, incident_id: str, channel: str, kind: str, status: str, attempts: int, flagged: int,
-    error: str | None, next_utc: str, updated: str, confirmed: int,
+    error: str | None, next_utc: str, updated: str, confirmed: int, withdrawn: str | None,
 ) -> dict[str, Any]:
     """One outbox row as shown (``OUTBOX_COLUMNS``); the provider's message ID itself is never shown."""
-    state = delivery_state(status, attempts)
+    state = delivery_state(status, attempts, withdrawn is not None)
     return {
         "outbox_id": outbox_id, "incident_id": incident_id, "channel": channel, "message_kind": kind,
         "state": state, "in_flight": status == "leased", "attempts": attempts,
         "ambiguous": bool(flagged), "provider_confirmed": bool(confirmed), "last_error": error,
         "next_attempt_utc": next_utc if state in ("queued", "attempted") else None,
-        "updated_utc": updated,
+        "updated_utc": updated, **({} if withdrawn is None else {WITHDRAWN: withdrawn}),
     }
 
 
@@ -446,6 +477,9 @@ def _incident_detail(c: sqlite3.Connection, incident_id: str) -> dict[str, Any]:
     ).fetchone()
     if row is None:
         return {"state": "not_found"}
+    # Schema 4 records what may notify. NULL: the incident is kept on this device. An older database does not say.
+    local_only = _records_notifiability(c) and c.execute(
+        "SELECT notifiable_severity IS NULL FROM incidents WHERE incident_id = ?", (incident_id,)).fetchone()[0]
     later = [r[0] for r in c.execute(
         "SELECT incident_id FROM incidents WHERE linked_incident_id = ? ORDER BY created_utc, rowid LIMIT ?",
         (incident_id, MAX_LATER_INCIDENTS),
@@ -462,7 +496,7 @@ def _incident_detail(c: sqlite3.Connection, incident_id: str) -> dict[str, Any]:
     total = c.execute("SELECT count(*) FROM outbox WHERE incident_id = ?", (incident_id,)).fetchone()[0]
     deliveries = []
     for outbox_row in c.execute(
-        f"SELECT {OUTBOX_COLUMNS} FROM outbox WHERE incident_id = ? ORDER BY outbox_id LIMIT ?",
+        f"SELECT {_outbox_columns(c)} FROM outbox WHERE incident_id = ? ORDER BY outbox_id LIMIT ?",
         (incident_id, MAX_INCIDENT_DELIVERIES),
     ).fetchall():
         delivery = _delivery_row(*outbox_row)
@@ -473,6 +507,8 @@ def _incident_detail(c: sqlite3.Connection, incident_id: str) -> dict[str, Any]:
         )
         deliveries.append(delivery)
     incident = dict(zip(INCIDENT_COLUMNS, row))
+    if local_only:
+        incident["notification"] = "local_only"
     seen = latest_acknowledgment(c, incident_id)
     acknowledgment = {"state": "not_acknowledged", "at_utc": None, "by": None, "note": None, "how": ACKNOWLEDGE_HOW}
     if seen is not None:
@@ -1813,6 +1849,7 @@ def status_regions(status: Mapping[str, Any], *, theme: Look | str | None = None
             ("attempted", "attempted, not confirmed", "warn", "send"),
             ("delivered", "delivered (provider confirmed)", "done", "check"),
             ("failed", "failed (needs operator)", "crit", "crit"),
+            *([(WITHDRAWN, "withdrawn (kept on this device)", "off", "off")] if totals.get(WITHDRAWN) else []),
             ("ambiguous", "ambiguous", "warn", "warn")))
     technical = _details("Capture, processing and live state", f"""<div class=wrap><table class=kv>{_rows([
         ("capture state", capture.get("state")), ("stream epoch", capture.get("stream_epoch")),
@@ -2173,14 +2210,19 @@ def incident_regions(detail: Mapping[str, Any], *, theme: Look | str | None = No
             attempt_rows.append([f"{d['channel']} {d['message_kind']}", a["attempt"], a["started_utc"],
                                  a["finished_utc"], a["outcome"], a["detail"]])
         kind = {"delivered": "done", "failed": "crit", "attempted": "warn"}.get(d["state"], "off")
+        glyph = {"delivered": "check", "failed": "crit", WITHDRAWN: "off"}.get(d["state"], "send")
+        withdrawn = d.get(WITHDRAWN)
         delivery_cards.append(
-            f"<div class=card><h3>{_badge(kind, state, glyph={'delivered': 'check', 'failed': 'crit'}.get(d['state'], 'send'))}"
+            f"<div class=card><h3>{_badge(kind, state, glyph=glyph)}"
             f"<span>{_e(d['channel'])} · {_e(d['message_kind'])}</span></h3>"
             f"<p>{_e(d['attempts'])} attempt(s); provider confirmed: {_e(d['provider_confirmed'])}"
             + ("; may have been delivered" if d["ambiguous"] else "")
             + (f"; next attempt {_clock(d['next_attempt_utc'], date=True)}" if d["next_attempt_utc"] else "")
-            + "</p>" + (f"<p class=note>Last error: {_e(d['last_error'])}</p>" if d["last_error"] else "") + "</div>")
+            + "</p>"
+            + (f"<p class=note>Withdrawn: {_e(WITHDRAWN_REASONS.get(withdrawn, withdrawn))}.</p>" if withdrawn else "")
+            + (f"<p class=note>Last error: {_e(d['last_error'])}</p>" if d["last_error"] else "") + "</div>")
     later = _Markup(", ".join(_e(_incident_link(i, theme)) for i in linked["later"])) if linked["later"] else None
+    local_only = incident.get("notification") == "local_only"  # only a schema-4 database says so (read_incident)
     summary = _rows([
         ("rule", incident["kind"]), ("zone", incident["zone_id"]), ("severity", incident["severity"]),
         ("status", incident["status"]), ("revision", incident["revision"]),
@@ -2189,6 +2231,7 @@ def incident_regions(detail: Mapping[str, Any], *, theme: Look | str | None = No
         ("recorded (UTC)", _Markup(_clock(incident["created_utc"], date=True))),
         ("updated (UTC)", _Markup(_clock(incident["updated_utc"], date=True))),
         ("previous linked incident", _incident_link(linked["previous"], theme)), ("later linked incidents", later),
+        *([("notification", LOCAL_ONLY)] if local_only else []),
         ("clip", detail["clip"]),
     ])
     if acknowledgment["state"] == "acknowledged":
@@ -2233,7 +2276,9 @@ def incident_regions(detail: Mapping[str, Any], *, theme: Look | str | None = No
         "delivery": (f"<p class=note>{len(deliveries['shown'])} of {deliveries['total']} alert rows shown. Delivery is at "
                      "least once: an ambiguous attempt may have reached the chat, and a repeat carries the same incident "
                      "ID.</p><div class=cards>" + ("".join(delivery_cards) or "<p class=empty>" + icon("off")
-                                                     + "No alerts for this incident.</p>") + "</div>"),
+                                                     + ("No alerts for this incident: it is " + LOCAL_ONLY + "."
+                                                        if local_only else "No alerts for this incident.")
+                                                     + "</p>") + "</div>"),
         "lifecycle": shown(transitions) + (f"<ol class=timeline>{timeline}</ol>" if timeline else
                                            "<p class=empty>" + icon("off") + "No transitions.</p>"),
         "scene": shown(annotations) + "<div class=cards>" + ("".join(scene_cards) or "<p class=empty>" + icon("off")

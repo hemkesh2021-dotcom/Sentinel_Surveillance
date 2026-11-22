@@ -15,11 +15,13 @@ from core_harness import EMPTY_ROOM, SMOKE, run_core
 from timeline_builder import TimelineBuilder
 from zone_harness import IN_ZONE, OUTSIDE, person, run_zones, zone
 
+from sentinel.alerts.outbox import DeliveryResult, DeliveryStatus, OutboxMessage, OutboxWorker
 from sentinel.config import IncidentsConfig, NotificationsConfig
 from sentinel.incidents.service import IncidentService, IncidentStatus, RecordOutcome
 from sentinel.incidents.signals import signal_from_hazard, signal_from_zone
 from sentinel.media.clock import FakeClock
 from sentinel.rules.scene_hazard import Severity
+from sentinel.status_page import read_incident, read_store
 from sentinel.storage.database import Database
 
 UTC_START = datetime(2026, 10, 3, 17, 30, tzinfo=timezone.utc)  # 23:00 in Asia/Kolkata
@@ -85,5 +87,92 @@ def test_vlm_only_fire_candidate_opens_an_unconfirmed_warning(tmp_path: Path) ->
         assert incident.severity is Severity.WARNING  # never critical from the scene model alone (D17)
         assert incident.title == "Possible fire or smoke (scene model only, unconfirmed)"
         assert incident.zone_id is None and incident.kind == "scene.fire_smoke_candidate"
+    finally:
+        db.close()
+
+
+class SyntheticTelegram:
+    """Stands in for the Telegram notifier: it records what the outbox worker hands it and calls no provider."""
+
+    channel = "telegram"
+
+    def __init__(self) -> None:
+        self.messages: list[OutboxMessage] = []
+
+    def send(self, message: OutboxMessage) -> DeliveryResult:
+        self.messages.append(message)
+        return DeliveryResult(DeliveryStatus.SENT, "sent", provider_message_id="synthetic")
+
+
+def _queued(db: Database, incident_id: str) -> list[tuple[str, str, str]]:
+    return db.connection.execute(
+        "SELECT channel, message_kind, status FROM outbox WHERE incident_id = ? ORDER BY outbox_id", (incident_id,)
+    ).fetchall()
+
+
+def test_model_only_smoke_warning_stays_local_and_a_zone_entry_queues_exactly_one(tmp_path: Path) -> None:
+    # Beta.2 S1/T2. With Telegram configured, beta.1 queued an "opened" message for the scene model's unconfirmed
+    # smoke warning. The existing test above checked the incident and its severity, never the outbox.
+    smoke_timeline = TimelineBuilder().connect(0).frames_until(20_000, persons=0).build()
+    smoke_run, _ = run_core(smoke_timeline, answer=lambda number, job: (1500, SMOKE if number >= 3 else EMPTY_ROOM))
+    [(_, candidate)] = smoke_run.candidates
+    assert candidate.severity is Severity.WARNING and not candidate.primary_signal  # the scene model alone
+
+    zone_timeline = (
+        TimelineBuilder().connect(0)
+        .frames_until(3000, persons=person(IN_ZONE, track=1))
+        .frames_until(5000, persons=person(OUTSIDE, track=1))
+        .build()
+    )
+    entered, ended = [o for _, o in run_zones(zone_timeline, zones=[zone()], utc_start=UTC_START).observations]
+    assert (entered.phase.value, ended.phase.value, entered.severity) == ("entered", "ended", Severity.WARNING)
+
+    path = tmp_path / "sentinel.db"
+    db, incidents = _service(path)  # Telegram is a configured channel; warnings meet its default threshold
+    telegram = SyntheticTelegram()
+    worker = OutboxWorker(db, FakeClock(utc=UTC_START), {"telegram": telegram}, NotificationsConfig(channels=["telegram"]))
+    try:
+        smoke = incidents.record(signal_from_hazard(candidate))
+        assert smoke.outcome is RecordOutcome.CREATED
+
+        # The advisory is in the local incident store, and on the dashboard with its evidence.
+        advisory = incidents.incident(smoke.incident_id)
+        assert (advisory.status, advisory.severity) == (IncidentStatus.OPEN, Severity.WARNING)
+        [listed] = read_store(path)["incidents"]["recent"]
+        assert (listed["incident_id"], listed["severity"], listed["status"]) == (smoke.incident_id, "warning", "open")
+        detail = read_incident(path, smoke.incident_id)
+        assert detail["incident"]["title"] == "Possible fire or smoke (scene model only, unconfirmed)"
+        [shown] = detail["evidence"]["shown"]
+        assert (shown["kind"], shown["phase"], shown["severity"]) == ("scene.fire_smoke_candidate", "entered", "warning")
+        assert shown["source"]["independent_detector_agreed"] is False
+
+        # It stays local: zero Telegram queue entries, and nothing for the worker to send.
+        assert smoke.outbox_ids == ()
+        assert _queued(db, smoke.incident_id) == []
+        assert worker.run_once() == [] and telegram.messages == []
+
+        # The positive control: a confirmed, eligible zone entry queues exactly one.
+        entry = incidents.record(signal_from_zone(entered))
+        assert entry.outcome is RecordOutcome.CREATED and len(entry.outbox_ids) == 1
+        assert incidents.record(signal_from_zone(ended)).outcome is RecordOutcome.ENDED_NOTED
+        assert _queued(db, entry.incident_id) == [("telegram", "opened", "pending")]
+
+        # Replaying both (no acknowledgment reached the runtime, or it restarted) leaves those counts unchanged.
+        for _ in range(2):
+            assert incidents.record(signal_from_hazard(candidate)).outcome is RecordOutcome.DUPLICATE
+            assert incidents.record(signal_from_zone(entered)).outcome is RecordOutcome.DUPLICATE
+            assert incidents.record(signal_from_zone(ended)).outcome is RecordOutcome.DUPLICATE
+        assert _queued(db, smoke.incident_id) == []
+        assert _queued(db, entry.incident_id) == [("telegram", "opened", "pending")]
+        assert db.connection.execute("SELECT COUNT(*) FROM outbox").fetchone()[0] == 1
+
+        # The worker hands the notifier that one message and no other, however often it runs.
+        assert [state for _, state in worker.run_once()] == ["sent"]
+        assert worker.run_once() == []
+        assert [(m.incident_id, m.channel, m.message_kind) for m in telegram.messages] == [
+            (entry.incident_id, "telegram", "opened")
+        ]
+        totals = read_store(path)["delivery"]["totals"]  # the dashboard: one alert, delivered; nothing else in any state
+        assert totals["delivered"] == 1 and sum(totals.values()) == 1
     finally:
         db.close()

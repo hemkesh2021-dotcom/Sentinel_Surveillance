@@ -1,5 +1,52 @@
 # Sentinel v2 — implementation status
 
+## Beta.2 fix handoff — 2026-11-22 (Claude Code)
+
+Branch `codex/beta2-core`, base `2f99eec44b887b554a4cb4442c654d8e9c77bddf` (public `master`; its `src/` and
+`packaging/` equal the tag `v2.0.0-beta.1`, `59be406`). Source of the work: the beta.2 fix handoff and release plan
+(local planning files, not in the repository). Everything here is offline: synthetic records, stand-ins and
+temporary databases on the reference device. **No camera, model, notification provider, desktop change or installed
+system was touched; nothing is pushed, tagged, built for release or published.** Commits are local.
+
+Selected packages, in the order committed: (1) S1/T2, a model-only smoke warning stays local; (2) E22 with S3, a
+zone edit opens a linked successor incident; (3) P1/E26/O2/O1, enrollment-free core monitoring. One entry each
+below, added with its commit.
+
+### 1. S1/T2: a scene-model-only smoke warning stays on the device
+
+**Defect (reproduced first).** With Telegram configured, the beta.1 incident service queued an "opened" alert for
+the scene model's own unconfirmed fire/smoke warning; a severity rise from the same model queued "escalated".
+`tests/replay/test_v2_14_incident_flow.py` checked the incident, never the outbox.
+
+**Change.** Every `IncidentSignal` says whether it may notify (`notifiable`, no default): a confirmed track's zone
+observation may; a fire/smoke candidate may only if an independent detector agreed (`primary_signal`; none exists).
+`IncidentService` decides where rows are queued, at creation and on a rise, and records the highest severity that
+notifiable evidence supported (`incidents.notifiable_severity`, NULL = kept on the device). An advisory still
+opens, joins and raises the incident the dashboard shows. Thresholds, deduplication, correlation and the lifecycle
+are unchanged. Schema 4 (`storage/database.py`): the two columns, and the upgrade withdraws alerts that beta.1
+queued for model-only advisories and that were still pending or in flight (`outbox.withdrawn = 'model_only'`,
+status dead, attempts and delivery records kept, an in-flight one also ambiguous). An operator retry cannot revive
+such a row. The dashboard and chat show "withdrawn", not "failed", and say when an incident is kept on the device;
+both still read a schema-3 database without migrating. New status keys appear only where they apply (strict
+evidence profiles are unaffected).
+
+**Nearby paths checked** (each with a test that fails on the base): a model-only rise on an incident that may
+notify; the first detector-agreed evidence on a local incident (one "opened", at the severity it supports, also in
+the message text); a detector-agreed rise after a model-only rise; a pending, a retrying and an in-flight beta.1
+row at upgrade; an operator retry of a withdrawn row and of a beta.1 dead row. Replays of every observation queue
+nothing more.
+
+**Not changed, and decisions left open.** A detector-agreed fire candidate has no producer; its title and rule
+revision would still read "scene model only" (`signal_from_hazard`). Decide the wording when a fire detector
+exists. A schema-4 database is refused by beta.1 (the existing newer-schema rule): a tester who goes back needs
+the database from before the upgrade. The tester launcher keeps notification channels off, so no launch from the
+package sends anything, before or after.
+
+**Package bookkeeping.** The six changed application files are declared in `packaging/build_archive.py`; the
+package sources now describe revision 10, in development, against revision 9 (the beta.1 archive, `5a1238a`).
+`QUICKSTART.md` and `README.md` name the twelve changed application files. The release designation, the version
+string and the archive are the release step's: not changed here.
+
 ## Published beta and documentation checkpoint — 2026-11-17 (Codex)
 
 **v2.0.0-beta.1 was published on 2026-11-16.** The annotated tag identifies

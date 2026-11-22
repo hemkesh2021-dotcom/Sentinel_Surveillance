@@ -138,7 +138,7 @@ def signal(n: int = 1, severity: Severity = Severity.WARNING, zone: str = "door"
         observation_id=f"zone-{zone}-{n}.entered", episode_id=f"zone-{zone}-{n}", camera_id="cam-1",
         kind="zone.restricted_entry", phase=SignalPhase.ENTERED, zone_id=zone, rule_revision="rev1",
         severity=severity, title=f"Person in restricted zone {zone!r}", observed_utc=T0, boot_id="boot-1",
-        observed_mono_ns=n * NS_PER_SECOND, reason="test", payload="{}",
+        observed_mono_ns=n * NS_PER_SECOND, reason="test", payload="{}", notifiable=True,
     )
 
 

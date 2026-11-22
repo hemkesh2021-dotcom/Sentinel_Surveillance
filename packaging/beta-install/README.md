@@ -24,9 +24,13 @@ only the summary.
     export, the record of those files and its verification.
   - Revision 6's packaging changes (the installation's own cache locations, `guarded-build.sh`), revision 7's
     documents, licence and notice files, revision 8's corrections (the release name and version string, how two
-    documents name the licence file) and this revision's change (one file of the application, the dashboard's
-    script: how the Ask panel's conversation is followed while a window is resized) were checked **offline only**,
-    with tests, temporary directories and stand-ins; the dashboard's script in a test browser.
+    documents name the licence file), revision 9's change (one file of the application, the dashboard's
+    script: how the Ask panel's conversation is followed while a window is resized) and this revision's were
+    checked **offline only**, with tests, temporary directories and stand-ins; the dashboard's script in a test
+    browser.
+  - This revision, 10, is **in development and not released**: the archive of v2.0.0-beta.1 is revision 9. It
+    changes six application files: the scene model's own unconfirmed fire/smoke warning stays on the device and is
+    no longer queued for a notification channel (synthetic tests only; the launcher keeps channels off).
   - **Never run:** a complete launch from this package; the complete check on real builds; anything on another
     Jetson.
 - **Stock JetPack is unverified.** The reference device runs L4T R36.4.7 with an Ubuntu 24.04 userland. On stock
