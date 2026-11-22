@@ -14,16 +14,18 @@ Only after it returns may the caller acknowledge the observation. If the
 process dies after COMMIT but before that, the retried observation is a
 duplicate and creates nothing new.
 
-Correlation: an ENTERED observation joins the latest unresolved incident with
-the same camera, rule kind and zone when that incident was opened under the
-same rule revision and its latest observation is from the same boot and at
-most ``merge_window`` earlier on the monotonic clock (tracker ID switches and
-several people make several episodes of one condition). Otherwise it opens a
-new incident, linked to the previous one with that key. An incident therefore
-holds evidence of one rule definition (beta.2 E22): the first entry after a
-zone is edited opens a linked successor, however soon it comes, and so does
-the first after the edit is reverted. Only the latest incident with the key
-is ever a candidate, so an earlier one is never taken up again. The stored
+Correlation: an ENTERED observation joins the latest incident with the same
+camera, rule kind and zone when that incident is unresolved, was opened under
+the same rule revision, and its latest observation is from the same boot and
+at most ``merge_window`` earlier on the monotonic clock (tracker ID switches
+and several people make several episodes of one condition). Otherwise it opens
+a new incident, linked to that latest one. An incident therefore holds
+evidence of one rule definition (beta.2 E22): the first entry after a zone is
+edited opens a linked successor, however soon it comes, and so does the first
+after the edit is reverted. Only the latest incident with the key (the one
+recorded last, whatever the wall clock says) is ever a candidate, whatever its
+status, so an earlier one is never taken up again, not even when the latest
+was resolved or dismissed. The stored
 correlation key is unchanged (camera, kind, zone): the link runs through
 every revision of a zone. Joining never adds severities together: the incident keeps the
 highest severity it has seen, and a rise is notified once per level. An ENDED
@@ -256,8 +258,8 @@ class IncidentService:
 
     def _create(self, c: sqlite3.Connection, signal: IncidentSignal, now: datetime) -> RecordResult:
         incident_id = self._new_id(now)
-        previous = c.execute(
-            "SELECT incident_id FROM incidents WHERE correlation_key = ? ORDER BY created_utc DESC, rowid DESC LIMIT 1",
+        previous = c.execute(  # the latest with the key: recorded last (see _correlated), whatever the stamps say
+            "SELECT incident_id FROM incidents WHERE correlation_key = ? ORDER BY rowid DESC LIMIT 1",
             (signal.correlation_key,),
         ).fetchone()
         observed, stamp = utc_text(signal.observed_utc), utc_text(now)
@@ -346,12 +348,18 @@ class IncidentService:
     def _correlated(self, c: sqlite3.Connection, signal: IncidentSignal) -> sqlite3.Row | None:
         cursor = c.cursor()
         cursor.row_factory = sqlite3.Row
+        # The latest incident with the key, whatever its status: it alone is a candidate. If it is resolved or
+        # dismissed, a new incident opens; an older unresolved one is never joined in its place (E22: after an edit
+        # and a revert, the first definition's incident may still be open, with the reverted revision, and recent).
+        # Latest is the one recorded last (rowid: incidents are only ever inserted, in the order they open), not the
+        # one with the latest wall-clock stamp: the wall clock is for display and audit, and it can step back.
         row = cursor.execute(
-            f"""SELECT * FROM incidents WHERE correlation_key = ? AND status IN ({",".join("?" * len(UNRESOLVED))})
-                ORDER BY created_utc DESC, rowid DESC LIMIT 1""",
-            (signal.correlation_key, *UNRESOLVED),
+            "SELECT * FROM incidents WHERE correlation_key = ? ORDER BY rowid DESC LIMIT 1",
+            (signal.correlation_key,),
         ).fetchone()
-        if row is None or row["last_boot_id"] != signal.boot_id:
+        if row is None or row["status"] not in UNRESOLVED:
+            return None
+        if row["last_boot_id"] != signal.boot_id:
             return None  # monotonic times from another boot are not comparable: open a new incident
         if row["rule_revision"] != signal.rule_revision:
             return None  # E22: observed under another rule definition (the zone was edited): a linked successor

@@ -129,7 +129,9 @@ CHANGED_SINCE_ACCEPTED = {
         "that it is not dropped as a repeat. Severity thresholds, deduplication and the lifecycle are unchanged. "
         "Correlation changes in one way (revision 10, E22): an entry observed under another rule revision of the "
         "same zone, after the zone was edited, opens a linked successor incident instead of joining the incident of "
-        "the earlier definition; entries of one revision follow the merge window as before, and the stored "
+        "the earlier definition; only the latest incident with the key (the one recorded last, whatever the wall "
+        "clock says) is a candidate, so a revert never takes up an earlier incident, even after the latest was "
+        "resolved or dismissed; entries of one revision follow the merge window as before, and the stored "
         "correlation key is unchanged", _NOTIFY_RUN_WITH),
     "src/sentinel/storage/database.py": (
         "incident database schema 4 (revision 10, S1/T2): incidents.notifiable_severity and outbox.withdrawn. The "

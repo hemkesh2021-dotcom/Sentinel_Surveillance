@@ -101,6 +101,66 @@ def test_an_edit_followed_by_a_revert_never_takes_up_the_earlier_incident(db: Da
     assert incidents.incident(first.incident_id).status is IncidentStatus.OPEN  # untouched, not resolved for it
 
 
+@pytest.mark.parametrize("closed", [IncidentStatus.RESOLVED, IncidentStatus.DISMISSED])
+def test_a_revert_after_the_successor_was_closed_still_never_takes_up_the_earlier_incident(
+        db: Database, closed: IncidentStatus) -> None:
+    incidents = service(db)
+    first = incidents.record(entry("rev-a:1", "rev-a", 10.0))
+    edited = incidents.record(entry("rev-b:1", "rev-b", 20.0))
+    incidents.transition(edited.incident_id, closed, expected_revision=1, actor="operator:test", reason="checked")
+    # The edit is reverted. The successor is closed, the first incident is still open and has the reverted
+    # definition's revision, and this entry is inside its merge window: it is still not the latest with the key.
+    reverted = incidents.record(entry("rev-a:2", "rev-a", 30.0))
+    assert reverted.outcome is CREATED and reverted.incident_id not in (first.incident_id, edited.incident_id)
+    assert incidents.incident(reverted.incident_id).linked_incident_id == edited.incident_id
+    assert incidents_of(db)[0] == (first.incident_id, "rev-a", None, 1, 1)  # untouched
+    assert incidents.incident(edited.incident_id).status is closed
+
+
+def test_a_wall_clock_step_back_never_makes_an_earlier_incident_the_latest(db: Database) -> None:
+    """The latest incident with a key is the one recorded last, not the one with the latest wall-clock stamp: the
+    wall clock is for display and audit (media/clock.py). After an NTP step back, a resolved incident stamped later
+    than the open one must not become the only candidate: every entry of one condition would open an incident, and
+    queue an alert, of its own."""
+    clock = FakeClock(utc=T0)
+    incidents = service(db, clock)
+    first = incidents.record(entry("door:1", "rev-a", 10.0))
+    incidents.transition(first.incident_id, IncidentStatus.RESOLVED, expected_revision=1, actor="operator:test",
+                         reason="checked")
+    clock.step_utc(timedelta(hours=-1))  # the wall clock steps back; the monotonic clock goes on
+    second = incidents.record(entry("door:2", "rev-a", 200.0))
+    assert second.outcome is CREATED and incidents.incident(second.incident_id).linked_incident_id == first.incident_id
+    third = incidents.record(entry("door:3", "rev-a", 230.0))  # inside the merge window of the second
+    assert (third.outcome, third.incident_id, third.outbox_ids) == (JOINED, second.incident_id, ())
+    assert [row[0] for row in incidents_of(db)] == [first.incident_id, second.incident_id]
+    assert db.connection.execute("SELECT count(*) FROM outbox").fetchone()[0] == 2  # one opening alert each
+    # the next incident with the key links to the one recorded last, whatever the stamps say
+    incidents.transition(second.incident_id, IncidentStatus.DISMISSED, expected_revision=2, actor="operator:test",
+                         reason="checked")
+    fourth = incidents.record(entry("door:4", "rev-a", 240.0))
+    assert fourth.outcome is CREATED and incidents.incident(fourth.incident_id).linked_incident_id == second.incident_id
+
+
+@pytest.mark.parametrize("successor", [None, IncidentStatus.RESOLVED, IncidentStatus.DISMISSED])
+def test_a_revert_after_a_backward_clock_step_never_takes_up_the_earlier_incident(
+        db: Database, successor: IncidentStatus | None) -> None:
+    """The wall clock steps back between the first incident and the edit, so the successor is stamped earlier than
+    the first incident. The revert's entry still never joins the first definition's incident: the successor is the
+    latest with the key, because it was recorded last, whether it is open, resolved or dismissed."""
+    clock = FakeClock(utc=T0)
+    incidents = service(db, clock)
+    first = incidents.record(entry("rev-a:1", "rev-a", 10.0))
+    clock.step_utc(timedelta(minutes=-30))  # the wall clock steps back; the monotonic clock goes on
+    edited = incidents.record(entry("rev-b:1", "rev-b", 20.0))
+    assert edited.outcome is CREATED and incidents.incident(edited.incident_id).linked_incident_id == first.incident_id
+    if successor is not None:
+        incidents.transition(edited.incident_id, successor, expected_revision=1, actor="operator:test", reason="checked")
+    reverted = incidents.record(entry("rev-a:2", "rev-a", 30.0))  # inside the first incident's merge window
+    assert reverted.outcome is CREATED and reverted.incident_id not in (first.incident_id, edited.incident_id)
+    assert incidents.incident(reverted.incident_id).linked_incident_id == edited.incident_id
+    assert incidents_of(db)[0] == (first.incident_id, "rev-a", None, 1, 1)  # untouched
+
+
 def test_an_end_stays_with_its_own_episode_and_replays_change_nothing(db: Database) -> None:
     incidents = service(db)
     first = incidents.record(entry("rev-a:1", "rev-a", 10.0))
