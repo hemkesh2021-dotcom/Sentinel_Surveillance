@@ -1,6 +1,6 @@
 # Sentinel v2 — implementation status
 
-## Beta.2 fix handoff — 2026-11-22 (Claude Code)
+## Beta.2 fix handoff — 2026-11-22 to 2026-11-23 (Claude Code)
 
 Branch `codex/beta2-core`, base `2f99eec44b887b554a4cb4442c654d8e9c77bddf` (public `master`; its `src/` and
 `packaging/` equal the tag `v2.0.0-beta.1`, `59be406`). Source of the work: the beta.2 fix handoff and release plan
@@ -9,14 +9,18 @@ temporary databases on the reference device. **No camera, model, notification pr
 system was touched; nothing is pushed, tagged, built for release or published.** Commits are local.
 
 Selected packages, in the order committed: (1) S1/T2, a model-only smoke warning stays local; (2) E22 with S3, a
-zone edit opens a linked successor incident; (3) P1/E26/O2/O1, enrollment-free core monitoring. One entry each
-below, added with its commit.
+zone edit opens a linked successor incident; (3) P1/E26/O2/O1, enrollment-free core monitoring; (4) the
+follow-ups from two independent reviews of those three commits, one commit per area. One entry each below, added
+with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
+be wrong is marked *Corrected*, and entry 4 says what changed. Hardware checks and the next task are at the end.
 
 ### 1. S1/T2: a scene-model-only smoke warning stays on the device
 
 **Defect (reproduced first).** With Telegram configured, the beta.1 incident service queued an "opened" alert for
 the scene model's own unconfirmed fire/smoke warning; a severity rise from the same model queued "escalated".
-`tests/replay/test_v2_14_incident_flow.py` checked the incident, never the outbox.
+`tests/replay/test_v2_14_incident_flow.py` checked the incident, never the outbox. *Corrected (entry 4): no
+release's scene model produced such a rise (its candidates are always a warning); that path was shown with
+synthetic candidates only, so "opened" is the only kind beta.1 wrote for an advisory.*
 
 **Change.** Every `IncidentSignal` says whether it may notify (`notifiable`, no default): a confirmed track's zone
 observation may; a fire/smoke candidate may only if an independent detector agreed (`primary_signal`; none exists).
@@ -28,11 +32,13 @@ queued for model-only advisories and that were still pending or in flight (`outb
 status dead, attempts and delivery records kept, an in-flight one also ambiguous). An operator retry cannot revive
 such a row. The dashboard and chat show "withdrawn", not "failed", and say when an incident is kept on the device;
 both still read a schema-3 database without migrating. New status keys appear only where they apply (strict
-evidence profiles are unaffected).
+evidence profiles are unaffected). *Corrected (entry 4, `bd653cd`): where they apply, the strict profile rejected
+them; it declares them now.*
 
 **Nearby paths checked** (each with a test that fails on the base): a model-only rise on an incident that may
 notify; the first detector-agreed evidence on a local incident (one "opened", at the severity it supports, also in
-the message text); a detector-agreed rise after a model-only rise; a pending, a retrying and an in-flight beta.1
+the message text; *not covered then:* such evidence joining an advisory that beta.1 had opened, entry 4); a
+detector-agreed rise after a model-only rise; a pending, a retrying and an in-flight beta.1
 row at upgrade; an operator retry of a withdrawn row and of a beta.1 dead row. Replays of every observation queue
 nothing more.
 
@@ -56,7 +62,8 @@ incident kept showing the old rule revision above evidence of both.
 **Change.** `_correlated` joins only when the latest unresolved incident with the key was opened under the
 signal's rule revision; otherwise `_create` opens a successor, linked as before to the latest incident with the
 key. Only the latest incident is ever a candidate, so a revert opens another successor and never takes up the
-earlier incident. The stored correlation key (camera, kind, zone) and `_note_end` are unchanged: an end is noted
+earlier incident. *Corrected (entry 4, `1d77b10`): in this commit the candidate was the latest unresolved
+incident, and "latest" was the wall-clock stamp; a closed successor or a backward clock step broke the promise.* The stored correlation key (camera, kind, zone) and `_note_end` are unchanged: an end is noted
 on its own episode's incident. No schema change (`incidents.rule_revision` exists since schema 1). The incident
 page and document name the rule revision.
 
@@ -114,20 +121,172 @@ for core monitoring never starts a feature added later.
   monitoring would change the pins and was not attempted.
 - *Snapshots stay off* in the launcher, as before.
 
-**Hardware checks pending** (none was made; Hemkesh operates the camera):
+*Corrected (entry 4):* the launcher's own memory check failed open on a reading it could not parse (`9ae7834`),
+and this commit fails one existing test, `test_integration_check.py` (`bd653cd`).
+
+### 4. Follow-ups from two independent reviews (four commits)
+
+**How they were found.** *Review 1:* one read-only agent over the three commits, given the code and not my
+conclusions, reported six defects. Each was checked against the code and reproduced with a synthetic test before
+anything changed (on `780da71`, 11 of the 13 selected tests failed). Fixing them turned up more. *Review 2*
+(workflow `wf_df74a102-056`, on a frozen copy of the follow-ups): four reviewers (incidents and alerts, launcher,
+evidence profile, tests), each followed by a verifier told to refute every finding. 17 findings: 15 confirmed, 2
+refuted; one confirmed finding duplicated another (gate 1, found by two reviewers). Its completeness critic did
+not run (a usage limit). Every confirmed finding is fixed below, each with a test that fails before the fix (for
+a gap in the tests, against a launcher mutant that every earlier test passed). Two were
+already fixed in the checkout when the verdicts were read, by one change (rowid ordering); they are marked, and
+the second got its own regression test then.
+
+**`bd653cd`: the strict evidence profile reads what this branch writes.**
+
+- `780da71` fails one existing test as committed:
+  `test_integration_check.py::test_face_chat_readiness_needs_the_plain_face_run_the_ready_scene_server_and_chat_as_a_validation_run`.
+  The guard's readiness names gained `core` and `core_chat`; the pinned list and the profile's READINESS did not.
+- `benchmarks/runner/face_evidence.py` (anything undeclared is nonconforming) rejected: a schema-2 record's
+  starting entry (`device_artifacts.schema` `…/2`, `record_features[]`, `run: core_monitoring`); readiness `core` and
+  `core_chat` in `result.json`; a delivery row's `withdrawn` mark and the `withdrawn` total (entry 1); and two older
+  gaps: `provider_confirmed` on every delivery row (D67), and `zone_id` null on the scene model's fire/smoke
+  incident. A counted run with scene analysis that held such an advisory, or any status page with an alert row,
+  was nonconforming. All are declared.
+- Tests: every form of the starting entry by key and value; the core journey reads the real runtime's `run.jsonl`
+  and status page; four status-page tests (an advisory, an alert row queued and delivered, an upgraded beta.1
+  store, the delivery vocabulary tied to `status_page`). The core stand-in's memory-policy record has the real shape.
+
+**`cf61047`: S1/T2, the first alert of an upgraded advisory.**
+
+- A detector agreeing with an advisory that beta.1 opened gives the incident its first notice. Beta.1's own
+  "opened" row of that incident and policy made `INSERT OR IGNORE` drop it (review 1). Now "opened", or
+  "opened-<severity>" on a channel where that row exists (a kind no build wrote); `render()` shows it as an opening.
+- *A claim of mine, withdrawn.* My first fix fell back to "escalated-<severity>". I then changed it, saying beta.1
+  also wrote escalated rows for advisories, and added a test of that state. Review 2 showed the premise false. In
+  every release the scene model's candidates are a warning (`VLM_ONLY_MAX_SEVERITY`), so an advisory never rose, and
+  "opened" is the only kind a release wrote for one. The change is kept for its wording, an opening that reads as
+  one; it fixed no further reachable loss. The test of the impossible state is removed and the comment corrected.
+- After "opened-<severity>" went out, an operator retry of beta.1's refused opening would have sent the opening
+  twice (review 2). `retry_dead` now refuses such a superseded row.
+- Both paths are latent: nothing produces detector-agreed fire evidence yet, and `retry_dead` has no caller yet
+  (V2-15 plans one).
+
+**`1d77b10`: E22, the latest incident is the one recorded last.**
+
+- A revert after the successor was resolved or dismissed rejoined the earlier incident (review 1). Only the latest
+  incident with the key is a candidate now, whatever its status.
+- "Latest" was the latest wall-clock stamp (`created_utc`), in `_correlated` and in `_create`'s link. The wall clock
+  is for display and audit and can step back (an NTP step). After a backward step:
+  - with my first fix, every entry of one condition opened an incident, and queued an alert, of its own. I found
+    this, and review 2 found it independently; it was already fixed when the verdicts were read;
+  - a revert's entry rejoined the first incident (review 2; already so in `780da71`; fixed by the same change,
+    its test added after the verdicts);
+  - a new incident was linked to the wrong predecessor (already so in `780da71`).
+  Both queries now take the incident recorded last (rowid; incidents are only ever inserted).
+
+**`9ae7834`: the launcher** (`start.sh`, `fetch-assets.sh`, `QUICKSTART.md`, tests).
+
+- *The memory gate failed open* (review 1; a regression of `780da71`, where the released launcher failed closed). A
+  figure that is not a whole number (mawk prints `1.024e+23` for an oversized value) made `[ -lt ]` error, which
+  read as not short, and an arithmetic error left `SHORT` empty: READY, and between READY and START the camera
+  opened. `SHORT` is now set first and cleared only where every figure was read and every comparison passed.
+- *With visual chat it still passed readings the kernel never writes* (review 2). awk made 0 of a missing or
+  non-numeric figure, the numeric prefix of `6300000abc`, and 1024 times an MB figure; a zero total, or one below
+  MemFree, passed the in-use check. `meminfo()` now reads only `Key: <digits> kB` lines, and `gate()` refuses a
+  total of zero or below MemFree or MemAvailable, as the guard does (`telemetry_invalid`). `/proc/meminfo` never
+  gives such a reading; the launcher's own promise is now kept.
+- *LIGHTER, with visual chat configured.* It was offered only after CLOSE and PREPARE had been done (review 1), and
+  never in a terminal inside the desktop, which stopped with "use a plain SSH shell" (found while fixing). When the
+  launch without visual chat fits, it is now offered at those prompts, before anything is done. Each prompt decides
+  on a reading taken there; the offer after CLOSE used the reading from before the CLOSE prompt (review 2). A
+  LIGHTER chosen at NOT READY is read again before READY says "on a fresh reading" (review 2; already so in
+  `780da71`).
+- NOT READY after CLOSE or PREPARE no longer says "Nothing was started, closed or changed" (review 1).
+- `fetch-assets.sh` advertised `[--features LIST] [--only ID]` but read only the first (review 1). An empty first
+  argument also turned off the refusal of what followed (review 2). One selection now; extra arguments are refused.
+- *Tests and stand-ins only:*
+  - the pty helper starts the launcher with SIGHUP, SIGINT, SIGQUIT and SIGTERM at their defaults, whatever the
+    runner inherited. The hang-up test failed under `nohup`, and review 2 showed the Ctrl-C test failing when the
+    runner is a background job;
+  - a variant reaches the wait's own end-of-input check, which no test reached (review 2);
+  - the runtime stand-in handles Ctrl-C before its record exists, and tests interrupt only after the runtime's
+    starting line (review 2: a rare race);
+  - the LIGHTER offer is pinned where only the lighter launch fits, and refused where it was not offered (review 2:
+    three launcher mutants passed every test and now fail);
+  - a device's terminals are ended and reaped at teardown.
+
+**Refuted in review 2, no change.** A rise dropped by a beta.1 escalated row: no release wrote one. The
+"opened-<severity>" text repeating a delivered advisory: every scene-model notice says "scene model only,
+unconfirmed", the wording decision already recorded in entry 1.
+
+**Evidence of each fix** (logs in `~/sentinel-validation/beta2-core-claude/logs/`, outside Git):
+
+| Log | What it shows |
+| --- | --- |
+| `60-…-on-780da71-before.txt` | review 1's six: 11 of 13 selected tests fail on `780da71` |
+| `62-evidence-profile-tests-before.txt`, `67-integration-check-on-780da71.txt` | the profile tests, and the existing test `780da71` fails |
+| `64-first-notice-tests-before.txt` | the first-notice test on `780da71` and on my first fix; its second case is the impossible state, since removed |
+| `65-…`, `66-clock-step-test-before.txt` | desktop-terminal LIGHTER; the clock step on `780da71` (link) and on my first fix (join) |
+| `80-…-before-the-fixes.txt`, `81-…-after-the-fixes.txt` | review 2's launcher regressions: 12 of the 25 selected fail before; after, those 25 and the 3 desktop-terminal and guide tests pass (28) |
+| `82-launcher-test-gaps-against-mutants.txt` | each of the three mutants fails its new test |
+| `83-test-infrastructure-before-and-after.txt` | the Ctrl-C test and the stand-in test with the old helpers: fail; now: pass |
+| `84-…`, `85-…` | incidents and alerts (revert after a clock step, retry), and the status profile: fail before, pass after |
+
+**Verification of the branch** (the portable environments `~/sentinel-validation/ci-fix-7a10718/venv310`, Python
+3.10.14, and `venv312`, Python 3.12.3; no camera, GPU workload, model or notification provider).
+
+- *All three checks on one commit, `9ae7834`*, in a fresh clone (`~/sentinel-validation/beta2-core-claude/verify-final`,
+  no local change), one after another (`~/sentinel-validation/beta2-core-claude/run-final-checks.sh`; never two test
+  runs at once on this device):
+  - the full suite, `PYTHONPATH=src python -m pytest -q -rs -p no:cacheprovider` (testpaths `tests/unit` and
+    `tests/replay`): **3.10: 4,413 passed, 7 skipped** in 59 min 27 s (log `90-…`); **3.12: 4,413 passed, 7 skipped**
+    in 57 min 56 s (log `92-…`);
+  - the package check as CI runs it, in a namespace without the Jetson-only folders and with BusyBox as `sleep`:
+    `env -i HOME=<an empty folder> PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 PYTHONPATH=src MULTICALL_SLEEP=1
+    ~/sentinel-validation/ci-fix-7a10718/not-a-jetson.sh python -m pytest -q -rs -p no:cacheprovider
+    tests/unit/test_beta_install_core.py tests/unit/test_beta_install_launch.py tests/unit/test_beta_install.py
+    tests/unit/test_device_artifacts.py`: **251 passed, 49 skipped under each interpreter** (logs `95-…-py310-…`,
+    `95-…-py312-…`).
+- *Skips.* The full suites: 7, each an optional library the portable environments do not have: `torch`
+  (`test_tracking_diagnostic_installed.py:35`), `numpy` (`test_chat_roi.py:589`, `test_route_b.py:811`,
+  `test_route_b_cost_check.py:204`) and `cv2` (`test_door_range_check.py:270`, `test_live_preview.py:312`,
+  `test_stream_timing_check.py:556`). The package check: 49, each "build-llama.sh stops where the CUDA 12.6
+  compiler's path does not exist", a path the namespace hides as a CI runner lacks it; these 49 ran and passed in
+  the full suites, where the path exists.
+- *Earlier full suites* (Python 3.10 only): `2a98a1d`, 4,306 passed, 7 skipped (log `10-…`); `a60c384`, 4,312
+  passed, 7 skipped (log `30-…`); review 2's frozen copy (`780da71` and the follow-ups, uncommitted), 4,392 passed,
+  7 skipped (log `70-…`). `780da71` had no full run as committed; its one failing existing test is above (log `67-…`).
+- *The intermediate commits.* `bd653cd`, `cf61047` and `1d77b10` were each checked out and their own tests run:
+  30, 100 and 106 passed (log `86-…`). No full suite ran on them.
+- *Not run:* anything on the camera, GPU, models or a provider; GitHub's workflows (nothing is pushed); a Mac. The
+  commit that adds this entry changes this file only, and no test reads it.
+
+**Decisions left open (maintainer's), from all entries.**
+
+- *Core's memory figure* (entry 3). No run of core monitoring alone has been measured. The launcher uses the guard's
+  start headroom, set for the full stack (MemFree ≥ 3.5 GB, MemAvailable ≥ 4.0 GB, in use < 2.0 GB). With a desktop
+  session running, the reference device read about 0.6 to 0.8 GB MemFree in this session, so a core launch there
+  says NOT READY until memory is freed by hand.
+- *A superseded beta.1 opening still counts as failed* on the dashboard after "opened-<severity>" was delivered: a
+  retry is refused, but the row is not marked. Marking it would need a second withdrawal reason and its wording.
+- *A scene-model notice says "unconfirmed" even when a detector agreed* (entry 1): settle when a fire detector exists.
+- *In a terminal inside the desktop, CLOSE is still asked before the launcher says PREPARE cannot be done there*,
+  as the accepted launcher did; LIGHTER is offered at both prompts when it fits.
+- *Schema 4 is refused by beta.1* (entry 1); the device-artifacts option stays opt-in, optional features are enabled
+  by uncommenting `live.yaml`, the Python environment is still the full pinned set, snapshots stay off (entry 3).
+- *Package bookkeeping:* revision 10, in development, not released; the twelve changed application files are
+  declared with these follow-ups' reasons; the package name's modification mark follows them in `QUICKSTART.md`.
+
+**Hardware checks pending** (none was made in this handoff; Hemkesh operates the camera):
 
 1. A core-monitoring launch from this package on the reference device: readiness, frame progress, one zone entry,
    stop, restart; MemFree, MemAvailable and the guard's readings before and during.
 2. Whether the guard's start conditions can be met for core monitoring with a desktop session running, and the
    core-specific memory figure.
-3. The full profile on the reference device after this change (its launch has never been run from any revision).
-4. The supervised two-hour full-stack run.
+3. The full profile on the reference device after these changes (its launch has never been run from any revision),
+   including the LIGHTER offers at the CLOSE and PREPARE prompts and in a desktop terminal.
+4. The supervised two-hour full-stack run, its evidence read by the strict profile.
 5. An installation on a second, independent Jetson.
 6. A real notification delivery (the tester launcher keeps channels off).
 
-**Next concrete task.** Run the full suite on the three commits under Python 3.12 as CI does; then the journey of
-the release plan's phase 2 on the packaged dashboard (an outside-zone pass, one entry, a coverage gap, reopening
-the case).
+**Next concrete task.** The release plan's phase-2 journey on the packaged dashboard (an outside-zone pass, one
+entry, a coverage gap, reopening the case), then hardware check 1 with Hemkesh.
 
 ## Published beta and documentation checkpoint — 2026-11-17 (Codex)
 
