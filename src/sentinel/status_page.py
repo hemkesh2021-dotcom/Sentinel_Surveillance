@@ -589,6 +589,7 @@ def _incident_detail(c: sqlite3.Connection, incident_id: str) -> dict[str, Any]:
         (incident_id, MAX_LATER_INCIDENTS),
     )]
     evidence = _latest(c, "incident_evidence", EVIDENCE_COLUMNS, incident_id, MAX_EVIDENCE)
+    opening = _opening(c, incident_id)
     episodes: dict[str, int] = {}
     for item in evidence["shown"]:
         item["episode"] = episodes.setdefault(item["episode_id"], len(episodes) + 1)  # 1, 2, ... in shown order
@@ -624,6 +625,7 @@ def _incident_detail(c: sqlite3.Connection, incident_id: str) -> dict[str, Any]:
         "acknowledgment": acknowledgment,
         "clip": CLIP_UNAVAILABLE,
         "evidence": evidence,
+        "opening": opening,
         "transitions": _latest(c, "incident_transitions", TRANSITION_COLUMNS, incident_id, MAX_TRANSITIONS),
         "annotations": annotations,
         "deliveries": {"total": total, "shown": deliveries},
@@ -727,6 +729,19 @@ def read_snapshot(db_path: Path, incident_id: str, *,
         return "none", None
     data = snapshot_bytes(Path(db_path).parent / SNAPSHOT_DIR, incident_id, *row[1:])
     return ("ok", data) if data is not None else ("not_verified", None)
+
+
+def _opening(c: sqlite3.Connection, incident_id: str) -> dict[str, Any] | None:
+    """The rule observation that opened the incident: its first evidence row, written with it in one transaction
+    (IncidentService._create), whether or not it is among the latest rows shown; None without an entry."""
+    row = c.execute(
+        f"SELECT {', '.join(EVIDENCE_COLUMNS)} FROM incident_evidence WHERE incident_id = ? ORDER BY evidence_seq LIMIT 1",
+        (incident_id,)).fetchone()
+    if row is None or row[EVIDENCE_COLUMNS.index("phase")] != "entered":
+        return None
+    item = dict(zip(EVIDENCE_COLUMNS, row))
+    item["source"] = _rule_facts(item["kind"], item.pop("payload"))
+    return item
 
 
 def _latest(
@@ -2293,12 +2308,14 @@ def incident_regions(detail: Mapping[str, Any], *, theme: Look | str | None = No
             source.get("in_zone_s") if "in_zone_s" in source else source.get("scene_reports"),
             item["reason"] if item["source"] is not None else f"{item['reason']} (source fields not readable)",
         ])
-    opening = next((item for item in evidence["shown"] if item["phase"] == "entered"), None)
+    # the incident's first evidence row (read_incident), not the first entry among the latest rows shown
+    opening = detail["opening"] if "opening" in detail else next(
+        (item for item in evidence["shown"] if item["phase"] == "entered"), None)
     if opening is not None:
         why = (f"<p class=reason>{_e(opening['reason'])}</p><p class=note>The observation that opened this incident, "
                f"at {_clock(opening['observed_utc'], date=True)} (the ingest time of its source frame).</p>")
     elif evidence["total"]:
-        why = "<p class=reason>The opening observation is older than the rows shown below.</p>"
+        why = "<p class=reason>The observation that opened this incident is not recorded as an entry.</p>"
     else:
         why = "<p class=reason>No rule observation is recorded.</p>"
     timeline = "".join(

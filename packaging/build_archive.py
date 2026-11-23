@@ -113,11 +113,13 @@ CHANGED_SINCE_ACCEPTED = {
         "the page made itself is no longer taken for the reader's own scrolling. Before, when the conversation's "
         "list was resized before that event arrived (a window being resized) in a browser that does not keep the "
         "view in place itself, the view could stop following the newest exchange: its question was left above the "
-        "view, or the view stayed behind. Nothing else of the page is changed: its texts, style, controls, updates "
+        "view, or the view stayed behind. Revision 10: an incident's preview shows the observation that opened the "
+        "incident (the server's), not the first entry among the latest rows shown, which for a case with more rows "
+        "than shown was a later entry. Nothing else of the page is changed: its texts, style, controls, updates "
         "and every other rule of the conversation's scrolling are the accepted commit's",
         "browser tests on the reference device only (headless Chromium with its own scroll anchoring switched off "
-        "for the list, synthetic data); not run in a browser that has no scroll anchoring, and no run with a camera "
-        "or a model has used it"),
+        "for the list, synthetic data; for the preview, a synthetic case joined more times than its page shows); "
+        "not run in a browser that has no scroll anchoring, and no run with a camera or a model has used it"),
     "src/sentinel/incidents/signals.py": (
         "which observations may notify a channel (revision 10, S1/T2): every incident signal now says so itself "
         "(notifiable, with no default). A confirmed track's zone observation may; the scene model's own unconfirmed "
@@ -156,7 +158,9 @@ CHANGED_SINCE_ACCEPTED = {
         "(revision 10, beta.2 phase 2; the launcher passes it), the dashboard also lists the latest incidents of the "
         "installation's earlier runs, read only and apart from this run's, and opens their pages; every incident's "
         "page then names the run that recorded it. An earlier run's database is read so that nothing in its folder "
-        "changes, and the plain /status.json is unchanged. Nothing else of the page is changed",
+        "changes, and the plain /status.json is unchanged. An incident's page names as its opening observation the "
+        "incident's first evidence row, not the first entry among the latest rows shown (for a case with more rows "
+        "than shown, that was a later entry). Nothing else of the page is changed",
         _NOTIFY_RUN_WITH),
     "src/sentinel/chat_evidence.py": (
         "which observations may notify a channel (revision 10, S1/T2): chat's recorded-fact answer about alerts "
@@ -182,11 +186,13 @@ PACKAGE_FILES_CHANGED = {
                      "names its features; twelve application files, not six, named as not the accepted build's; "
                      "this revision's name in the two lines that check and unpack the archive; after a stop and a "
                      "new launch, the dashboard lists the earlier runs' incidents and each incident's page names its "
-                     "run, and lost video shows as Degraded and OFFLINE",
+                     "run, and lost video shows as Degraded and OFFLINE; an incident's page and preview show the "
+                     "observation that opened it; revision 10 changes eleven application files",
     "README.md": "what revisions 6 to 10 changed: revision 10 is in development, not released; a new installation "
                  "is core monitoring and needs no enrollment; which steps an optional feature adds; twelve changed "
                  "application files, checked with synthetic tests only; a zone edit takes effect at the next launch, "
-                 "and the next launch's dashboard lists the earlier runs' incidents",
+                 "and the next launch's dashboard lists the earlier runs' incidents; revision 10 changes eleven "
+                 "application files",
     "start.sh": "a launch starts what the configuration enables: core monitoring always, face recognition and "
                 "visual chat each only with its adapter. Core monitoring needs the detector engine alone: no "
                 "enrollment, passphrase, face weights, llama.cpp build or scene model is looked for, and the guard "

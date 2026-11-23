@@ -43,8 +43,9 @@ package itself that changed since revision 9. Everything else under `app/` equal
   reads it.
 - The dashboard's script (`app/src/sentinel/web/dashboard.js`): in the Ask panel, a scroll that the page makes
   itself is no longer taken for your own scrolling. Before, while a window was being resized in a browser that does
-  not keep the view in place itself, the newest question could be left above the view. Nothing else of the page is
-  changed.
+  not keep the view in place itself, the newest question could be left above the view. In revision 10, an
+  incident's preview also shows the observation that opened the incident (the last item below). Nothing else of
+  the page is changed.
 - Which observations may notify a channel (revision 10; six files): `app/src/sentinel/incidents/signals.py`,
   `app/src/sentinel/incidents/service.py`, `app/src/sentinel/storage/database.py`,
   `app/src/sentinel/alerts/outbox.py`, `app/src/sentinel/status_page.py` and `app/src/sentinel/chat_evidence.py`.
@@ -63,6 +64,10 @@ package itself that changed since revision 9. Everything else under `app/` equal
   run that recorded it (its records folder). The earlier runs' records are only read: the folder of a run that
   stopped cleanly does not change at all; for a run that stopped abruptly, SQLite may update its shared-memory file
   (`sentinel.db-shm`) beside the database, and the database and its log are only read.
+- An incident's opening observation (revision 10; in `status_page.py` and the dashboard's script): an incident's
+  page and its preview on the dashboard show the observation that opened it, however many rows were added later.
+  Before, a case with more rows than its page shows (50) named a later entry, with its time and reason, as the
+  observation that opened it.
 
 **What has run where.** Revision 5 of this package ran for real on the reference device, without a camera: the
 installation, the Python environment, the downloads, both builds, the record of the built files, its verification
@@ -71,8 +76,9 @@ installation's own cache locations, `guarded-build.sh`). Revision 7 changed the 
 and notice files. Revision 8 corrected the release designation and the version string, and how two documents name
 the licence file. Revision 9, the archive of the pre-release v2.0.0-beta.1, changed one file of the application:
 the dashboard's script (above). This revision, 10, is in development after that archive and has not been released;
-it changes ten files of the application (the six that decide which observations may notify a channel, and the
-guard and the three files of the device-artifacts route, all above) and the launcher: core monitoring from a new
+it changes eleven files of the application (the six that decide which observations may notify a channel, the
+guard and the three files of the device-artifacts route, and the dashboard's script again, all above) and the
+launcher: core monitoring from a new
 installation, with no enrollment (sections 7 to 9). `VERSION`
 lists the files; **those changes were verified offline only**, with temporary directories and stand-ins, the
 dashboard's script in a test browser, and revision 10's files with synthetic databases, a stand-in notifier and
@@ -204,8 +210,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-modc67b28c-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-modc67b28c-r10.tar.gz && cd sentinel-personal-beta-949da67-modc67b28c-r10
+sha256sum -c sentinel-personal-beta-949da67-modca14153-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-modca14153-r10.tar.gz && cd sentinel-personal-beta-949da67-modca14153-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```

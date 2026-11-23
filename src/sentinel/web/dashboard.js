@@ -806,7 +806,9 @@
     if (incident.incident_id !== state.selected) return;
     const [sevKind, sevIcon] = SEVERITY[incident.severity] || ["off", "info"];
     const [stKind, stIcon] = STATUS[incident.status] || ["off", "info"];
-    const opening = ((detail.evidence || {}).shown || []).find((item) => item.phase === "entered");
+    // the observation that opened it (the server's), not the first entry among the latest rows shown
+    const opening = "opening" in detail ? detail.opening
+      : ((detail.evidence || {}).shown || []).find((item) => item.phase === "entered");
     const ack = detail.acknowledgment || {};
     const rows = ((detail.deliveries || {}).shown || []).map((d) => `${d.channel}: ${d.state}`);
     const snapshot = detail.snapshot || {};
