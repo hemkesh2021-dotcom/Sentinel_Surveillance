@@ -10,8 +10,8 @@ system was touched; nothing is pushed, tagged, built for release or published.**
 
 Selected packages, in the order committed: (1) S1/T2, a model-only smoke warning stays local; (2) E22 with S3, a
 zone edit opens a linked successor incident; (3) P1/E26/O2/O1, enrollment-free core monitoring; (4) the
-follow-ups from two independent reviews of those three commits, one commit per area. One entry each below, added
-with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
+follow-ups from two independent reviews of those three commits, one commit per area; (5) the release plan's phase
+2, the tester's journey on the packaged dashboard (2026-11-23). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
 be wrong is marked *Corrected*, and entry 4 says what changed. Hardware checks and the next task are at the end.
 
 ### 1. S1/T2: a scene-model-only smoke warning stays on the device
@@ -257,6 +257,161 @@ unconfirmed", the wording decision already recorded in entry 1.
 - *Not run:* anything on the camera, GPU, models or a provider; GitHub's workflows (nothing is pushed); a Mac. The
   commit that adds this entry changes this file only, and no test reads it.
 
+### 5. Release plan phase 2: the tester's journey on the packaged dashboard (three commits)
+
+**The journey, as the maintainer set it** (2026-11-23): on the installed core package, with a real browser,
+temporary data and a synthetic camera and detector (enrollment, models and notifications off): a named doorway
+zone, set up the supported way; an outside pass makes no case and one crossing exactly one; the feed is
+interrupted, the dashboard shows lost coverage, the feed comes back and the next valid entry is processed once;
+stop and relaunch; from the dashboard, the original case is opened again and its originating run, ID, time and
+reason are checked. The smallest missing behaviour is implemented; run records and memory checks are preserved.
+
+**How it is exercised.** `tests/unit/test_core_journey_browser.py`, one test of about a minute. Replay:
+
+```bash
+cd ~/sentinel-worktrees/beta2-core && PYTHONPATH=src SENTINEL_TEST_SCREENSHOTS=$HOME/sentinel-validation/beta2-core-claude/phase2/shots \
+  ~/sentinel-validation/ci-fix-7a10718/venv310/bin/python -m pytest -q -rs -p no:cacheprovider tests/unit/test_core_journey_browser.py
+```
+
+- *The package:* the blank installation of the core tests. The package's own scripts are built from the working
+  tree by the archive builder's function and installed by `install.sh` into an empty prefix and data directory
+  (the extracted tree, not the `.tar.gz`). `check.sh` runs, then `start.sh` on a pty, where START is typed; the
+  first run is stopped with `stop.sh` from another shell, the second with Ctrl-C.
+- *The zone:* the template's example, uncommented and renamed `Doorway`, with a doorway polygon; `check.sh`
+  reports one zone.
+- *The runtime:* the installed tree's real one, with synthetic devices (`tests/support/core_runtime_standin.py`,
+  which can now play people at given foot points, a camera outage and the live view's pictures). The guard and
+  the admission check are the core tests' stand-ins.
+- *The memory checks:* the launcher's own, on a synthetic reading (the test-only `MEMINFO` line, as in every
+  package test).
+- *The browser:* headless Chromium (`tests/support/browser_harness.py`) on the dashboard the runtime serves, on a
+  free loopback port instead of the tunnel to 18090.
+
+**Found first, on `3c27e24`** (logs `phase2/logs/01-…` and `07-…`): everything up to the restart already worked.
+- The outside pass, a confirmed track along the footpath, opened nothing; the crossing opened one case.
+- With the feed off, the dashboard showed Degraded, "video offline" and OFFLINE; with frames back, "All components
+  working" (stream epoch 2).
+- The next entry was recorded once, joined to the open case as its second episode (the default 120 s merge
+  window).
+- After `stop.sh` and a new launch, the case was gone. Every launch has its own records folder and database
+  (`start.sh`), the relaunched dashboard read only its own, and the case's page answered 404. No case named the
+  run that recorded it.
+
+**`84e09ec`: the dashboard finds a case again after a restart.**
+
+- *The option.* `sentinel run --earlier-runs DIR` needs the status page, and DATA_DIR must be DIR/<run>/<folder>.
+  The launcher passes the folder of all launches' records, on the launch only (not in check mode).
+- *The list.* "Earlier runs" shows the latest 20 incidents of the latest 20 earlier runs, read only and apart from
+  this run's. Only the launcher's `obs-<UTC>` folders are read, never this run's and never through a link. This
+  run's count says "in this run's database".
+- *The case page.* An earlier run's case opens here (page, JSON, snapshot), and every case page names its run by
+  its records folder: `obs-<UTC> (this run)` or `(an earlier run)`. The folder is the run identity the tester
+  already sees in the launcher's `records:` line, so no stored identity, schema or evidence-profile change was
+  needed.
+- *Leaving the folder as it was.* SQLite's read-only mode leaves `-shm` and `-wal` files beside a WAL database
+  (checked: they remain after the reader closes). A run that stopped cleanly is therefore opened immutable. One
+  with a `-wal` file (an abrupt stop, with committed rows still in it) is read through the files already there:
+  its `-shm` may be updated, and the database and its log are only read. Reads are cached by file size and time.
+- *Unchanged:* the plain `/status.json` (the page's own documents carry `earlier_runs`, as they carry chat and the
+  feature controls), `run.jsonl`, the memory checks, the per-run folders, and how `stop.sh` and `after-guard`
+  find a run's runtime. A schema-3 (beta.1) run's database is listed and opened without migration.
+- *Corrected (my own claim, `a60c384`, `780da71`):* the template, guide and README said that after a zone edit
+  "the next entry opens a new incident linked to the earlier one". Through the launcher, an edit takes effect at
+  the next launch, which has its own database, so no such link is made. The texts now say so; the link holds
+  within one database.
+- *Tests:* the walkthrough, and 12 focused tests (the commit message says 13). On `3c27e24` the focused tests
+  cannot import, and the walkthrough fails at the restart step.
+
+**`e423a06`: the observation that opened a much-joined case.** Found while building the journey: a reopened case
+must show the time and reason it was opened with.
+- *The defect.* The page's "What happened" and the dashboard's preview took the first entry among the latest 50
+  evidence rows as "the observation that opened this incident". A doorway case that keeps being joined (each entry
+  within 120 s of the last) passes 50 rows, and from then on both showed a later entry's reason and time. On
+  `84e09ec` the test case (one opening entry, 55 joined) showed entry 6, 60 s late (log `09-…`).
+- *The fix.* The opening row is read as the incident's first evidence row (`opening` in the incident's document),
+  and the preview uses it. That changes `dashboard.js`, so revision 10 changes eleven application files: the
+  dashboard's script again.
+
+**`7a1dfc3`: an independent review of both, and its fixes.** Four read-only reviewers, each finding checked by a
+verifier told to refute it, then a completeness critic. All 13 findings were confirmed (two pairs were the same
+finding), and the critic added 4. Fixed:
+- *One unreadable folder.* A records folder the tester cannot enter made the whole dashboard answer 500 for the
+  run (pathlib re-raises a permission error). Each folder is now checked by itself; one that cannot be read is
+  named.
+- *One lookup.* A case's page and snapshot are found in this run's database, then in every earlier run's (those
+  named at or before the case's ID first), no longer only the latest 20. Found nowhere: 404, or 503 if a database
+  that could hold it cannot be read.
+- *Saying only what was read.* The list says how many runs it read, which it could not, and how many older ones it
+  did not read, and that their cases still open from their address. It no longer says "the earlier runs recorded
+  no incident" on a partial read.
+- *The filters.* The dashboard's incident filters count this run's list only, as its header does.
+- *Visual chat.* An answer about alerts no longer claims the last 24 hours ("kept across restarts") from this
+  run's database alone: it covers this run from its start, as incomplete, and says so.
+- *Snapshots.* An earlier run's saved snapshot (only with `--snapshots`, which the launcher does not pass) notes
+  that its retention applied only while that run ran.
+- *Texts.* Stale or overstated claims in the guide, template, README, VERSION and the declared reasons are
+  corrected.
+- *The walkthrough's outside pass* now crosses in front of the doorway, the box over the zone and the feet below
+  it. With the zone mutated to decide by the box's centre, the old walkthrough still passed; the new one fails at
+  the outside pass (log `12-…`).
+- *Recorded, not changed:* an operator's `sentinel incident ack` of an earlier run's database that closes between
+  the page's check for its `-wal` file and the open can leave empty `-wal`/`-shm` files beside it. Making that
+  atomic would need a shared lock that can make `ack` refuse.
+
+**Evidence** (logs in `~/sentinel-validation/beta2-core-claude/phase2/logs/`, screenshots in `phase2/shots-*`):
+
+| Log | What it shows |
+| --- | --- |
+| `01-…`, `07-…` | the journey on `3c27e24`: every step to the restart passes, then the case is not found; the focused tests cannot import |
+| `04-affected-modules-after.txt` | every module `84e09ec` can affect: 958 passed |
+| `05-zone-bottom-edge-finding.txt` | the zone finding below, with the zone rule's own code |
+| `09-…`, `10-…` | the opening tests: fail on `84e09ec`, pass with the fix (548 passed in the touched modules) |
+| `11-…`, `12-…`, `13-…` | the review's regressions fail on `e423a06`; the outside pass against the centre-anchor mutant; the touched modules after the fixes |
+| `20-full-suite-py310-e423a06.txt` | the full suite on `e423a06` under 3.10: 4,428 passed, 7 skipped (an early signal; superseded below) |
+
+**Verification of `7a1dfc3`, the final code commit** (the portable environments
+`~/sentinel-validation/ci-fix-7a10718/venv310`, Python 3.10.14, and `venv312`, Python 3.12.3; no camera, GPU
+workload, model or notification provider).
+
+- *All three checks on that one commit*, in a fresh clone (`~/sentinel-validation/beta2-core-claude/phase2/verify-7a1dfc3`,
+  no local change), one after another (`~/sentinel-validation/beta2-core-claude/phase2/run-final-checks.sh`; never
+  two test runs at once on this device):
+  - the full suite, `PYTHONPATH=src python -m pytest -q -rs -p no:cacheprovider`: **3.10: 4,435 passed, 7 skipped**
+    in 61 min (log `20-full-suite-py310-7a1dfc3.txt`); **3.12: 4,435 passed, 7 skipped** in 59 min (log `22-…`);
+  - the package check as CI runs it, in a namespace without the Jetson-only folders and with BusyBox as `sleep`:
+    `env -i HOME=<an empty folder> PATH=/usr/local/bin:/usr/bin:/bin LANG=C.UTF-8 PYTHONPATH=src MULTICALL_SLEEP=1
+    ~/sentinel-validation/ci-fix-7a10718/not-a-jetson.sh python -m pytest -q -rs -p no:cacheprovider
+    tests/unit/test_beta_install_core.py tests/unit/test_beta_install_launch.py tests/unit/test_beta_install.py
+    tests/unit/test_device_artifacts.py tests/unit/test_core_journey_browser.py`: **252 passed, 49 skipped under each
+    interpreter** (logs `25-…-py310-7a1dfc3.txt`, `25-…-py312-…`). The walkthrough is the one test more than at
+    `9ae7834` (251; the other four files are unchanged since), and it ran: no skip names it.
+- *Skips.* The full suites: 7, each an optional library the portable environments do not have: `torch` (1), `numpy`
+  (3), `cv2` (3), as before. The package check: 49, each "build-llama.sh stops where the CUDA 12.6 compiler's path
+  does not exist", a path the namespace hides as a CI runner lacks it; they ran and passed in the full suites.
+- *Earlier on this branch.* `e423a06`: the 3.10 full suite, 4,428 passed, 7 skipped (log `20-…-e423a06.txt`); its
+  3.12 run was stopped at its start when the review's fixes began (log marked `STOPPED`). The modules each commit
+  touches: `84e09ec` 958 passed (log `04-…`), `e423a06` 548 (log `10-…`), `7a1dfc3` 674 (log `13-…`).
+- *Not run:* anything on the camera, GPU, models or a provider; GitHub's workflows (nothing is pushed); a Mac; the
+  built `.tar.gz` (the walkthrough installs the extracted tree, as every package test does). The commit that adds
+  this entry changes this file only, and no test reads it.
+
+**Decisions for the maintainer from this phase** (added to the consolidated list):
+
+- *A person cut off by the bottom of the picture is in no zone.* Boxes are clipped to the picture, so their bottom
+  centre is at y = 1.0, and the even-odd test counts a zone's bottom edge as outside. Such a person is never in the
+  documented whole view, nor in the template's lower-right example (log `05-…`). Whether someone whose feet are out
+  of view is "in" a zone that reaches the edge is a product decision. A one-line fix (the anchor just inside the
+  picture's bottom edge) is ready to make, with its own failing test.
+- *A coverage gap does not end correlation:* the next entry joins the open case within the merge window (the
+  journey pins that). V2-51's "a break in tracking ends any claim about continuity" may argue otherwise.
+- *Coverage and delivery on the case* (release plan row 3) are not shown. Lost coverage is live only: nothing of a
+  gap is stored except an ended episode's reason. With channels off, a case says "No alerts for this incident".
+- *One store per installation, or one per launch?* This phase keeps one per launch and reads the earlier ones. A
+  shared store would give linking across restarts and the zone-edit successor, but it changes how `stop.sh` and
+  `after-guard` identify a run's runtime and moves the incidents out of each run's records.
+- *The earlier-runs list is bounded* (20 runs, 20 incidents); older cases open from their address.
+- *`check.sh` shows how many zones there are,* not their names.
+
 **Decisions left open (maintainer's), from all entries.**
 
 - *Core's memory figure* (entry 3). No run of core monitoring alone has been measured. The launcher uses the guard's
@@ -270,8 +425,12 @@ unconfirmed", the wording decision already recorded in entry 1.
   as the accepted launcher did; LIGHTER is offered at both prompts when it fits.
 - *Schema 4 is refused by beta.1* (entry 1); the device-artifacts option stays opt-in, optional features are enabled
   by uncommenting `live.yaml`, the Python environment is still the full pinned set, snapshots stay off (entry 3).
-- *Package bookkeeping:* revision 10, in development, not released; the twelve changed application files are
-  declared with these follow-ups' reasons; the package name's modification mark follows them in `QUICKSTART.md`.
+- *Package bookkeeping:* revision 10, in development, not released; the twelve changed application files (eleven
+  of them changed in revision 10) are declared with these follow-ups' and phase 2's reasons; the package name's
+  modification mark follows them in `QUICKSTART.md`.
+- *Phase 2's* (entry 5): a person cut off by the bottom of the picture is in no zone (a ready one-line fix, if
+  wanted); a coverage gap does not end correlation; coverage and delivery are not shown on a case; one store per
+  launch (kept) or one per installation; the bounded earlier-runs list; `check.sh` counts zones without naming them.
 
 **Hardware checks pending** (none was made in this handoff; Hemkesh operates the camera):
 
@@ -284,9 +443,15 @@ unconfirmed", the wording decision already recorded in entry 1.
 4. The supervised two-hour full-stack run, its evidence read by the strict profile.
 5. An installation on a second, independent Jetson.
 6. A real notification delivery (the tester launcher keeps channels off).
+7. The phase-2 journey with the camera, from this package: a named doorway zone, a walk along the footpath in front
+   of it (no case), one entry (one case), the camera unplugged and back (the dashboard through the SSH tunnel says
+   so), the next entry, `stop.sh`, a new launch, and the case found again from the dashboard with its run, ID, time
+   and reason; whether a person close to the camera, cut off by the bottom of the picture, is counted (see the
+   bottom-edge decision).
 
-**Next concrete task.** The release plan's phase-2 journey on the packaged dashboard (an outside-zone pass, one
-entry, a coverage gap, reopening the case), then hardware check 1 with Hemkesh.
+**Next concrete task.** Hardware checks 1 and 7 with Hemkesh, on this package. Then the release plan's recommended
+next increment, local incident review and correction (V2-53: confirmed, false alarm or uncertain, with history),
+once the bottom-edge decision is made.
 
 ## Published beta and documentation checkpoint — 2026-11-17 (Codex)
 
