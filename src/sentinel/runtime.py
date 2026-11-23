@@ -666,8 +666,8 @@ class EdgeCore:
         occupancy, reason = self._occupancy(freshness, tracks, now)
         people_count = None if occupancy is Occupancy.UNKNOWN else _confirmed(tracks)
         candidate = self._hazard.evaluate(view, people_count=people_count)
-        # Zone rules read tracks only: no identity, no scene verdict (guide ch. 9).
-        zones = self._zones.evaluate(tracks, live, now)
+        # Zone rules read tracks only: no identity, no scene verdict (guide ch. 9). Their gaps are frame time.
+        zones = self._zones.evaluate(tracks, live, self._zone_time(now))
         state = self._publish(freshness, tracks, identities, occupancy, reason, view, now, associations, ended)
         return CoreOutput(
             state=state,
@@ -679,6 +679,17 @@ class EdgeCore:
             track_lives=track_lives,
             identity_associations=association_changes,
         )
+
+    def _zone_time(self, now: MonoInstant) -> MonoInstant:
+        """The time the zone rules measure a presence's gaps to: the ingest time of the newest frame this core was
+        given, not the moment this step runs (rules.zones: durations are source time, so late evaluation moves
+        nothing). A step that runs late, because inference took longer than a frame interval, then never ends a
+        presence that the next frame, ingested within the gap tolerance, continues. Without new frames this time
+        stands still, and the track table's expiry, which reads the step's own time, ends a presence as before."""
+        newest = self._freshness.newest
+        if newest is None or newest.boot_id != now.boot_id or newest.ingest_mono_ns > now.ns:
+            return now
+        return MonoInstant(now.boot_id, newest.ingest_mono_ns)
 
     def _track_lives(self, lives: dict[TrackKey, int], now: MonoInstant) -> tuple[TrackLife, ...]:
         """Lives ended since the last step (gone, or their number began again), then lives begun (new, or again)."""

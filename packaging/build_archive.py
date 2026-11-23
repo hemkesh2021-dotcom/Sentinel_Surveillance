@@ -63,6 +63,17 @@ _NOTIFY_RUN_WITH = (
     "synthetic tests on the reference device only: temporary databases, synthetic observations, a stand-in notifier, "
     "and the upgrade of a synthetic database that the released v2.0.0-beta.1 code wrote. No run with a camera, a "
     "model or a notification provider has used it, and this package's launcher keeps notification channels off")
+# Revision 10, the beta.2 doorway investigation (synthetic frames and tracks; temporary databases).
+_ZONE_RUN_WITH = (
+    "synthetic tests on the reference device only: synthetic frames and tracks on a fake clock, temporary databases. "
+    "No run with a camera or a model has used it")
+_ZONE_TIMING = (
+    "zone timing (revision 10, beta.2 doorway investigation): the runtime measures a presence's gap in a zone to the "
+    "ingest time of the newest frame it was given, not to the moment its step runs, as the zone rule's own notes say "
+    "durations are measured. Before, a step that ran more than a frame interval late (inference slower than the camera "
+    "for a while) could end a presence that the next frame, within the gap tolerance, continued: the entry then came "
+    "about a second later. With frames arriving the timing is otherwise the same; while no frame arrives (a stall), a "
+    "presence ends when its track expires, as before with the default settings")
 CHANGED_SINCE_ACCEPTED = {
     "benchmarks/runner/step5_guard.py": (
         "process ownership in the memory guard (session 116, part 40): after a run it signals only processes that "
@@ -170,6 +181,13 @@ CHANGED_SINCE_ACCEPTED = {
         "the launcher's one database per launch (revision 10, beta.2 phase 2), that answer covers this run only, "
         "from its start, and says so",
         _NOTIFY_RUN_WITH),
+    "src/sentinel/rules/zones.py": (
+        _ZONE_TIMING + ": this file documents it; the rule's own logic is unchanged", _ZONE_RUN_WITH),
+    "src/sentinel/runtime.py": (
+        _ZONE_TIMING + ": this file passes that time to the zone rules. Nothing else is changed", _ZONE_RUN_WITH),
+    "src/sentinel/media/health.py": (
+        _ZONE_TIMING + ": this file names the newest frame it was given, read by the runtime for that. Nothing else "
+        "is changed", _ZONE_RUN_WITH),
 }
 # The package's own files (under PACKAGE_SOURCE) that differ from the previous revision's, or that it did not have:
 # path -> what changed. The builder refuses unless exactly these differ from PREVIOUS_PACKAGE_COMMIT.
@@ -187,14 +205,14 @@ PACKAGE_FILES_CHANGED = {
     "QUICKSTART.md": "revision 10, in development and not released: core monitoring is what a new installation "
                      "starts, with no enrollment, passphrase or optional model; the two optional features, each by "
                      "itself; the read-only Ready state, the bounded wait and the lighter launch; a record that "
-                     "names its features; twelve application files, not six, named as not the accepted build's; "
+                     "names its features; fifteen application files, not six, named as not the accepted build's; "
                      "this revision's name in the two lines that check and unpack the archive; after a stop and a "
                      "new launch, the dashboard lists the earlier runs' incidents and each incident's page names its "
                      "run, and lost video shows as Degraded and OFFLINE; an incident's page and preview show the "
-                     "observation that opened it; revision 10 changes eleven application files",
+                     "observation that opened it; zone timing; revision 10 changes fourteen application files",
     "README.md": "what revisions 6 to 10 changed: revision 10 is in development, not released; a new installation "
-                 "is core monitoring and needs no enrollment; which steps an optional feature adds; eleven "
-                 "application files changed in revision 10 (twelve since the accepted build), checked with synthetic "
+                 "is core monitoring and needs no enrollment; which steps an optional feature adds; fourteen "
+                 "application files changed in revision 10 (fifteen since the accepted build), checked with synthetic "
                  "tests only; a zone edit takes effect at the next launch, and the next launch's dashboard lists the "
                  "earlier runs' incidents",
     "start.sh": "a launch starts what the configuration enables: core monitoring always, face recognition and "

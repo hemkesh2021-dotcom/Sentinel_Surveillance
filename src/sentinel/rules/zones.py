@@ -17,8 +17,10 @@ track in one zone is an *episode*:
   the video is not fresh (stall, outage) or the stream reconnected.
 
 Durations come from source ingest times on the monotonic clock, so they do not
-move with wall-clock steps or late evaluation. Only schedule membership reads
-wall-clock time (see ``rules.schedule``).
+move with wall-clock steps or late evaluation: the runtime (``EdgeCore``) passes
+the ingest time of the newest frame it was given as ``now``, so a step that runs
+late never ends a presence that the next frame continues. Only schedule
+membership reads wall-clock time (see ``rules.schedule``).
 
 The rule reads no identity and no scene verdict. A known person in a restricted
 zone is still observed; an identity can add context to the incident but never
@@ -115,7 +117,8 @@ class ZoneRule:
         live: StreamIdentity | None,
         now: MonoInstant,
     ) -> list[ZoneObservation]:
-        """Call on every runtime step with the current tracks (empty while video is not live)."""
+        """Call on every runtime step with the current tracks (empty while video is not live). ``now`` is the time
+        a presence's gap is measured to: the newest frame's ingest time in the runtime (see the module's notes)."""
         out: list[ZoneObservation] = []
         current = {track.key: track for track in tracks}
         for key in list(self._episodes):

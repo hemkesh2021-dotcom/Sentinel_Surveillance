@@ -9,12 +9,13 @@ from pathlib import Path
 import pytest
 
 from sentinel.config import ConfigError, load_config, parse_config
-from sentinel.contracts import FrameRef, NormalizedBox, TrackObservation, TrackStatus
+from sentinel.contracts import FrameRef, NormalizedBox, PixelFormat, TrackObservation, TrackStatus
 from sentinel.media.clock import FakeClock
 from sentinel.media.frames import FrameStamper
 from sentinel.rules.geometry import Anchor, anchor_point, contains, polygon_problem
 from sentinel.rules.schedule import Schedule, load_timezone, parse_hhmm
 from sentinel.rules.zones import ZonePhase, ZoneRule
+from sentinel.runtime import EdgeCore
 
 SQUARE = [(0.6, 0.6), (1.0, 0.6), (1.0, 1.0), (0.6, 1.0)]
 IN_ZONE = NormalizedBox(x1=0.65, y1=0.2, x2=0.85, y2=0.9)
@@ -224,6 +225,73 @@ def test_late_evaluation_ends_a_presence_by_source_time(
     clock.advance(ns=1)
     [ended] = rule.evaluate([last], stamper.current_stream, clock.mono())
     assert ended.phase is ZonePhase.ENDED and ended.reason.endswith("left the zone")
+
+
+def test_a_step_that_runs_late_does_not_split_a_presence_its_frames_continue() -> None:
+    """Gaps are frame time (the module's rule: in-zone detections further apart than gap_tolerance start a new
+    presence; late evaluation moves nothing). Each step here runs 60 ms after its frame arrived, one frame interval
+    and a little more, as when inference is slower than the camera for a while. The person is in the zone, out of it
+    for 0.95 s, and back exactly 1.0 s after the last in-zone frame: one presence, entered on the return. The step for
+    the last out-of-zone frame runs 1.01 s after the last in-zone frame arrived, and used to end the presence there,
+    so the return started a new one and the entry came a second later (found on 2026-11-24, doorway investigation)."""
+    config = parse_config({"config_version": 1, "camera": {"id": "cam-1"},
+                           "zones": [{"zone_id": "door", "polygon": [list(p) for p in SQUARE],
+                                      "min_duration_s": 1.0, "gap_tolerance_s": 1.0}]})
+    clock = FakeClock()
+    stamper = FrameStamper("cam-1", clock)
+    stream = stamper.connect()
+    core = EdgeCore(config, clock, None)
+    interval_ns, late_ns = 50_000_000, 60_000_000  # 20 fps; every step 60 ms after its frame's ingest
+    arrivals = [(i * interval_ns, "frame", i) for i in range(60)]
+    steps = [(i * interval_ns + late_ns, "step", i) for i in range(60)]
+    frames: dict[int, FrameRef] = {}
+    entered: list[tuple[int, int]] = []
+    at = 0
+    for when, kind, index in sorted(arrivals + steps):
+        clock.advance(ns=when - at)
+        at = when
+        if kind == "frame":
+            frames[index] = stamper.stamp(native_width=640, native_height=480, pixel_format=PixelFormat.BGR)
+            continue
+        frame = frames.pop(index)
+        box = OUTSIDE if 11 <= index <= 29 else IN_ZONE
+        person = TrackObservation.detected(frame, track_id=7, box=box, confidence=0.9, status=TrackStatus.CONFIRMED)
+        entered += [(index, z.duration_ms) for z in core.on_frame(frame, [person], stream).zones
+                    if z.phase is ZonePhase.ENTERED]
+    assert entered == [(30, 1500)]  # one presence from frame 0, entered on the return (not at frame 50, after 1000 ms)
+
+
+def test_a_gap_is_frame_time_and_a_stall_ends_a_presence_by_track_expiry() -> None:
+    """With a gap tolerance (0.5 s) shorter than the track expiry (1.0 s): while frames arrive without the person, the
+    presence ends at the first frame more than 0.5 s after the last in-zone frame, as having left the zone. While no
+    frame arrives at all (a stall), frame time stands still: nothing shows the person left, and the presence ends only
+    when the track expires, 1.0 s after its last detection, saying so."""
+    config = parse_config({"config_version": 1, "camera": {"id": "cam-1"},
+                           "zones": [{"zone_id": "door", "polygon": [list(p) for p in SQUARE],
+                                      "min_duration_s": 1.0, "gap_tolerance_s": 0.5}]})
+    for stall in (False, True):
+        clock = FakeClock()
+        stamper = FrameStamper("cam-1", clock)
+        stream = stamper.connect()
+        core = EdgeCore(config, clock, None)
+        ended: list[tuple[int, str]] = []
+        for index in range(60):  # 20 fps; in the zone for frames 0-29 (1.5 s), then frames without the person
+            if stall and index >= 30:
+                clock.advance(ns=50_000_000)
+                ended += [(index, z.reason) for z in core.tick(stream).zones if z.phase is ZonePhase.ENDED]
+                continue
+            frame = stamper.stamp(native_width=640, native_height=480, pixel_format=PixelFormat.BGR)
+            clock.advance(ns=30_000_000)
+            persons = [] if index >= 30 else [
+                TrackObservation.detected(frame, track_id=7, box=IN_ZONE, confidence=0.9, status=TrackStatus.CONFIRMED)]
+            ended += [(index, z.reason) for z in core.on_frame(frame, persons, stream).zones
+                      if z.phase is ZonePhase.ENDED]
+            clock.advance(ns=20_000_000)
+        [(index, reason)] = ended
+        if stall:
+            assert index == 48 and reason.endswith("track expired (not detected for the track expiry period)")
+        else:
+            assert index == 40 and reason.endswith("left the zone")  # frame 40 is 0.55 s after frame 29
 
 
 def test_config_validate_lists_zones(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

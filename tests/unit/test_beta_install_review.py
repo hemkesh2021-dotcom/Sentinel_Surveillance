@@ -603,6 +603,8 @@ PAGE_SCRIPT = "src/sentinel/web/dashboard.js"  # the sixth: one rule of the Ask 
 # Revision 10 (in development): which observations may notify a channel, and the incident database's schema 4
 NOTIFY = ("src/sentinel/alerts/outbox.py", "src/sentinel/chat_evidence.py", "src/sentinel/incidents/service.py",
           "src/sentinel/incidents/signals.py", "src/sentinel/status_page.py", "src/sentinel/storage/database.py")
+# Revision 10 (beta.2 doorway): a presence in a zone is timed by the frames
+ZONE_TIMING = ("src/sentinel/media/health.py", "src/sentinel/rules/zones.py", "src/sentinel/runtime.py")
 NEW_PACKAGE_FILES: tuple = ("lib/launch_gate.py",)  # since revision 9: the read-only reading of the guard's start conditions
 # Revision 10's launcher changes (enrollment-free core monitoring), with the two documents: what differs from revision 9
 CHANGED_PACKAGE_FILES: tuple = (
@@ -640,12 +642,12 @@ def test_the_package_ships_the_corrected_guard_and_names_it_as_changed() -> None
     assert b"PR_SET_CHILD_SUBREAPER" in packaged and b"llama_server_unresolved" in packaged
     assert b"backend.kill(pid, signum)" in accepted and b"backend.kill(" not in packaged  # the cleanup by name is gone
     version = members["VERSION"].decode().splitlines()
-    changed = sorted([GUARD, *ROUTE, VERSION_FILE, PAGE_SCRIPT, *NOTIFY])
-    assert sorted(build.CHANGED_SINCE_ACCEPTED) == changed and len(changed) == 12
+    changed = sorted([GUARD, *ROUTE, VERSION_FILE, PAGE_SCRIPT, *NOTIFY, *ZONE_TIMING])
+    assert sorted(build.CHANGED_SINCE_ACCEPTED) == changed and len(changed) == 15
     mark = build.modification_mark({path: sha256(members[f"app/{path}"]) for path in changed})
     assert name == f"sentinel-personal-beta-949da67-mod{mark[:7]}-r0-worktree" and version[0] == name
     assert f"accepted_code_commit={build.ACCEPTED}" in version and f"modification_mark={mark}" in version
-    assert ("application=the accepted code with 12 file(s) changed or added after acceptance (below); this is NOT the "
+    assert ("application=the accepted code with 15 file(s) changed or added after acceptance (below); this is NOT the "
             "unchanged accepted build") in version
     assert f"changed_file=app/{GUARD} accepted_sha256={sha256(accepted)} packaged_sha256={sha256(packaged)}" in version
     assert any(line.startswith(f"changed_file_reason=app/{GUARD}: process ownership") for line in version)
@@ -655,7 +657,7 @@ def test_the_package_ships_the_corrected_guard_and_names_it_as_changed() -> None
     # every other application file is the accepted commit's, by content
     application = {path[len("app/"):]: content for path, content in members.items() if path.startswith("app/")}
     assert build.differing(build.blobs(build.ACCEPTED, build.APP_TREE, *build.GUARD_FILES), application) == changed
-    assert (f"unchanged_from_accepted={len(application) - 12} application files: every other file under app/src/sentinel "
+    assert (f"unchanged_from_accepted={len(application) - 15} application files: every other file under app/src/sentinel "
             "and app/benchmarks/runner") in version
     # the fifth: one line of one file, the version string, and the package says so
     was, now = build.git("show", f"{build.ACCEPTED}:{VERSION_FILE}").decode(), members[f"app/{VERSION_FILE}"].decode()
@@ -812,7 +814,7 @@ def test_the_version_names_every_file_of_the_route_and_every_package_file_that_c
     assert released.endswith("-r10") and build.DEFAULT_REVISION == 10
     guide = members["QUICKSTART.md"].decode()
     assert f"sha256sum -c {released}.tar.gz.sha256\ntar -xzf {released}.tar.gz && cd {released}\n" in guide
-    assert "**Twelve application files are not the accepted build's.**" in guide and "stops every `llama-server`" not in guide
+    assert "**Fifteen application files are not the accepted build's.**" in guide and "stops every `llama-server`" not in guide
     assert "`app/src/sentinel/web/dashboard.js`" in guide and "mod960fcc3" not in guide  # revision 9's name is not this one's
     for path in NOTIFY:
         assert f"`app/{path}`" in guide, path

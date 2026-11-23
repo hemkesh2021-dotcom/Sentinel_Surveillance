@@ -44,6 +44,11 @@ class FreshnessMonitor:
         if last is None or last.boot_id != frame.boot_id or frame.ingest_mono_ns >= last.ingest_mono_ns:
             self._last_frame = frame
 
+    @property
+    def newest(self) -> FrameRef | None:
+        """The newest frame given to ``on_frame`` (by ingest time), or None before the first."""
+        return self._last_frame
+
     def assess(self, connected: StreamIdentity | None) -> VideoFreshness:
         return assess_frame(self._last_frame, connected, self._clock.mono(), self._started, self._config)
 
