@@ -45,7 +45,7 @@ from .media.clock import Clock, MonoInstant
 from .media.frames import FrameNovelty
 from .media.health import FreshnessMonitor, VideoFreshness, VideoState
 from .rules.scene_hazard import HazardCandidate, SceneHazardRule
-from .rules.zones import ZoneObservation, ZoneRules
+from .rules.zones import ZoneDecision, ZoneObservation, ZoneRules
 from .scene.lane import SceneAnalyzer, SceneLane, SceneLaneSettings
 from .scene.state import CurrentScene, Routing, SceneView, route_evidence
 from .tracking.tracks import TrackTable
@@ -296,6 +296,10 @@ class CoreOutput:
     identity_breaks: tuple[Break, ...] = ()  # D97: breaks in track continuity found by this step (those to record)
     track_lives: tuple[TrackLife, ...] = ()  # validation runs with record_lives: lives begun or ended at this step
     identity_associations: tuple[AssociationChange, ...] = ()  # track retention: changes of established associations
+    # The zone diagnostic only (EdgeCore(zone_trace=True)): this step's zone-rule decisions, and the frame it evaluated
+    # (on_frame; None for a step without a frame). Without it both stay empty.
+    zone_trace: tuple[ZoneDecision, ...] = ()
+    zone_frame: FrameRef | None = None
 
 
 class EdgeCore:
@@ -315,6 +319,7 @@ class EdgeCore:
         continuity: ContinuityPolicy | None = None,
         record_lives: bool = False,
         retention: RetentionPolicy | None = None,
+        zone_trace: bool = False,
     ) -> None:
         if continuity is not None and retention is not None:
             raise ValueError("the continuity rule and track retention are separate rules; use one (D97, part 28)")
@@ -346,6 +351,7 @@ class EdgeCore:
             confirmations=config.hazard.confirmations, max_gap_ns=config.hazard.max_gap_ns
         )
         self._zones = ZoneRules(config.zones)
+        self._zone_trace = zone_trace  # the live view's zone diagnostic (zone_overlay): each step's decisions, recorded
         self._scene_problem = None if analyzer is not None else scene_problem
         self._detector = detector
         self._face_recognition = face_recognition
@@ -491,7 +497,8 @@ class EdgeCore:
                 new += self._lane.on_frame(frame, freshness.live)
         elif self._lane is not None:
             new += self._lane.poll(freshness.live)
-        return self._finish(freshness, new)
+        output = self._finish(freshness, new)
+        return dataclasses.replace(output, zone_frame=frame) if self._zone_trace else output
 
     def on_face_outcome(
         self,
@@ -667,7 +674,8 @@ class EdgeCore:
         people_count = None if occupancy is Occupancy.UNKNOWN else _confirmed(tracks)
         candidate = self._hazard.evaluate(view, people_count=people_count)
         # Zone rules read tracks only: no identity, no scene verdict (guide ch. 9). Their gaps are frame time.
-        zones = self._zones.evaluate(tracks, live, self._zone_time(now))
+        trace: list[ZoneDecision] | None = [] if self._zone_trace else None  # the zone diagnostic only
+        zones = self._zones.evaluate(tracks, live, self._zone_time(now), trace)
         state = self._publish(freshness, tracks, identities, occupancy, reason, view, now, associations, ended)
         return CoreOutput(
             state=state,
@@ -678,14 +686,17 @@ class EdgeCore:
             identity_breaks=breaks,
             track_lives=track_lives,
             identity_associations=association_changes,
+            zone_trace=tuple(trace) if trace else (),
         )
 
     def _zone_time(self, now: MonoInstant) -> MonoInstant:
         """The time the zone rules measure a presence's gaps to: the ingest time of the newest frame this core was
-        given, not the moment this step runs (rules.zones: durations are source time, so late evaluation moves
-        nothing). A step that runs late, because inference took longer than a frame interval, then never ends a
-        presence that the next frame, ingested within the gap tolerance, continues. Without new frames this time
-        stands still, and the track table's expiry, which reads the step's own time, ends a presence as before."""
+        given, not the moment this step runs (rules.zones: durations are source time). A step that runs late, because
+        inference took longer than a frame interval, then does not end a presence while its track is still measured,
+        in the zone or out of it. A track that is not detected at all is still dropped by the track table's expiry,
+        which reads the step's own clock, and its presence ends then. Without new frames this time stands still: a
+        presence ends when its track expires, as before if the person was last measured in the zone, and up to the
+        gap tolerance later, as expired, if last measured outside it."""
         newest = self._freshness.newest
         if newest is None or newest.boot_id != now.boot_id or newest.ingest_mono_ns > now.ns:
             return now

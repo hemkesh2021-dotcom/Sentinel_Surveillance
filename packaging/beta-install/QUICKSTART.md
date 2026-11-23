@@ -26,7 +26,7 @@ what it starts.
 llama.cpp build, no device-artifacts record, no observation data. For core monitoring you download the detector
 weights, build the detector engine and record it, on your own device; an optional feature adds its own files.
 
-**Fifteen application files are not the accepted build's.** The package's name carries a modification mark (`-mod…`)
+**Eighteen application files are not the accepted build's.** The package's name carries a modification mark (`-mod…`)
 for that reason, and `VERSION` names each of them with the accepted and the packaged SHA-256, and every file of the
 package itself that changed since revision 9. Everything else under `app/` equals `949da67`.
 
@@ -70,11 +70,17 @@ package itself that changed since revision 9. Everything else under `app/` equal
   Before, a case with more rows than its page shows (50) named a later entry, with its time and reason, as the
   observation that opened it.
 - Zone timing (revision 10; three files: `app/src/sentinel/rules/zones.py`, `app/src/sentinel/runtime.py` and
-  `app/src/sentinel/media/health.py`): how long a person may be out of a zone, or unseen, before their presence there
-  ends (`gap_tolerance_s`) is measured in the frames' own time, as the zone rule says its durations are. Before, a
-  step that ran more than a frame interval late could end a presence that the next frame continued, and the entry
-  then came about a second later. During a stall, with no frame arriving, a presence ends when its track expires,
-  as before with the default settings.
+  `app/src/sentinel/media/health.py`): how long a person measured out of a zone may stay out before their presence
+  there ends (`gap_tolerance_s`) is measured in the frames' own time. Before, a step that ran more than a frame
+  interval late could end such a presence although the next frame continued it, and the entry then came about a
+  second later. A person the detector misses is still dropped when their track expires (`track_expiry_s`, timed by
+  the runtime's own clock), as before. During a stall, with no frame arriving, a presence ends when its track
+  expires: as before if the person was last seen in the zone, and up to the gap tolerance later, as expired, if last
+  seen outside it. Checked offline only, with synthetic frames.
+- The zone diagnostic (revision 10; opt-in, for one launch: section 9; three files: `app/src/sentinel/zone_overlay.py`,
+  a new file, `app/src/sentinel/live_preview.py` and `app/src/sentinel/media/jpeg.py`, and its option in
+  `rules/zones.py`, `runtime.py`, `demo_runtime.py` and `cli.py`, all named above): the live view's pictures show
+  what the zone rule saw and decided. Without the option nothing of it runs.
 
 **What has run where.** Revision 5 of this package ran for real on the reference device, without a camera: the
 installation, the Python environment, the downloads, both builds, the record of the built files, its verification
@@ -83,9 +89,9 @@ installation's own cache locations, `guarded-build.sh`). Revision 7 changed the 
 and notice files. Revision 8 corrected the release designation and the version string, and how two documents name
 the licence file. Revision 9, the archive of the pre-release v2.0.0-beta.1, changed one file of the application:
 the dashboard's script (above). This revision, 10, is in development after that archive and has not been released;
-it changes fourteen files of the application (the six that decide which observations may notify a channel, the
-guard and the three files of the device-artifacts route, the dashboard's script again, and the three of zone
-timing, all above) and the
+it changes seventeen files of the application (the six that decide which observations may notify a channel, the
+guard and the three files of the device-artifacts route, the dashboard's script again, the three of zone timing
+and the three of the zone diagnostic, all above) and the
 launcher: core monitoring from a new
 installation, with no enrollment (sections 7 to 9). `VERSION`
 lists the files; **those changes were verified offline only**, with temporary directories and stand-ins, the
@@ -218,8 +224,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-modd1630cf-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-modd1630cf-r10.tar.gz && cd sentinel-personal-beta-949da67-modd1630cf-r10
+sha256sum -c sentinel-personal-beta-949da67-mod4d4a11a-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod4d4a11a-r10.tar.gz && cd sentinel-personal-beta-949da67-mod4d4a11a-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -561,6 +567,21 @@ nothing else on the Jetson until `OBS_exit`.
   read only, and each incident's page names the run, by that folder, that recorded it; a case of an older run still
   opens from its address. Lost video shows as Degraded (`video stale`, then `video offline`) and OFFLINE in the
   live view, until frames arrive again.
+- **A zone diagnostic, for one launch (opt-in).** When a zone does not record what you expect, launch once with
+  `--zone-overlay` added: `bash ~/sentinel-beta/package/start.sh --device-artifacts
+  ~/sentinel-beta-data/config/device-artifacts.json --zone-overlay` (`check.sh` takes it too). Every picture of the
+  live view then shows, drawn into the picture itself: your zones (yellow), each person's box, and the foot point the
+  zone rule tests (the bottom centre of the box; a cross: green while it counts toward the zone's minimum time, cyan
+  once it has entered, red outside the zone, orange when it is not counted). At the top: the frame's number and its
+  size as decoded, each zone's saved polygon, what the rule did with each person and why, the newest entry or reset
+  of the last 5 s, and the last two **holds**: where someone stood still for at least 1 s, with its time and length,
+  the outcome (entered; reset, and why; in the zone but not long enough; not confirmed; out), the frames whose foot
+  point was inside, the longest dwell and the median foot point. A hold stays on the pictures until two newer ones
+  replace it, so a test made alone can be read on return to the dashboard. The marks are where the rule's own
+  numbers put them, in Fit or Actual size and in a screenshot. Nothing is saved, and incidents are recorded exactly
+  as without it. What else differs: each picture comes once the rule has decided on its frame (one step later),
+  `launch.txt` and the run's starting line say the diagnostic was on, and the status page counts the decisions and
+  lists the last eight holds. Pictures are made only while the dashboard shows them.
 - **Feature-control key** (to pause or resume the live view, and face, scene or chat where they run, in Settings → Features), from
   another SSH shell once the run is ready: `cat "$(ls -d ~/sentinel-beta-data/observe/obs-*/ | sort | tail -n 1)db/control-key"`
 - **Clean stop:** Ctrl-C **once** in the Jetson window, then wait for `OBS_exit` (up to about 2 minutes; press no
@@ -688,7 +709,9 @@ one test the package's own runtime ran with synthetic devices and recorded one s
 dashboard's incidents of earlier runs and each incident's run, checked with synthetic databases and, through the
 package's launcher and runtime with synthetic devices, in a test browser (a stop, a new launch, the first run's case
 found again); and an incident's opening observation on its page and in the dashboard's preview, checked with a
-synthetic case and in a test browser. **Nothing that
+synthetic case and in a test browser. Zone timing, and the zone diagnostic with its holds, checked with synthetic
+frames and tracks, the diagnostic also through the package's launcher and runtime with synthetic devices, and its
+drawing with this device's OpenCV on synthetic pictures. **Nothing that
 revisions 6, 7, 8, 9 or 10 changed has run a download, a build, an export, a model or a camera on any device.**
 
 **Not verified:** anything on another device; stock JetPack 6 on Ubuntu 22.04 (JetPack's `python3-libnvinfer`

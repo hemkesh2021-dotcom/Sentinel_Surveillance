@@ -3,6 +3,8 @@
 #   bash start.sh           checks, asks for the camera URL (hidden), and opens the camera ONLY after you type START
 #   bash start.sh --check   checks only: no credentials, no sudo, no camera, no model; keeps no record outside a temporary directory
 #   either, with --device-artifacts FILE   opt-in, experimental: this device's own files, identified by your record FILE
+#   either, with --zone-overlay   a diagnostic for that launch only: the live view's pictures show what the zone rule
+#                                 saw and decided, and the last holds (QUICKSTART.md, section 9)
 #                           (record-artifacts.sh) instead of by the reference device's records. Every file the launch
 #                           uses is checked whole against the record first. This device's resources are NOT validated
 #                           (QUICKSTART.md, section 1).
@@ -81,13 +83,15 @@ trap on_exit EXIT
 trap 'stop_now "interrupted before the camera was opened; nothing was started"' INT TERM
 trap 'stop_now "the terminal was lost before the camera was opened; nothing was started"' HUP
 
-MODE=launch; DEVICE_RECORD=""
+MODE=launch; DEVICE_RECORD=""; ZONE_OVERLAY=0
+USAGE="usage: bash start.sh [--check] [--device-artifacts FILE] [--zone-overlay]"
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) MODE=check; shift ;;
-    --device-artifacts) [ $# -ge 2 ] && [ -n "$2" ] || { echo "usage: bash start.sh [--check] [--device-artifacts FILE]"; exit 2; }
+    --device-artifacts) [ $# -ge 2 ] && [ -n "$2" ] || { echo "$USAGE"; exit 2; }
                         DEVICE_RECORD="$2"; shift 2 ;;
-    *) echo "usage: bash start.sh [--check] [--device-artifacts FILE]"; exit 2 ;;
+    --zone-overlay) ZONE_OVERLAY=1; shift ;;  # a diagnostic for this launch only (QUICKSTART.md, section 9)
+    *) echo "$USAGE"; exit 2 ;;
   esac
 done
 # a relative record path is this shell's: made absolute here, before anything changes the directory
@@ -193,6 +197,7 @@ set_launch() {
   [ "$RUN_FACE" != 1 ] || FLAGS+=(--face --face-validation --identity-retention --identity-dir "$IDENT")
   [ "$RUN_CHAT" != 1 ] || FLAGS+=(--chat --chat-validation)
   FLAGS+=(--live-preview --feature-controls)
+  [ "$ZONE_OVERLAY" != 1 ] || FLAGS+=(--zone-overlay)
   case "$RUN_FACE$RUN_CHAT" in
     11) READY=(--require-ready face_chat_windows --scene-layers 25/25) ;;
     10) READY=(--require-ready face_windows) ;;
@@ -244,6 +249,7 @@ if [ "$MODE" = check ]; then
   grep -m 1 '^application=' "$PKG/VERSION" || echo "application=not stated in $PKG/VERSION"
   echo "BETA_CHECK_PROFILE=$FEATURES ($PROFILE${NOT_SELECTED:+; not selected, and nothing of it is needed: $NOT_SELECTED}); camera stream: $STREAM_NAME; zones configured: $ZONES"
   [ "$ZONES" != 0 ] || echo "zones=none (people are detected and tracked; no zone alert can occur until you add a zone to $CONFIG)"
+  [ "$ZONE_OVERLAY" != 1 ] || echo "diagnostic=zone_overlay (the live view's pictures show the zones, each person's box, the point the zone rule tested and what it decided; nothing is saved)"
   if [ "$HAS_CHAT" = 1 ]; then
     echo "memfree_bytes=$(meminfo MemFree) launch_floor_bytes=$FLOOR display_manager=$(systemctl is-active display-manager 2>/dev/null || true)"
   else
@@ -305,6 +311,20 @@ if [ -n "$DEVICE_RECORD" ]; then
                   device's; here they are limits, not evidence.
   Platform      : $PLATFORM_SAY
   Record        : $DEVICE_RECORD
+===============================================================================
+
+BOX
+fi
+if [ "$ZONE_OVERLAY" = 1 ]; then
+  cat <<'BOX'
+================= ZONE DIAGNOSTIC (opt-in, this launch only) =================
+  Live view : every picture shows the zones, each person's box, the foot
+              point the zone rule tested and what it decided (dwell
+              counted, entered, kept, reset, or not counted and why),
+              the frame's number and size, and the last two holds
+              (where someone stood still): read them on your return.
+  Saved     : nothing; pictures are made only while the dashboard shows
+              them. launch.txt and the run's starting line note this.
 ===============================================================================
 
 BOX
@@ -478,6 +498,7 @@ if [ "$RUN_FACE$RUN_CHAT" != 11 ] || [ "$RUN_CHAT" != "$HAS_CHAT" ]; then  # sai
   { echo "features_configured=$FEATURES"; echo "features_launched=core$([ "$RUN_FACE" != 1 ] || echo ,face)$([ "$RUN_CHAT" != 1 ] || echo ,chat)"
     echo "guard_readiness_required=${READY[1]}"; echo "on_device_admission_evidence=pending"; } >> "$OBS/launch.txt"
 fi
+[ "$ZONE_OVERLAY" != 1 ] || echo "diagnostic=zone_overlay" >> "$OBS/launch.txt"
 if [ -n "$DEVICE_RECORD" ]; then
   # The run reads its own copy of the record, kept with its records: exactly the bytes that were checked above.
   cp -- "$DEVICE_RECORD" "$OBS/device-artifacts.json" && chmod 600 "$OBS/device-artifacts.json" || stop_now "the record could not be copied into $OBS"

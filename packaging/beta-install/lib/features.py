@@ -79,6 +79,9 @@ def main() -> int:
     say("person detection: " + (f"UNAVAILABLE ({detector})" if detector else "on"))
     say("live view: " + ("on, in the dashboard (it shows its own live, stale or offline state; nothing is saved)"
                          if startup.get("live_preview") else "UNAVAILABLE"))
+    if isinstance(startup.get("zone_overlay"), dict):  # only in a launch with --zone-overlay
+        say("zone diagnostic: on, this launch only (each live-view picture shows the zones, each person's box, the "
+            "foot point the zone rule tested and what it decided, and the last holds; nothing is saved)")
     controls = startup.get("feature_controls")
     say("feature controls: " + ("on (" + ", ".join(k for k, v in controls.items() if v) + "); the key is in db/control-key"
                                 if isinstance(controls, dict) else "UNAVAILABLE"))

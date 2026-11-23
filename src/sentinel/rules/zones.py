@@ -17,16 +17,25 @@ track in one zone is an *episode*:
   the video is not fresh (stall, outage) or the stream reconnected.
 
 Durations come from source ingest times on the monotonic clock, so they do not
-move with wall-clock steps or late evaluation: the runtime (``EdgeCore``) passes
-the ingest time of the newest frame it was given as ``now``, so a step that runs
-late never ends a presence that the next frame continues. Only schedule
-membership reads wall-clock time (see ``rules.schedule``).
+move with wall-clock steps: the runtime (``EdgeCore``) passes the ingest time of
+the newest frame it was given as ``now``, so a step that runs late does not end a
+presence while its track is still measured, in the zone or out of it. A track
+that is not detected at all is dropped when the track table lets it expire, and
+that expiry reads the step's own clock: a late step can still end a presence that
+way. Only schedule membership reads wall-clock time (see ``rules.schedule``).
 
 The rule reads no identity and no scene verdict. A known person in a restricted
 zone is still observed; an identity can add context to the incident but never
 removes the rule observation (guide ch. 9: identity is separate from access
 rules). ENTERED creates a candidate incident; the incident service (V2-14)
 decides what to open, and deduplicates by ``observation_id``.
+
+**Trace (opt-in, for the live view's zone diagnostic).** ``evaluate`` takes an
+optional list; given one, the rule appends a ``ZoneDecision`` at each of its
+decisions: the point it tested, whether that point is in the polygon, and what
+it did with the dwell (started, counting, entered, kept while out, reset or
+ended, or skipped). Without one nothing is recorded, and with one the rule
+decides exactly the same: the trace is written beside its logic, never read.
 """
 
 from __future__ import annotations
@@ -44,6 +53,7 @@ from ..contracts import (
     Contract,
     FrameKey,
     Identifier,
+    NormalizedBox,
     StreamIdentity,
     TrackKey,
     TrackObservation,
@@ -51,7 +61,7 @@ from ..contracts import (
     UtcDatetime,
 )
 from ..media.clock import MonoInstant
-from .geometry import anchor_point, contains
+from .geometry import Point, anchor_point, contains
 from .scene_hazard import Severity
 
 NS_PER_MS = 1_000_000
@@ -82,6 +92,52 @@ class ZoneObservation(Contract):
     observed_utc: UtcDatetime  # of the latest in-zone detection
     duration_ms: NonNegativeInt  # between the first and latest in-zone detections
     reason: str
+
+
+# What a zone rule did with one track on one step (ZoneDecision.label). A detection that is not counted: PREDICTION
+# (a tracker prediction), NOT_NEW (no new detection of this current track on this step), NOT_CONFIRMED (a tentative
+# track), OUTSIDE (its point is not in the zone; an open presence is kept until the gap tolerance passes),
+# OUTSIDE_SCHEDULE. A detection in the zone: STARTED (a presence begins), COUNTING (not yet min_duration), ENTERED
+# (min_duration reached: the observation), INSIDE (after the entry). A presence that stops: RESET (it had not entered:
+# nothing is recorded and the next in-zone detection starts again) or ENDED (it had: the ENDED observation), with why.
+PREDICTION, NOT_NEW, NOT_CONFIRMED, OUTSIDE, OUTSIDE_SCHEDULE = (
+    "prediction", "not_new", "not_confirmed", "outside", "outside_schedule")
+STARTED, COUNTING, ENTERED, INSIDE, RESET, ENDED = "started", "counting", "entered", "inside", "reset", "ended"
+DECISIONS = (PREDICTION, NOT_NEW, NOT_CONFIRMED, OUTSIDE, OUTSIDE_SCHEDULE, STARTED, COUNTING, ENTERED, INSIDE,
+             RESET, ENDED)
+# Why a presence stopped (RESET and ENDED): no in-zone detection for longer than gap_tolerance, or the track is no
+# longer current.
+GAP, EXPIRED, NO_VIDEO, NEW_EPOCH = "gap", "expired", "no_video", "new_epoch"
+_NOT_IN_ZONE = {"track not confirmed": NOT_CONFIRMED, "left the zone": OUTSIDE,
+                "outside the zone's schedule": OUTSIDE_SCHEDULE}
+_GONE = {"no fresh video (stall, outage or disconnect)": NO_VIDEO, "stream reconnected (new epoch)": NEW_EPOCH,
+         "track expired (not detected for the track expiry period)": EXPIRED}
+
+
+@dataclass(frozen=True)
+class ZoneDecision:
+    """One decision of one zone rule about one track on one step (the opt-in trace; numbers and fixed labels only).
+
+    ``frame_seq`` is the frame of the detection decided on, and None for a presence that stopped (RESET or ENDED),
+    also when the stop was found on a detection after too long a gap; ``anchor`` the foot point the rule tested, from
+    ``box``; ``inside`` whether that point is in the polygon (for a tentative track too, though it is not counted).
+    ``presence_ms`` runs from the presence's first in-zone detection to its latest; ``unseen_ms`` from that latest one
+    to this detection, or, for a stop or a track not detected on this step, to the rule's ``now`` (in the runtime, the
+    newest frame's ingest time).
+    """
+
+    zone_id: str
+    track: TrackKey
+    label: str
+    why: str | None = None
+    frame_seq: int | None = None
+    box: NormalizedBox | None = None
+    anchor: Point | None = None
+    inside: bool | None = None
+    confirmed: bool | None = None
+    confidence: float | None = None
+    presence_ms: int | None = None
+    unseen_ms: int | None = None
 
 
 @dataclass
@@ -116,53 +172,110 @@ class ZoneRule:
         tracks: Sequence[TrackObservation],
         live: StreamIdentity | None,
         now: MonoInstant,
+        trace: list[ZoneDecision] | None = None,
     ) -> list[ZoneObservation]:
         """Call on every runtime step with the current tracks (empty while video is not live). ``now`` is the time
-        a presence's gap is measured to: the newest frame's ingest time in the runtime (see the module's notes)."""
+        a presence's gap is measured to: the newest frame's ingest time in the runtime (see the module's notes).
+        ``trace``: a list to append this step's decisions to (the opt-in diagnostic); None records nothing."""
         out: list[ZoneObservation] = []
         current = {track.key: track for track in tracks}
         for key in list(self._episodes):
             if key not in current:
                 episode = self._episodes.pop(key)
-                out += self._ended(episode, self._gone_reason(key, live))
+                why = self._gone_reason(key, live)
+                out += self._ended(episode, why)
+                if trace is not None:
+                    trace.append(self._stopped(key, episode, _GONE[why], now.ns))
         self._seen = {key: ns for key, ns in self._seen.items() if key in current}
         for key, track in current.items():
             if track.predicted or track.last_measured_mono_ns <= self._seen.get(key, -1):
+                if trace is not None:
+                    trace.append(self._skipped(key, track, PREDICTION if track.predicted else NOT_NEW, now.ns))
                 continue  # predictions are not measurements; each detection counts once
             self._seen[key] = track.last_measured_mono_ns
-            out += self._detection(key, track)
+            out += self._detection(key, track, trace)
         for key, episode in list(self._episodes.items()):
             if now.ns - episode.last.observed_mono_ns > self.zone.gap_tolerance_ns:
                 del self._episodes[key]
                 out += self._ended(episode, episode.out_reason)
+                if trace is not None:
+                    trace.append(self._stopped(key, episode, GAP, now.ns))
         return out
 
-    def _detection(self, key: TrackKey, track: TrackObservation) -> list[ZoneObservation]:
+    def _detection(
+        self, key: TrackKey, track: TrackObservation, trace: list[ZoneDecision] | None = None
+    ) -> list[ZoneObservation]:
         out: list[ZoneObservation] = []
-        why_out = self._why_not_in_zone(track)
+        anchor = anchor_point(track.box, self._anchor)  # the one point this rule tests (and the trace shows)
+        why_out = self._why_not_in_zone(track, anchor)
         episode = self._episodes.get(key)
         if why_out is not None:
             if episode is not None:
                 episode.out_reason = why_out
+            if trace is not None:
+                trace.append(self._decided(key, track, anchor, _NOT_IN_ZONE[why_out], episode))
             return out
         if episode is not None and track.observed_mono_ns - episode.last.observed_mono_ns > self.zone.gap_tolerance_ns:
             del self._episodes[key]
             out += self._ended(episode, episode.out_reason)
+            if trace is not None:
+                trace.append(self._stopped(key, episode, GAP, track.observed_mono_ns))
             episode = None
+        label = COUNTING
         if episode is None:
             episode = _Episode(episode_id=self._episode_id(track), first=track, last=track)
             self._episodes[key] = episode
+            label = STARTED
+        elif episode.entered:
+            label = INSIDE
         episode.last = track
         episode.out_reason = "left the zone"
         if not episode.entered and track.observed_mono_ns - episode.first.observed_mono_ns >= self.zone.min_duration_ns:
             episode.entered = True
+            label = ENTERED
             out.append(self._observation(episode, ZonePhase.ENTERED, self._entered_reason(episode)))
+        if trace is not None:
+            trace.append(self._decided(key, track, anchor, label, episode))
         return out
 
-    def _why_not_in_zone(self, track: TrackObservation) -> str | None:
+    def _decided(
+        self, key: TrackKey, track: TrackObservation, anchor: Point, label: str, episode: _Episode | None
+    ) -> ZoneDecision:
+        """The trace of one detection decided on: the point tested, and the presence as it stands after it."""
+        if label == OUTSIDE:
+            inside = False
+        elif label == NOT_CONFIRMED:  # not tested by the rule; shown so that a tentative track in the zone is seen
+            inside = contains(self._polygon, anchor)
+        else:
+            inside = True
+        presence = unseen = None
+        if episode is not None:
+            presence = (episode.last.observed_mono_ns - episode.first.observed_mono_ns) // NS_PER_MS
+            unseen = max(0, track.observed_mono_ns - episode.last.observed_mono_ns) // NS_PER_MS
+        return ZoneDecision(self.zone.zone_id, key, label, frame_seq=track.frame.frame_seq, box=track.box,
+                            anchor=anchor, inside=inside, confirmed=track.status is TrackStatus.CONFIRMED,
+                            confidence=track.detector_confidence, presence_ms=presence, unseen_ms=unseen)
+
+    def _skipped(self, key: TrackKey, track: TrackObservation, label: str, now_ns: int) -> ZoneDecision:
+        """The trace of a current track with no new detection on this step (shown as text: its box is older)."""
+        episode = self._episodes.get(key)
+        presence = unseen = None
+        if episode is not None:
+            presence = (episode.last.observed_mono_ns - episode.first.observed_mono_ns) // NS_PER_MS
+            unseen = max(0, now_ns - episode.last.observed_mono_ns) // NS_PER_MS
+        return ZoneDecision(self.zone.zone_id, key, label, frame_seq=track.frame.frame_seq,
+                            confirmed=track.status is TrackStatus.CONFIRMED, presence_ms=presence, unseen_ms=unseen)
+
+    def _stopped(self, key: TrackKey, episode: _Episode, why: str, at_ns: int) -> ZoneDecision:
+        """The trace of a presence that stopped: RESET if it had not entered (the dwell starts again), else ENDED."""
+        return ZoneDecision(self.zone.zone_id, key, ENDED if episode.entered else RESET, why=why,
+                            presence_ms=(episode.last.observed_mono_ns - episode.first.observed_mono_ns) // NS_PER_MS,
+                            unseen_ms=max(0, at_ns - episode.last.observed_mono_ns) // NS_PER_MS)
+
+    def _why_not_in_zone(self, track: TrackObservation, anchor: Point) -> str | None:
         if track.status is not TrackStatus.CONFIRMED:
             return "track not confirmed"
-        if not contains(self._polygon, anchor_point(track.box, self._anchor)):
+        if not contains(self._polygon, anchor):
             return "left the zone"
         if self._schedule is not None and not self._schedule.active_at(track.observed_utc):
             return "outside the zone's schedule"
@@ -249,8 +362,9 @@ class ZoneRules:
         tracks: Sequence[TrackObservation],
         live: StreamIdentity | None,
         now: MonoInstant,
+        trace: list[ZoneDecision] | None = None,
     ) -> list[ZoneObservation]:
         out: list[ZoneObservation] = []
         for rule in self._rules:
-            out += rule.evaluate(tracks, live, now)
+            out += rule.evaluate(tracks, live, now, trace)
         return out

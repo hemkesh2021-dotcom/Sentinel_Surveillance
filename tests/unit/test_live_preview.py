@@ -265,6 +265,35 @@ def test_a_failed_encode_is_labelled_and_shows_no_picture(failure: Exception, la
     assert rig.preview.picture("1-0") is None
 
 
+def test_the_zone_diagnostic_draws_each_picture_from_its_own_frame_or_makes_none() -> None:
+    """--zone-overlay: the encoder is handed the drawing of the picture's own frame; a frame whose decisions are not
+    kept gets no picture, and the view says why, never a picture drawn with another frame's decisions."""
+    asked: list[str] = []
+    drawn: list[str] = []
+
+    def annotate(frame: Any) -> Any:
+        asked.append(f"{frame.stream_epoch}-{frame.frame_seq}")
+        if frame.frame_seq == 1:
+            raise EncodeError("zone_overlay_missing")
+        return lambda image: drawn.append(f"{image.label} with {frame.stream_epoch}-{frame.frame_seq}") or image
+
+    def encode(image: Image, pixel_format: PixelFormat, *, max_width: int, max_height: int, quality: int,
+               annotate: Any = None) -> EncodedJpeg:
+        image = annotate(image) if annotate is not None else image
+        return EncodedJpeg(SOI + image.label.encode() + EOI, 640, 480)
+
+    rig = live_rig(encode=encode, annotate=annotate)
+    assert rig.preview.view(with_picture=True)["picture"]["url"] == "/preview/1-0.jpg"
+    rig.frame()
+    view = rig.preview.view(with_picture=True)
+    assert view["state"] == "live" and view["picture"] is None and view["problem"] == "zone_overlay_missing"
+    rig.frame()
+    assert rig.preview.view(with_picture=True)["picture"]["url"] == "/preview/1-2.jpg"
+    assert asked == ["1-0", "1-1", "1-2"] and drawn == ["e1-f0 with 1-0", "e1-f2 with 1-2"]
+    plain = live_rig()  # without the diagnostic the encoder is called as before, with no drawing at all
+    assert plain.preview.view(with_picture=True)["picture"] is not None and plain.encoded == ["e1-f0"]
+
+
 def test_oversized_or_non_jpeg_pictures_are_dropped() -> None:
     rig = live_rig(picture_bytes=PREVIEW_MAX_JPEG_BYTES + 1)
     view = rig.preview.view(with_picture=True)
@@ -327,6 +356,85 @@ def test_the_device_encoder_scales_a_copy_and_leaves_the_frame_unchanged() -> No
             encode_jpeg(image, fmt, max_width=640, max_height=480, quality=70)
     with pytest.raises(EncodeError):
         encode_jpeg(image[:, :, 0], PixelFormat.BGR, max_width=640, max_height=480, quality=70)
+
+
+
+def test_the_encoder_draws_after_scaling_on_its_own_copy_checked_without_opencv(monkeypatch) -> None:
+    """The order and the copy, checked where OpenCV is not installed, with a stand-in for cv2 that records its calls:
+    the drawing is given the picture after it was scaled, a copy when no scaling made one, in colour for a grey frame,
+    and never the frame itself. Without the diagnostic the frame is encoded as before, with no copy."""
+    import sys
+    import types
+
+    from sentinel.media.jpeg import encode_jpeg
+
+    class Picture:
+        def __init__(self, shape: tuple[int, ...], name: str) -> None:
+            self.shape, self.name = shape, name
+
+        def copy(self) -> "Picture":
+            return Picture(self.shape, self.name + "+copy")
+
+    calls: list[tuple] = []
+
+    def resize(image: Picture, size: tuple[int, int], interpolation: int) -> Picture:
+        calls.append(("resize", image.name, size))
+        return Picture((size[1], size[0], 3), "scaled")
+
+    def convert(image: Picture, code: int) -> Picture:
+        calls.append(("convert", image.name, code))
+        return Picture((*image.shape[:2], 3), "converted")
+
+    def encode(ext: str, image: Picture, params: list[int]) -> tuple[bool, Any]:
+        calls.append(("encode", image.name))
+        return True, types.SimpleNamespace(tobytes=lambda: SOI + b"jpeg" + EOI)
+
+    monkeypatch.setitem(sys.modules, "cv2", types.SimpleNamespace(
+        INTER_AREA=3, COLOR_RGB2BGR=4, COLOR_GRAY2BGR=8, IMWRITE_JPEG_QUALITY=1, resize=resize, cvtColor=convert,
+        imencode=encode))
+    seen: list[tuple[str, tuple[int, ...]]] = []
+
+    def annotate(picture: Picture) -> Picture:
+        seen.append((picture.name, picture.shape))
+        return picture
+
+    def run(shape: tuple[int, ...], fmt: PixelFormat, **options: Any) -> list[tuple]:
+        calls.clear()
+        encode_jpeg(Picture(shape, "frame"), fmt, max_width=640, max_height=480, quality=70, **options)
+        return list(calls)
+
+    assert run((1296, 2304, 3), PixelFormat.BGR, annotate=annotate) == [("resize", "frame", (640, 360)), ("encode", "scaled")]
+    assert seen[-1] == ("scaled", (360, 640, 3))
+    assert run((480, 640, 3), PixelFormat.BGR, annotate=annotate) == [("encode", "frame+copy")]
+    assert seen[-1] == ("frame+copy", (480, 640, 3))
+    assert run((480, 640), PixelFormat.GRAY8, annotate=annotate) == [("convert", "frame", 8), ("encode", "converted")]
+    assert seen[-1] == ("converted", (480, 640, 3))
+    assert run((480, 640, 3), PixelFormat.RGB, annotate=annotate) == [("convert", "frame", 4), ("encode", "converted")]
+    assert all(name != "frame" for name, _ in seen)  # the frame itself is never drawn on
+    assert run((480, 640, 3), PixelFormat.BGR) == [("encode", "frame")]  # without the diagnostic: as before
+
+
+def test_the_device_encoder_draws_the_zone_diagnostic_on_a_scaled_copy_only() -> None:
+    cv2 = pytest.importorskip("cv2")
+    np = pytest.importorskip("numpy")
+    from sentinel.media.jpeg import encode_jpeg
+
+    seen: list[tuple[int, ...]] = []
+
+    def annotate(picture: Any) -> Any:
+        seen.append(picture.shape)
+        picture[:16, :16] = (0, 0, 255)  # red, in the picture's own pixels
+        return picture
+
+    for shape, fmt in (((1296, 2304, 3), PixelFormat.BGR), ((480, 640, 3), PixelFormat.BGR),
+                       ((480, 640), PixelFormat.GRAY8)):
+        image = np.full(shape, 50, dtype=np.uint8)
+        before = image.copy()
+        encoded = encode_jpeg(image, fmt, max_width=640, max_height=480, quality=90, annotate=annotate)
+        assert np.array_equal(image, before)  # scaled or not, the frame itself is never drawn on
+        decoded = cv2.imdecode(np.frombuffer(encoded.data, np.uint8), cv2.IMREAD_COLOR)
+        assert decoded[4, 4, 2] > 200 and decoded[4, 4, 0] < 70, decoded[4, 4]
+    assert seen == [(360, 640, 3), (480, 640, 3), (480, 640, 3)]  # after scaling; a grey picture is drawn in colour
 
 
 # ---------------------------------------------------------------- the page

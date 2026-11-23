@@ -191,7 +191,8 @@ class Harness:
                  flaky: dict[str, int] | None = None, live_preview: bool = False, picture_bytes: int = 0,
                  snapshots: bool = False, chat: bool = False, chat_run: Any = None,
                  chat_admission: ChatAdmission = CHAT_ADMISSION, chat_validation: bool = False,
-                 pressure: Any = lambda: 2_000_000_000, feature_controls: bool = False) -> None:
+                 pressure: Any = lambda: 2_000_000_000, feature_controls: bool = False, zone_overlay: bool = False,
+                 zone_render: Any = None) -> None:
         self.clock = FakeClock(utc=T0)
         self.config = config or make_config()
         self.db = Database.open(tmp_path / "sentinel.db")
@@ -219,7 +220,8 @@ class Harness:
             encode=lambda image, fmt, **kw: label_encode(image, fmt, picture_bytes=picture_bytes, **kw),
             snapshots=self.writer, chat=chat, chat_run=chat_run, chat_admission=chat_admission,
             chat_validation=chat_validation, pressure=pressure,  # never this machine's own memory
-            feature_controls=feature_controls,
+            feature_controls=feature_controls, zone_overlay=zone_overlay,
+            **({"zone_render": zone_render} if zone_render is not None else {}),
         )
         self.capture.connect()
 
@@ -252,8 +254,11 @@ class Harness:
 
 
 def label_encode(image: Any, pixel_format: PixelFormat, *, max_width: int, max_height: int, quality: int,
-                 picture_bytes: int = 0) -> EncodedJpeg:
-    """A fake encoder: the JPEG's bytes name the image it was given (cv2 is never needed)."""
+                 picture_bytes: int = 0, annotate: Any = None) -> EncodedJpeg:
+    """A fake encoder: the JPEG's bytes name the image it was given (cv2 is never needed). With the zone diagnostic,
+    it hands the image to the drawing first, as the device encoder hands its scaled copy."""
+    if annotate is not None:
+        image = annotate(image)
     label = getattr(image, "label", "image").encode()
     return EncodedJpeg(b"\xff\xd8" + label.ljust(max(0, picture_bytes - 4), b"\0") + b"\xff\xd9", 640, 480)
 
@@ -267,6 +272,136 @@ def wait_for(predicate, timeout_s: float = 3.0) -> None:
 
 
 # ---------------------------------------------------------------- end to end
+
+
+# The beta.2 rehearsal's doorway (r10, Run B, 2026-11-23): a small zone near the bottom of the picture.
+DOORWAY = {"zone_id": "Doorway", "rule": "restricted",
+           "polygon": [[0.427, 0.913], [0.48, 0.9], [0.479, 0.955], [0.41, 0.967]], "min_duration_s": 1.0}
+
+
+def standing(x: float, y: float) -> list[RawTrack]:
+    """One person (tracker ID 1) whose box's bottom centre, the zone rule's point, is (x, y) of the 640 x 480 picture."""
+    return [RawTrack(1, x * 640 - 20, y * 480 - 240, x * 640 + 20, y * 480, 0.9)]
+
+
+class Drawn:
+    """The zone diagnostic's drawer, without cv2: keeps the plan of each picture it is asked to draw."""
+
+    def __init__(self) -> None:
+        self.plans: list[Any] = []
+
+    def __call__(self, image: Any, plan: Any) -> Any:
+        self.plans.append(plan)
+        return image
+
+
+def diagnosed(tmp_path: Path, on: bool = True) -> tuple[Harness, Drawn]:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    drawn = Drawn()
+    harness = Harness(tmp_path, config=make_config(zones=[DOORWAY]), live_preview=True, zone_overlay=on,
+                      zone_render=drawn)
+    return harness, drawn
+
+
+def line_of(lines: Any, start: str) -> str:
+    [found] = [line for line in lines if line.startswith(start)]
+    return found
+
+
+def picture_plan(h: Harness, drawn: Drawn, frame: FrameRef) -> Any:
+    """The live view's picture now: of ``frame``, the newest frame the rules decided on, drawn from its decisions."""
+    view = h.runtime.preview.view(with_picture=True)
+    assert view["picture"] is not None, view
+    assert (view["picture"]["stream_epoch"], view["picture"]["frame_seq"]) == (frame.stream_epoch, frame.frame_seq)
+    plan = drawn.plans[-1]
+    assert plan.lines[0].endswith(f"frame {frame.stream_epoch}-{frame.frame_seq}  640x480")
+    return plan
+
+
+@pytest.mark.parametrize("feet", [0.98, 0.935])
+def test_the_zone_diagnostic_draws_each_frame_s_own_decisions_and_changes_no_outcome(tmp_path, feet: float) -> None:
+    """The doorway for 3 s, feet below the zone (y 0.98, as a box reaching the picture's bottom gives) or on its tiles
+    (0.935). Every live-view picture is of the newest frame the rules decided on and shows that frame's decision at the
+    rule's own point; the incidents are exactly a run's without the diagnostic: none, or one entry after 1.0 s."""
+    outcomes = {}
+    for on in (False, True):
+        h, drawn = diagnosed(tmp_path / f"overlay-{on}", on)
+        labels = []
+        for _ in range(43):  # 3 s at 14 frames a second
+            frame = h.frame(standing(0.45, feet), dt=0.07)
+            if on:
+                plan = picture_plan(h, drawn, frame)
+                assert plan.points[0][0] == (288, int(feet * 480))  # the rule's point, in this picture's pixels
+                labels.append(line_of(plan.lines, "#1 "))
+        outcomes[on] = h.rows("SELECT kind, zone_id, status FROM incidents")
+        preview = h.runtime.snapshot()["components"]["preview"]
+        if not on:
+            assert h.runtime.zone_overlay is None and "zone_overlay" not in preview
+            continue
+        counts = preview["zone_overlay"]["decisions"]
+        assert labels[0].endswith("not counted: track not confirmed (foot "
+                                  + ("out of Doorway)" if feet > 0.96 else "in Doorway)"))
+        if feet > 0.96:
+            assert all(line.endswith("OUT of Doorway") for line in labels[1:]) and counts == {"not_confirmed": 1,
+                                                                                            "outside": 42}
+        else:
+            entered = [line for line in labels if "ENTERED Doorway after 1.05 s" in line]
+            assert len(entered) == 1 and labels.index(entered[0]) == 16 and counts["entered"] == 1
+            assert "IN Doorway: dwell 0.70 of 1.00 s" in labels[11]
+    assert outcomes[True] == outcomes[False] == ([] if feet > 0.96 else [("zone.restricted_entry", "Doorway", "open")])
+
+
+def test_the_zone_diagnostic_shows_an_interruption_kept_or_reset(tmp_path) -> None:
+    """Unseen for 0.49 s during the dwell (under the 1.0 s gap tolerance): every picture meanwhile says the dwell is
+    kept (0.35 s: the first detection was tentative, not counted), and the entry comes once, across the interruption.
+    Unseen for 1.26 s: the picture when the track expires says the dwell was reset, and the return starts it again."""
+    h, drawn = diagnosed(tmp_path / "short")
+    for _ in range(7):
+        h.frame(standing(0.45, 0.935), dt=0.07)
+    for _ in range(7):
+        frame = h.frame([], dt=0.07)
+        assert "not detected on this frame: dwell 0.35 s kept" in line_of(picture_plan(h, drawn, frame).lines, "#1 ")
+    for _ in range(10):
+        h.frame(standing(0.45, 0.935), dt=0.07)
+    assert len(h.rows("SELECT incident_id FROM incidents")) == 1
+    h, drawn = diagnosed(tmp_path / "long")
+    for _ in range(7):
+        h.frame(standing(0.45, 0.935), dt=0.07)
+    texts = []
+    for _ in range(18):
+        frame = h.frame([], dt=0.07)
+        lines = picture_plan(h, drawn, frame).lines
+        texts += [line for line in lines if line.startswith("#")]  # this frame's own decisions
+    assert sum("dwell RESET in Doorway after 0.35 s: track expired" in text for text in texts) == 1
+    assert "dwell RESET in Doorway after 0.35 s: track expired" in line_of(lines, "recent (")  # and still listed
+    for _ in range(4):
+        frame = h.frame(standing(0.45, 0.935), dt=0.07)
+    assert "IN Doorway: dwell" in line_of(picture_plan(h, drawn, frame).lines, "#1 ")  # counted again
+    assert h.rows("SELECT incident_id FROM incidents") == []  # 0.35 s, then 0.14 s: no entry yet
+    assert h.runtime.snapshot()["components"]["preview"]["zone_overlay"]["decisions"]["reset"] == 1
+
+
+def test_the_live_view_takes_a_frame_only_once_its_zone_decisions_are_recorded(tmp_path) -> None:
+    """With the diagnostic, the live view's frames come from a holder the loop fills after a frame's decisions are
+    recorded: an encode made while the next frame is being inferred (as the encoder thread does) finds the previous
+    frame, decided, never one without decisions (zone_overlay_missing). Without the diagnostic the live view keeps
+    taking each frame before inference, as before."""
+    h, drawn = diagnosed(tmp_path / "on")
+    outcomes: list[str] = []
+    track = h.backend.track
+
+    def track_and_encode(image: Any) -> Any:
+        outcomes.append(h.runtime.preview.encode_newest())  # the encoder thread's step, during inference
+        return track(image)
+
+    h.backend.track = track_and_encode  # type: ignore[method-assign]
+    for _ in range(10):
+        h.frame(standing(0.45, 0.935), dt=0.07)
+    assert outcomes[0] == "no_frame" and set(outcomes[1:]) == {"encoded"}, outcomes
+    assert h.runtime.preview.summary()["problem"] is None and len(drawn.plans) == 9
+    assert h.runtime.preview._frames is h.runtime.zone_overlay.frames  # type: ignore[union-attr]
+    plain, _ = diagnosed(tmp_path / "off", on=False)
+    assert plain.runtime.preview._frames is plain.runtime._recent
 
 
 def test_a_person_in_a_zone_opens_one_incident_and_one_alert_is_delivered(tmp_path) -> None:
@@ -1118,6 +1253,18 @@ def test_a_stalled_browser_never_slows_the_runtime_loop(tmp_path, monkeypatch) -
             sock.close()
         assert page.stop(2.0)
     assert max(durations) < 0.05 and h.runtime.snapshot()["frames"]["processed"] == 31
+
+
+def test_the_zone_diagnostic_needs_the_live_view(tmp_path, capsys, monkeypatch) -> None:
+    monkeypatch.setenv("SENTINEL_RTSP_URL", FAKE_URL)
+    config = tmp_path / "config.yaml"
+    config.write_text("config_version: 1\ncamera: {id: cam-1}\n")
+    assert main(["run", str(config), "--data-dir", str(tmp_path / "data"), "--engine", "x", "--zone-overlay"],
+                devices=fake_devices(ThreadedSource())) == 1
+    assert capsys.readouterr().err.strip() == ("run: --zone-overlay needs --live-preview (it draws into the live "
+                                               "view's pictures)")
+    with pytest.raises(ValueError, match="needs the live view"):
+        Harness(tmp_path, zone_overlay=True)
 
 
 def test_sentinel_run_serves_the_live_view_only_with_its_flag(tmp_path, capsys, monkeypatch) -> None:

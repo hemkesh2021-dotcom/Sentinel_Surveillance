@@ -68,12 +68,24 @@ _ZONE_RUN_WITH = (
     "synthetic tests on the reference device only: synthetic frames and tracks on a fake clock, temporary databases. "
     "No run with a camera or a model has used it")
 _ZONE_TIMING = (
-    "zone timing (revision 10, beta.2 doorway investigation): the runtime measures a presence's gap in a zone to the "
-    "ingest time of the newest frame it was given, not to the moment its step runs, as the zone rule's own notes say "
-    "durations are measured. Before, a step that ran more than a frame interval late (inference slower than the camera "
-    "for a while) could end a presence that the next frame, within the gap tolerance, continued: the entry then came "
-    "about a second later. With frames arriving the timing is otherwise the same; while no frame arrives (a stall), a "
-    "presence ends when its track expires, as before with the default settings")
+    "zone timing (revision 10, beta.2 doorway investigation): while a person is measured out of a zone, the runtime "
+    "measures how long until their presence there ends (gap_tolerance_s) to the ingest time of the newest frame it "
+    "was given, not to the moment its step runs. Before, a step that ran more than a frame interval late (inference "
+    "slower than the camera for a while) could end such a presence although the next frame continued it: the entry "
+    "then came about a second later. A person the detector misses is still dropped when the track expires, timed by "
+    "the runtime's own clock, as before; during a stall a presence ends when its track expires (as before when the "
+    "person was last seen in the zone, up to the gap tolerance later when last seen outside it)")
+_ZONE_DIAGNOSTIC = (
+    "the zone diagnostic (revision 10, beta.2 doorway investigation; off unless `sentinel run --zone-overlay`, which "
+    "needs --live-preview, or the launcher's --zone-overlay for one launch): each live-view picture shows the zones "
+    "and their saved polygons, each person box the tracker published on that frame, the foot point the zone rule "
+    "tested and what the rule did with it, drawn after scaling into the picture's own pixels from that frame's own "
+    "decisions, and the last holds (where someone stood still for at least 1 s, with the outcome), to be read "
+    "later; memory only and bounded; incidents, snapshots and chat are unchanged")
+_DIAGNOSTIC_RUN_WITH = (
+    "synthetic tests on the reference device only: synthetic frames and tracks, temporary databases, stand-ins for "
+    "the camera, the detector and the memory guard; the drawer and the encoder with this device's OpenCV on synthetic "
+    "pictures. No run with a camera or a model has used it")
 CHANGED_SINCE_ACCEPTED = {
     "benchmarks/runner/step5_guard.py": (
         "process ownership in the memory guard (session 116, part 40): after a run it signals only processes that "
@@ -100,7 +112,9 @@ CHANGED_SINCE_ACCEPTED = {
         "line then says that resource validation is pending. Without a record nothing differs. Revision 10: a "
         "record is also accepted for a run of the detector and tracker alone (core monitoring: no face, scene or "
         "chat) and for scene analysis with chat as a --chat-validation run without face recognition, and never "
-        "for a feature the record does not name; a face validation run on a schema-1 record starts as before",
+        "for a feature the record does not name; a face validation run on a schema-1 record starts as before. "
+        "Revision 10 (beta.2 doorway): " + _ZONE_DIAGNOSTIC + "; this file records the decisions per frame and hands "
+        "the live view each frame once its decisions exist. Without the option nothing differs",
         _ROUTE_RUN_AFTER_A_REAL_RECORD),
     "src/sentinel/cli.py": (
         "the device-artifacts route (session 116, part 41): the option --device-artifacts FILE of `sentinel run`, "
@@ -111,7 +125,8 @@ CHANGED_SINCE_ACCEPTED = {
         "--chat-validation without --face. Revision 10 (beta.2 phase 2) adds the option --earlier-runs DIR (it needs "
         "the status page, and a data directory DIR/<run>/<folder>): the status page also shows the incidents of the "
         "installation's earlier runs; without it the command decides as before, with one more difference in how "
-        "it is typed: the abbreviation --e, which used to select --engine, is now ambiguous",
+        "it is typed: the abbreviation --e, which used to select --engine, is now ambiguous. Revision 10 (beta.2 "
+        "doorway) adds the option --zone-overlay, " + _ZONE_DIAGNOSTIC + "; without it the command decides as before",
         _ROUTE_RUN_WITH),
     VERSION_FILE: (
         "the version string only (session 116, parts 48 and 49): 2.0.0b1, for the pre-release v2.0.0-beta.1, where "
@@ -182,12 +197,28 @@ CHANGED_SINCE_ACCEPTED = {
         "from its start, and says so",
         _NOTIFY_RUN_WITH),
     "src/sentinel/rules/zones.py": (
-        _ZONE_TIMING + ": this file documents it; the rule's own logic is unchanged", _ZONE_RUN_WITH),
+        _ZONE_TIMING + ": this file documents it; the rule's own logic is unchanged. Also " + _ZONE_DIAGNOSTIC
+        + ": given a list, the rule appends each of its decisions to it, beside its logic, which decides exactly as "
+        "without one", _ZONE_RUN_WITH),
     "src/sentinel/runtime.py": (
-        _ZONE_TIMING + ": this file passes that time to the zone rules. Nothing else is changed", _ZONE_RUN_WITH),
+        _ZONE_TIMING + ": this file passes that time to the zone rules. Also, only when the runtime asks for it, "
+        + _ZONE_DIAGNOSTIC + ": this file collects each step's decisions. Nothing else is changed", _ZONE_RUN_WITH),
     "src/sentinel/media/health.py": (
         _ZONE_TIMING + ": this file names the newest frame it was given, read by the runtime for that. Nothing else "
         "is changed", _ZONE_RUN_WITH),
+    "src/sentinel/zone_overlay.py": (
+        "a new file: " + _ZONE_DIAGNOSTIC + ". It keeps the decisions of the last 64 frames, the foot points of "
+        "each hold in progress (at most 600) and the last 8 holds (numbers and fixed labels), plans the marks and "
+        "text of a picture, and draws them with OpenCV only when a picture is made",
+        _DIAGNOSTIC_RUN_WITH),
+    "src/sentinel/live_preview.py": (
+        _ZONE_DIAGNOSTIC + ": only when the runtime gives it a drawing for each frame, the live view asks the encoder "
+        "to draw it, and makes no picture for a frame without its own decisions. Without it nothing differs",
+        _DIAGNOSTIC_RUN_WITH),
+    "src/sentinel/media/jpeg.py": (
+        _ZONE_DIAGNOSTIC + ": only when it is given a drawing, the device encoder draws it into the picture after "
+        "scaling, always on a copy in colour; the frame itself is never written. Without it nothing differs",
+        _DIAGNOSTIC_RUN_WITH),
 }
 # The package's own files (under PACKAGE_SOURCE) that differ from the previous revision's, or that it did not have:
 # path -> what changed. The builder refuses unless exactly these differ from PREVIOUS_PACKAGE_COMMIT.
@@ -205,16 +236,18 @@ PACKAGE_FILES_CHANGED = {
     "QUICKSTART.md": "revision 10, in development and not released: core monitoring is what a new installation "
                      "starts, with no enrollment, passphrase or optional model; the two optional features, each by "
                      "itself; the read-only Ready state, the bounded wait and the lighter launch; a record that "
-                     "names its features; fifteen application files, not six, named as not the accepted build's; "
+                     "names its features; eighteen application files, not six, named as not the accepted build's; "
                      "this revision's name in the two lines that check and unpack the archive; after a stop and a "
                      "new launch, the dashboard lists the earlier runs' incidents and each incident's page names its "
                      "run, and lost video shows as Degraded and OFFLINE; an incident's page and preview show the "
-                     "observation that opened it; zone timing; revision 10 changes fourteen application files",
+                     "observation that opened it; zone timing; the zone diagnostic, for one launch "
+                     "(--zone-overlay); revision 10 changes seventeen application files",
     "README.md": "what revisions 6 to 10 changed: revision 10 is in development, not released; a new installation "
-                 "is core monitoring and needs no enrollment; which steps an optional feature adds; fourteen "
-                 "application files changed in revision 10 (fifteen since the accepted build), checked with synthetic "
+                 "is core monitoring and needs no enrollment; which steps an optional feature adds; seventeen "
+                 "application files changed in revision 10 (eighteen since the accepted build), checked with synthetic "
                  "tests only; a zone edit takes effect at the next launch, and the next launch's dashboard lists the "
-                 "earlier runs' incidents",
+                 "earlier runs' incidents; zone timing while a person is measured out of a zone; the opt-in zone "
+                 "diagnostic with its holds",
     "start.sh": "a launch starts what the configuration enables: core monitoring always, face recognition and "
                 "visual chat each only with its adapter. Core monitoring needs the detector engine alone: no "
                 "enrollment, passphrase, face weights, llama.cpp build or scene model is looked for, and the guard "
@@ -229,8 +262,11 @@ PACKAGE_FILES_CHANGED = {
                 "at the prompt, it is offered there, before anything is done, also in a terminal inside the "
                 "desktop that PREPARE would stop, and memory is read again for it once it is chosen. The launch "
                 "passes the folder of all launches' records (--earlier-runs), so that the dashboard lists the "
-                "incidents of earlier runs and each incident's page names its run; the closing records line says so",
-    "check.sh": "its description only: what the check covers for each feature (start.sh makes the checks)",
+                "incidents of earlier runs and each incident's page names its run; the closing records line says so. "
+                "The option --zone-overlay asks for the zone diagnostic for that launch only (check.sh takes it too): "
+                "the launch says so before START and launch.txt records it; without it nothing differs",
+    "check.sh": "its description only: what the check covers for each feature (start.sh makes the checks), and "
+                "the option --zone-overlay",
     "configure.sh": "its description only: paths are shown by the feature that needs them (lib/beta.py)",
     "fetch-assets.sh": "downloads the files of the features asked for: by default the detector weights alone (core "
                        "monitoring); --features face, chat or both adds an optional feature's files; one selection "
@@ -257,7 +293,8 @@ PACKAGE_FILES_CHANGED = {
     "lib/common.sh": "beta_features: what the configuration enables, read by the runtime's own `config validate`",
     "lib/features.py": "the summary a launch prints of what it started is given what the launch asked for: a feature "
                        "that was not selected is said to be not selected, not unavailable, and core monitoring is "
-                       "named first; for the full selection the summary is what it was",
+                       "named first; for the full selection the summary is what it was. A launch with the zone "
+                       "diagnostic says so",
     "lib/launch_gate.py": "a new file: whether the memory guard would start a run now, asked of the guard's own "
                           "code with one reading; changes nothing and defines no limit of its own",
 }
@@ -439,11 +476,13 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
                "launcher's core monitoring without enrollment, its read-only Ready state and bounded wait; the "
                "dashboard's incidents of earlier runs and each incident's run, also through the launcher with "
                "synthetic devices in a test browser; an incident's opening observation on its page and in the "
-               "dashboard's preview) alike: "
+               "dashboard's preview; zone timing and the zone diagnostic, with synthetic frames and tracks and, "
+               "for the diagnostic's drawing, this device's OpenCV on synthetic pictures) alike: "
                "no file of this "
                "revision that differs from revision 5 (package_files_without_real_device_evidence above, the "
-               "application's version file, the dashboard's script, those six files, the guard and the route's "
-               "three files) has run a download, a build, an export, a model, a camera or a notification on any "
+               "application's version file, the dashboard's script, those six files, the guard, the route's "
+               "three files and the six of zone timing and the zone diagnostic) has run a download, a build, an "
+               "export, a model, a camera or a notification on any "
                "device in the form packaged here\n")
     members["VERSION"] = version.encode()
     sums = "".join(f"{hashlib.sha256(members[path]).hexdigest()}  {path}\n" for path in sorted(members))

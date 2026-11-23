@@ -8,6 +8,8 @@ the runtime's own tests pass it (``Devices``): a source that delivers small synt
 that reports one person standing in the lower right of the picture, memory readings and memory-policy calls that
 answer as a device answers them, and a JPEG encoder that returns one small grey picture (the live view's encoder
 needs OpenCV, which the portable test environment does not have). No camera, no model, no GPU, no network.
+With the zone diagnostic (--zone-overlay), that encoder asks for the picture's drawing first, and the drawer, which
+needs no OpenCV here, writes what the picture would show, as text, to $FIXTURE/zone-overlay.txt.
 
 A test can direct the scene through two files of $FIXTURE, read on every picture:
   - ``scene``: "empty" (nobody), or one line "person <id> <x> <y>" per person, standing with their feet at (x, y),
@@ -136,6 +138,20 @@ class Detector:
         pass
 
 
+def encode(image: object, pixel_format: object, *, max_width: int, max_height: int, quality: int,
+           annotate: object = None) -> EncodedJpeg:
+    """One small grey picture; with the zone diagnostic, the frame's drawing is made first, on the frame's stand-in."""
+    if annotate is not None:
+        annotate(PICTURE)  # type: ignore[operator]
+    return EncodedJpeg(GREY, 8, 8)
+
+
+def zone_render(image: object, plan: object) -> object:
+    """The zone diagnostic's drawer without OpenCV: the text the newest picture would show."""
+    (FIXTURE / "zone-overlay.txt").write_text("\n".join(plan.lines) + "\n")  # type: ignore[attr-defined]
+    return image
+
+
 def memory_ops() -> MemoryOps:
     """The memory-policy calls, answered as a device answers them, in the records' real shape (memory_policy.py):
     what the runtime writes of them in its starting line is then what a run writes, and fits the evidence profile."""
@@ -180,7 +196,7 @@ def main() -> int:
         scene_request=lambda port, timeout, model: (_ for _ in ()).throw(AssertionError("a scene request was made")),
         meminfo=lambda: {"MemFree": 7_000_000_000, "MemAvailable": 7_000_000_000},
         notifiers=lambda config: ({}, {}), memory=memory_ops(),
-        encode=lambda *_, **__: EncodedJpeg(GREY, 8, 8))
+        encode=encode, zone_render=zone_render)
     return cli.main([*argv[2:], "--status-port", str(port)], devices=devices)
 
 

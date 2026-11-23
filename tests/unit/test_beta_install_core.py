@@ -449,6 +449,80 @@ def test_tracking_with_no_zone_runs_ready_and_records_no_incident(blank: Blank) 
     assert result["readiness"]["met"] is True and "OBS_exit=0" in terminal.text()
 
 
+# The beta.2 rehearsal's doorway (r10, Run B, 2026-11-23), as zone-line.py wrote it into live.yaml.
+DOORWAY = ("zones:\n  - {zone_id: Doorway, rule: restricted, polygon: [[0.427, 0.913], [0.48, 0.9], [0.479, 0.955], "
+           "[0.41, 0.967]], min_duration_s: 1.0}\n")
+
+
+def test_the_zone_diagnostic_is_one_launch_s_option_and_draws_the_rule_s_own_decisions(blank: Blank) -> None:
+    """check.sh and start.sh --zone-overlay ask the runtime for the zone diagnostic for that launch only; the launch
+    says so and records it; the live view's picture shows the rule's own decision. The rehearsal's doorway zone, with
+    a person standing on its tiles: the entry is recorded once, as without the diagnostic, and the run's records still
+    fit the evidence profile."""
+    launch = blank
+    launch.config.write_text(launch.config.read_text() + DOORWAY)
+    record = launch.core_ready()
+    check = launch.check("--device-artifacts", str(record), "--zone-overlay")
+    assert check.returncode == 0, said(check)
+    assert "diagnostic=zone_overlay (the live view's pictures show the zones, each person's box" in check.stdout
+    assert json.loads((launch.tmp / "runtime-check.json").read_text())["argv"].count("--zone-overlay") == 1
+    plain = launch.check("--device-artifacts", str(record))
+    assert plain.returncode == 0 and "diagnostic=" not in plain.stdout
+    assert "--zone-overlay" not in json.loads((launch.tmp / "runtime-check.json").read_text())["argv"]
+    launch.real_runtime()
+    launch.fixture("scene", "person 1 0.45 0.935\n")  # feet on the doorway's tiles
+    (launch.tmp / "runtime-check.json").unlink()
+    terminal = Terminal(launch, "--device-artifacts", str(record), "--zone-overlay")
+    to_core_start(terminal)
+    assert "ZONE DIAGNOSTIC (opt-in, this launch only)" in terminal.text()
+    terminal.type("START")
+    assert terminal.wait_for(r"Start nothing else on this device until OBS_exit"), terminal.text()
+    (observation,) = wait_until(launch.observations)
+    assert wait_until((launch.tmp / "detector.loaded").exists), terminal.text()  # the database exists by then
+    found = wait_until(lambda: incidents(observation / "db/sentinel.db"))
+    assert found == [("zone.restricted_entry", "Doorway", "warning", "open", "warning")], terminal.text()
+    port = int((launch.tmp / "status.port").read_text())
+
+    def counted() -> dict | None:  # the status is refreshed on its own interval: wait until a frame after the entry
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/status.json", timeout=5) as response:
+                status = json.loads(response.read())
+        except OSError:
+            return None
+        overlay = ((status.get("components") or {}).get("preview") or {}).get("zone_overlay") or {}
+        return status if (overlay.get("decisions") or {}).get("inside") else None
+
+    status = wait_until(counted)
+    assert status is not None, terminal.text()
+    overlay = status["components"]["preview"]["zone_overlay"]
+    assert overlay["decisions"]["entered"] == 1 and overlay["frames_recorded"] > 0 and overlay["holds"] == []
+    assert (status["preview"]["frame"]["native_width"], status["preview"]["frame"]["native_height"]) == (640, 480)
+    (launch.tmp / "status-n1.json").write_text(json.dumps(status))
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/dashboard", timeout=5) as response:  # a picture is made
+        response.read()
+    drawn = (launch.tmp / "zone-overlay.txt").read_text().splitlines()
+    assert drawn[0].startswith("ZONE CHECK (diagnostic; nothing saved)  frame 1-") and drawn[0].endswith("640x480")
+    assert drawn[1] == "zone Doorway: (0.427,0.913) (0.480,0.900) (0.479,0.955) (0.410,0.967) min 1s gap 1s"
+    assert any(line.startswith("#1 C 0.90 foot (0.450,0.935) IN Doorway (entered;") for line in drawn), drawn
+    terminal.interrupt()
+    assert terminal.finish() == 0, terminal.text()
+    text = terminal.text()
+    assert "zone diagnostic: on, this launch only" in text and "OBS_exit=0" in text
+    assert "diagnostic=zone_overlay" in (observation / "launch.txt").read_text().splitlines()
+    lines = [json.loads(line) for line in (observation / "guard/run.jsonl").read_text().splitlines()]
+    assert lines[0]["startup"]["zone_overlay"] == {"annotated_live_view": True, "frames_kept": 64,
+                                                  "max_decisions": 12, "holds_kept": 8, "hold_feet_kept": 600,
+                                                  "zones": 1}
+    assert not any("zone_overlay" in json.dumps(line) for line in lines[1:])  # memory only: not in later records
+    runner = str(REPO / "benchmarks/runner")
+    if runner not in sys.path:
+        sys.path.insert(0, runner)
+    import face_evidence
+    assert face_evidence.read(observation / "guard/run.jsonl", "f2").nonconforming == []
+    assert face_evidence.read(launch.tmp / "status-n1.json", "f2").nonconforming == []
+    assert incidents(observation / "db/sentinel.db") == found  # once, as without the diagnostic
+
+
 # ---------------------------------------------------------------- refusals: nothing is started
 
 

@@ -522,6 +522,14 @@ def main(
         "names the run that recorded it (its records folder). The earlier runs' databases are only read, never "
         "written or migrated; the folder of a run that stopped cleanly does not change at all. Needs the status page",
     )
+    run.add_argument(
+        "--zone-overlay", action="store_true",
+        help="beta.2 diagnostic (off by default): draw into each live-view picture the zones, each person box the "
+        "tracker published on that frame, the point of the box the zone rule tested, and what the rule did with it "
+        "(dwell counted, entered, kept, reset, or not counted and why), with the frame's identity and size. Drawn "
+        "after scaling, in the picture's own pixels, from that frame's own decisions; incidents, snapshots and chat "
+        "are unchanged. Memory only: nothing is saved. Needs --live-preview",
+    )
     run.add_argument("--status-interval-s", type=_positive_seconds, default=30.0,
                      help="print a numbers-only status line this often (default 30)")
     incident_parser = commands.add_parser(
@@ -903,6 +911,9 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
     if args.chat and not args.status_port:
         print("run: --chat needs the status page (--status-port other than 0)", file=sys.stderr)
         return 1
+    if args.zone_overlay and not args.live_preview:
+        print("run: --zone-overlay needs --live-preview (it draws into the live view's pictures)", file=sys.stderr)
+        return 1
     if args.chat_validation and not args.chat:
         print("run: --chat-validation needs --chat", file=sys.stderr)
         return 1
@@ -968,6 +979,7 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
         chat_validation=args.chat_validation,
         feature_controls=args.feature_controls,
         device_artifacts=artifacts,
+        zone_overlay=args.zone_overlay,
     )
     clock = SystemClock()
     holder: dict[str, Any] = {}

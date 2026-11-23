@@ -9,5 +9,6 @@
 #   bash check.sh                            the default admission (the reference device's own files only)
 #   bash check.sh --device-artifacts FILE    the opt-in route: this device's own files, each checked whole against
 #                                            your record (record-artifacts.sh); see start.sh and QUICKSTART.md, section 1
+#   either, with --zone-overlay              the launch command with the zone diagnostic (QUICKSTART.md, section 9)
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 exec bash "$HERE/start.sh" --check "$@"

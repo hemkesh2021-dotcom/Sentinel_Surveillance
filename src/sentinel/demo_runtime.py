@@ -219,6 +219,8 @@ from .tracking.diagnostic import (
     summary_record,
 )
 from .tracking.tracker import FrameOutcome, PersonTracker, TrackerError, TrackingResult, frame_counted_settings
+from .zone_overlay import Renderer, ZoneOverlay
+from .zone_overlay import render as render_zone_overlay
 
 SCENE_ADAPTER_ID = "llama-lfm2-vl-scene"
 DATABASE_NAME = "sentinel.db"
@@ -386,6 +388,8 @@ class DemoRuntime:
         pressure: Callable[[], int | None] = read_pressure,
         feature_controls: bool = False,
         tracking_diagnostic: DiagnosticBounds | None = None,
+        zone_overlay: bool = False,
+        zone_render: Renderer = render_zone_overlay,
     ) -> None:
         if tracker is None and detector_problem is None:
             detector_problem = "detector_not_configured"
@@ -410,6 +414,11 @@ class DemoRuntime:
         self._notifier_problems = dict(notifier_problems or {})
         self._tick_s = tick_s
         self._status_refresh_ns = round(status_refresh_s * NS_PER_SECOND)
+        # The zone diagnostic (--zone-overlay; off by default; zone_overlay): the zone rules' decisions per frame, drawn
+        # into the live view's picture of the same frame. Without it nothing of it exists and nothing here changes.
+        if zone_overlay and not live_preview:
+            raise ValueError("the zone diagnostic draws into the live view: it needs the live view")
+        self._overlay = ZoneOverlay(config.zones, draw=zone_render) if zone_overlay else None
         self._core = EdgeCore(
             config,
             clock,
@@ -424,6 +433,7 @@ class DemoRuntime:
             continuity=face.continuity if face is not None else None,
             record_lives=face.lives if face is not None else False,
             retention=face.retention if face is not None else None,
+            zone_trace=self._overlay is not None,
         )
         self._identity_records: deque[dict[str, Any]] = deque()
         # A face validation run's records carry the diagnostic numbers (schema 3, D84 and D86), with the full-scale
@@ -443,8 +453,10 @@ class DemoRuntime:
         self._recent = (RecentFrames() if live_preview or snapshots is not None or chat_usable
                         else None)  # only when something reads it
         self._pinned: Counter[FrameKey] = Counter()  # D70: frames whose images wait with unrecorded observations
-        self._preview = (LivePreview(self._recent, clock, config.freshness, lambda: capture.connected, encode=encode,
-                                     pressure=self._monitoring_backlog)
+        overlay = self._overlay  # with the zone diagnostic, the live view takes frames only once their rules decided
+        self._preview = (LivePreview(self._recent if overlay is None else overlay.frames, clock, config.freshness,
+                                     lambda: capture.connected, encode=encode, pressure=self._monitoring_backlog,
+                                     annotate=None if overlay is None else overlay.annotator)
                          if live_preview and self._recent is not None else None)
         self._chat: ChatService | None = None
         self._pins: PinnedFrames | None = None
@@ -625,12 +637,18 @@ class DemoRuntime:
         self._apply_features()
         captured = self._slot.take(self._tick_s if timeout_s is None else timeout_s)
         connected = self._capture.connected
+        evaluated = None  # the zone diagnostic: the frame its rules just decided on, offered once that is recorded
         if captured is None:
             output = self._core.tick(connected)
         else:
             output = self._on_frame(captured, connected)
-            del captured  # the loop's reference to the image ends here
+            if self._overlay is not None and output.zone_frame is not None:
+                evaluated = (output.zone_frame, captured.image)
+            del captured  # the loop's reference to the image ends here (the diagnostic's, after _handle)
         self._handle(output)
+        if evaluated is not None:  # its decisions were recorded in _handle: now its picture may be made
+            self._overlay.frames.put(*evaluated)  # type: ignore[union-attr]
+            del evaluated
         if self._scene is not None:
             for job_id, outcome in self._scene.analyzer.drain():
                 self._handle(self._core.on_scene_outcome(job_id, outcome, self._capture.connected))
@@ -823,6 +841,10 @@ class DemoRuntime:
             current = outputs.popleft()
             if current is not None:
                 self._live = current.state
+                if self._overlay is not None:  # the zone diagnostic: every step's decisions, a frame's with its frame
+                    self._overlay.record(current.zone_frame, current.zone_trace, video=current.state.video.value,
+                                         occupancy=current.state.occupancy.value,
+                                         detector=current.state.detector.value)
                 if current.face_result is not None:
                     self._keep_record(current.face_result.record(self._identity_schema))
                 for life in current.track_lives:  # the lives this step began or ended, before its transitions
@@ -994,6 +1016,11 @@ class DemoRuntime:
             return self._snapshot
 
     @property
+    def zone_overlay(self) -> ZoneOverlay | None:
+        """The zone diagnostic (--zone-overlay), or None (the default)."""
+        return self._overlay
+
+    @property
     def history(self) -> RecentHistory | None:
         """Part 28: the bounded history chat's recorded answers read (None without --chat). Thread-safe to read."""
         return self._history
@@ -1070,6 +1097,8 @@ class DemoRuntime:
                                        "not_queued": self.counters["snapshots_not_queued"]}
         if self._preview is not None:  # only when enabled: the output of a run without it is unchanged
             components["preview"] = self._preview.summary()
+            if self._overlay is not None:  # the zone diagnostic, only when on: decisions by label (numbers only)
+                components["preview"] = {**components["preview"], "zone_overlay": self._overlay.summary()}
         if self._chat is not None:  # only when enabled; availability and counters, never a question or an answer
             components["chat"] = self._chat.summary()
         snapshot = {
@@ -1396,6 +1425,7 @@ class RunOptions:
     chat: bool = False  # D74: advisory chat on the status page; off by default, and unavailable unless admitted
     chat_validation: bool = False  # D77: --chat-validation: chat may ask the model in this guarded run, not admitted
     feature_controls: bool = False  # D99: --feature-controls: the page may pause and resume what this run started
+    zone_overlay: bool = False  # beta.2: --zone-overlay: the live view draws the zone rules' decisions; off by default
     # Session 116, part 41: --device-artifacts: this device's own files, identified by a record instead of by the
     # reference device's. For a run of the detector and tracker alone (beta.2 core monitoring), a --face-validation
     # run, or scene analysis with chat as a --chat-validation run; never beyond the features the record names. It
@@ -1448,6 +1478,7 @@ class Devices:
     encode: Encoder = encode_jpeg  # D69/D70 pictures; cv2 is imported only when it runs
     # Route B: the working copy and a scaled window, (image, width, height) -> a new array; cv2 imported only when it runs
     resize: Callable[[Any, int, int], Any] = area_resize
+    zone_render: Renderer = render_zone_overlay  # the zone diagnostic's drawer; cv2 is imported only when it runs
     # D74: a question on the scene worker (LlamaChatRequest), with the same three arguments as scene_request
     chat_request: Callable[[int, float, SceneModelSet], Any] | None = None
 
@@ -2195,6 +2226,7 @@ def assemble(
             notifier_problems=notifier_problems, live_preview=options.live_preview, encode=devices.encode,
             snapshots=snapshots, chat=options.chat, chat_validation=options.chat_validation,
             feature_controls=options.feature_controls,
+            zone_overlay=options.zone_overlay, zone_render=devices.zone_render,
             chat_run=(devices.chat_request(config.scene_server.port, config.scene_server.request_timeout_s,
                                            scene_set)  # the scene requests' set: one model for both
                       if options.chat and scene is not None and scene_set is not None
@@ -2203,6 +2235,8 @@ def assemble(
         )
         if runtime.preview is not None:  # only when enabled, as every new output key (evidence profiles are strict)
             startup["live_preview"] = runtime.preview.bounds()
+        if runtime.zone_overlay is not None:  # the zone diagnostic, only when on: the pictures are annotated
+            startup["zone_overlay"] = runtime.zone_overlay.bounds()
         if runtime.chat is not None:
             startup["chat"] = runtime.chat.availability()
         if runtime.controls is not None:  # D99: which features this run can pause and resume (never the key)

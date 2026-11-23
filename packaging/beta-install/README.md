@@ -33,12 +33,16 @@ only the summary.
     checked **offline only**, with tests, temporary directories and stand-ins; the dashboard's script in a test
     browser.
   - This revision, 10, is **in development and not released**: the archive of v2.0.0-beta.1 is revision 9. It
-    changes fourteen application files and the launcher. The scene model's own unconfirmed fire/smoke warning stays on
-    the device and is no longer queued for a notification channel (synthetic tests only; the launcher keeps
+    changes seventeen application files and the launcher. The scene model's own unconfirmed fire/smoke warning stays
+    on the device and is no longer queued for a notification channel (synthetic tests only; the launcher keeps
     channels off). In one incident database, the first entry after a zone is edited opens a new incident linked
     to the earlier one (synthetic tests only); through the launcher an edit takes effect at the next launch, which
     keeps its own incidents, and after a stop and a new launch the dashboard lists the earlier runs' incidents,
-    each naming its run (synthetic tests and a test browser only). And a new installation starts core monitoring
+    each naming its run (synthetic tests and a test browser only). While a person is measured out of a zone, how
+    long until their presence there ends is timed by the frames, and an opt-in zone diagnostic (`start.sh
+    --zone-overlay`) shows on the live view what the zone rule saw and decided, frame by frame, with the last holds
+    (synthetic tests only).
+    And a new installation starts core monitoring
     with no enrollment: the launcher changes nothing on the device before START, says when memory is short and
     offers a bounded wait (stand-ins only: **no launch of core monitoring has been made on any device**, and its
     memory need has not been measured).

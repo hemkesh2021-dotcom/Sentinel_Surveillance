@@ -307,6 +307,9 @@ PREVIEW_COUNTERS = vocab(  # LivePreview counters
     "reused", "encode_busy", "rate_limited", "encodes", "encode_failures", "served", "not_kept", "refused_not_current",
     "stream_requests", "stream_pictures_sent", "stream_no_newer_picture", "stream_not_live", "yielded",
     "encoder_starts", "paused", "stream_refused_paused")  # the last two D99
+ZONE_DECISIONS = vocab(  # rules.zones.DECISIONS: what a zone rule did with a track (the zone diagnostic)
+    "prediction", "not_new", "not_confirmed", "outside", "outside_schedule", "started", "counting", "entered",
+    "inside", "reset", "ended")
 SNAPSHOT_POLICY = {"retention_s": NUM, "quota_bytes": INT, "max_count": INT, "reserve_min_bytes": INT,
                    "reserve_fraction": NUM, "max_bytes": INT, "max_width": INT, "max_height": INT,
                    "jpeg_quality": INT, "prune_interval_s": NUM}  # incidents.snapshots.SnapshotPolicy
@@ -409,6 +412,10 @@ OPTIONAL_STARTUP = {  # assemble's startup fields for the live view, snapshots a
     **{f"snapshots.policy.{k}": v for k, v in SNAPSHOT_POLICY.items()},
     "chat.state": CHAT_STATE, "chat.reason": CHAT_REASON,
     "feature_controls.*": BOOL,  # D99
+    # Beta.2: the zone diagnostic (--zone-overlay only; zone_overlay.ZoneOverlay.bounds): the live view's pictures
+    # were annotated with the zone rules' decisions, within these bounds (numbers only).
+    "zone_overlay.annotated_live_view": BOOL,
+    **{f"zone_overlay.{k}": INT for k in ("frames_kept", "max_decisions", "holds_kept", "hold_feet_kept", "zones")},
     # Session 116, part 41 (--device-artifacts runs only; device_artifacts.DeviceArtifacts.startup_entry): fixed
     # labels and checksums. The run is a validation run on the device's own files; nothing of it is a measurement.
     # Beta.2: a record that names its features (schema 2, which the package writes now) says them here, and a run
@@ -440,6 +447,22 @@ OPTIONAL_STATUS = {  # build_status's preview, and DemoRuntime's preview, snapsh
     "components.preview.encoder.nice": COUNT, "components.preview.encode_ms": NULL,
     "components.preview.encode_ms.last": INT, "components.preview.encode_ms.median": NUM,
     "components.preview.encode_ms.max": NUM, "components.preview.counters.*": INT,
+    # beta.2: the zone diagnostic (--zone-overlay only; zone_overlay.ZoneOverlay.summary): counts, by fixed label
+    **{f"components.preview.zone_overlay.{k}": INT for k in ("frames_recorded", "frames_kept",
+                                                              "pictures_without_decisions")},
+    "components.preview.zone_overlay.decisions.*": INT,
+    # and the last holds, newest first (zone_overlay.Hold.summary): where a tracked person stood still
+    **{f"components.preview.zone_overlay.holds[].{k}": INT for k in ("track_id", "stream_epoch", "first_frame_seq",
+                                                                      "last_frame_seq", "frames")},
+    **{f"components.preview.zone_overlay.holds[].{k}": ISO for k in ("start_utc", "end_utc")},
+    **{f"components.preview.zone_overlay.holds[].{k}": NUM for k in ("seconds", "foot_x", "foot_y", "spread")},
+    "components.preview.zone_overlay.holds[].ended_by": vocab("moved", "unseen", "epoch"),
+    "components.preview.zone_overlay.holds[].zones[].zone_id": TEXT,
+    "components.preview.zone_overlay.holds[].zones[].inside_frames": INT,
+    "components.preview.zone_overlay.holds[].zones[].dwell_ms": COUNT,
+    "components.preview.zone_overlay.holds[].zones[].outcome": vocab(
+        "entered", "reset", "ended", "counting", "not_confirmed", "outside_schedule", "outside"),
+    "components.preview.zone_overlay.holds[].zones[].why": maybe(vocab("gap", "expired", "no_video", "new_epoch")),
     "components.snapshots.state": vocab("not_started", "running", "stopped"), "components.snapshots.queued": INT,
     "components.snapshots.held_frames": INT, "components.snapshots.problem": maybe(TEXT),
     "components.snapshots.writer.*": INT, "components.snapshots.store.*": INT,
@@ -467,6 +490,7 @@ OPTIONAL_STATUS = {  # build_status's preview, and DemoRuntime's preview, snapsh
 }
 OPTIONAL_STATUS_KEYS = {"features.items": vocab(*FEATURES), "features.counters": FEATURE_COUNTERS,
                         "components.preview.counters": PREVIEW_COUNTERS,
+                        "components.preview.zone_overlay.decisions": ZONE_DECISIONS,
                         "components.snapshots.writer": SNAPSHOT_WRITER_COUNTERS,
                         "components.snapshots.store": SNAPSHOT_STORE_COUNTERS,
                         "components.chat.counters": CHAT_COUNTERS, "components.chat.gate.counters": GATE_COUNTERS}
