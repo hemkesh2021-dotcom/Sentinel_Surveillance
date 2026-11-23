@@ -23,11 +23,13 @@ from pathlib import Path
 import pytest
 from beta1_store import SMOKE_INCIDENTS, ZONE_INCIDENTS, beta1_store
 from beta_install_fixture import tree
+from browser_harness import headless_browser, wait_until
 from status_fixtures import incident_store
 
 from sentinel import status_page
 from sentinel.cli import main
 from sentinel.status_page import MAX_EARLIER_RUNS, RunRecords, StatusServer, connect_finished, read_earlier
+from sentinel.storage.database import Database
 
 RUNTIME = {"runtime": {"state": "running", "camera_id": "cam-1"}}
 
@@ -102,6 +104,7 @@ def test_an_earlier_runs_incident_opens_here_and_every_incident_names_its_run(si
     earlier, mine = site["first"][0], site["this"][0]
     code, html = get(f"{url}/incidents/{earlier}")
     assert code == 200 and f"<tr><th>run</th><td>obs-20261123T100000Z (an earlier run)</td></tr>" in html
+    assert "Saved by an earlier run: the retention above applied only while that run ran." in html  # its snapshot
     assert "Person in restricted zone &#x27;zone-0&#x27;" in html or "Person in restricted zone 'zone-0'" in html
     detail = json.loads(get(f"{url}/incidents/{earlier}.json")[1])
     assert detail["run"] == {"name": "obs-20261123T100000Z", "this_run": False}
@@ -109,6 +112,7 @@ def test_an_earlier_runs_incident_opens_here_and_every_incident_names_its_run(si
     assert "regions" in json.loads(get(f"{url}/incidents/{earlier}.json?page=1")[1])["page"]  # its page's own updates
     code, html = get(f"{url}/incidents/{mine}")
     assert code == 200 and "<tr><th>run</th><td>obs-20261123T120000Z (this run)</td></tr>" in html
+    assert "Saved by an earlier run" not in html
     assert json.loads(get(f"{url}/incidents/{mine}.json")[1])["run"] == {"name": "obs-20261123T120000Z", "this_run": True}
     # the earlier run's saved snapshot is served with its incident, after the same checks; an unknown ID is not found
     code, _ = get(f"{url}/incidents/{earlier}/snapshot.jpg")
@@ -228,7 +232,8 @@ def test_earlier_runs_need_the_status_page_and_this_runs_records_folder_in_that_
 def test_the_earlier_runs_section_states_what_it_covers() -> None:
     assert status_page.EARLIER_NOTE == (
         "Incidents that this installation's earlier runs recorded, each run in its own records folder: the latest 20 "
-        "from the latest 20 runs. They are read only; each opens its page, which names the run that recorded it.")
+        "from the latest 20 runs. They are read only; each opens its page, which names the run that recorded it. A "
+        "case of an older run still opens from its address.")
 
 
 def test_a_beta1_runs_records_are_listed_as_they_are_and_open_while_this_runs_database_is_not_there(
@@ -256,3 +261,82 @@ def test_a_beta1_runs_records_are_listed_as_they_are_and_open_while_this_runs_da
         assert connection.execute("PRAGMA user_version").fetchone()[0] == 3
     finally:
         connection.close()
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="the superuser enters any folder: the unreadable folder cannot be made")
+def test_a_records_folder_that_cannot_be_entered_is_named_and_the_page_still_works(site) -> None:
+    folder = site["root"] / "obs-20261123T110000Z"
+    folder.chmod(0o600)  # no search permission: nothing inside can be looked at
+    try:
+        url = site["serve"](runs_under(site["root"]))
+        code, body = get(f"{url}/status.json?page=1")
+        assert code == 200, body
+        page = json.loads(body)
+        assert page["earlier_runs"]["unreadable"] == [
+            {"run": "obs-20261123T110000Z", "problem": "database_unreadable:OperationalError"}]
+        assert sorted(i["incident_id"] for i in page["earlier_runs"]["recent"]) == sorted(site["first"])
+        assert get(f"{url}/dashboard")[0] == 200
+        assert get(f"{url}/incidents/{site['first'][0]}")[0] == 200  # a readable run's case still opens
+        assert get(f"{url}/incidents/{site['second'][0]}")[0] == 503  # its own run cannot be read: not "not found"
+        assert get(f"{url}/incidents/{site['this'][0]}")[0] == 200
+    finally:
+        folder.chmod(0o700)
+
+
+def test_a_broken_newer_run_neither_hides_an_older_runs_snapshot_nor_makes_its_case_not_found(site) -> None:
+    (site["root"] / "obs-20261123T110000Z/db/sentinel.db").write_bytes(b"not a database, " * 100)
+    url = site["serve"](runs_under(site["root"]))
+    code, _ = get(f"{url}/incidents/{site['first'][0]}/snapshot.jpg")
+    assert code == 200  # the older run's saved snapshot, past the newer run that cannot be read
+    assert get(f"{url}/incidents/{site['second'][0]}")[0] == 503  # a case of the broken run: unavailable
+    assert get(f"{url}/incidents/{site['this'][0]}/snapshot.jpg")[0] == 404  # this run's case has none: as before
+    assert get(f"{url}/incidents/inc-20261123T000000Z-000000000000")[0] == 503  # it may be in the broken run
+
+
+def test_a_case_from_before_the_latest_runs_still_opens_and_the_list_says_what_it_did_not_read(tmp_path: Path) -> None:
+    root = tmp_path / "observe"
+    (old,) = incident_store(database(root, "obs-20261101T000000Z"), count=1, snapshot=None, acknowledge=False)
+    for n in range(1, MAX_EARLIER_RUNS + 2):  # more later runs, each with an empty database of its own
+        Database.open(database(root, f"obs-20261101T{n:02d}0000Z")).close()
+    server = StatusServer(0, lambda: RUNTIME, database(root, "obs-20261123T120000Z"), runs=runs_under(root))
+    server.start()
+    try:
+        url = f"http://127.0.0.1:{server.address[1]}"
+        page = json.loads(get(f"{url}/status.json?page=1")[1])
+        earlier = page["earlier_runs"]
+        assert earlier["recent"] == [] and earlier["runs"] == MAX_EARLIER_RUNS and earlier["older_runs"] == 2
+        region = page["page"]["regions"]["incidents"]
+        assert f"The {MAX_EARLIER_RUNS} earlier runs read here recorded no incident." in region
+        assert "2 older run(s) with records are not read for this list; a case of theirs still opens from its address." in region
+        code, html = get(f"{url}/incidents/{old}")
+        assert code == 200 and "<tr><th>run</th><td>obs-20261101T000000Z (an earlier run)</td></tr>" in html
+    finally:
+        server.stop(3.0)
+
+
+def test_the_list_says_only_what_it_read_when_an_unreadable_run_may_hold_a_case(site) -> None:
+    (site["root"] / "obs-20261123T100000Z/db/sentinel.db").write_bytes(b"not a database, " * 100)  # held two cases
+    (site["root"] / "obs-20261123T110000Z/db/sentinel.db").unlink()
+    Database.open(site["root"] / "obs-20261123T110000Z/db/sentinel.db").close()  # readable, and empty
+    url = site["serve"](runs_under(site["root"]))
+    region = json.loads(get(f"{url}/status.json?page=1")[1])["page"]["regions"]["incidents"]
+    assert "The 1 earlier run read here recorded no incident." in region
+    assert "Not read: the records of obs-20261123T100000Z (database_unreadable:DatabaseError)." in region
+    assert "The earlier runs recorded no incident" not in region
+    (site["root"] / "obs-20261123T110000Z/db/sentinel.db").write_bytes(b"not a database, " * 100)
+    url = site["serve"](runs_under(site["root"]))
+    region = json.loads(get(f"{url}/status.json?page=1")[1])["page"]["regions"]["incidents"]
+    assert "The earlier runs' records could not be read (below)." in region
+    assert "No earlier run's records were found" not in region
+
+
+def test_the_dashboard_filter_counts_this_runs_list_only(site) -> None:
+    url = site["serve"](runs_under(site["root"]))
+    with headless_browser() as browser:
+        page = browser.page(width=1280, height=900)
+        page.navigate(f"{url}/dashboard")
+        assert wait_until(lambda: page.evaluate("document.querySelectorAll('.earlier .inc-list > li').length") == 3, 10.0)
+        assert wait_until(lambda: page.evaluate("document.getElementById('f-count').textContent")
+                          == "1 loaded incidents (the latest only).", 10.0), page.evaluate(
+            "document.getElementById('f-count').textContent")  # this run's one incident, as its header counts
+        page.close()

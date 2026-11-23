@@ -173,7 +173,8 @@ EARLIER_COLUMNS = ("incident_id", "kind", "zone_id", "severity", "status", "titl
                    "last_observed_utc", "created_utc")
 EARLIER_NOTE = (f"Incidents that this installation's earlier runs recorded, each run in its own records folder: the "
                 f"latest {MAX_EARLIER_INCIDENTS} from the latest {MAX_EARLIER_RUNS} runs. They are read only; each opens "
-                "its page, which names the run that recorded it.")
+                "its page, which names the run that recorded it. A case of an older run still opens from its address.")
+STAMPED_ID = re.compile(r"inc-(\d{8}T\d{6}Z)-[0-9a-f]{12}")  # incidents.service: the second it was recorded, in UTC
 MAX_DELIVERIES = 30
 REFRESH_S = 2
 # Incident detail. IDs with '.' or ':' (allowed by the contracts) get no page; generated IDs never have them.
@@ -459,23 +460,46 @@ class RunRecords:
     data: str
     database: str
 
-    def earlier(self) -> list[tuple[str, Path]]:
-        """The earlier runs' databases, by run, the latest first (by folder name), at most MAX_EARLIER_RUNS: never
-        this run's, and only plain folders and files, never a link."""
+    def folders(self) -> list[str]:
+        """Every earlier run's records folder, the latest first (by name): only the launcher's obs-<UTC> folders,
+        never this run's and never a link."""
+        names: list[str] = []
         try:
             with os.scandir(self.root) as entries:
-                names = sorted((entry.name for entry in entries if entry.is_dir(follow_symlinks=False)
-                                and entry.name != self.current and RUN_NAME.fullmatch(entry.name)), reverse=True)
+                for entry in entries:
+                    if entry.name == self.current or not RUN_NAME.fullmatch(entry.name):
+                        continue
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            names.append(entry.name)
+                    except OSError:
+                        continue
         except OSError:
             return []
+        return sorted(names, reverse=True)
+
+    def earlier(self, limit: int | None = MAX_EARLIER_RUNS, *, first: str | None = None) -> list[tuple[str, Path]]:
+        """The earlier runs' databases, by run, the latest first (by folder name), at most ``limit`` (None: every
+        one); only a plain folder and file, never a link. A run whose records cannot be read is kept, so that reading
+        its database names it as unreadable instead of failing the page. ``first``: the runs whose folder is named
+        at or before it come first (where an incident recorded at that moment was recorded)."""
+        names = self.folders()
+        if first is not None:
+            names = [name for name in names if name <= first] + [name for name in names if name > first]
         found: list[tuple[str, Path]] = []
         for name in names:
             data = self.root / name / self.data
             path = data / self.database
-            if not data.is_symlink() and not path.is_symlink() and path.is_file():
-                found.append((name, path))
-                if len(found) == MAX_EARLIER_RUNS:
-                    break
+            try:
+                if not (stat.S_ISDIR(os.lstat(data).st_mode) and stat.S_ISREG(os.lstat(path).st_mode)):
+                    continue
+            except (FileNotFoundError, NotADirectoryError):
+                continue  # no database: nothing to read
+            except OSError:
+                pass  # cannot be read (permissions, a failing disk): kept, and named when it is read
+            found.append((name, path))
+            if limit is not None and len(found) == limit:
+                break
         return found
 
 
@@ -485,7 +509,7 @@ def connect_finished(path: Path) -> sqlite3.Connection:
     would stay there. A run that ended cleanly left neither: its database is opened as immutable. One with a -wal file
     (its run ended abruptly, with committed transactions still in it, or an operator command is writing to it) is
     read through the files that are already there."""
-    if Path(f"{path}-wal").exists():
+    if os.path.exists(f"{path}-wal"):  # False also when it cannot be checked: the open then fails and says so
         return connect_reader(path)
     return sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro&immutable=1", uri=True, isolation_level=None)
 
@@ -496,7 +520,8 @@ def read_earlier(runs: RunRecords) -> dict[str, Any]:
     found: list[dict[str, Any]] = []
     unreadable: list[dict[str, str]] = []
     read = 0
-    for name, path in runs.earlier():
+    listed = runs.earlier()
+    for name, path in listed:
         try:
             connection = connect_finished(path)
             try:
@@ -505,13 +530,29 @@ def read_earlier(runs: RunRecords) -> dict[str, Any]:
                     (MAX_EARLIER_INCIDENTS,)).fetchall()
             finally:
                 connection.close()
-        except sqlite3.Error as exc:
+        except (sqlite3.Error, OSError) as exc:
             unreadable.append({"run": name, "problem": f"database_unreadable:{type(exc).__name__}"})
             continue
         read += 1
         found += [{**dict(zip(EARLIER_COLUMNS, row)), "run": name} for row in rows]
     found.sort(key=lambda item: (str(item["created_utc"]), item["run"]), reverse=True)
-    return {"runs": read, "unreadable": unreadable, "recent": found[:MAX_EARLIER_INCIDENTS]}
+    older = len(runs.earlier(None)) - len(listed)  # runs with records beyond the latest ones: not read for the list
+    return {"runs": read, "unreadable": unreadable, "older_runs": older, "recent": found[:MAX_EARLIER_INCIDENTS]}
+
+
+def holds(db_path: Path, incident_id: str, connect: Callable[[Path], sqlite3.Connection]) -> str:
+    """Whether the database at ``db_path`` has the incident: yes, no, or unavailable (it cannot be read). Read only."""
+    try:
+        connection = connect(db_path)
+    except (sqlite3.Error, OSError):
+        return "unavailable"
+    try:
+        found = connection.execute("SELECT 1 FROM incidents WHERE incident_id = ?", (incident_id,)).fetchone()
+    except sqlite3.Error:
+        return "unavailable"
+    finally:
+        connection.close()
+    return "no" if found is None else "yes"
 
 
 def earlier_signature(runs: RunRecords) -> tuple[tuple[Any, ...], ...]:
@@ -540,7 +581,7 @@ def read_incident(db_path: Path, incident_id: str, *,
         return {"state": "not_found"}
     try:
         connection = connect(db_path)
-    except sqlite3.Error as exc:
+    except (sqlite3.Error, OSError) as exc:
         return {"state": "unavailable", "problem": f"database_unreadable:{type(exc).__name__}"}
     try:
         connection.execute("BEGIN")
@@ -713,7 +754,7 @@ def read_snapshot(db_path: Path, incident_id: str, *,
         return "none", None
     try:
         connection = connect(db_path)
-    except sqlite3.Error:
+    except (sqlite3.Error, OSError):
         return "unavailable", None
     try:
         table = connection.execute(
@@ -1889,14 +1930,21 @@ def _incident_item(i: Mapping[str, Any], theme: Look | str | None, *, run: str |
 def _earlier_runs(earlier: Mapping[str, Any], theme: Look | str | None) -> str:
     """Beta.2 phase 2: the earlier runs' latest incidents, under their own heading, apart from this run's."""
     recent = earlier.get("recent") or []
+    older, read = earlier.get("older_runs") or 0, earlier.get("runs") or 0
     if recent:
         listing = "<ol class=inc-list>" + "".join(_incident_item(i, theme, run=i["run"]) for i in recent) + "</ol>"
-    elif earlier.get("runs"):
-        listing = f"<p class=empty>{icon('check')}The earlier runs recorded no incident.</p>"
+    elif read:  # only what was read: not the runs below that could not be read, nor older ones
+        listing = (f"<p class=empty>{icon('check')}The {_e(read)} earlier run{'' if read == 1 else 's'} read here "
+                   "recorded no incident.</p>")
+    elif earlier.get("unreadable"):
+        listing = f"<p class=empty>{icon('warn')}The earlier runs' records could not be read (below).</p>"
     else:
         listing = f"<p class=empty>{icon('check')}No earlier run's records were found.</p>"
     unread = "".join(f"<p class=note>Not read: the records of {_e(u['run'])} ({_e(u['problem'])}).</p>"
                      for u in earlier.get("unreadable") or [])
+    if older:
+        unread += (f"<p class=note>{_e(older)} older run(s) with records are not read for this list; a case of theirs "
+                   "still opens from its address.</p>")
     return (f'<section class=earlier aria-label="Earlier runs"><h3>Earlier runs</h3><p class=note>{_e(EARLIER_NOTE)}'
             f"</p>{listing}{unread}</section>")
 
@@ -2414,7 +2462,10 @@ def incident_regions(detail: Mapping[str, Any], *, theme: Look | str | None = No
         "title": (f"<div class=tags>{_severity(incident['severity'])}{_status(incident['status'])}"
                   f"{_ack_tag(incident['status'], acknowledgment)}</div><p class=muted>Read-only, loopback only; "
                   f"updated every {DETAIL_REFRESH_S} s. Generated {_clock(detail.get('generated_utc'), date=True)}.</p>"),
-        "snap": _snapshot_html(detail.get("snapshot")),
+        "snap": _snapshot_html(detail.get("snapshot")) + (
+            "<p class=note>Saved by an earlier run: the retention above applied only while that run ran.</p>"
+            if (detail.get("run") or {}).get("this_run") is False and (detail.get("snapshot") or {}).get("state") == "saved"
+            else ""),
         "summary": f"{why}<div class=wrap><table class=kv>{summary}</table></div>",
         "ack": ack,
         "delivery": (f"<p class=note>{len(deliveries['shown'])} of {deliveries['total']} alert rows shown. Delivery is at "
@@ -2647,7 +2698,8 @@ class StatusServer:
         answer = recorded_answer(
             routed, now_utc=self._now(), db_path=self._db_path, who=source.occupants(),
             window=history.window(None if routed.since_start else routed.period_s) if routed.intent == HISTORY else None,
-            started_utc=history.started_utc, channels=list(channels) if isinstance(channels, Mapping) else None)
+            started_utc=history.started_utc, channels=list(channels) if isinstance(channels, Mapping) else None,
+            this_run_only=self._runs is not None)  # beta.2 phase 2: the launcher's one database per launch
         service.note_recorded(routed.intent)
         return 200, answer
 
@@ -2707,13 +2759,32 @@ class StatusServer:
         return dict(PREVIEW_STARTING) if preview is None else preview.view(with_picture=with_picture)
 
     def snapshot(self, incident_id: str) -> tuple[str, bytes | None]:
-        found = read_snapshot(self._db_path, incident_id)
-        if found[0] in ("none", "unavailable") and self._runs is not None:  # an earlier run's (beta.2 phase 2)
-            for _, path in self._runs.earlier():
-                other = read_snapshot(path, incident_id, connect=connect_finished)
-                if other[0] != "none":
-                    return other
-        return found
+        if self._runs is None:
+            return read_snapshot(self._db_path, incident_id)
+        where = self.where(incident_id)
+        if isinstance(where, str):
+            return ("none" if where == "not_found" else "unavailable"), None
+        path, connect, _ = where
+        return read_snapshot(path, incident_id, connect=connect)
+
+    def where(self, incident_id: str) -> tuple[Path, Callable[[Path], sqlite3.Connection], dict[str, Any]] | str:
+        """Beta.2 phase 2 (with ``runs``): the database that holds the incident, how to open it and the run that
+        recorded it: this run's, else an earlier run's, of every one (those named at or before the moment in the
+        incident's ID first). Otherwise "not_found", or "unavailable" when a database that could hold it cannot be
+        read."""
+        if self._runs is None or not INCIDENT_ID.fullmatch(incident_id):
+            return "not_found"
+        unreadable = False
+        stamped = STAMPED_ID.fullmatch(incident_id)
+        candidates = [(self._db_path, connect_reader, {"name": self._runs.current, "this_run": True})] + [
+            (path, connect_finished, {"name": name, "this_run": False})
+            for name, path in self._runs.earlier(None, first=f"obs-{stamped[1]}" if stamped else None)]
+        for path, connect, run in candidates:
+            state = holds(path, incident_id, connect)
+            if state == "yes":
+                return path, connect, run
+            unreadable = unreadable or state == "unavailable"
+        return "unavailable" if unreadable else "not_found"
 
     def preview_picture(self, token: str) -> PreviewPicture | None:
         preview = None if self._preview is None else self._preview()
@@ -2726,16 +2797,15 @@ class StatusServer:
     def incident(self, incident_id: str) -> dict[str, Any]:
         """One incident's document. With ``runs`` (beta.2 phase 2) an incident of an earlier run is found in that run's
         records too, and the document names the run that recorded it (``run``)."""
-        detail, run = read_incident(self._db_path, incident_id), None
-        if self._runs is not None and detail["state"] == "available":
-            run = {"name": self._runs.current, "this_run": True}
-        elif self._runs is not None:  # not found here, or this run's database unreadable: then 404 or 503, as before
-            for name, path in self._runs.earlier():
-                found = read_incident(path, incident_id, connect=connect_finished)
-                if found["state"] == "available":
-                    detail, run = found, {"name": name, "this_run": False}
-                    break
-        return {"generated_utc": self._now().isoformat(), **detail, **({} if run is None else {"run": run})}
+        if self._runs is None:
+            return {"generated_utc": self._now().isoformat(), **read_incident(self._db_path, incident_id)}
+        where = self.where(incident_id)
+        if isinstance(where, str):
+            return {"generated_utc": self._now().isoformat(), "state": where}
+        path, connect, run = where
+        detail = read_incident(path, incident_id, connect=connect)
+        return {"generated_utc": self._now().isoformat(), **detail,
+                **({"run": run} if detail["state"] == "available" else {})}
 
     def start(self) -> None:
         if self._thread is not None:

@@ -235,14 +235,23 @@ def _incident_line(item: Mapping[str, Any]) -> str:
             f"“{clean_text(str(item.get('title')), TITLE_MAX)}” [incident {item.get('incident_id')}]: {notifications}.")
 
 
-def alerts_answer(read: Mapping[str, Any], now_utc: datetime, channels: Sequence[str] | None) -> dict[str, Any]:
+THIS_RUN_ONLY = ("Incidents are read from this run's incident database only, from when this run started: each launch "
+                 "keeps its own, and earlier runs' incidents are listed on the dashboard under Earlier runs.")
+
+
+def alerts_answer(read: Mapping[str, Any], now_utc: datetime, channels: Sequence[str] | None, *,
+                  requested_utc: str | None = None, this_run_only: bool = False) -> dict[str, Any]:
     """Incidents (what a rule or the scene check raised) apart from notifications (queued, sent, confirmed, failed,
-    ambiguous). ``channels``: the notification channels this run configured (None: not known)."""
+    ambiguous). ``channels``: the notification channels this run configured (None: not known). ``requested_utc``:
+    where the question's interval began, when the answer covers less of it. ``this_run_only`` (beta.2 phase 2): the
+    database holds this run's incidents only, as with the personal-beta launcher's one database per launch."""
     covered = {"from_utc": read.get("since_utc"), "to_utc": _utc(now_utc),
-               "requested_from_utc": read.get("since_utc"), "complete": read.get("state") == "available"}
+               "requested_from_utc": requested_utc or read.get("since_utc"),
+               "complete": read.get("state") == "available" and requested_utc is None}
     off = ("External notifications were off in this run (no channel is configured), so nothing could be queued or "
            f"delivered. {ZERO_DELIVERIES}") if channels is not None and not channels else None
-    limits = [NOT_NOTHING, "Incidents are read from the incident database, which is kept across restarts."]
+    limits = [NOT_NOTHING, THIS_RUN_ONLY if this_run_only else
+              "Incidents are read from the incident database, which is kept across restarts."]
     if read.get("state") != "available":
         return _document(ALERTS, "No data: the incident database could not be read, so whether alerts were triggered "
                                  "is not known.", [off] if off else [], limits, covered=covered)
@@ -384,14 +393,20 @@ def guide_answer(intent: str, available: bool) -> dict[str, Any]:
 
 def recorded_answer(route: Route, *, now_utc: datetime, db_path: Path, who: Mapping[str, Any] | None,
                     window: Mapping[str, Any] | None, started_utc: datetime | None,
-                    channels: Sequence[str] | None) -> dict[str, Any]:
-    """The recorded-fact answer for a routed question (``chat_routing.route``; never the visual intent)."""
+                    channels: Sequence[str] | None, this_run_only: bool = False) -> dict[str, Any]:
+    """The recorded-fact answer for a routed question (``chat_routing.route``; never the visual intent).
+    ``this_run_only`` (beta.2 phase 2): ``db_path`` holds this run's incidents only, so an answer about alerts covers
+    the interval from this run's start and says so."""
     if route.intent == WHO:
         return who_answer(who)
     since = started_utc if route.since_start and started_utc is not None else (
         now_utc - timedelta(seconds=route.period_s or 0))
     if route.intent == ALERTS:
-        return alerts_answer(read_alerts(db_path, since), now_utc, channels)
+        requested = since
+        if this_run_only and started_utc is not None and since < started_utc:
+            since = started_utc  # this run's database holds nothing from before it started
+        return alerts_answer(read_alerts(db_path, since), now_utc, channels,
+                             requested_utc=None if since == requested else _utc(requested), this_run_only=this_run_only)
     if route.intent == HISTORY:
         if window is not None and isinstance(window.get("covered_from_utc"), str):
             # the database for the interval the history actually covers, so the two halves describe the same time

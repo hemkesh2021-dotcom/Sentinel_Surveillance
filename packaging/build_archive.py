@@ -115,7 +115,8 @@ CHANGED_SINCE_ACCEPTED = {
         "view in place itself, the view could stop following the newest exchange: its question was left above the "
         "view, or the view stayed behind. Revision 10: an incident's preview shows the observation that opened the "
         "incident (the server's), not the first entry among the latest rows shown, which for a case with more rows "
-        "than shown was a later entry. Nothing else of the page is changed: its texts, style, controls, updates "
+        "than shown was a later entry, and the incident filters count this run's list only, not the earlier runs' "
+        "incidents listed below it. Nothing else of the page is changed: its texts, style, controls, updates "
         "and every other rule of the conversation's scrolling are the accepted commit's",
         "browser tests on the reference device only (headless Chromium with its own scroll anchoring switched off "
         "for the list, synthetic data; for the preview, a synthetic case joined more times than its page shows); "
@@ -157,14 +158,17 @@ CHANGED_SINCE_ACCEPTED = {
         "the rule revision its evidence was observed under (revision 10, E22). With `sentinel run --earlier-runs` "
         "(revision 10, beta.2 phase 2; the launcher passes it), the dashboard also lists the latest incidents of the "
         "installation's earlier runs, read only and apart from this run's, and opens their pages; every incident's "
-        "page then names the run that recorded it. An earlier run's database is read so that nothing in its folder "
-        "changes, and the plain /status.json is unchanged. An incident's page names as its opening observation the "
-        "incident's first evidence row, not the first entry among the latest rows shown (for a case with more rows "
-        "than shown, that was a later entry). Nothing else of the page is changed",
+        "page then names the run that recorded it; a case of any earlier run opens, and a run whose records cannot "
+        "be read is named. An earlier run's database is only read, so that the folder of a run that stopped "
+        "cleanly does not change, and the plain /status.json is unchanged. An incident's page names as its opening "
+        "observation the incident's first evidence row, not the first entry among the latest rows shown (for a "
+        "case with more rows than shown, that was a later entry). Nothing else of the page is changed",
         _NOTIFY_RUN_WITH),
     "src/sentinel/chat_evidence.py": (
         "which observations may notify a channel (revision 10, S1/T2): chat's recorded-fact answer about alerts "
-        "names a withdrawn alert as withdrawn, not failed. It still reads a database of an earlier schema",
+        "names a withdrawn alert as withdrawn, not failed. It still reads a database of an earlier schema. With "
+        "the launcher's one database per launch (revision 10, beta.2 phase 2), that answer covers this run only, "
+        "from its start, and says so",
         _NOTIFY_RUN_WITH),
 }
 # The package's own files (under PACKAGE_SOURCE) that differ from the previous revision's, or that it did not have:
@@ -189,10 +193,10 @@ PACKAGE_FILES_CHANGED = {
                      "run, and lost video shows as Degraded and OFFLINE; an incident's page and preview show the "
                      "observation that opened it; revision 10 changes eleven application files",
     "README.md": "what revisions 6 to 10 changed: revision 10 is in development, not released; a new installation "
-                 "is core monitoring and needs no enrollment; which steps an optional feature adds; twelve changed "
-                 "application files, checked with synthetic tests only; a zone edit takes effect at the next launch, "
-                 "and the next launch's dashboard lists the earlier runs' incidents; revision 10 changes eleven "
-                 "application files",
+                 "is core monitoring and needs no enrollment; which steps an optional feature adds; eleven "
+                 "application files changed in revision 10 (twelve since the accepted build), checked with synthetic "
+                 "tests only; a zone edit takes effect at the next launch, and the next launch's dashboard lists the "
+                 "earlier runs' incidents",
     "start.sh": "a launch starts what the configuration enables: core monitoring always, face recognition and "
                 "visual chat each only with its adapter. Core monitoring needs the detector engine alone: no "
                 "enrollment, passphrase, face weights, llama.cpp build or scene model is looked for, and the guard "
@@ -414,7 +418,10 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
                "while it is resized) and for this revision's changes (six files of the application: which "
                "observations may notify a channel, the incident database's schema 4, and a linked successor incident "
                "after a zone's rule is edited; the guard's core readiness and the route's record of features; the "
-               "launcher's core monitoring without enrollment, its read-only Ready state and bounded wait) alike: "
+               "launcher's core monitoring without enrollment, its read-only Ready state and bounded wait; the "
+               "dashboard's incidents of earlier runs and each incident's run, also through the launcher with "
+               "synthetic devices in a test browser; an incident's opening observation on its page and in the "
+               "dashboard's preview) alike: "
                "no file of this "
                "revision that differs from revision 5 (package_files_without_real_device_evidence above, the "
                "application's version file, the dashboard's script, those six files, the guard and the route's "

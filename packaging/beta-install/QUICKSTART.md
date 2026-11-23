@@ -44,8 +44,8 @@ package itself that changed since revision 9. Everything else under `app/` equal
 - The dashboard's script (`app/src/sentinel/web/dashboard.js`): in the Ask panel, a scroll that the page makes
   itself is no longer taken for your own scrolling. Before, while a window was being resized in a browser that does
   not keep the view in place itself, the newest question could be left above the view. In revision 10, an
-  incident's preview also shows the observation that opened the incident (the last item below). Nothing else of
-  the page is changed.
+  incident's preview also shows the observation that opened the incident (the last item below), and the incident
+  filters count this run's list only. Nothing else of the page is changed.
 - Which observations may notify a channel (revision 10; six files): `app/src/sentinel/incidents/signals.py`,
   `app/src/sentinel/incidents/service.py`, `app/src/sentinel/storage/database.py`,
   `app/src/sentinel/alerts/outbox.py`, `app/src/sentinel/status_page.py` and `app/src/sentinel/chat_evidence.py`.
@@ -63,7 +63,8 @@ package itself that changed since revision 9. Everything else under `app/` equal
   under "Earlier runs", read only and apart from this run's, and opens their pages; each incident's page names the
   run that recorded it (its records folder). The earlier runs' records are only read: the folder of a run that
   stopped cleanly does not change at all; for a run that stopped abruptly, SQLite may update its shared-memory file
-  (`sentinel.db-shm`) beside the database, and the database and its log are only read.
+  (`sentinel.db-shm`) beside the database, and the database and its log are only read. With visual chat, an answer
+  about alerts covers this run only and says so (`chat_evidence.py`).
 - An incident's opening observation (revision 10; in `status_page.py` and the dashboard's script): an incident's
   page and its preview on the dashboard show the observation that opened it, however many rows were added later.
   Before, a case with more rows than its page shows (50) named a later entry, with its time and reason, as the
@@ -210,8 +211,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-modca14153-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-modca14153-r10.tar.gz && cd sentinel-personal-beta-949da67-modca14153-r10
+sha256sum -c sentinel-personal-beta-949da67-mod41796d5-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod41796d5-r10.tar.gz && cd sentinel-personal-beta-949da67-mod41796d5-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -442,8 +443,8 @@ the camera's id.
 alert can occur. A zone is a polygon in fractions of the picture; a person is in it while the bottom centre of
 their box is. The file's own comments give an example. The whole view is a zone like any other, and only if you
 write it. Editing a zone changes its rule revision. The edit takes effect at the next launch, and every launch
-keeps its own incidents: the earlier ones stay listed under **Earlier runs** on the dashboard, each with the rule
-revision it was seen under.
+keeps its own incidents: the latest earlier ones are listed under **Earlier runs** on the dashboard, and each one's
+page names the rule revision it was seen under.
 
 **The two optional features**, each an experimental validation-run feature, each added by itself by uncommenting
 its lines in `live.yaml` exactly as they are:
@@ -549,9 +550,10 @@ nothing else on the Jetson until `OBS_exit`.
   shows the live view, the people being tracked and the incidents of your zones (with face recognition, also the
   experimental face labels); the page is served on the Jetson's 127.0.0.1 only. Each launch keeps its records in
   a folder of its own (`~/sentinel-beta-data/observe/obs-<UTC>`, named when it starts). After a stop and a new
-  launch, the earlier runs' incidents are listed under **Earlier runs**, read only, and each incident's page names
-  the run, by that folder, that recorded it. Lost video shows as Degraded (`video stale`, then `video offline`)
-  and OFFLINE in the live view, until frames arrive again.
+  launch, the earlier runs' incidents are listed under **Earlier runs** (the latest 20 from the latest 20 runs),
+  read only, and each incident's page names the run, by that folder, that recorded it; a case of an older run still
+  opens from its address. Lost video shows as Degraded (`video stale`, then `video offline`) and OFFLINE in the
+  live view, until frames arrive again.
 - **Feature-control key** (to pause or resume the live view, and face, scene or chat where they run, in Settings → Features), from
   another SSH shell once the run is ready: `cat "$(ls -d ~/sentinel-beta-data/observe/obs-*/ | sort | tail -n 1)db/control-key"`
 - **Clean stop:** Ctrl-C **once** in the Jetson window, then wait for `OBS_exit` (up to about 2 minutes; press no
@@ -675,7 +677,11 @@ v2.0.0-beta.1 code; no notification provider was called. And the linked successo
 checked with synthetic zone observations and the same synthetic database. And core monitoring from a new
 installation: the launcher, the record's features, the admission check and the guard's `core` readiness, checked
 on Linux with temporary installations and stand-ins for the camera, the detector, the memory guard and sudo; in
-one test the package's own runtime ran with synthetic devices and recorded one synthetic zone entry. **Nothing that
+one test the package's own runtime ran with synthetic devices and recorded one synthetic zone entry. And the
+dashboard's incidents of earlier runs and each incident's run, checked with synthetic databases and, through the
+package's launcher and runtime with synthetic devices, in a test browser (a stop, a new launch, the first run's case
+found again); and an incident's opening observation on its page and in the dashboard's preview, checked with a
+synthetic case and in a test browser. **Nothing that
 revisions 6, 7, 8, 9 or 10 changed has run a download, a build, an export, a model or a camera on any device.**
 
 **Not verified:** anything on another device; stock JetPack 6 on Ubuntu 22.04 (JetPack's `python3-libnvinfer`

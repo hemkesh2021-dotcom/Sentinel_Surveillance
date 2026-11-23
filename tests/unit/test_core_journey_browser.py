@@ -11,8 +11,8 @@ The tester:
   1. names a doorway zone in the installed configuration, as its own comments say (uncomment the example, give it
      a name and a polygon), and checks it with check.sh;
   2. launches core monitoring (START);
-  3. walks along the footpath outside the zone: no case; then into the doorway: exactly one case, whose page they
-     open from the dashboard;
+  3. walks along the footpath in front of the doorway (their box overlaps the zone, their feet stay below it): no
+     case; then into the doorway: exactly one case, whose page they open from the dashboard;
   4. loses the camera: the dashboard says so; the camera comes back, and the dashboard says that too;
   5. enters again: that entry is recorded once, on the open case (the default merge window is 120 s);
   6. stops with stop.sh and launches again: the new run's dashboard lists the first run's case under earlier
@@ -46,7 +46,8 @@ from test_beta_install_core import Blank, device, to_core_start  # noqa: E402
 from test_beta_install_launch import Terminal  # noqa: E402
 
 # The installed configuration's own example zone, and what the tester makes of it: a named doorway. The footpath runs
-# along the bottom of the picture, left of the doorway (x below 0.55).
+# along the bottom of the picture, in front of the doorway: a walker's feet are below the zone's bottom edge (0.95)
+# while their box, 280 pixels tall, covers much of the doorway. Only the bottom centre of the box decides.
 TEMPLATE_ZONE = ("{zone_id: door, rule: restricted, polygon: [[0.5, 0.5], [1.0, 0.5], [1.0, 1.0], [0.5, 1.0]], "
                  "min_duration_s: 1.0}")
 DOORWAY = ("{zone_id: Doorway, rule: restricted, polygon: [[0.55, 0.25], [0.85, 0.25], [0.85, 0.95], [0.55, 0.95]], "
@@ -191,9 +192,9 @@ def test_the_tester_finds_a_doorway_case_again_after_a_restart_in_a_real_browser
     shows(page, "No incidents recorded.", "All components working")
     shot(page, "phase2-01-ready-quiet")
 
-    # 3a. along the footpath, outside the doorway: tracked, and no case
+    # 3a. along the footpath, in front of the doorway: tracked, the box over the zone, the feet outside; no case
     seen: list[int] = []
-    path = [(x / 100, 0.90) for x in range(10, 46, 3)]
+    path = [(x / 100, 0.97) for x in range(10, 91, 5)]
     for x, y in path:
         scene(launch, (2, x, y))
         time.sleep(0.25)
@@ -207,7 +208,7 @@ def test_the_tester_finds_a_doorway_case_again_after_a_restart_in_a_real_browser
     shot(page, "phase2-02-outside-pass-no-case", "incidents")
 
     # 3b. from the footpath into the doorway, staying 2 s: exactly one case
-    walk(launch, 3, [(0.40, 0.90), (0.48, 0.90), (0.60, 0.88), (0.70, 0.86)], 1.0)
+    walk(launch, 3, [(0.40, 0.97), (0.55, 0.97), (0.65, 0.92), (0.70, 0.86)], 1.0)
     walk(launch, 3, [(0.70, 0.86)] * 8, 2.0)
     scene(launch)
     assert waited(lambda: rows(db, "SELECT count(*) FROM incidents") == [(1,)])
@@ -241,7 +242,7 @@ def test_the_tester_finds_a_doorway_case_again_after_a_restart_in_a_real_browser
     assert "video offline" not in page.evaluate(TEXT)
 
     # 5. the next entry after the camera came back: recorded once, on the open case (within the merge window)
-    walk(launch, 4, [(0.45, 0.90), (0.60, 0.88), (0.70, 0.86)] + [(0.70, 0.86)] * 8, 2.5)
+    walk(launch, 4, [(0.45, 0.97), (0.65, 0.92), (0.70, 0.86)] + [(0.70, 0.86)] * 8, 2.5)
     scene(launch)
     entered = "SELECT count(*) FROM observations WHERE observation_id LIKE '%.entered'"
     assert waited(lambda: rows(db, entered) == [(2,)])

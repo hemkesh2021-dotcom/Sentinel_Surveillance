@@ -2451,7 +2451,8 @@
     if (!filterStatus || !filterSeverity) return;
     const wantStatus = filterStatus.value;
     const wantSeverity = filterSeverity.value;
-    const items = [...document.querySelectorAll(".inc-list > li")];
+    // this run's list only (the region's own list): the earlier runs' incidents below it are listed apart (beta.2)
+    const items = [...document.querySelectorAll("[data-region=incidents] > .inc-list > li")];
     let shown = 0;
     for (const item of items) {
       const match = (!wantStatus || item.dataset.status === wantStatus)

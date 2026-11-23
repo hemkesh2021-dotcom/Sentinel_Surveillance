@@ -26,6 +26,7 @@ from sentinel.chat_evidence import (  # noqa: E402
     NO_NAMES,
     NOT_NOTHING,
     RECORDED_NOTE,
+    THIS_RUN_ONLY,
     ZERO_DELIVERIES,
     alerts_answer,
     delivery_state,
@@ -44,7 +45,7 @@ from sentinel.rules.scene_hazard import Severity  # noqa: E402
 from sentinel.scene.analyzer import RecentImages, ThreadedSceneAnalyzer  # noqa: E402
 from sentinel.scene.chat import ChatAdmission, ChatService  # noqa: E402
 from sentinel.scene.chat_routing import ALERTS, HISTORY, WHO, Route  # noqa: E402
-from sentinel.status_page import RECORDED_PER_S, StatusServer  # noqa: E402
+from sentinel.status_page import RECORDED_PER_S, RunRecords, StatusServer  # noqa: E402
 from sentinel.storage.database import Database  # noqa: E402
 from test_face_runtime import NOW as RUN_NOW, Loop  # noqa: E402
 
@@ -352,7 +353,8 @@ class Source:
 
 
 class Rig:
-    def __init__(self, tmp_path: Path, *, channels: tuple[str, ...] = (), evidence: bool = True) -> None:
+    def __init__(self, tmp_path: Path, *, channels: tuple[str, ...] = (), evidence: bool = True,
+                 runs: bool = False) -> None:
         self.path, self.ids, _ = store(tmp_path, channels=channels)
         self.camera = Camera()
         self.questions: list[str] = []
@@ -380,7 +382,8 @@ class Rig:
         snapshot = {"runtime": {"state": "running", "camera_id": "cam-1", "updated_utc": "2026-11-10T12:00:00+00:00"},
                     "degraded": [], "components": {"notifications": {"channels": {name: {} for name in channels}}}}
         self.server = StatusServer(0, lambda: snapshot, self.path, now=lambda: NOW, chat=lambda: self.service,
-                                   evidence=(lambda: self.source) if evidence else None)
+                                   evidence=(lambda: self.source) if evidence else None,
+                                   runs=RunRecords(tmp_path, "obs-20261110T113000Z", "db", "sentinel.db") if runs else None)
         self.server.start()
         self.port = self.server.address[1]
 
@@ -547,3 +550,25 @@ def test_display_labels_are_validated_and_bounded() -> None:
                 {f"idn-{n:012x}": "A" for n in range(17)}):
         with pytest.raises(ConfigError):
             parse_config({**base, "identity": {"display_labels": bad}})
+
+
+def test_with_one_database_per_launch_an_alerts_answer_covers_this_run_only_and_says_so(tmp_path: Path) -> None:
+    path, ids, _ = store(tmp_path)  # one incident, about 5 minutes before NOW
+    common = {"now_utc": NOW, "db_path": path, "who": None, "window": None, "channels": []}
+    shared = recorded_answer(Route(ALERTS, 86400.0), started_utc=NOW - timedelta(minutes=2), **common)
+    assert shared["references"]["incidents"] == ids and shared["covered"]["complete"] is True  # as before
+    assert "Incidents are read from the incident database, which is kept across restarts." in shared["limits"]
+    mine = recorded_answer(Route(ALERTS, 86400.0), started_utc=NOW - timedelta(minutes=2), this_run_only=True, **common)
+    assert mine["answer"] == "No incident was recorded between 11:58:00 UTC and 12:00:00 UTC."  # from this run's start
+    assert mine["covered"]["from_utc"] == "2026-11-10T11:58:00.000000Z"
+    assert mine["covered"]["requested_from_utc"] == "2026-11-09T12:00:00.000000Z" and mine["covered"]["complete"] is False
+    assert THIS_RUN_ONLY in mine["limits"] and "kept across restarts" not in text(mine)
+
+
+def test_the_page_with_earlier_runs_answers_about_alerts_for_this_run_only(rig) -> None:
+    r = rig(runs=True)
+    r.server._monotonic = lambda: 10.0
+    code, alerts = r.ask("Can you check whether any alerts were triggered?")
+    assert code == 200 and alerts["intent"] == ALERTS and alerts["references"]["incidents"] == r.ids
+    assert alerts["covered"]["from_utc"] == "2026-11-10T11:30:00.000000Z"  # this run's start, not 24 h before
+    assert alerts["covered"]["complete"] is False and THIS_RUN_ONLY in alerts["limits"]
