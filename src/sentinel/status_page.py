@@ -100,6 +100,12 @@ no sessions, roles, API or media. It is reached over an SSH port forward.
   acknowledged, but has no acknowledge action: that is ``sentinel incident
   ack``, run while monitoring is stopped (D68). There is no clip: the page says
   so instead of hiding it.
+- **Earlier runs (beta.2 phase 2; only with ``sentinel run --earlier-runs DIR``).** The personal-beta package keeps
+  one records folder per launch, each with its own database (``RunRecords``). The dashboard lists the latest incidents
+  of the earlier runs under their own heading, apart from this run's, and their pages open here, so that a case can be
+  found again after a restart; every incident's page then names the run that recorded it (its records folder). An
+  earlier run's database is only read, in a way that leaves nothing behind in its folder (``connect_finished``). The
+  plain ``/status.json`` is unchanged: it reports this run.
 - **What it never shows.** Credentials, tokens, chat IDs, stream URLs, hosts,
   exception text, or any image other than the live view's current picture. The runtime snapshot holds numbers and fixed
   labels only; stored delivery errors were redacted when written; every value
@@ -157,6 +163,17 @@ from .web.palettes import DEFAULT_PALETTE, PRESETS
 
 LOOPBACK_HOST = "127.0.0.1"
 MAX_INCIDENTS = 20
+# Beta.2 phase 2 (``sentinel run --earlier-runs``): the incidents of an installation's earlier runs, each in its own
+# records folder. The latest folders by name (the package's launcher names them by their start, in UTC) and, of their
+# incidents, the latest. A folder's name, which the launcher shows the tester ("records: ..."), names its run.
+MAX_EARLIER_RUNS = 20
+MAX_EARLIER_INCIDENTS = 20
+RUN_NAME = re.compile(r"obs-\d{8}T\d{6}Z")  # the launcher's records folders; any other, a copy among them, is not read
+EARLIER_COLUMNS = ("incident_id", "kind", "zone_id", "severity", "status", "title", "first_observed_utc",
+                   "last_observed_utc", "created_utc")
+EARLIER_NOTE = (f"Incidents that this installation's earlier runs recorded, each run in its own records folder: the "
+                f"latest {MAX_EARLIER_INCIDENTS} from the latest {MAX_EARLIER_RUNS} runs. They are read only; each opens "
+                "its page, which names the run that recorded it.")
 MAX_DELIVERIES = 30
 REFRESH_S = 2
 # Incident detail. IDs with '.' or ':' (allowed by the contracts) get no page; generated IDs never have them.
@@ -428,15 +445,101 @@ def _unavailable(exc: Exception) -> dict[str, Any]:
             "incidents": None, "delivery": None}
 
 
+# ---------------------------------------------------------------- earlier runs (beta.2 phase 2)
+
+
+@dataclass(frozen=True)
+class RunRecords:
+    """An installation that keeps one records folder per run, each holding that run's data directory (the package's
+    launcher: ``root``/obs-<UTC>/db). This run's data directory is ``root``/``current``/``data``; an earlier run's is
+    ``root``/<its folder>/``data``; ``database`` names the database file in each."""
+
+    root: Path
+    current: str
+    data: str
+    database: str
+
+    def earlier(self) -> list[tuple[str, Path]]:
+        """The earlier runs' databases, by run, the latest first (by folder name), at most MAX_EARLIER_RUNS: never
+        this run's, and only plain folders and files, never a link."""
+        try:
+            with os.scandir(self.root) as entries:
+                names = sorted((entry.name for entry in entries if entry.is_dir(follow_symlinks=False)
+                                and entry.name != self.current and RUN_NAME.fullmatch(entry.name)), reverse=True)
+        except OSError:
+            return []
+        found: list[tuple[str, Path]] = []
+        for name in names:
+            data = self.root / name / self.data
+            path = data / self.database
+            if not data.is_symlink() and not path.is_symlink() and path.is_file():
+                found.append((name, path))
+                if len(found) == MAX_EARLIER_RUNS:
+                    break
+        return found
+
+
+def connect_finished(path: Path) -> sqlite3.Connection:
+    """A read-only connection to an earlier run's database that leaves nothing behind in that run's records. SQLite's
+    read-only mode (``connect_reader``) still creates the -shm and -wal files beside a database in WAL mode, and they
+    would stay there. A run that ended cleanly left neither: its database is opened as immutable. One with a -wal file
+    (its run ended abruptly, with committed transactions still in it, or an operator command is writing to it) is
+    read through the files that are already there."""
+    if Path(f"{path}-wal").exists():
+        return connect_reader(path)
+    return sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro&immutable=1", uri=True, isolation_level=None)
+
+
+def read_earlier(runs: RunRecords) -> dict[str, Any]:
+    """The latest incidents of the earlier runs, the latest first, each with the run that recorded it; read only
+    (``connect_finished``). A database that cannot be read is named, not hidden."""
+    found: list[dict[str, Any]] = []
+    unreadable: list[dict[str, str]] = []
+    read = 0
+    for name, path in runs.earlier():
+        try:
+            connection = connect_finished(path)
+            try:
+                rows = connection.execute(
+                    f"SELECT {', '.join(EARLIER_COLUMNS)} FROM incidents ORDER BY created_utc DESC, rowid DESC LIMIT ?",
+                    (MAX_EARLIER_INCIDENTS,)).fetchall()
+            finally:
+                connection.close()
+        except sqlite3.Error as exc:
+            unreadable.append({"run": name, "problem": f"database_unreadable:{type(exc).__name__}"})
+            continue
+        read += 1
+        found += [{**dict(zip(EARLIER_COLUMNS, row)), "run": name} for row in rows]
+    found.sort(key=lambda item: (str(item["created_utc"]), item["run"]), reverse=True)
+    return {"runs": read, "unreadable": unreadable, "recent": found[:MAX_EARLIER_INCIDENTS]}
+
+
+def earlier_signature(runs: RunRecords) -> tuple[tuple[Any, ...], ...]:
+    """What changes when an earlier run's records change: which folders there are, and each database's and -wal
+    file's size and modification time. No database is opened for it."""
+    signature: list[tuple[Any, ...]] = []
+    for name, path in runs.earlier():
+        for part in (path, Path(f"{path}-wal")):
+            try:
+                facts = part.stat()
+            except OSError:
+                signature.append((name, part.name, None, None))
+            else:
+                signature.append((name, part.name, facts.st_mtime_ns, facts.st_size))
+    return tuple(signature)
+
+
 # ---------------------------------------------------------------- incident detail
 
 
-def read_incident(db_path: Path, incident_id: str) -> dict[str, Any]:
-    """One incident's evidence chain, read only. ``state`` is available, not_found or unavailable."""
+def read_incident(db_path: Path, incident_id: str, *,
+                  connect: Callable[[Path], sqlite3.Connection] = connect_reader) -> dict[str, Any]:
+    """One incident's evidence chain, read only. ``state`` is available, not_found or unavailable. ``connect``: how
+    the database is opened (an earlier run's: ``connect_finished``)."""
     if not INCIDENT_ID.fullmatch(incident_id):
         return {"state": "not_found"}
     try:
-        connection = connect_reader(db_path)
+        connection = connect(db_path)
     except sqlite3.Error as exc:
         return {"state": "unavailable", "problem": f"database_unreadable:{type(exc).__name__}"}
     try:
@@ -601,12 +704,13 @@ def snapshot_bytes(directory: Path, incident_id: str, name: object, size: object
     return data if len(data) == size and hashlib.sha256(data).hexdigest() == digest else None
 
 
-def read_snapshot(db_path: Path, incident_id: str) -> tuple[str, bytes | None]:
+def read_snapshot(db_path: Path, incident_id: str, *,
+                  connect: Callable[[Path], sqlite3.Connection] = connect_reader) -> tuple[str, bytes | None]:
     """(ok, bytes), or (none | not_verified | unavailable, None): a saved, verified snapshot's file, read only."""
     if not INCIDENT_ID.fullmatch(incident_id):
         return "none", None
     try:
-        connection = connect_reader(db_path)
+        connection = connect(db_path)
     except sqlite3.Error:
         return "unavailable", None
     try:
@@ -1746,6 +1850,42 @@ def _chat_about(view: Mapping[str, Any] | None) -> str:
     return f'<p class=note>{_e(view.get("reason"))}.</p>'
 
 
+def _incident_item(i: Mapping[str, Any], theme: Look | str | None, *, run: str | None = None) -> str:
+    """One incident in a dashboard list: a link to its page, with a preview button, or plain text for an ID that has
+    no page. ``run``: the earlier run that recorded it (beta.2 phase 2), named in its line."""
+    incident_id = i["incident_id"]
+    meta = (f"<span class=inc-meta><span>first {_clock(i['first_observed_utc'])}</span>"
+            f"<span>latest {_clock(i['last_observed_utc'])}</span>"
+            + (f"<span>{_e(i['annotations'])} scene annotation(s)</span>" if i.get("annotations") else "")
+            + (f"<span>run <span class=mono>{_e(run)}</span></span>" if run is not None else "")
+            + "</span>")
+    body = (f"<span class=inc-meta>{_severity(i['severity'])}{_status(i['status'])}</span>"
+            f"<span class=inc-title>{_e(i['title'])}</span>"
+            f"<span class=inc-meta><span class=mono>{_e(incident_id)}</span></span>{meta}")
+    fields = f'data-status="{_e(i["status"])}" data-severity="{_e(i["severity"])}"'  # D96: the filters' fields
+    if isinstance(incident_id, str) and INCIDENT_ID.fullmatch(incident_id):
+        href = _href(f"/incidents/{incident_id}", theme)
+        return (f'<li data-key="i-{_e(incident_id)}" {fields}><a class=inc href="{_e(href)}">{body}</a>'
+                f'<button type=button class=peek data-select="{_e(incident_id)}" aria-pressed=false>'
+                f'{icon("info")}<span>Preview</span></button></li>')
+    return f"<li {fields}><div class=inc>{body}</div></li>"  # an ID with no page is plain text
+
+
+def _earlier_runs(earlier: Mapping[str, Any], theme: Look | str | None) -> str:
+    """Beta.2 phase 2: the earlier runs' latest incidents, under their own heading, apart from this run's."""
+    recent = earlier.get("recent") or []
+    if recent:
+        listing = "<ol class=inc-list>" + "".join(_incident_item(i, theme, run=i["run"]) for i in recent) + "</ol>"
+    elif earlier.get("runs"):
+        listing = f"<p class=empty>{icon('check')}The earlier runs recorded no incident.</p>"
+    else:
+        listing = f"<p class=empty>{icon('check')}No earlier run's records were found.</p>"
+    unread = "".join(f"<p class=note>Not read: the records of {_e(u['run'])} ({_e(u['problem'])}).</p>"
+                     for u in earlier.get("unreadable") or [])
+    return (f'<section class=earlier aria-label="Earlier runs"><h3>Earlier runs</h3><p class=note>{_e(EARLIER_NOTE)}'
+            f"</p>{listing}{unread}</section>")
+
+
 def status_regions(status: Mapping[str, Any], *, theme: Look | str | None = None) -> dict[str, str]:
     """The main page's updatable regions, by name: the full page embeds them, and ``/status.json?page=1`` carries them
     for in-place updates (D73). One renderer for both, so the two can never disagree."""
@@ -1816,27 +1956,10 @@ def status_regions(status: Mapping[str, Any], *, theme: Look | str | None = None
     totals = delivery.get("totals") or {}
     recent = incidents.get("recent") or []
     if recent:
-        items = []
-        for i in recent:
-            incident_id = i["incident_id"]
-            meta = (f"<span class=inc-meta><span>first {_clock(i['first_observed_utc'])}</span>"
-                    f"<span>latest {_clock(i['last_observed_utc'])}</span>"
-                    + (f"<span>{_e(i['annotations'])} scene annotation(s)</span>" if i["annotations"] else "")
-                    + "</span>")
-            body = (f"<span class=inc-meta>{_severity(i['severity'])}{_status(i['status'])}</span>"
-                    f"<span class=inc-title>{_e(i['title'])}</span>"
-                    f"<span class=inc-meta><span class=mono>{_e(incident_id)}</span></span>{meta}")
-            fields = f'data-status="{_e(i["status"])}" data-severity="{_e(i["severity"])}"'  # D96: the filters' fields
-            if isinstance(incident_id, str) and INCIDENT_ID.fullmatch(incident_id):
-                href = _href(f"/incidents/{incident_id}", theme)
-                items.append(f'<li data-key="i-{_e(incident_id)}" {fields}><a class=inc href="{_e(href)}">{body}</a>'
-                             f'<button type=button class=peek data-select="{_e(incident_id)}" aria-pressed=false>'
-                             f'{icon("info")}<span>Preview</span></button></li>')
-            else:  # an ID with no page is plain text
-                items.append(f"<li {fields}><div class=inc>{body}</div></li>")
-        incident_list = f"<ol class=inc-list>{''.join(items)}</ol>"
+        incident_list = f"<ol class=inc-list>{''.join(_incident_item(i, theme) for i in recent)}</ol>"
     else:
         incident_list = f"<p class=empty>{icon('check')}No incidents recorded.</p>"
+    earlier = status.get("earlier_runs")  # beta.2 phase 2: only with --earlier-runs, and only in the page's documents
     delivery_rows = [
         [_incident_link(d["incident_id"], theme), d["channel"], d["message_kind"],
          d["state"] + (" (in flight)" if d["in_flight"] else ""), d["attempts"],
@@ -1878,10 +2001,10 @@ def status_regions(status: Mapping[str, Any], *, theme: Look | str | None = None
         "live-facts": _live_facts(view),
         "caps": _capabilities(live, components, running),
         "incidents-meta": (f"<span class=muted data-loaded={len(recent)}>{_e(incidents.get('unresolved'))} unresolved "
-                           f"in the database; the latest {len(recent)} of at most {MAX_INCIDENTS} are loaded here"
-                           "</span>"),
+                           f"in {'the' if earlier is None else 'this run' + chr(39) + 's'} database; the latest "
+                           f"{len(recent)} of at most {MAX_INCIDENTS} are loaded here</span>"),
         "incidents": (f"{incident_list}<p class=note>Waiting to be recorded: {_e(recording.get('pending_signals'))}. "
-                      f"Limitation: {_e(durability)}.</p>"),
+                      f"Limitation: {_e(durability)}.</p>" + ("" if earlier is None else _earlier_runs(earlier, theme))),
         "faces": _faces(status),
         "health": (f"<div class=phead><h2>{icon('shield')}System health</h2>{summary}</div>{problems}"
                    f"<ul class=comp>{component_rows}</ul><p class=note>Last report from the runtime: "
@@ -2224,7 +2347,9 @@ def incident_regions(detail: Mapping[str, Any], *, theme: Look | str | None = No
             + (f"<p class=note>Last error: {_e(d['last_error'])}</p>" if d["last_error"] else "") + "</div>")
     later = _Markup(", ".join(_e(_incident_link(i, theme)) for i in linked["later"])) if linked["later"] else None
     local_only = incident.get("notification") == "local_only"  # only a schema-4 database says so (read_incident)
+    run = detail.get("run")  # beta.2 phase 2: the run that recorded it (its records folder), with --earlier-runs only
     summary = _rows([
+        *([("run", f"{run['name']} ({'this run' if run['this_run'] else 'an earlier run'})")] if run else []),
         ("rule", incident["kind"]), ("rule revision", incident.get("rule_revision")), ("zone", incident["zone_id"]),
         ("severity", incident["severity"]),
         ("status", incident["status"]), ("revision", incident["revision"]),
@@ -2383,6 +2508,10 @@ class StatusServer:
 
     ``preview`` (D69): None while the live view is off; otherwise it returns the runtime's LivePreview, or None
     while the runtime is still starting.
+
+    ``runs`` (beta.2 phase 2, ``sentinel run --earlier-runs``): where the installation keeps its runs' records. The
+    page's documents then carry the earlier runs' latest incidents (``earlier_runs``; never the plain /status.json),
+    their pages open here, and every incident's page names the run that recorded it.
     """
 
     def __init__(
@@ -2399,6 +2528,7 @@ class StatusServer:
         handler_timeout_s: float = HANDLER_TIMEOUT_S,
         page_snapshot: Callable[[], Mapping[str, Any]] | None = None,
         evidence: Callable[[], Any] | None = None,
+        runs: RunRecords | None = None,
     ) -> None:
         if host != LOOPBACK_HOST:
             raise ValueError(f"the status page binds {LOOPBACK_HOST} only")
@@ -2418,6 +2548,9 @@ class StatusServer:
         self._recorded_times: deque[float] = deque(maxlen=RECORDED_PER_S)
         self._recorded_lock = threading.Lock()
         self._db_path = Path(db_path)
+        self._runs = runs
+        self._earlier_lock = threading.Lock()
+        self._earlier: tuple[tuple[tuple[Any, ...], ...], dict[str, Any]] | None = None  # (signature, view)
         self._now = now
         self._preview = preview
         self._chat = chat  # D74: None while chat is off; else returns the runtime's ChatService, or None while starting
@@ -2449,7 +2582,24 @@ class StatusServer:
         snapshot = self._page_snapshot if for_page and self._page_snapshot is not None else self._snapshot
         status = build_status(snapshot(), read_store(self._db_path), self._now(),
                               self.preview_view(with_picture=with_picture))
-        return {**status, "chat": self.chat_view(), "controls": self.controls_view()} if for_page else status
+        if not for_page:
+            return status
+        earlier = {} if self._runs is None else {"earlier_runs": self.earlier_view()}
+        return {**status, "chat": self.chat_view(), "controls": self.controls_view(), **earlier}
+
+    def earlier_view(self) -> dict[str, Any] | None:
+        """Beta.2 phase 2: the earlier runs' latest incidents (``read_earlier``), read again only when their records
+        changed (``earlier_signature``); None without ``runs``."""
+        if self._runs is None:
+            return None
+        signature = earlier_signature(self._runs)
+        with self._earlier_lock:
+            if self._earlier is not None and self._earlier[0] == signature:
+                return self._earlier[1]
+        view = read_earlier(self._runs)
+        with self._earlier_lock:
+            self._earlier = (signature, view)
+        return view
 
     def chat_service(self) -> Any | None:
         return None if self._chat is None else self._chat()
@@ -2540,7 +2690,13 @@ class StatusServer:
         return dict(PREVIEW_STARTING) if preview is None else preview.view(with_picture=with_picture)
 
     def snapshot(self, incident_id: str) -> tuple[str, bytes | None]:
-        return read_snapshot(self._db_path, incident_id)
+        found = read_snapshot(self._db_path, incident_id)
+        if found[0] in ("none", "unavailable") and self._runs is not None:  # an earlier run's (beta.2 phase 2)
+            for _, path in self._runs.earlier():
+                other = read_snapshot(path, incident_id, connect=connect_finished)
+                if other[0] != "none":
+                    return other
+        return found
 
     def preview_picture(self, token: str) -> PreviewPicture | None:
         preview = None if self._preview is None else self._preview()
@@ -2551,7 +2707,18 @@ class StatusServer:
             return dict(self._httpd.counts)
 
     def incident(self, incident_id: str) -> dict[str, Any]:
-        return {"generated_utc": self._now().isoformat(), **read_incident(self._db_path, incident_id)}
+        """One incident's document. With ``runs`` (beta.2 phase 2) an incident of an earlier run is found in that run's
+        records too, and the document names the run that recorded it (``run``)."""
+        detail, run = read_incident(self._db_path, incident_id), None
+        if self._runs is not None and detail["state"] == "available":
+            run = {"name": self._runs.current, "this_run": True}
+        elif self._runs is not None:  # not found here, or this run's database unreadable: then 404 or 503, as before
+            for name, path in self._runs.earlier():
+                found = read_incident(path, incident_id, connect=connect_finished)
+                if found["state"] == "available":
+                    detail, run = found, {"name": name, "this_run": False}
+                    break
+        return {"generated_utc": self._now().isoformat(), **detail, **({} if run is None else {"run": run})}
 
     def start(self) -> None:
         if self._thread is not None:

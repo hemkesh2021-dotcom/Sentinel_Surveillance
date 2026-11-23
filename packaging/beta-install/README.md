@@ -35,10 +35,13 @@ only the summary.
   - This revision, 10, is **in development and not released**: the archive of v2.0.0-beta.1 is revision 9. It
     changes ten application files and the launcher. The scene model's own unconfirmed fire/smoke warning stays on
     the device and is no longer queued for a notification channel (synthetic tests only; the launcher keeps
-    channels off). The first entry after a zone is edited opens a new incident linked to the earlier one (synthetic
-    tests only). And a new installation starts core monitoring with no enrollment: the launcher changes nothing
-    on the device before START, says when memory is short and offers a bounded wait (stand-ins only: **no launch
-    of core monitoring has been made on any device**, and its memory need has not been measured).
+    channels off). In one incident database, the first entry after a zone is edited opens a new incident linked
+    to the earlier one (synthetic tests only); through the launcher an edit takes effect at the next launch, which
+    keeps its own incidents, and after a stop and a new launch the dashboard lists the earlier runs' incidents,
+    each naming its run (synthetic tests and a test browser only). And a new installation starts core monitoring
+    with no enrollment: the launcher changes nothing on the device before START, says when memory is short and
+    offers a bounded wait (stand-ins only: **no launch of core monitoring has been made on any device**, and its
+    memory need has not been measured).
   - **Never run:** a complete launch from this package; the complete check on real builds; anything on another
     Jetson.
 - **Stock JetPack is unverified.** The reference device runs L4T R36.4.7 with an Ubuntu 24.04 userland. On stock

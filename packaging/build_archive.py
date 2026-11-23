@@ -97,7 +97,10 @@ CHANGED_SINCE_ACCEPTED = {
         "the recorded engine's SHA-256 as its pin. Without the option the command decides as before, with one "
         "difference in how it is typed: the abbreviation --d, which used to select --data-dir, is now ambiguous. "
         "Revision 10: the option is also taken for a run of the detector alone and for --scene --chat "
-        "--chat-validation without --face",
+        "--chat-validation without --face. Revision 10 (beta.2 phase 2) adds the option --earlier-runs DIR (it needs "
+        "the status page, and a data directory DIR/<run>/<folder>): the status page also shows the incidents of the "
+        "installation's earlier runs; without it the command decides as before, with one more difference in how "
+        "it is typed: the abbreviation --e, which used to select --engine, is now ambiguous",
         _ROUTE_RUN_WITH),
     VERSION_FILE: (
         "the version string only (session 116, parts 48 and 49): 2.0.0b1, for the pre-release v2.0.0-beta.1, where "
@@ -149,7 +152,11 @@ CHANGED_SINCE_ACCEPTED = {
         "which observations may notify a channel (revision 10, S1/T2): the dashboard shows a withdrawn alert as "
         "withdrawn, not failed, counts it apart, and says on an incident's page when the incident is kept on the "
         "device. It still reads a database of an earlier schema without migrating it. An incident's page also names "
-        "the rule revision its evidence was observed under (revision 10, E22). Nothing else of the page is changed",
+        "the rule revision its evidence was observed under (revision 10, E22). With `sentinel run --earlier-runs` "
+        "(revision 10, beta.2 phase 2; the launcher passes it), the dashboard also lists the latest incidents of the "
+        "installation's earlier runs, read only and apart from this run's, and opens their pages; every incident's "
+        "page then names the run that recorded it. An earlier run's database is read so that nothing in its folder "
+        "changes, and the plain /status.json is unchanged. Nothing else of the page is changed",
         _NOTIFY_RUN_WITH),
     "src/sentinel/chat_evidence.py": (
         "which observations may notify a channel (revision 10, S1/T2): chat's recorded-fact answer about alerts "
@@ -173,10 +180,13 @@ PACKAGE_FILES_CHANGED = {
                      "starts, with no enrollment, passphrase or optional model; the two optional features, each by "
                      "itself; the read-only Ready state, the bounded wait and the lighter launch; a record that "
                      "names its features; twelve application files, not six, named as not the accepted build's; "
-                     "this revision's name in the two lines that check and unpack the archive",
+                     "this revision's name in the two lines that check and unpack the archive; after a stop and a "
+                     "new launch, the dashboard lists the earlier runs' incidents and each incident's page names its "
+                     "run, and lost video shows as Degraded and OFFLINE",
     "README.md": "what revisions 6 to 10 changed: revision 10 is in development, not released; a new installation "
                  "is core monitoring and needs no enrollment; which steps an optional feature adds; twelve changed "
-                 "application files, checked with synthetic tests only",
+                 "application files, checked with synthetic tests only; a zone edit takes effect at the next launch, "
+                 "and the next launch's dashboard lists the earlier runs' incidents",
     "start.sh": "a launch starts what the configuration enables: core monitoring always, face recognition and "
                 "visual chat each only with its adapter. Core monitoring needs the detector engine alone: no "
                 "enrollment, passphrase, face weights, llama.cpp build or scene model is looked for, and the guard "
@@ -189,7 +199,9 @@ PACKAGE_FILES_CHANGED = {
                 "nothing started. With visual chat the accepted launcher's preparation (CLOSE, PREPARE) and its "
                 "three memory figures are unchanged; when the launch without visual chat fits on a reading taken "
                 "at the prompt, it is offered there, before anything is done, also in a terminal inside the "
-                "desktop that PREPARE would stop, and memory is read again for it once it is chosen",
+                "desktop that PREPARE would stop, and memory is read again for it once it is chosen. The launch "
+                "passes the folder of all launches' records (--earlier-runs), so that the dashboard lists the "
+                "incidents of earlier runs and each incident's page names its run; the closing records line says so",
     "check.sh": "its description only: what the check covers for each feature (start.sh makes the checks)",
     "configure.sh": "its description only: paths are shown by the feature that needs them (lib/beta.py)",
     "fetch-assets.sh": "downloads the files of the features asked for: by default the detector weights alone (core "
@@ -200,7 +212,8 @@ PACKAGE_FILES_CHANGED = {
     "install.sh": "the closing text only: a new installation is core monitoring, the steps it needs, and what each "
                   "optional feature adds; installation itself is unchanged",
     "templates/live.yaml": "the configuration written into a new data directory is core monitoring: no adapter, "
-                           "the substream, zones explained; the two optional features' lines are there as comments. "
+                           "the substream, zones explained (an edit takes effect at the next launch, and earlier "
+                           "runs' incidents stay listed); the two optional features' lines are there as comments. "
                            "An existing configuration is never overwritten and keeps what it enables",
     "lib/beta.py": "assets by feature: verify-assets and fetch-assets take --features and leave the files of a "
                    "feature that is not selected alone; configure shows each path under the feature that needs it "

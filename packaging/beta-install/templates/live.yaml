@@ -14,7 +14,8 @@ camera: {id: cam-1}
 # polygon in fractions of the picture ([x, y]; x to the right, y downwards). A person is in it while the bottom
 # centre of their box is. "restricted" records an incident when a person stays in the zone for min_duration_s.
 # The whole view is a zone like any other, and only if you write it: polygon [[0, 0], [1, 0], [1, 1], [0, 1]].
-# Editing a zone changes its rule revision: the next entry opens a new incident linked to the earlier one.
+# Editing a zone changes its rule revision. It takes effect at the next launch, and every launch keeps its own
+# incidents: the earlier ones stay listed on the dashboard under Earlier runs, with the revision they were seen under.
 # zones:
 #   - {zone_id: door, rule: restricted, polygon: [[0.5, 0.5], [1.0, 0.5], [1.0, 1.0], [0.5, 1.0]], min_duration_s: 1.0}
 

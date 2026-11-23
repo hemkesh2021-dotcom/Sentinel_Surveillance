@@ -53,9 +53,16 @@ package itself that changed since revision 9. Everything else under `app/` equal
   first time this revision opens it, and earlier revisions then refuse that database. This package's launcher
   keeps notification channels off, so nothing here changes what a launch from it sends: nothing.
 - An incident per rule definition (revision 10; in two of those six files, `incidents/service.py` and
-  `status_page.py`): after you edit a zone, the first entry seen under the new definition opens a new incident
-  linked to the earlier one instead of joining it, and an incident's page names its rule revision. Entries under
-  one definition are grouped by the merge window as before.
+  `status_page.py`): in one incident database, the first entry seen under an edited zone's new definition opens a
+  new incident linked to the earlier one instead of joining it, and an incident's page names its rule revision.
+  Entries under one definition are grouped by the merge window as before. Through this package's launcher an edit
+  takes effect at the next launch, which keeps its own incidents (next item).
+- Incidents of earlier runs (revision 10; in `status_page.py` and `cli.py`, both named above, and the launcher):
+  after a stop and a new launch, the dashboard lists the latest incidents of this installation's earlier runs
+  under "Earlier runs", read only and apart from this run's, and opens their pages; each incident's page names the
+  run that recorded it (its records folder). The earlier runs' records are only read: the folder of a run that
+  stopped cleanly does not change at all; for a run that stopped abruptly, SQLite may update its shared-memory file
+  (`sentinel.db-shm`) beside the database, and the database and its log are only read.
 
 **What has run where.** Revision 5 of this package ran for real on the reference device, without a camera: the
 installation, the Python environment, the downloads, both builds, the record of the built files, its verification
@@ -197,8 +204,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod2f8c7bc-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod2f8c7bc-r10.tar.gz && cd sentinel-personal-beta-949da67-mod2f8c7bc-r10
+sha256sum -c sentinel-personal-beta-949da67-modc67b28c-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-modc67b28c-r10.tar.gz && cd sentinel-personal-beta-949da67-modc67b28c-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -428,7 +435,9 @@ the camera's id.
 **Zones are optional.** With none, people are still detected and tracked and the dashboard shows them; no zone
 alert can occur. A zone is a polygon in fractions of the picture; a person is in it while the bottom centre of
 their box is. The file's own comments give an example. The whole view is a zone like any other, and only if you
-write it. Editing a zone changes its rule revision: the next entry opens a new incident linked to the earlier one.
+write it. Editing a zone changes its rule revision. The edit takes effect at the next launch, and every launch
+keeps its own incidents: the earlier ones stay listed under **Earlier runs** on the dashboard, each with the rule
+revision it was seen under.
 
 **The two optional features**, each an experimental validation-run feature, each added by itself by uncommenting
 its lines in `live.yaml` exactly as they are:
@@ -532,7 +541,11 @@ nothing else on the Jetson until `OBS_exit`.
 
 - **Dashboard (your browser):** http://127.0.0.1:18090/dashboard on the workstation, through the tunnel above. It
   shows the live view, the people being tracked and the incidents of your zones (with face recognition, also the
-  experimental face labels); the page is served on the Jetson's 127.0.0.1 only.
+  experimental face labels); the page is served on the Jetson's 127.0.0.1 only. Each launch keeps its records in
+  a folder of its own (`~/sentinel-beta-data/observe/obs-<UTC>`, named when it starts). After a stop and a new
+  launch, the earlier runs' incidents are listed under **Earlier runs**, read only, and each incident's page names
+  the run, by that folder, that recorded it. Lost video shows as Degraded (`video stale`, then `video offline`)
+  and OFFLINE in the live view, until frames arrive again.
 - **Feature-control key** (to pause or resume the live view, and face, scene or chat where they run, in Settings → Features), from
   another SSH shell once the run is ready: `cat "$(ls -d ~/sentinel-beta-data/observe/obs-*/ | sort | tail -n 1)db/control-key"`
 - **Clean stop:** Ctrl-C **once** in the Jetson window, then wait for `OBS_exit` (up to about 2 minutes; press no

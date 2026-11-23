@@ -6,7 +6,15 @@ configuration, the device-artifacts record and the detector engine's checksum, t
 database and the status page are the package's code. Only the device side is synthetic, and it is passed in the way
 the runtime's own tests pass it (``Devices``): a source that delivers small synthetic pictures, a detector stand-in
 that reports one person standing in the lower right of the picture, memory readings and memory-policy calls that
-answer as a device answers them. No camera, no model, no GPU, no network.
+answer as a device answers them, and a JPEG encoder that returns one small grey picture (the live view's encoder
+needs OpenCV, which the portable test environment does not have). No camera, no model, no GPU, no network.
+
+A test can direct the scene through two files of $FIXTURE, read on every picture:
+  - ``scene``: "empty" (nobody), or one line "person <id> <x> <y>" per person, standing with their feet at (x, y),
+    fractions of the picture (a box 120 x 280 pixels above that point); without the file, the one person in the
+    lower right;
+  - ``feed``: "off" is a camera outage: the stream ends, and the camera cannot be opened ("open_failed", as the real
+    source says) until the file says otherwise.
 
 Three things differ from a device, all on purpose and all visible here:
   - the status page listens on a free port chosen now (written to $FIXTURE/status.port), not on 18090, so that a
@@ -25,6 +33,7 @@ stand-in, and exits with the runtime's own status.
 
 from __future__ import annotations
 
+import base64
 import dataclasses
 import hashlib
 import json
@@ -42,13 +51,21 @@ from sentinel import cli, device_artifacts  # noqa: E402
 from sentinel.contracts import PixelFormat  # noqa: E402
 from sentinel.demo_runtime import Devices, MemoryOps  # noqa: E402
 from sentinel.inference.legacy_ultralytics import file_sha256  # noqa: E402
-from sentinel.media.capture import DecodedFrame  # noqa: E402
+from sentinel.media.capture import DecodedFrame, SourceError  # noqa: E402
+from sentinel.media.jpeg import EncodedJpeg  # noqa: E402
 from sentinel.media.opencv_source import rtsp_url_from_environment  # noqa: E402
 from sentinel.tracking.tracker import RawTrack, TrackerError  # noqa: E402
 
 FIXTURE = Path(os.environ["FIXTURE"])
 PICTURE = SimpleNamespace(shape=(480, 640, 3))  # no pixels: nothing here looks at one
 PERSON = RawTrack(1, 400.0, 150.0, 520.0, 430.0, 0.9)  # feet at (0.72, 0.90) of the picture: the lower right
+# An 8x8 grey JPEG (as tests/support/status_fixtures.py), what the live view shows of every picture here.
+GREY = base64.b64decode(
+    "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBk"
+    "eFxlZ2P/wAALCAAIAAgBAREA/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEG"
+    "E1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJ"
+    "ipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/9oACAEBAAA/ACv/2Q=="
+)
 
 
 def digest(name: str) -> str | None:
@@ -56,14 +73,24 @@ def digest(name: str) -> str | None:
     return None if value is None else hashlib.sha256(value.encode()).hexdigest()
 
 
+def feed_on() -> bool:
+    try:
+        return (FIXTURE / "feed").read_text().strip() != "off"
+    except OSError:
+        return True
+
+
 class Source:
-    """About fifteen synthetic pictures a second, for as long as the runtime reads."""
+    """About fifteen synthetic pictures a second, for as long as the runtime reads and the feed is on ($FIXTURE/feed)."""
 
     def open(self) -> None:
-        pass
+        if not feed_on():
+            raise SourceError("open_failed")  # what the real source says when the camera cannot be opened
 
-    def read(self) -> DecodedFrame:
+    def read(self) -> DecodedFrame | None:
         time.sleep(1 / 15)
+        if not feed_on():
+            return None  # the stream ended
         return DecodedFrame(PICTURE, 640, 480, PixelFormat.BGR)
 
     def close(self) -> None:
@@ -75,9 +102,15 @@ def capture_source(config: object) -> Source:
     return Source()
 
 
+def standing_at(track_id: int, x: float, y: float) -> RawTrack:
+    """A person whose feet are at (x, y), fractions of the 640 x 480 picture: a box 120 x 280 pixels above them."""
+    return RawTrack(track_id, x * 640 - 60, y * 480 - 280, x * 640 + 60, y * 480, 0.9)
+
+
 class Detector:
-    """Reports one person in the lower right of every picture, or nobody ($FIXTURE/scene: "empty"). As the real
-    detector does, it refuses an engine whose checksum is not the one it was given."""
+    """Reports the people of $FIXTURE/scene ("empty", or "person <id> <x> <y>" lines), or without the file one person
+    in the lower right of every picture. As the real detector does, it refuses an engine whose checksum is not the one
+    it was given."""
 
     def __init__(self, engine: Path, expected_sha256: str | None = None) -> None:
         self.engine, self.expected = engine, expected_sha256
@@ -91,8 +124,13 @@ class Detector:
         try:
             scene = (FIXTURE / "scene").read_text().strip()
         except OSError:
-            scene = "person"
-        return [] if scene == "empty" else [PERSON]
+            return [PERSON]
+        if scene == "empty":
+            return []
+        lines = [line.split() for line in scene.splitlines() if line.strip()]
+        if not lines or not all(len(parts) == 4 and parts[0] == "person" for parts in lines):
+            raise TrackerError("synthetic_scene_unreadable")  # never the default person, who stands in a zone
+        return [standing_at(int(parts[1]), float(parts[2]), float(parts[3])) for parts in lines]
 
     def reset(self) -> None:
         pass
@@ -141,7 +179,8 @@ def main() -> int:
         scene_server=lambda options, port: (_ for _ in ()).throw(AssertionError("a scene server was asked for")),
         scene_request=lambda port, timeout, model: (_ for _ in ()).throw(AssertionError("a scene request was made")),
         meminfo=lambda: {"MemFree": 7_000_000_000, "MemAvailable": 7_000_000_000},
-        notifiers=lambda config: ({}, {}), memory=memory_ops())
+        notifiers=lambda config: ({}, {}), memory=memory_ops(),
+        encode=lambda *_, **__: EncodedJpeg(GREY, 8, 8))
     return cli.main([*argv[2:], "--status-port", str(port)], devices=devices)
 
 

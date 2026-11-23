@@ -500,9 +500,12 @@ echo "Starting: the models load first (1-2 minutes), then the camera opens. The 
 echo "To stop early: Ctrl-C ONCE here. Nothing more appears until OBS_exit (up to about 2 minutes); press no other key."
 echo "Start nothing else on this device until OBS_exit: extra memory use can trigger the guard's stop."
 echo "Feature controls key, once the run is ready (it is deleted at the stop); from another SSH shell: cat $OBS/db/control-key"
+# --earlier-runs: the dashboard also lists the incidents of this installation's earlier runs (each folder of
+# $OBS_ROOT), read only, and every incident's page names the run that recorded it (beta.2 phase 2)
 bash -c 'printf %s "$$" > "$1"; shift; exec "$@"' observe-guard "$OBS/guard.pid" \
   "${G[@]}" --out "$OBS/guard" "${READY[@]}" --duration-s "$DURATION_S" --ready-timeout-s 300 -- \
-  "${RT[@]}" run "$CONFIG" --data-dir "$OBS/db" "${FLAGS[@]}" "${RUN_ROUTE[@]}" > "$OBS/guard-console.log" 2>&1
+  "${RT[@]}" run "$CONFIG" --data-dir "$OBS/db" --earlier-runs "$OBS_ROOT" "${FLAGS[@]}" "${RUN_ROUTE[@]}" \
+  > "$OBS/guard-console.log" 2>&1
 GX=$?
 trap '' INT TERM       # nothing cuts the report short
 unset SENTINEL_RTSP_URL SENTINEL_IDENTITY_PASSPHRASE
@@ -568,7 +571,7 @@ echo "enrollment=$ENROLL"
 if [ "$RUN_FACE" = 1 ]; then
   echo "records: $OBS (per-face numbers from the run are in guard/run.jsonl; no pictures; delete the folder when you no longer need it)"
 else
-  echo "records: $OBS (the incidents of this run are in db/sentinel.db; no pictures; delete the folder when you no longer need it)"
+  echo "records: $OBS (the incidents of this run are in db/sentinel.db, and the next launch's dashboard lists them under Earlier runs; no pictures; delete the folder when you no longer need it)"
 fi
 { echo "$RESULT"; echo "ended_by=$ENDED_BY"; echo "runtime_after_guard=$RESIDUE"; echo "enrollment=$ENROLL"; echo "guard_exit=$GX"; } >> "$OBS/launch.txt"
 [ "$ENROLL" != CHANGED ] || CODE=1

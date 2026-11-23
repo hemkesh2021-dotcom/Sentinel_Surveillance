@@ -514,6 +514,14 @@ def main(
         "needs the operator's control key, written to DATA_DIR/control-key (0600) at startup and removed at the stop; "
         "it is never printed or logged. Needs the status page",
     )
+    run.add_argument(
+        "--earlier-runs", type=Path, default=None, metavar="DIR",
+        help="beta.2 (off by default): DIR holds one records folder per run, this run's among them (DATA_DIR must be "
+        "DIR/<run>/<folder>), as the personal-beta package's launcher keeps them. The status page then also lists the "
+        "latest incidents of the earlier runs, apart from this run's, and opens their pages; every incident's page "
+        "names the run that recorded it (its records folder). The earlier runs' databases are only read, never "
+        "written or migrated; the folder of a run that stopped cleanly does not change at all. Needs the status page",
+    )
     run.add_argument("--status-interval-s", type=_positive_seconds, default=30.0,
                      help="print a numbers-only status line this often (default 30)")
     incident_parser = commands.add_parser(
@@ -901,6 +909,15 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
     if args.feature_controls and not args.status_port:
         print("run: --feature-controls needs the status page (--status-port other than 0)", file=sys.stderr)
         return 1
+    if args.earlier_runs is not None and not args.status_port:
+        print("run: --earlier-runs needs the status page (--status-port other than 0)", file=sys.stderr)
+        return 1
+    if args.earlier_runs is not None:  # beta.2 phase 2: this run's own records folder must be one of DIR's
+        data = args.data_dir.expanduser().resolve()
+        if data.parent == data.parent.parent or args.earlier_runs.expanduser().resolve() != data.parent.parent:
+            print("run: --earlier-runs DIR needs --data-dir DIR/<run>/<folder> (this run's own records folder in DIR)",
+                  file=sys.stderr)
+            return 1
     artifacts = None
     if args.device_artifacts is not None:  # part 41; beta.2: also the detector alone. Read before anything opens
         core_only = not (args.face or args.scene or args.chat)
@@ -979,10 +996,16 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
         def evidence() -> Any:  # part 28: what chat's recorded-fact answers read (the runtime's history and tracks)
             return holder.get("runtime")
 
+        runs = None
+        if args.earlier_runs is not None:  # beta.2 phase 2: the layout was checked above
+            from .status_page import RunRecords
+
+            data = options.data_dir.resolve()
+            runs = RunRecords(root=data.parent.parent, current=data.parent.name, data=data.name, database=DATABASE_NAME)
         try:
             page = StatusServer(args.status_port, snapshot, options.data_dir / DATABASE_NAME,
                                 preview=preview if args.live_preview else None, chat=chat if args.chat else None,
-                                page_snapshot=page_snapshot, evidence=evidence if args.chat else None)
+                                page_snapshot=page_snapshot, evidence=evidence if args.chat else None, runs=runs)
         except OSError as exc:
             print(f"run: status_port_unavailable:{type(exc).__name__}", file=sys.stderr)
             return 1

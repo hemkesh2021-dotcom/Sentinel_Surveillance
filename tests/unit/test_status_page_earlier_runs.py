@@ -1,0 +1,258 @@
+"""Beta.2 phase 2: a case can be found again after a restart (release plan: "the tester can find the case again after
+restarting"). The package's launcher gives every launch its own records folder and database, so a relaunched
+dashboard read only its own, empty database: the first run's case was neither listed nor reachable (404), and no case
+named the run that recorded it.
+
+With ``sentinel run --earlier-runs DIR`` (the launcher passes its folder of records folders) the dashboard lists the
+earlier runs' latest incidents under their own heading, their pages open, and every incident's page names its run.
+The earlier runs' databases are only read, in a way that leaves their folders as they were; the plain /status.json
+and this run's own list are unchanged.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+import pytest
+from beta1_store import SMOKE_INCIDENTS, ZONE_INCIDENTS, beta1_store
+from beta_install_fixture import tree
+from status_fixtures import incident_store
+
+from sentinel import status_page
+from sentinel.cli import main
+from sentinel.status_page import MAX_EARLIER_RUNS, RunRecords, StatusServer, connect_finished, read_earlier
+
+RUNTIME = {"runtime": {"state": "running", "camera_id": "cam-1"}}
+
+
+def runs_under(root: Path, current: str = "obs-20261123T120000Z") -> RunRecords:
+    return RunRecords(root=root, current=current, data="db", database="sentinel.db")
+
+
+def database(root: Path, run: str) -> Path:
+    (root / run / "db").mkdir(parents=True, mode=0o700)
+    return root / run / "db" / "sentinel.db"
+
+
+@pytest.fixture
+def site(tmp_path: Path):
+    """Three runs of one installation: two earlier ones, each with its own database, and this one."""
+    root = tmp_path / "observe"
+    first = incident_store(database(root, "obs-20261123T100000Z"), count=2)
+    second = incident_store(database(root, "obs-20261123T110000Z"), count=1, snapshot=None, acknowledge=False)
+    this = incident_store(database(root, "obs-20261123T120000Z"), count=1, snapshot=None, acknowledge=False)
+    servers: list[StatusServer] = []
+
+    def serve(runs: RunRecords | None) -> str:
+        server = StatusServer(0, lambda: RUNTIME, root / "obs-20261123T120000Z/db/sentinel.db", runs=runs)
+        server.start()
+        servers.append(server)
+        return f"http://127.0.0.1:{server.address[1]}"
+
+    yield {"root": root, "first": first, "second": second, "this": this, "serve": serve}
+    for server in servers:
+        server.stop(3.0)
+
+
+def get(url: str) -> tuple[int, str]:
+    try:
+        with urllib.request.urlopen(url, timeout=5) as response:
+            return response.status, response.read().decode(errors="replace")  # a snapshot is a JPEG
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.read().decode(errors="replace")
+
+
+def test_the_dashboard_lists_the_earlier_runs_incidents_apart_from_this_runs(site) -> None:
+    url = site["serve"](runs_under(site["root"]))
+    page = json.loads(get(f"{url}/status.json?page=1")[1])
+    earlier = page["earlier_runs"]
+    assert earlier["runs"] == 2 and earlier["unreadable"] == []
+    assert sorted((i["incident_id"], i["run"]) for i in earlier["recent"]) == sorted(
+        [(site["second"][0], "obs-20261123T110000Z"), (site["first"][1], "obs-20261123T100000Z"),
+         (site["first"][0], "obs-20261123T100000Z")])
+    stamps = [i["created_utc"] for i in earlier["recent"]]
+    assert stamps == sorted(stamps, reverse=True)  # the latest first, whichever run recorded it
+    shown = {i["incident_id"]: i for i in earlier["recent"]}
+    assert shown[site["first"][0]]["status"] == "acknowledged" and shown[site["second"][0]]["status"] == "open"
+    assert shown[site["first"][0]]["title"] == "Person in restricted zone 'zone-0'"
+    # this run's own list and count are what its own database holds, as before
+    assert [i["incident_id"] for i in page["incidents"]["recent"]] == site["this"]
+    assert page["incidents"]["unresolved"] == 1
+    assert "1 unresolved in this run's database" in page["page"]["regions"]["incidents-meta"]
+    region = page["page"]["regions"]["incidents"]
+    mine, theirs = region.split("<h3>Earlier runs</h3>")
+    assert site["this"][0] in mine and all(i not in mine for i in site["first"] + site["second"])
+    for incident_id in site["first"] + site["second"]:
+        assert f'href="/incidents/{incident_id}"' in theirs
+    assert "run <span class=mono>obs-20261123T100000Z</span>" in theirs
+    # the full page carries the same section; the plain /status.json, what tools and evidence read, is unchanged
+    assert "<h3>Earlier runs</h3>" in get(f"{url}/dashboard")[1]
+    assert "earlier_runs" not in json.loads(get(f"{url}/status.json")[1])
+
+
+def test_an_earlier_runs_incident_opens_here_and_every_incident_names_its_run(site) -> None:
+    url = site["serve"](runs_under(site["root"]))
+    earlier, mine = site["first"][0], site["this"][0]
+    code, html = get(f"{url}/incidents/{earlier}")
+    assert code == 200 and f"<tr><th>run</th><td>obs-20261123T100000Z (an earlier run)</td></tr>" in html
+    assert "Person in restricted zone &#x27;zone-0&#x27;" in html or "Person in restricted zone 'zone-0'" in html
+    detail = json.loads(get(f"{url}/incidents/{earlier}.json")[1])
+    assert detail["run"] == {"name": "obs-20261123T100000Z", "this_run": False}
+    assert detail["incident"]["incident_id"] == earlier and detail["acknowledgment"]["state"] == "acknowledged"
+    assert "regions" in json.loads(get(f"{url}/incidents/{earlier}.json?page=1")[1])["page"]  # its page's own updates
+    code, html = get(f"{url}/incidents/{mine}")
+    assert code == 200 and "<tr><th>run</th><td>obs-20261123T120000Z (this run)</td></tr>" in html
+    assert json.loads(get(f"{url}/incidents/{mine}.json")[1])["run"] == {"name": "obs-20261123T120000Z", "this_run": True}
+    # the earlier run's saved snapshot is served with its incident, after the same checks; an unknown ID is not found
+    code, _ = get(f"{url}/incidents/{earlier}/snapshot.jpg")
+    assert code == 200
+    assert get(f"{url}/incidents/inc-20261123T000000Z-000000000000")[0] == 404
+
+
+def test_without_earlier_runs_nothing_differs(site) -> None:
+    url = site["serve"](None)
+    page = json.loads(get(f"{url}/status.json?page=1")[1])
+    assert "earlier_runs" not in page and "Earlier runs" not in page["page"]["regions"]["incidents"]
+    assert "1 unresolved in the database" in page["page"]["regions"]["incidents-meta"]
+    assert get(f"{url}/incidents/{site['first'][0]}")[0] == 404  # another run's incident: not this database's
+    detail = json.loads(get(f"{url}/incidents/{site['this'][0]}.json")[1])
+    assert "run" not in detail
+    assert "<tr><th>run</th>" not in get(f"{url}/incidents/{site['this'][0]}")[1]
+
+
+def test_reading_a_run_that_ended_cleanly_leaves_its_records_as_they_were(site) -> None:
+    folder = site["root"] / "obs-20261123T100000Z"
+    before = tree(folder)
+    assert sorted(path.name for path in (folder / "db").iterdir()) == ["sentinel.db", "sentinel.db.lock", "snapshots"]
+    url = site["serve"](runs_under(site["root"]))
+    for path in ("/status.json?page=1", "/dashboard", f"/incidents/{site['first'][0]}",
+                 f"/incidents/{site['first'][0]}.json", f"/incidents/{site['first'][0]}/snapshot.jpg"):
+        assert get(url + path)[0] == 200, path
+    assert tree(folder) == before  # no -shm or -wal file appeared, and nothing was written
+
+
+def test_a_run_that_ended_abruptly_is_read_with_what_its_log_holds_and_its_files_kept(tmp_path: Path) -> None:
+    root = tmp_path / "observe"
+    path = database(root, "obs-20261123T100000Z")
+    # a run that stopped without closing its database: the committed incident is still in the -wal file
+    code = ("import os, sys; sys.path.insert(0, 'src'); from pathlib import Path; "
+            "from status_fixtures import incident_store; import sentinel.storage.database as d; "
+            "d.Database.close = lambda self: os._exit(0); incident_store(Path(sys.argv[1]), count=1, snapshot=None)")
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(Path(__file__).parents[1] / "support"), "src"])}
+    subprocess.run([sys.executable, "-c", code, str(path)], check=True, env=env, cwd=Path(__file__).parents[2])
+    names = sorted(p.name for p in path.parent.iterdir())
+    assert "sentinel.db-wal" in names and "sentinel.db-shm" in names
+    saved = {name: (path.parent / name).read_bytes() for name in ("sentinel.db", "sentinel.db-wal")}
+    earlier = read_earlier(runs_under(root))
+    assert len(earlier["recent"]) == 1 and earlier["unreadable"] == []  # what the -wal file holds is read
+    assert sorted(p.name for p in path.parent.iterdir()) == names  # no file added or removed
+    assert {name: (path.parent / name).read_bytes() for name in saved} == saved  # the database and its log only read
+
+
+def test_an_earlier_database_that_cannot_be_read_is_named_and_the_others_still_listed(site) -> None:
+    broken = site["root"] / "obs-20261123T110000Z/db/sentinel.db"
+    broken.write_bytes(b"not a database, " * 100)
+    url = site["serve"](runs_under(site["root"]))
+    page = json.loads(get(f"{url}/status.json?page=1")[1])
+    assert page["earlier_runs"]["unreadable"] == [
+        {"run": "obs-20261123T110000Z", "problem": "database_unreadable:DatabaseError"}]
+    assert sorted(i["incident_id"] for i in page["earlier_runs"]["recent"]) == sorted(site["first"])
+    assert "Not read: the records of obs-20261123T110000Z (database_unreadable:DatabaseError)." in \
+        page["page"]["regions"]["incidents"]
+
+
+def test_only_the_latest_earlier_runs_plain_folders_and_databases_are_read(tmp_path: Path) -> None:
+    root = tmp_path / "observe"
+    names = [f"obs-20261101T{hour:02d}0000Z" for hour in range(MAX_EARLIER_RUNS + 2)]
+    for name in names:
+        connection = sqlite3.connect(database(root, name))
+        connection.execute("CREATE TABLE incidents (x)")
+        connection.close()
+    database(root, "obs-20261123T120000Z")  # this run's own folder: never an earlier one
+    (root / "obs-20261199T000000Z").mkdir()  # a folder without a database
+    (root / "obs-20261199T000001Z").symlink_to(root / names[0], target_is_directory=True)  # a link
+    (root / ".obs-hidden" / "db").mkdir(parents=True)
+    (root / ".obs-hidden" / "db" / "sentinel.db").write_bytes(b"")  # a name no launcher writes
+    for copy in (root / f"{names[-1]}.bak", root / "backup" / names[-1]):  # copies of the latest run's records
+        (copy / "db").mkdir(parents=True)
+        (copy / "db" / "sentinel.db").write_bytes((root / names[-1] / "db" / "sentinel.db").read_bytes())
+    found = runs_under(root).earlier()
+    assert [name for name, _ in found] == sorted(names, reverse=True)[:MAX_EARLIER_RUNS]
+    assert all(path == root / name / "db" / "sentinel.db" for name, path in found)
+
+
+def test_a_change_in_an_earlier_runs_records_shows_on_the_next_update(site) -> None:
+    url = site["serve"](runs_under(site["root"]))
+    first = json.loads(get(f"{url}/status.json?page=1")[1])["earlier_runs"]
+    assert [i["status"] for i in first["recent"] if i["incident_id"] == site["second"][0]] == ["open"]
+    # an operator acknowledges it in that run's own records (sentinel incident ack --data-dir <that run's db>)
+    assert main(["incident", "ack", "--data-dir", str(site["root"] / "obs-20261123T110000Z/db"),
+                 site["second"][0], "--note", "seen after the restart"]) == 0
+    again = json.loads(get(f"{url}/status.json?page=1")[1])["earlier_runs"]
+    assert [i["status"] for i in again["recent"] if i["incident_id"] == site["second"][0]] == ["acknowledged"]
+
+
+def test_a_finished_runs_connection_is_read_only(site) -> None:
+    connection = connect_finished(site["root"] / "obs-20261123T100000Z/db/sentinel.db")
+    try:
+        with pytest.raises(sqlite3.OperationalError):
+            connection.execute("DELETE FROM incidents")
+    finally:
+        connection.close()
+
+
+def test_earlier_runs_need_the_status_page_and_this_runs_records_folder_in_that_folder(tmp_path, capsys,
+                                                                                       monkeypatch) -> None:
+    monkeypatch.setenv("SENTINEL_RTSP_URL", "rtsp://example.invalid:554/sub")
+    config = tmp_path / "config.yaml"
+    config.write_text("config_version: 1\ncamera: {id: cam-1}\n")
+    observe = tmp_path / "observe"
+    argv = ["run", str(config), "--engine", "x"]
+    assert main([*argv, "--data-dir", str(observe / "obs-1/db"), "--earlier-runs", str(observe),
+                 "--status-port", "0"]) == 1
+    assert capsys.readouterr().err.strip() == "run: --earlier-runs needs the status page (--status-port other than 0)"
+    for data, given in ((observe / "obs-1/db", tmp_path), (observe / "db", observe), (tmp_path / "elsewhere/db", observe)):
+        assert main([*argv, "--data-dir", str(data), "--earlier-runs", str(given)]) == 1, (data, given)
+        assert capsys.readouterr().err.strip() == (
+            "run: --earlier-runs DIR needs --data-dir DIR/<run>/<folder> (this run's own records folder in DIR)")
+    assert not observe.exists()  # refused before anything was created
+
+
+def test_the_earlier_runs_section_states_what_it_covers() -> None:
+    assert status_page.EARLIER_NOTE == (
+        "Incidents that this installation's earlier runs recorded, each run in its own records folder: the latest 20 "
+        "from the latest 20 runs. They are read only; each opens its page, which names the run that recorded it.")
+
+
+def test_a_beta1_runs_records_are_listed_as_they_are_and_open_while_this_runs_database_is_not_there(
+        tmp_path: Path) -> None:
+    root = tmp_path / "observe"
+    folder = root / "obs-20261116T090000Z" / "db"
+    folder.mkdir(parents=True)
+    path = beta1_store(folder)  # schema 3, as a stopped beta.1 (r9) launch left it
+    (root / "obs-20261123T120000Z" / "db").mkdir(parents=True)  # this run's: its runtime has not opened it yet
+    before = tree(root / "obs-20261116T090000Z")
+    server = StatusServer(0, lambda: RUNTIME, root / "obs-20261123T120000Z/db/sentinel.db", runs=runs_under(root))
+    server.start()
+    try:
+        url = f"http://127.0.0.1:{server.address[1]}"
+        page = json.loads(get(f"{url}/status.json?page=1")[1])
+        assert {i["incident_id"] for i in page["earlier_runs"]["recent"]} == set(SMOKE_INCIDENTS + ZONE_INCIDENTS)
+        code, html = get(f"{url}/incidents/{ZONE_INCIDENTS[0]}")
+        assert code == 200 and "<tr><th>run</th><td>obs-20261116T090000Z (an earlier run)</td></tr>" in html
+        assert get(f"{url}/incidents/inc-20261123T000000Z-000000000000")[0] == 503  # this run's database: not there
+    finally:
+        server.stop(3.0)
+    assert tree(root / "obs-20261116T090000Z") == before  # never migrated, never written
+    connection = connect_finished(path)
+    try:
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 3
+    finally:
+        connection.close()
