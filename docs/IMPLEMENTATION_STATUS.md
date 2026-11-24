@@ -1,6 +1,6 @@
 # Sentinel v2 — implementation status
 
-## Beta.2 fix handoff — 2026-11-22 to 2026-11-23 (Claude Code)
+## Beta.2 fix handoff — 2026-11-22 to 2026-11-24 (Claude Code)
 
 Branch `codex/beta2-core`, base `2f99eec44b887b554a4cb4442c654d8e9c77bddf` (public `master`; its `src/` and
 `packaging/` equal the tag `v2.0.0-beta.1`, `59be406`). Source of the work: the beta.2 fix handoff and release plan
@@ -11,7 +11,7 @@ system was touched; nothing is pushed, tagged, built for release or published.**
 Selected packages, in the order committed: (1) S1/T2, a model-only smoke warning stays local; (2) E22 with S3, a
 zone edit opens a linked successor incident; (3) P1/E26/O2/O1, enrollment-free core monitoring; (4) the
 follow-ups from two independent reviews of those three commits, one commit per area; (5) the release plan's phase
-2, the tester's journey on the packaged dashboard (2026-11-23). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
+2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
 be wrong is marked *Corrected*, and entry 4 says what changed. Hardware checks and the next task are at the end.
 
 ### 1. S1/T2: a scene-model-only smoke warning stays on the device
@@ -412,6 +412,136 @@ workload, model or notification provider).
 - *The earlier-runs list is bounded* (20 runs, 20 incidents); older cases open from their address.
 - *`check.sh` shows how many zones there are,* not their names.
 
+### 6. The doorway miss of the r10 rehearsal: traced offline, its cause still open; a zone-timing fix; an opt-in zone diagnostic with holds (two commits)
+
+**What happened** (the operator's account and Codex's reading of the records, 2026-11-23/24; the private rehearsal
+`~/sentinel-hardware-rehearsals/beta2-r10-726c7da-20261123T144703Z`, package r10 `mod41796d5` from `726c7da`; the
+runs were the operator's, with the camera). In the second Run B (`obs-20261123T194007Z`), with one zone `Doorway`
+(`[[0.427, 0.913], [0.48, 0.9], [0.479, 0.955], [0.41, 0.967]]`, 1.0 s), the operator stood on the marked tiles for
+3 s with his feet visible while the live view showed LIVE. The run recorded nothing: no row in any table of its
+database. Its status lines show fresh video, one occupied scene in four 30 s samples, ~20 fps captured and ~19.5
+processed, stream epoch 1, no reconnects. Its records hold no box, foot point, dwell or frame size.
+
+**Traced offline** (read only; the installed package equals `726c7da`; four tracers, one verifier per claimed defect,
+a completeness critic; synthetic frames and boxes; no camera or model):
+- *Detector to tracker: exact.* Ultralytics 8.4.25 pads a 640x480 or 640x360 frame to 640x640 and `scale_boxes`
+  removes exactly that (largest error 3e-5 px over 2000 boxes, with the installed functions). The published box is
+  ByteTrack's Kalman state (unbiased under jitter). A new person is published on the 2nd consecutive detection above
+  0.4 and CONFIRMED on the 3rd; a lost track keeps its number for 31 missed frames (the records say 30: a
+  documentation nit).
+- *Tracker to rule:* boxes are fractions of the frame's own size; the rule tests the bottom centre (the foot point);
+  occupancy and the rule read the same confirmed tracks. Synthetic patterns through the real tracker, core and
+  incident service, with the rehearsal's polygon: a box inside for 3 s enters after 1.0 s even with ±4 px jitter.
+  **Nothing is recorded** for a box whose bottom reaches the picture's edge (y2 = 1.0) or lies below the zone's near
+  edge (y ≥ 0.970 at 480 px); for a foot point outside the zone's 38 px width; for track numbers changing every ≤ 1 s;
+  or for a 25-frame dropout near the end of the dwell. At x = 0.45 the zone accepts a band only 25 px tall (19 px at
+  360).
+- *The picture:* the live view's picture is the whole frame, only scaled down, so zones and boxes share its
+  coordinates. **Which picture the zone was drawn on is not settled.** Codex measured a 1596x898 (16:9) picture in
+  the dashboard's Fit mode, which can show a 4:3 picture with black side bars inside its frame (`max-height: 74vh`
+  with `object-fit: contain`; reproduced in Chromium). The camera's sub stream is recorded as 640x480 (the 16:9 scene
+  squeezed), and every earlier sub-stream run captured 13.8-15.0 fps, while all three rehearsal runs captured ~20
+  fps, as every main-stream run did: the URL typed at the sub-stream prompt may have carried the main stream
+  (2304x1296), which the `sub` profile accepts silently. With the main stream the polygon is in the right place; with
+  a 640x480 picture and bars it lies about 0.02-0.03 of the width too far right (it then misses the left third of the
+  tiles).
+- *A path the review added* (a candidate, not shown to have happened): a person the detector misses is dropped when
+  the track table lets the track expire, and that expiry is timed by the step's own clock. When steps run late by
+  about a frame interval and the detector misses a person every few frames (as a box at the picture's bottom edge
+  may be missed), the dwell resets again and again and nothing is recorded. Commit 1 does not change this.
+
+**Commit 1 — zone timing** (`21c9661`; **verified offline only**). While a person is measured out of a zone, how long
+until their presence there ends (`gap_tolerance_s`) is now measured to the ingest time of the newest frame
+(`FreshnessMonitor.newest`), not to when the step runs. Before, a step more than a frame interval late could end
+such a presence although the next frame continued it, and the entry came about a second later. A missed person is
+still dropped by the track's expiry on the step's clock (the path above). During a stall a presence ends when its
+track expires: as before if the person was last seen in the zone, up to the gap tolerance later and as expired if
+last seen outside it. *Corrected (commit 2, after the review):* this commit's own notes said a late step "never" ends
+such a presence; that holds only while the track is measured. Its two tests fail on `726c7da` and pass. It does not
+explain the doorway miss.
+
+**Commit 2 — the zone diagnostic, with holds** (`765cb83`; opt-in for one launch: `start.sh --zone-overlay`,
+`check.sh --zone-overlay`, `sentinel run --live-preview --zone-overlay`; off by default). Each live-view picture shows,
+drawn into the picture: the zones (yellow), each person box the tracker published on that frame, and the foot point
+the rule tested (one cross per person: green counting, cyan entered, red outside, orange not counted). At the top: the
+frame and its size as decoded and as shown; each zone's saved polygon and times; per person what the rule did (dwell
+counted, entered, kept while out or unseen, reset or ended and why, not counted and why; a failed detector and a
+missing enabled zone are said as such); the newest entry or stop of the last 5 s; and the last two **holds**. A hold
+is where one person's foot point stayed within 0.04 of the picture for at least 1 s: its start, length, track,
+outcome in the zone (entered; reset and why; in, not long enough; not confirmed; out), frames inside the saved
+polygon, longest dwell, and median foot point with the deviation 90% of the points stay within. It stays on the
+pictures until two newer holds replace it, so a test made alone is read on return; the status page lists the last 8.
+*Same frame:* the rule writes an optional trace beside its logic (it decides exactly as without one); the runtime
+records each step's decisions (the last 64 frames) and only then hands that frame to the live view; a picture is drawn
+from its own frame's decisions or not made. *Same coordinates:* drawn after scaling, in the picture's own pixels, one
+mapping for zones, boxes and feet; lines measured and cut to the picture's width. *Memory only:* numbers and fixed
+labels, bounded (per-frame foot points of a hold in progress at most 600); nothing written; incidents, snapshots and
+chat unchanged; `launch.txt` and the run's starting line note that it was on.
+
+**Reviews.** Of the first form of both commits, by four reviewers with one challenger each: 17 findings above nit
+level, all confirmed or partly confirmed (none refuted), and 5 nits. Corrected in commit 2: the timing claims (above); one cross per person with two zones; a reset or
+entry visible on one picture only (now the recent line and the holds); per-step counts; text width; a disabled zone
+read as "no person box"; the guide's file count and its list of what was verified; a race in the new launch test.
+Recorded, not changed: the pre-existing bottom-edge rule (entry 5); the OpenCV-only tests are run by hand on the
+device (portable stand-in tests now cover the encoder's order and copy). Two first-draft faults were caught by the
+tests before any commit: the trace read a field `TrackObservation` does not have, and a decision's text raised on a
+dwell given without its unseen time.
+
+**Verification**
+(logs in `~/sentinel-validation/beta2-core-claude/doorway/logs/`; replay of the new tests: `cd
+~/sentinel-worktrees/beta2-core && PYTHONPATH=src ~/sentinel-validation/ci-fix-7a10718/venv310/bin/python -m pytest -q -rs
+-p no:cacheprovider tests/unit/test_zones.py tests/unit/test_zone_overlay.py`):
+
+| Check | Commit | Result | Log |
+| --- | --- | --- | --- |
+| Zone timing: the two new tests on `726c7da`'s sources | `726c7da` | 2 failed (entered at frame 50 after 1000 ms, not frame 30 after 1500 ms; ended one frame early) | `01-…`, `04-…` |
+| Zone timing: nearby paths, fixed against the old step time | working tree | the same in every default case; one frame later by frame time; a stall with a gap below the expiry ends at the expiry | `03-…` |
+| The 34 modules that use the zone rules or the core | working tree | 1221 passed, 1 skipped; 50 package tests stopped at setup on the undeclared files | `05-…` |
+| Package modules, the walkthrough and the zone tests, with the bookkeeping | working tree | 307 passed, 2 failed on the counts they pin; after those: 73 passed | `06-…`, `07-…` |
+| The diagnostic's tests before its code | `21c9661` | 6 failed, 1 skipped | `08-…` |
+| The 50 modules the diagnostic can affect | working tree | 1933 passed, 6 skipped, 1 failed (the package name's mark, since refreshed) | `14-…` |
+| The focused set after the holds; the two corrected expectations | working tree | 357 passed, 4 skipped, then 30 passed, 2 skipped | `15-…`, `16-…` |
+| The OpenCV-only tests, with this device's OpenCV (`~/onvif_env`'s cv2 and numpy) | working tree | 4 passed | `13-…`, `15-…` |
+| The drawer and the encoder's hook on synthetic pictures, this device's OpenCV | working tree | 37 of 37 | `12-…` |
+| Full suite, Python 3.10.14, clean clone | `765cb83` | **4474 passed, 10 skipped** (torch, numpy, cv2 not installed) | `90-full-suite-py310-765cb83.txt` |
+| Full suite, Python 3.12.3, clean clone | `765cb83` | **4474 passed, 10 skipped** | `92-full-suite-py312-765cb83.txt` |
+| As CI, package check, Python 3.12.3 | `765cb83` | **252 passed, 49 skipped** (the CUDA 12.6 compiler path hidden) | `95-…-py312-765cb83.txt` |
+| As CI, package check, Python 3.10.14 | `765cb83` | **251 passed, 49 skipped, 1 failed**: the new launch test's stop after Ctrl-C did not end within 60 s (the runtime had not written its stop line); every assertion before it passed | `95-…-py310-765cb83.txt` |
+| That test alone, as CI, Python 3.10, five times | `765cb83` | 5 passed (16-23 s each) | `96-…` |
+| As CI, package check, Python 3.10, repeated | `765cb83` | **252 passed, 49 skipped** | `97-…` |
+| Archive, built twice | `765cb83` | identical: SHA-256 `cdb3f7bd…ef867d2d` | — |
+
+*Not explained:* the one stop that did not end. The runtime's shutdown is bounded at every step and the diagnostic's
+locks are never held across another lock or a wait; the system log shows nothing at that time. If a launch with
+`--zone-overlay` does not end after Ctrl-C, `stop.sh` stops that observation's own guard and runtime, as for any
+launch.
+
+**Archive for the retest** (built from `765cb83`, twice, identical): `sentinel-personal-beta-949da67-mod4d4a11a-r10`,
+SHA-256 `cdb3f7bdff3a287e07a8a068d1eb376e19c25648e9450a7c7fdb8703ef867d2d`, 772,558 bytes, 128 files, in a new
+private folder (`~/sentinel-hardware-rehearsals/beta2-r10-765cb83-20261123T224940Z`, 0700) with the fresh-install
+steps and a retest sheet (`RETEST-SHEET.md`). Not installed: the installation is the operator's.
+
+**The guard stops of both Run B attempts.** The memory guard (`step5_guard.py --step4-headroom`, the accepted limits)
+stops a run when either swap counter changes from its value at launch ("any swap activity", QUICKSTART section 10).
+Both attempts stopped on exactly one page read back from swap (`pswpin` +1, at 124 s and at 223 s). Nothing was
+written to swap during either run (`pswpout` 214,005 throughout, and since before Run A), available memory never fell
+below 5.53 GB (the floor is 2 GiB) and peak pressure was 2.45 GB (the stop is 4.8 GB). About 620 MB of other
+programs' memory sat in swap before every launch, and 554 pages of it came back between Run A and Run B while
+Sentinel was stopped. Since nothing was swapped out during the runs, the page read back belonged to a program that
+was running before the launch; the counter is system-wide and cannot name it. The guard did what it documents. The
+maintainer keeps the swap configuration and the guard's thresholds (2026-11-24): a repeat stop is a result to record.
+
+**What remains unknown** (the cause of the live miss stays open): which stream and frame size Run B decoded; whether
+the zone lies on the tiles in the picture the rule sees; where the foot point was during the stand; whether a
+confirmed box existed then (night-time lighting, a person in a doorway, confidence near 0.4); whether steps ran late
+while the detector missed the person.
+
+**Decisions for the maintainer from this entry:** whether the `sub` profile should refuse, or at least record, a
+decoded picture larger than the sub stream (today it accepts the main stream silently and records no size); whether
+track expiry should be timed by the frames too (a behaviour change, not made); whether the diagnostic should also
+show detections the tracker did not publish (the tracking diagnostic records them, in face-validation runs only); the
+bottom-edge decision (entry 5) now has a concrete case.
+
 **Decisions left open (maintainer's), from all entries.**
 
 - *Core's memory figure* (entry 3). No run of core monitoring alone has been measured. The launcher uses the guard's
@@ -425,33 +555,44 @@ workload, model or notification provider).
   as the accepted launcher did; LIGHTER is offered at both prompts when it fits.
 - *Schema 4 is refused by beta.1* (entry 1); the device-artifacts option stays opt-in, optional features are enabled
   by uncommenting `live.yaml`, the Python environment is still the full pinned set, snapshots stay off (entry 3).
-- *Package bookkeeping:* revision 10, in development, not released; the twelve changed application files (eleven
-  of them changed in revision 10) are declared with these follow-ups' and phase 2's reasons; the package name's
-  modification mark follows them in `QUICKSTART.md`.
+- *Package bookkeeping:* revision 10, in development, not released; the eighteen changed application files
+  (seventeen of them changed in revision 10) are declared with these follow-ups', phase 2's and the doorway
+  investigation's reasons; the package name's modification mark follows them in `QUICKSTART.md`.
 - *Phase 2's* (entry 5): a person cut off by the bottom of the picture is in no zone (a ready one-line fix, if
   wanted); a coverage gap does not end correlation; coverage and delivery are not shown on a case; one store per
   launch (kept) or one per installation; the bounded earlier-runs list; `check.sh` counts zones without naming them.
+- *The doorway investigation's* (entry 6): a decoded picture larger than the sub stream under the `sub` profile
+  (accepted silently, its size not recorded); track expiry by frame time (not changed); showing the detections the
+  tracker did not publish; the bottom-edge decision now has a concrete case.
 
-**Hardware checks pending** (none was made in this handoff; Hemkesh operates the camera):
+**Hardware checks pending** (Hemkesh operates the camera; checks 1 and 7 were begun on r10 `mod41796d5` on
+2026-11-23, entry 6):
 
-1. A core-monitoring launch from this package on the reference device: readiness, frame progress, one zone entry,
-   stop, restart; MemFree, MemAvailable and the guard's readings before and during.
+1. A core-monitoring launch from this package on the reference device. *Done on r10:* Run A ready in 28.8 s,
+   frames progressing (~20 fps captured, ~19.5 processed), a clean stop; memory before the launch and during it
+   recorded by the launcher and the guard (peak pressure 2.45 GB). *Open:* which stream was decoded, a restart, and
+   the figures for this package (`mod4d4a11a`).
 2. Whether the guard's start conditions can be met for core monitoring with a desktop session running, and the
-   core-specific memory figure.
+   core-specific memory figure. *Seen on r10:* met with the desktop running after a page-cache release; both Run B
+   attempts were then stopped by one system-wide swap-in each (entry 6).
 3. The full profile on the reference device after these changes (its launch has never been run from any revision),
    including the LIGHTER offers at the CLOSE and PREPARE prompts and in a desktop terminal.
 4. The supervised two-hour full-stack run, its evidence read by the strict profile.
 5. An installation on a second, independent Jetson.
 6. A real notification delivery (the tester launcher keeps channels off).
-7. The phase-2 journey with the camera, from this package: a named doorway zone, a walk along the footpath in front
-   of it (no case), one entry (one case), the camera unplugged and back (the dashboard through the SSH tunnel says
-   so), the next entry, `stop.sh`, a new launch, and the case found again from the dashboard with its run, ID, time
-   and reason; whether a person close to the camera, cut off by the bottom of the picture, is counted (see the
-   bottom-edge decision).
+7. The phase-2 journey with the camera. *On r10:* the doorway entry recorded nothing (entry 6); the outside pass,
+   feed loss and recovery, the next entry and the restart were not reached.
 
-**Next concrete task.** Hardware checks 1 and 7 with Hemkesh, on this package. Then the release plan's recommended
-next increment, local incident review and correction (V2-53: confirmed, false alarm or uncertain, with history),
-once the bottom-edge decision is made.
+**Next concrete task.** The operator's retest on the package built from `765cb83` (SHA-256 `cdb3f7bd…ef867d2d`):
+a fresh installation in its private folder, then one launch with `--zone-overlay`, and four holds made alone, each
+read on return from the LAST HOLD line, one row per position: the outside control, the centre, the near edge and
+the far edge (the steps and the row sheet are in that folder's `RETEST-SHEET.md`). Before the holds, one screenshot
+records the frame size as decoded and whether the saved polygon lies on the tiles. What each outcome points to: the
+outline off the tiles, the zone drawn on another picture; OUT with the foot under or beside the outline, the foot
+point (a box reaching the picture's bottom, or a zone too small); no hold, NOT CONFIRMED or RESET (expired),
+detection or tracking; ENTERED with an incident, the miss did not repeat; ENTERED without any incident, a fault after
+the rule. Then the phase-2 journey again (check 7), and the release plan's next increment (V2-53) once the
+bottom-edge decision is made.
 
 ## Published beta and documentation checkpoint — 2026-11-17 (Codex)
 
