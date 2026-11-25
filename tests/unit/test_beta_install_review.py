@@ -608,6 +608,10 @@ ZONE_TIMING = ("src/sentinel/media/health.py", "src/sentinel/rules/zones.py", "s
 # Revision 10 (beta.2 doorway): the opt-in zone diagnostic (its option also in rules/zones.py, runtime.py, demo_runtime.py
 # and cli.py, named above)
 ZONE_DIAGNOSTIC = ("src/sentinel/live_preview.py", "src/sentinel/media/jpeg.py", "src/sentinel/zone_overlay.py")
+# Revision 10 (beta.2 incident analytics, increment 1): a zone rule's case states its entries on the dashboard (read
+# and worded in status_page.py; the rule's end reasons and held presences in rules/zones.py, runtime.py,
+# demo_runtime.py and zone_overlay.py, named above)
+ZONE_ENTRIES = ("src/sentinel/incidents/entries.py",)
 NEW_PACKAGE_FILES: tuple = ("lib/launch_gate.py",)  # since revision 9: the read-only reading of the guard's start conditions
 # Revision 10's launcher changes (enrollment-free core monitoring), with the two documents: what differs from revision 9
 CHANGED_PACKAGE_FILES: tuple = (
@@ -645,12 +649,12 @@ def test_the_package_ships_the_corrected_guard_and_names_it_as_changed() -> None
     assert b"PR_SET_CHILD_SUBREAPER" in packaged and b"llama_server_unresolved" in packaged
     assert b"backend.kill(pid, signum)" in accepted and b"backend.kill(" not in packaged  # the cleanup by name is gone
     version = members["VERSION"].decode().splitlines()
-    changed = sorted([GUARD, *ROUTE, VERSION_FILE, PAGE_SCRIPT, *NOTIFY, *ZONE_TIMING, *ZONE_DIAGNOSTIC])
-    assert sorted(build.CHANGED_SINCE_ACCEPTED) == changed and len(changed) == 18
+    changed = sorted([GUARD, *ROUTE, VERSION_FILE, PAGE_SCRIPT, *NOTIFY, *ZONE_TIMING, *ZONE_DIAGNOSTIC, *ZONE_ENTRIES])
+    assert sorted(build.CHANGED_SINCE_ACCEPTED) == changed and len(changed) == 19
     mark = build.modification_mark({path: sha256(members[f"app/{path}"]) for path in changed})
     assert name == f"sentinel-personal-beta-949da67-mod{mark[:7]}-r0-worktree" and version[0] == name
     assert f"accepted_code_commit={build.ACCEPTED}" in version and f"modification_mark={mark}" in version
-    assert ("application=the accepted code with 18 file(s) changed or added after acceptance (below); this is NOT the "
+    assert ("application=the accepted code with 19 file(s) changed or added after acceptance (below); this is NOT the "
             "unchanged accepted build") in version
     assert f"changed_file=app/{GUARD} accepted_sha256={sha256(accepted)} packaged_sha256={sha256(packaged)}" in version
     assert any(line.startswith(f"changed_file_reason=app/{GUARD}: process ownership") for line in version)
@@ -660,7 +664,7 @@ def test_the_package_ships_the_corrected_guard_and_names_it_as_changed() -> None
     # every other application file is the accepted commit's, by content
     application = {path[len("app/"):]: content for path, content in members.items() if path.startswith("app/")}
     assert build.differing(build.blobs(build.ACCEPTED, build.APP_TREE, *build.GUARD_FILES), application) == changed
-    assert (f"unchanged_from_accepted={len(application) - 18} application files: every other file under app/src/sentinel "
+    assert (f"unchanged_from_accepted={len(application) - 19} application files: every other file under app/src/sentinel "
             "and app/benchmarks/runner") in version
     # the fifth: one line of one file, the version string, and the package says so
     was, now = build.git("show", f"{build.ACCEPTED}:{VERSION_FILE}").decode(), members[f"app/{VERSION_FILE}"].decode()
@@ -706,6 +710,54 @@ def test_the_package_ships_the_corrected_guard_and_names_it_as_changed() -> None
     assert ("revision_status=in development: that pre-release's archive is revision 9. Every later revision is made "
             "after it, is not part of it, and has been neither built for release nor published under any name") in version
     assert "The accepted guard itself has already stopped" not in members["start.sh"].decode()
+
+
+def test_the_package_names_the_zone_entries_file_and_what_an_ended_presence_records() -> None:
+    """Beta.2 incident analytics, increment 1: the new file is named as new, with what it does, its bounds and that
+    only synthetic tests have run it; the files it changed say so; and the guide tells a tester what a case states."""
+    build = builder()
+    _, members = build.package_members(0, worktree=True)
+    version = members["VERSION"].decode().splitlines()
+    [path] = ZONE_ENTRIES
+    packaged = members[f"app/{path}"]
+    assert packaged == (REPO / path).read_bytes()
+    assert f"changed_file=app/{path} accepted_sha256=absent (a new file) packaged_sha256={sha256(packaged)}" in version
+
+    def said(prefix: str, about: str) -> str:
+        return next(line for line in version if line.startswith(f"{prefix}=app/{about}: "))
+
+    reason = said("changed_file_reason", path)
+    assert reason.startswith(f"changed_file_reason=app/{path}: a new file: zone entries on the dashboard (revision 10, "
+                             "beta.2 incident analytics, increment 1)")
+    for stated in ("distinct episodes", "two entries that share a case stay two", "the departure unknown and why",
+                   "asks for review only while nobody has acknowledged it", "nothing more is notified",
+                   "the latest 512 evidence rows are read without their payloads", "read only"):
+        assert stated in reason, stated
+    assert said("changed_file_run_with", path) == (
+        f"changed_file_run_with=app/{path}: synthetic tests on the reference device only: synthetic observations, "
+        "frames and tracks on a fake clock, temporary databases, and labelled synthetic replays. No run with a camera "
+        "or a model has used it")
+    rule = said("changed_file_reason", "src/sentinel/rules/zones.py")
+    assert "what an ended presence records (revision 10, beta.2 incident analytics)" in rule
+    assert 'says "left the zone" only when the track was detected outside the zone' in rule
+    assert "is recorded as a video stall" in rule and "which entries and incidents are recorded, are unchanged" in rule
+    page = said("changed_file_reason", "src/sentinel/status_page.py")
+    assert "incidents.recent[].entries, incidents.zones, incidents.review" in page
+    assert "a case that is not a zone rule's, and a page that lists none, are as before" in page
+    assert "it is not part of the status document" in said("changed_file_reason", "src/sentinel/demo_runtime.py")
+    assert "hands the runtime the presences the zone rules hold" in said("changed_file_reason", "src/sentinel/runtime.py")
+    assert "a video stall reset" in said("changed_file_reason", "src/sentinel/zone_overlay.py")
+    guide = " ".join(members["QUICKSTART.md"].decode().split())
+    assert "Zone entries on the dashboard (revision 10; one new file, `app/src/sentinel/incidents/entries.py`" in guide
+    assert "**Needs review** appears only on a case that nobody has acknowledged" in guide
+    assert "A time given as \"at least\" is what was measured, not the length of the visit." in guide
+    assert "a visit while no frame arrives is not recorded at all" in guide
+    assert "a presence is recorded as having left the zone only when the person was detected outside it" in guide
+    assert "eighteen files of the application" in guide and "the one of the zone entries" in guide
+    assert "no camera or model has shown them" in guide
+    readme = " ".join(members["README.md"].decode().split())
+    assert "changes eighteen application files and the launcher" in readme
+    assert "A zone's case states its entries in the dashboard's list" in readme
 
 
 def test_the_version_names_every_file_of_the_route_and_every_package_file_that_changed() -> None:
@@ -817,7 +869,7 @@ def test_the_version_names_every_file_of_the_route_and_every_package_file_that_c
     assert released.endswith("-r10") and build.DEFAULT_REVISION == 10
     guide = members["QUICKSTART.md"].decode()
     assert f"sha256sum -c {released}.tar.gz.sha256\ntar -xzf {released}.tar.gz && cd {released}\n" in guide
-    assert "**Eighteen application files are not the accepted build's.**" in guide and "stops every `llama-server`" not in guide
+    assert "**Nineteen application files are not the accepted build's.**" in guide and "stops every `llama-server`" not in guide
     assert "`app/src/sentinel/web/dashboard.js`" in guide and "mod960fcc3" not in guide  # revision 9's name is not this one's
     for path in NOTIFY:
         assert f"`app/{path}`" in guide, path

@@ -144,6 +144,7 @@ from .identity.window_stage import MIN_FACE_INSIDE_FOR_WINDOWS, WindowSettings
 from .identity.window_stage import prepare as prepare_windows
 from .identity.vault import Secret, VaultError
 from .identity.worker import FaceWorker
+from .incidents.entries import presence_view
 from .incidents.service import IncidentService, RecordOutcome
 from .incidents.snapshots import (
     SNAPSHOT_DIR,
@@ -1119,6 +1120,10 @@ class DemoRuntime:
             "live": self._live_summary(),
             "records": {key: value for key, value in sorted(self.counters.items())
                         if key.startswith(("record_", "annotation_", "enrichment_"))},
+            # Beta.2 incident analytics: what the zone rules hold now (the presences that entered and have not ended,
+            # and the frame time decided up to), with how many observations still wait to be recorded. The status
+            # page reads it with the stored cases (incidents.entries); it is not part of the status document.
+            "zone_presence": presence_view(*self._core.zone_presences(), unrecorded=len(self._pending)),
         }
         if self._controls is not None:  # D99: only with --feature-controls, as every new output key
             snapshot["features"] = self._features_view()

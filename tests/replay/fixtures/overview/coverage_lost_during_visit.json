@@ -1,0 +1,20 @@
+{
+  "name": "coverage_lost_during_visit",
+  "title": "Loss of coverage during a visit: a person is in the door zone when the camera stops delivering frames; the capture gives up 3 s later and reconnects after 10 s; the person left meanwhile",
+  "order": 5,
+  "required": true,
+  "start_utc": "2026-11-25T12:00:00Z",
+  "end_ms": 24000,
+  "zones": [{"zone_id": "door", "rule": "restricted", "polygon": [[0.6, 0.6], [1.0, 0.6], [1.0, 1.0], [0.6, 1.0]], "min_duration_s": 1.0, "gap_tolerance_s": 1.0, "severity": "warning"}],
+  "labels": {"labelled_by": "by hand from the script of the scene (where each person stands and when, and when the camera delivers frames); not from any Sentinel output", "visits": [{"zone": "door", "enters_ms": 2000, "leaves_ms": 9000, "departure_seen": false, "departure_unknown_because": "video_lost", "note": "left at 9.0 s, while no frame was delivered: nobody could see it"}], "coverage_gaps_ms": [[4900, 15000]]},
+  "timeline": [
+    {"event": "timeline", "name": "coverage-lost-during-visit", "description": "Loss of coverage during a visit: a person is in the door zone when the camera stops delivering frames; the capture gives up 3 s later and reconnects after 10 s; the person left meanwhile"},
+    {"at_ms": 0, "event": "connect"},
+    {"at_ms": 0, "event": "frame", "repeat": 10, "every_ms": 100, "persons": []},
+    {"at_ms": 1000, "event": "frame", "repeat": 10, "every_ms": 100, "persons": [{"track": 1, "box": [0.05, 0.2, 0.25, 0.9]}]},
+    {"at_ms": 2000, "event": "frame", "repeat": 30, "every_ms": 100, "persons": [{"track": 1, "box": [0.65, 0.2, 0.85, 0.9]}]},
+    {"at_ms": 8000, "event": "disconnect", "note": "the capture reports the stream as ended"},
+    {"at_ms": 15000, "event": "connect"},
+    {"at_ms": 15000, "event": "frame", "repeat": 90, "every_ms": 100, "persons": []}
+  ]
+}

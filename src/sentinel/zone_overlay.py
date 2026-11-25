@@ -66,6 +66,7 @@ from .rules.zones import (
     OUTSIDE_SCHEDULE,
     PREDICTION,
     RESET,
+    STALLED,
     STARTED,
     ZoneDecision,
 )
@@ -101,8 +102,8 @@ POINT_COLOURS = {STARTED: GREEN, COUNTING: GREEN, ENTERED: CYAN, INSIDE: CYAN, O
 # A track has one cross however many zones decided on it: the decision that says most about a zone it is in.
 _RANK = {ENTERED: 6, INSIDE: 6, STARTED: 5, COUNTING: 5, NOT_CONFIRMED: 3, OUTSIDE_SCHEDULE: 3, OUTSIDE: 1}
 _WHY = {GAP: "no in-zone detection for over {tol:.2f} s", EXPIRED: "track expired", NO_VIDEO: "no fresh video",
-        NEW_EPOCH: "stream reconnected"}
-_SHORT_WHY = {GAP: "gap", EXPIRED: "expired", NO_VIDEO: "no video", NEW_EPOCH: "reconnected"}
+        NEW_EPOCH: "stream reconnected", STALLED: "no frame after its last detection (video stalled)"}
+_SHORT_WHY = {GAP: "gap", EXPIRED: "expired", NO_VIDEO: "no video", NEW_EPOCH: "reconnected", STALLED: "stalled"}
 _HOLD_WORDS = {ENTERED: "ENTERED", "counting": "IN, not long enough", NOT_CONFIRMED: "NOT CONFIRMED",
                OUTSIDE_SCHEDULE: "OUTSIDE SCHEDULE", OUTSIDE: "OUT"}
 

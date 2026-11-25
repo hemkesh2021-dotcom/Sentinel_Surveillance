@@ -55,7 +55,7 @@ from sentinel.rules.zones import ZoneObservation
 from sentinel.scene.analyzer import RecentImages, ThreadedSceneAnalyzer
 from sentinel.scene.chat import CHAT_ADMISSION, PICTURE_KEEP_S, ChatAdmission, ChatQuestion
 from sentinel.scene.roi import PIN_KEEP_S
-from sentinel.status_page import read_incident, render_incident_html
+from sentinel.status_page import build_status, read_incident, read_store, render_incident_html
 from sentinel.storage.database import Database
 from sentinel.tracking.tracker import PersonTracker, RawTrack, TrackerError
 
@@ -429,6 +429,106 @@ def test_nobody_on_fresh_video_reads_empty_and_creates_nothing(tmp_path) -> None
     assert h.live()["occupancy"] == Occupancy.EMPTY.value
     assert h.outbox_rows() == []
     assert h.runtime.snapshot()["degraded"] == []
+
+
+# ---------------------------------------------------------------- zone entries on the overview (beta.2 analytics)
+
+
+def overview_case(h: Harness, snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The one case as the dashboard's overview states it: the runtime's status first, then the database (the status
+    page's own order)."""
+    snapshot = h.runtime.snapshot() if snapshot is None else snapshot
+    status = build_status(snapshot, read_store(h.db.path, presence=snapshot.get("zone_presence")), h.clock.utc_now())
+    assert "zone_presence" not in status  # the rules' presence facts are not part of the status document
+    [case] = status["incidents"]["recent"]
+    return case
+
+
+def test_the_overview_follows_an_entry_from_the_rule_firing_to_the_departure(tmp_path) -> None:
+    """A person stands in the doorway and walks out. The case is on the overview, at the zone's own severity, from the
+    step that recorded the entry, as "in the zone now" with its measured time so far; the time grows while they stay;
+    when they are measured outside it, the same entry says how long they were in the zone and that they left. One
+    entry throughout, and no call for review at any moment."""
+    h = Harness(tmp_path, config=make_config(zones=[{**DOORWAY, "severity": "critical"}]))
+    before_entry = h.runtime.snapshot()
+    states = []
+    for _ in range(20):  # 1.4 s at about 14 frames a second
+        h.frame(standing(0.45, 0.935), dt=0.07)
+        if h.rows("SELECT 1 FROM incidents"):
+            states.append(overview_case(h))
+    first = states[0]
+    assert (first["severity"], first["status"], first["zone_id"]) == ("critical", "open", "Doorway")
+    assert first["entries"]["episodes"] == 1 and first["entries"]["review"] is None
+    [entry] = first["entries"]["shown"]
+    assert (entry["state"], entry["cause"], entry["unseen_ms"]) == ("present", None, 0)  # measured on this frame
+    assert 1000 <= entry["dwell_ms"] < 1100
+    dwells = [state["entries"]["shown"][0]["dwell_ms"] for state in states]
+    assert dwells == sorted(dwells) and dwells[-1] - dwells[0] == 70 * (len(states) - 1)  # measured, frame by frame
+    assert all(state["entries"]["shown"][0]["state"] == "present" for state in states)
+    # a page that pairs an older status (from before the entry) with the database of now claims nothing more than
+    # that no departure is recorded yet: never "in the zone" from a guess, never an unknown departure
+    stale = overview_case(h, before_entry)["entries"]
+    assert (stale["shown"][0]["state"], stale["review"]) == ("no_end_yet", None)
+    stepping_out = []
+    for _ in range(20):  # walks out: measured outside the zone for longer than the gap tolerance
+        h.frame(standing(0.8, 0.7), dt=0.07)
+        stepping_out.append(overview_case(h)["entries"]["shown"][0])
+    held = [entry for entry in stepping_out if entry["state"] == "present"]  # kept for the gap tolerance, and it says
+    assert [entry["unseen_ms"] for entry in held] == [70 * n for n in range(1, len(held) + 1)] and len(held) == 14
+    assert {entry["dwell_ms"] for entry in held} == {dwells[-1]}  # no time in the zone is added while outside it
+    left = overview_case(h)
+    assert left["entries"]["episodes"] == 1 and left["entries"]["review"] is None
+    [entry] = left["entries"]["shown"]
+    assert (entry["state"], entry["cause"], entry["dwell_ms"]) == ("left", None, dwells[-1])
+    assert h.runtime.snapshot()["zone_presence"]["present"] == {}
+    assert h.rows("SELECT phase, reason FROM incident_evidence ORDER BY evidence_seq")[1] == (
+        "ended", "presence in zone 'Doorway' ended: left the zone")
+    assert len(h.outbox_rows()) == 1  # the existing policy: one alert for the case, none for its end
+
+
+def test_an_end_that_is_still_waiting_to_be_recorded_is_not_an_unknown_departure(tmp_path) -> None:
+    """The database refuses writes for a moment just as the person leaves: the rule no longer holds the presence and
+    its end is not stored yet. The overview keeps "no departure recorded yet" (the runtime says an observation is
+    waiting) and calls for no review; once the end is recorded it says the person left."""
+    h = Harness(tmp_path, config=make_config(zones=[DOORWAY]), flaky={"before": 0})
+    for _ in range(20):
+        h.frame(standing(0.45, 0.935), dt=0.07)
+    assert overview_case(h)["entries"]["shown"][0]["state"] == "present"
+    h.incidents.before = 1000  # every write fails from here
+    seen = []
+    for _ in range(20):
+        h.frame(standing(0.8, 0.7), dt=0.07)
+        seen.append(overview_case(h)["entries"])
+    waiting = h.runtime.snapshot()
+    assert waiting["zone_presence"]["present"] == {} and waiting["zone_presence"]["unrecorded"] == 1
+    assert waiting["components"]["incidents"]["pending_signals"] == 1
+    assert {entries["shown"][0]["state"] for entries in seen} == {"present", "no_end_yet"}
+    assert all(entries["review"] is None for entries in seen)
+    h.incidents.before = 0
+    h.idle(2.0)  # past the retry delay: the waiting end is recorded
+    assert overview_case(h)["entries"]["shown"][0]["state"] == "left"
+
+
+def test_a_video_stall_during_a_visit_leaves_the_departure_unknown_and_asks(tmp_path) -> None:
+    """Coverage is lost while a person is in the doorway: no frame arrives any more. Their track ends when it expires,
+    recorded as a stall, not as a detector that lost them. The entry stays with its measured time as a lower bound,
+    the overview says the departure was not observed because video was lost, and the open case asks whether they
+    left."""
+    h = Harness(tmp_path, config=make_config(zones=[DOORWAY]))
+    for _ in range(30):  # 2.1 s in the zone
+        h.frame(standing(0.45, 0.935), dt=0.07)
+    measured = overview_case(h)["entries"]["shown"][0]
+    assert measured["state"] == "present"
+    for _ in range(8):  # 2 s without a frame
+        h.idle(0.25)
+    case = overview_case(h)
+    [entry] = case["entries"]["shown"]
+    assert (entry["state"], entry["cause"], entry["dwell_ms"]) == ("departure_unknown", "video_lost", measured["dwell_ms"])
+    assert case["entries"]["review"] == {"question": "departure_unknown", "entries": 1, "cause": "video_lost",
+                                         "last_in_zone_utc": entry["last_in_zone_utc"]}
+    assert h.rows("SELECT reason FROM incident_evidence WHERE phase = 'ended'") == [
+        ("presence in zone 'Doorway' ended: no frame arrived after its last detection (video stalled)",)]
+    assert len(h.outbox_rows()) == 1  # nothing more is notified for the unknown departure
 
 
 # ---------------------------------------------------------------- reconnect and epochs

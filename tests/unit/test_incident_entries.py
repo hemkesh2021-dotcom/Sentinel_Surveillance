@@ -1,0 +1,520 @@
+"""Beta.2 incident analytics, increment 1: a zone rule's case states its entries on the dashboard's overview.
+
+Synthetic observations in temporary databases: the incident service records them as the runtime would, and the page's
+own reads (``read_store``, ``read_incident``) and renderers say what an operator is shown.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import re
+import sys
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from sentinel.config import IncidentsConfig, NotificationsConfig
+from sentinel.contracts import FrameKey, TrackKey
+from sentinel.incidents import entries
+from sentinel.incidents.service import IncidentService, RecordOutcome
+from sentinel.incidents.signals import IncidentSignal, SignalPhase, signal_from_zone
+from sentinel.media.clock import NS_PER_SECOND, FakeClock, MonoInstant
+from sentinel.rules.scene_hazard import Severity
+from sentinel.rules.zones import END_CAUSES, ZONE_KINDS, ZoneObservation, ZonePhase, ZonePresence
+from sentinel.status_page import (
+    RunRecords,
+    StatusServer,
+    build_status,
+    incident_regions,
+    read_earlier,
+    read_incident,
+    read_store,
+    status_regions,
+)
+from sentinel.storage.database import Database
+
+T0 = datetime(2026, 11, 25, 12, 0, tzinfo=timezone.utc)
+BOOT = "boot-a"
+MONO0 = 1000 * NS_PER_SECOND  # the monotonic clock at T0
+RUNTIME = {"runtime": {"state": "running", "camera_id": "cam-1", "updated_utc": T0.isoformat()}}
+ENTERED_REASON = "confirmed track 1 in restricted zone 'door' for 1.0 s (threshold 1 s); identity not considered"
+END_TEXT = {label: text for text, label in END_CAUSES.items()}  # the rule's own end reasons, by label
+
+
+def mono(at_s: float) -> int:
+    return MONO0 + round(at_s * NS_PER_SECOND)
+
+
+def stamp(at_s: float) -> str:
+    return (T0 + timedelta(seconds=at_s)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def observation(episode: int, phase: str, *, at_s: float, dwell_s: float, why: str = "left the zone", zone: str = "door",
+                boot: str = BOOT, kind: str = "zone.restricted_entry") -> ZoneObservation:
+    """Episode ``episode``'s ENTERED or ENDED observation: its latest in-zone detection ``at_s`` after T0, its first
+    one ``dwell_s`` before that. ``why``: an ENDED observation's reason, after "ended: "."""
+    key = {"camera_id": "cam-1", "boot_id": boot, "run_id": "run-1", "stream_epoch": 1}
+    last = mono(at_s)
+    return ZoneObservation(
+        observation_id=f"zone-{zone}-{episode}.{phase}", episode_id=f"zone-{zone}-{episode}", kind=kind,
+        phase=ZonePhase(phase), zone_id=zone, zone_revision="rev1", severity=Severity.WARNING,
+        track=TrackKey(**key, track_id=episode), first_source=FrameKey(**key, frame_seq=round((at_s - dwell_s) * 10)),
+        last_source=FrameKey(**key, frame_seq=round(at_s * 10)), first_mono_ns=last - round(dwell_s * NS_PER_SECOND),
+        last_mono_ns=last, observed_utc=T0 + timedelta(seconds=at_s), duration_ms=round(dwell_s * 1000),
+        reason=ENTERED_REASON if phase == "entered" else f"presence in zone {zone!r} ended: {why}")
+
+
+def entered(episode: int, at_s: float, **fields: Any) -> ZoneObservation:
+    """The entry: the presence began ``at_s`` after T0 and qualified 1.0 s later."""
+    return observation(episode, "entered", at_s=at_s + 1.0, dwell_s=1.0, **fields)
+
+
+def ended(episode: int, at_s: float, dwell_s: float, why: str = "left the zone", **fields: Any) -> ZoneObservation:
+    """Its end: the presence that began ``at_s`` after T0 was last measured in the zone ``dwell_s`` later."""
+    return observation(episode, "ended", at_s=at_s + dwell_s, dwell_s=dwell_s, why=why, **fields)
+
+
+class Store:
+    def __init__(self, tmp_path: Path, name: str = "sentinel.db") -> None:
+        self.path = tmp_path / name
+        self.db = Database.open(self.path)
+        self.clock = FakeClock(utc=T0)
+        self.service = IncidentService(self.db, self.clock, incidents=IncidentsConfig(),
+                                       notifications=NotificationsConfig(channels=["telegram"]))
+
+    def record(self, *observations: ZoneObservation) -> list[RecordOutcome]:
+        return [self.service.record(signal_from_zone(o)).outcome for o in observations]
+
+    def cases(self, **read: Any) -> list[dict[str, Any]]:
+        return read_store(self.path, **read)["incidents"]["recent"]
+
+    def case(self, **read: Any) -> dict[str, Any]:
+        [case] = self.cases(**read)
+        return case
+
+    def overview(self, **read: Any) -> str:
+        """What the dashboard's incident list shows, as the text an operator reads."""
+        return text_of(status_regions(build_status(RUNTIME, read_store(self.path, **read), T0))["incidents"])
+
+
+@pytest.fixture
+def store(tmp_path: Path):
+    made = Store(tmp_path)
+    yield made
+    made.db.close()
+
+
+def text_of(markup: str) -> str:
+    """The text a page shows, on one line (a tag is a space; none before punctuation)."""
+    return re.sub(r" ([.,;:])", r"\1", " ".join(html.unescape(re.sub(r"<[^>]+>", " ", markup)).split()))
+
+
+def presence(*held: tuple[int, float], at_s: float, boot: str = BOOT, zone: str = "door", unseen_s: float = 0.0,
+             **fields: int) -> dict[str, Any]:
+    """The running rules' ``presence_view``: decided up to ``at_s``; each held presence's episode and span so far, its
+    latest in-zone detection ``unseen_s`` before ``at_s``."""
+    last = at_s - unseen_s
+    view = entries.presence_view(
+        MonoInstant(boot, mono(at_s)),
+        [ZonePresence(zone, f"zone-{zone}-{episode}", mono(last - span_s), mono(last)) for episode, span_s in held])
+    assert view is not None
+    return {**view, **fields}
+
+
+# ---------------------------------------------------------------- what an entry's record says
+
+
+def test_an_entry_is_shown_when_it_is_recorded_and_its_end_adds_the_measured_dwell(store: Store) -> None:
+    """The case appears with its entry as soon as the rule's observation is recorded; the ENDED observation of the same
+    episode changes that entry (the dwell, and that the person was seen leaving) and never counts as another."""
+    assert store.record(entered(1, at_s=2.0)) == [RecordOutcome.CREATED]
+    case = store.case()
+    assert (case["severity"], case["status"], case["zone_id"]) == ("warning", "open", "door")  # as configured
+    assert case["entries"] == {
+        "rule": "restricted", "episodes": 1, "at_least": False, "departure_unknown": 0, "review": None,
+        "shown": [{"entered_utc": stamp(3.0), "began_utc": stamp(2.0), "dwell_ms": 1000, "unseen_ms": None, "last_in_zone_utc": None,
+                   "state": "no_end_yet", "cause": None}]}
+    assert "Zone door 1 qualifying entry from 12:00:02.000 UTC in zone at least 1.0 s; no departure recorded yet" \
+        in store.overview()
+
+    assert store.record(ended(1, at_s=2.0, dwell_s=3.1)) == [RecordOutcome.ENDED_NOTED]
+    case = store.case()
+    assert case["entries"]["episodes"] == 1 and case["entries"]["review"] is None
+    assert case["entries"]["shown"] == [{
+        "entered_utc": stamp(3.0), "began_utc": stamp(2.0), "dwell_ms": 3100, "unseen_ms": None, "last_in_zone_utc": stamp(5.1),
+        "state": "left", "cause": None}]
+    overview = store.overview()
+    assert "Zone door 1 qualifying entry from 12:00:02.000 UTC in zone 3.1 s, then left" in overview
+    assert "Needs review" not in overview and "none needs review" in overview
+
+
+def test_a_repeated_observation_is_not_another_entry(store: Store) -> None:
+    """The runtime may hand an observation over again (no acknowledgment, a restart): the count stays one. So does it
+    for a record that holds a second row of an episode under another observation ID (not written by this build's
+    incident service: the count is of episode IDs, not of rows)."""
+    first, last = entered(1, at_s=2.0), ended(1, at_s=2.0, dwell_s=3.1)
+    assert store.record(first, first, last, last, first) == [
+        RecordOutcome.CREATED, RecordOutcome.DUPLICATE, RecordOutcome.ENDED_NOTED, RecordOutcome.DUPLICATE,
+        RecordOutcome.DUPLICATE]
+    before = store.case()["entries"]
+    assert (before["episodes"], before["shown"][0]["state"], before["shown"][0]["dwell_ms"]) == (1, "left", 3100)
+    with store.db.write() as c:  # the same episode's rows once more, as another writer might have stored them
+        c.execute("""INSERT INTO observations (observation_id, incident_id, outcome, recorded_utc)
+                     SELECT observation_id || '.again', incident_id, outcome, recorded_utc FROM observations""")
+        c.execute("""INSERT INTO incident_evidence (incident_id, observation_id, episode_id, kind, phase, severity,
+                         observed_utc, reason, payload)
+                     SELECT incident_id, observation_id || '.again', episode_id, kind, phase, severity, observed_utc,
+                            reason, payload FROM incident_evidence""")
+    assert store.case()["entries"] == before
+    assert "1 qualifying entry" in store.overview()
+
+
+def test_two_entries_that_share_one_case_stay_two(store: Store) -> None:
+    """A second entry within the merge window joins the case; the overview still lists both, each with its own start,
+    dwell and end, and the roll-up counts distinct entries per zone and rule."""
+    outcomes = store.record(entered(1, at_s=2.0), ended(1, at_s=2.0, dwell_s=3.0),
+                            entered(2, at_s=20.0), ended(2, at_s=20.0, dwell_s=4.5))
+    assert outcomes == [RecordOutcome.CREATED, RecordOutcome.ENDED_NOTED, RecordOutcome.JOINED,
+                        RecordOutcome.ENDED_NOTED]
+    case = store.case()
+    assert case["entries"]["episodes"] == 2
+    assert [(e["began_utc"], e["dwell_ms"], e["state"]) for e in case["entries"]["shown"]] == [
+        (stamp(2.0), 3000, "left"), (stamp(20.0), 4500, "left")]
+    document = read_store(store.path)["incidents"]
+    assert document["zones"] == [{"zone_id": "door", "rule": "restricted", "episodes": 2, "at_least": False,
+                                  "cases": 1, "review": 0}] and document["review"] == 0
+    overview = store.overview()
+    assert "Zone entries in the loaded cases: door (restricted zone): 2 entries in 1 case none needs review" in overview
+    assert ("Zone door 2 qualifying entries from 12:00:02.000 UTC in zone 3.0 s, then left "
+            "from 12:00:20.000 UTC in zone 4.5 s, then left") in overview
+
+
+@pytest.mark.parametrize("label, cause, clause", [
+    ("no_video", "video_lost", "departure not observed: video was lost (stall, outage or disconnect)"),
+    ("stalled", "video_lost", "departure not observed: video was lost (stall, outage or disconnect)"),
+    ("new_epoch", "reconnected", "departure not observed: the stream reconnected"),
+    ("expired", "track_lost", "departure not observed: the track was lost (not detected for the track expiry period)"),
+    ("undetected", "not_detected",
+     "departure not observed: the person was no longer detected (longer than the gap tolerance)"),
+    ("not_confirmed", "track_unconfirmed", "departure not observed: the track was no longer confirmed"),
+    (None, "end_unreadable", "departure unknown: its end is recorded in a form this build does not read"),
+])
+def test_a_departure_nobody_measured_is_unknown_and_the_entry_stays(store: Store, label: str | None, cause: str,
+                                                                    clause: str) -> None:
+    """A lost track, lost video or a reconnect ends the presence without a measured departure: the entry already
+    observed stays, with its measured time as a lower bound and the reason, and the unresolved case asks whether the
+    person left. Acknowledging the case answers that: the uncertainty stays stated, the call for review goes."""
+    why = END_TEXT[label] if label is not None else "walked into the garden"  # a text this build does not write
+    store.record(entered(1, at_s=2.0), ended(1, at_s=2.0, dwell_s=2.9, why=why))
+    case = store.case()
+    assert case["entries"]["shown"] == [{
+        "entered_utc": stamp(3.0), "began_utc": stamp(2.0), "dwell_ms": 2900, "unseen_ms": None, "last_in_zone_utc": stamp(4.9),
+        "state": "departure_unknown", "cause": cause}]
+    assert (case["entries"]["episodes"], case["entries"]["departure_unknown"]) == (1, 1)
+    assert case["entries"]["review"] == {"question": "departure_unknown", "entries": 1, "cause": cause,
+                                         "last_in_zone_utc": stamp(4.9)}
+    overview = store.overview()
+    assert f"from 12:00:02.000 UTC in zone at least 2.9 s; {clause}" in overview
+    assert (f"Needs review Did this person leave door? {clause[0].upper()}{clause[1:]}; last measured in the zone "
+            "12:00:04.900 UTC.") in overview
+    assert "1 needs review" in overview and read_store(store.path)["incidents"]["review"] == 1
+
+    store.service.acknowledge(case["incident_id"], actor="operator", reason="checked the room")
+    case = store.case()
+    assert case["status"] == "acknowledged" and case["entries"]["review"] is None
+    assert case["entries"]["shown"][0]["state"] == "departure_unknown"  # still unknown, and said so
+    overview = store.overview()
+    assert clause in overview and "Needs review" not in overview and "none needs review" in overview
+
+
+def test_every_end_reason_the_rule_writes_has_a_stated_outcome() -> None:
+    """No reason the zone rule can end a presence with falls through to "not readable"."""
+    readable = {entries.LEFT, entries.SCHEDULE_ENDED, entries.DEPARTURE_UNKNOWN}
+    for text, label in END_CAUSES.items():
+        entry = entries._entry("e", {"entered": (1, stamp(1.0), ENTERED_REASON),
+                                     "ended": (2, stamp(3.0), f"presence in zone 'door' ended: {text}")},
+                               (entries.NO_END_YET, None), None)
+        assert entry["state"] in readable and entry["cause"] != entries.END_UNREADABLE, label
+        assert (entry["state"] == entries.LEFT) == (text == "left the zone"), label  # only a measured departure
+
+
+def test_a_zone_schedule_that_ends_is_not_a_departure_and_asks_nothing(store: Store) -> None:
+    store.record(entered(1, at_s=2.0), ended(1, at_s=2.0, dwell_s=30.0, why="outside the zone's schedule"))
+    case = store.case()["entries"]
+    assert (case["shown"][0]["state"], case["shown"][0]["cause"], case["departure_unknown"], case["review"]) == (
+        "schedule_ended", None, 0, None)
+    assert "in zone 30.0 s until its schedule ended; still in the zone then" in store.overview()
+
+
+def test_a_long_stay_is_stated_in_minutes(store: Store) -> None:
+    store.record(entered(1, at_s=2.0), ended(1, at_s=2.0, dwell_s=185.4))
+    assert "in zone 3 min 05 s, then left" in store.overview()
+
+
+# ---------------------------------------------------------------- an entry without a recorded end
+
+
+def test_an_entry_without_an_end_is_in_the_zone_now_only_while_the_running_rule_holds_it(store: Store) -> None:
+    """The database cannot tell an entry whose presence continues from one whose end was never written. With what the
+    running rules hold (read before the database), it is in the zone now, with its measured time so far; without any
+    runtime facts nothing more is claimed than that no departure is recorded yet."""
+    store.record(entered(1, at_s=2.0))
+    assert (store.case()["entries"]["shown"][0]["state"], store.case()["entries"]["review"]) == ("no_end_yet", None)
+    held = store.case(presence=presence((1, 12.4), at_s=14.4))["entries"]
+    assert held["shown"] == [{"entered_utc": stamp(3.0), "began_utc": stamp(2.0), "dwell_ms": 12400, "unseen_ms": 0,
+                              "last_in_zone_utc": None, "state": "present", "cause": None}]
+    assert held["review"] is None and held["departure_unknown"] == 0
+    assert ("from 12:00:02.000 UTC still in the zone at the last report, 12.4 s so far"
+            in store.overview(presence=presence((1, 12.4), at_s=14.4)))
+
+
+def test_a_presence_the_rule_still_holds_after_the_person_stepped_out_is_not_called_in_the_zone(store: Store) -> None:
+    """The rule keeps a presence for the gap tolerance after its latest in-zone detection. A person measured outside
+    the zone for the last 0.8 s is not "still in the zone": the overview says for how long they have not been
+    measured in it, and nothing as "now" (the page's own freshness bar says when its report is old)."""
+    store.record(entered(1, at_s=2.0))
+    stepped_out = presence((1, 3.1), at_s=5.9, unseen_s=0.8)
+    [entry] = store.case(presence=stepped_out)["entries"]["shown"]
+    assert (entry["state"], entry["dwell_ms"], entry["unseen_ms"]) == ("present", 3100, 800)
+    overview = store.overview(presence=stepped_out)
+    assert ("from 12:00:02.000 UTC in zone 3.1 s so far; not measured in it for the last 0.8 s, at the last report"
+            in overview)
+    assert "still in the zone" not in overview and " now" not in overview
+
+
+def test_an_entry_the_rule_no_longer_holds_and_never_ended_has_an_unknown_departure(store: Store) -> None:
+    """The rule has decided past the entry and does not hold its presence, and no end was recorded (its observation
+    was dropped): the departure is unknown, the entry stays, and the case asks."""
+    store.record(entered(1, at_s=2.0))
+    case = store.case(presence=presence(at_s=40.0))["entries"]
+    assert (case["shown"][0]["state"], case["shown"][0]["cause"], case["shown"][0]["dwell_ms"]) == (
+        "departure_unknown", "end_not_recorded", 1000)
+    assert case["review"] == {"question": "departure_unknown", "entries": 1, "cause": "end_not_recorded",
+                              "last_in_zone_utc": None}
+    overview = store.overview(presence=presence(at_s=40.0))
+    assert ("in zone at least 1.0 s; departure unknown: no end was recorded, and the rule no longer follows this "
+            "presence") in overview
+    assert ("Needs review Did this person leave door? Departure unknown: no end was recorded, and the rule no longer "
+            "follows this presence.") in overview
+
+
+@pytest.mark.parametrize("view", [
+    {"at_s": 2.5},  # the status is older than the case's newest entry (it qualified at 3.0 s)
+    {"at_s": 40.0, "unrecorded": 1},  # an observation still waits to be recorded: it may be this entry's end
+    {"at_s": 40.0, "omitted": 2},  # more presences are held than the status lists
+])
+def test_an_undecidable_status_never_calls_for_review(store: Store, view: dict[str, Any]) -> None:
+    """A page read between a step's record and the next status, a database that is briefly behind, or a full list:
+    none of them may turn an entry into an unknown departure. It stays "no departure recorded yet" until a status
+    decides it."""
+    store.record(entered(1, at_s=2.0))
+    case = store.case(presence=presence(**view))["entries"]
+    assert (case["shown"][0]["state"], case["shown"][0]["cause"], case["review"]) == ("no_end_yet", None, None)
+
+
+def test_an_entry_from_another_start_of_the_runtime_is_a_record_that_ends(store: Store) -> None:
+    """The rule that observed it is gone (the runtime was restarted on the same database): its end will never be
+    written. The same holds for a finished run's record. Neither is called "in the zone", even by an episode ID."""
+    store.record(entered(1, at_s=2.0))
+    other = presence((1, 9.0), at_s=40.0, boot="boot-b")
+    for read in ({"presence": other}, {"presence": presence(at_s=40.0, boot="boot-b")}):
+        case = store.case(**read)["entries"]
+        assert (case["shown"][0]["state"], case["shown"][0]["cause"]) == ("departure_unknown", "record_ends")
+        assert case["review"]["cause"] == "record_ends"
+    assert "in zone at least 1.0 s; departure unknown: the record ends without one" in store.overview(presence=other)
+    detail = read_incident(store.path, store.case()["incident_id"], finished=True)
+    assert detail["entries"]["shown"][0]["cause"] == "record_ends"
+
+
+def test_an_end_whose_entry_row_is_missing_still_counts_one_entry(store: Store) -> None:
+    """An incomplete record (the entry's row is gone, its end is there): the entry is kept, timed from its end."""
+    store.record(entered(1, at_s=2.0), ended(1, at_s=2.0, dwell_s=3.1))
+    with store.db.write() as c:
+        c.execute("DELETE FROM incident_evidence WHERE phase = 'entered'")
+    case = store.case()["entries"]
+    assert case["episodes"] == 1
+    assert case["shown"] == [{"entered_utc": None, "began_utc": stamp(2.0), "dwell_ms": 3100, "unseen_ms": None,
+                              "last_in_zone_utc": stamp(5.1), "state": "left", "cause": None}]
+
+
+def test_an_observation_this_build_cannot_read_is_counted_and_not_measured(tmp_path: Path) -> None:
+    """A stored payload that is not this build's zone observation: the entry is counted and timed by its row; no
+    dwell is stated."""
+    store = Store(tmp_path)
+    try:
+        store.service.record(IncidentSignal(
+            observation_id="zone-x.entered", episode_id="zone-x", camera_id="cam-1", kind="zone.restricted_entry",
+            phase=SignalPhase.ENTERED, zone_id="door", rule_revision="rev1", severity=Severity.WARNING,
+            title="Person in restricted zone 'door'", observed_utc=T0, boot_id=BOOT, observed_mono_ns=MONO0,
+            reason="test", payload="{}", notifiable=True))
+        assert store.case()["entries"]["shown"] == [{
+            "entered_utc": stamp(0.0), "began_utc": None, "dwell_ms": None, "unseen_ms": None, "last_in_zone_utc": None,
+            "state": "no_end_yet", "cause": None}]
+        assert "from 12:00:00.000 UTC time in the zone not readable; no departure recorded yet" in store.overview()
+    finally:
+        store.db.close()
+
+
+# ---------------------------------------------------------------- bounds, and cases of other kinds
+
+
+def test_a_case_with_many_entries_lists_the_latest_and_counts_all(store: Store) -> None:
+    """Twelve entries in one case: all counted, the three latest listed, an unknown departure among the older ones
+    still asked about."""
+    for n in range(12):
+        why = END_TEXT["expired"] if n == 4 else "left the zone"
+        store.record(entered(n, at_s=10.0 * n), ended(n, at_s=10.0 * n, dwell_s=2.0, why=why))
+    case = store.case()["entries"]
+    assert (case["episodes"], case["at_least"], case["departure_unknown"]) == (12, False, 1)
+    assert [e["began_utc"] for e in case["shown"]] == [stamp(90.0), stamp(100.0), stamp(110.0)]
+    assert case["review"] == {"question": "departure_unknown", "entries": 1, "cause": "track_lost",
+                              "last_in_zone_utc": stamp(42.0)}
+    overview = store.overview()
+    assert "Zone door 12 qualifying entries 1 without an observed departure the latest 3 listed" in overview
+    assert "last measured in the zone 12:00:42.000 UTC" in overview
+
+
+def test_a_case_beyond_the_rows_read_reports_its_count_as_a_lower_bound(store: Store, monkeypatch) -> None:
+    monkeypatch.setattr(entries, "ROWS_READ", 8)
+    for n in range(6):  # twelve rows; the latest eight are read: four whole entries
+        store.record(entered(n, at_s=10.0 * n), ended(n, at_s=10.0 * n, dwell_s=2.0))
+    case = store.case()["entries"]
+    assert (case["episodes"], case["at_least"], len(case["shown"])) == (4, True, 3)
+    assert "at least 4 qualifying entries" in store.overview()
+    assert "door (restricted zone): at least 4 entries in 1 case" in store.overview()
+
+
+def test_reading_a_case_takes_two_queries_whatever_its_size(store: Store) -> None:
+    """Bounded work for the Jetson: one query for the case's latest rows (without payloads) and one for the payloads
+    of the entries listed."""
+    for n in range(40):
+        store.record(entered(n, at_s=10.0 * n), ended(n, at_s=10.0 * n, dwell_s=2.0))
+    statements: list[str] = []
+    connection = store.db.connection
+    connection.set_trace_callback(statements.append)
+    try:
+        case = entries.case_entries(connection, store.case()["incident_id"], "zone.restricted_entry", "open")
+    finally:
+        connection.set_trace_callback(None)
+    assert case is not None and case["episodes"] == 40
+    assert len(statements) == 2 and "payload" not in statements[0] and statements[1].count("?") == 0
+    assert len(re.findall(r"\d+", statements[1].split(" IN ")[1])) == 2 * entries.ENTRIES_SHOWN  # six payloads only
+
+
+def test_a_case_that_is_not_a_zone_rules_is_shown_as_before(store: Store) -> None:
+    """The scene model's advisory has no zone entries: its item and the document are unchanged."""
+    store.service.record(IncidentSignal(
+        observation_id="hazard-1.entered", episode_id="hazard-1", camera_id="cam-1",
+        kind="scene.fire_smoke_candidate", phase=SignalPhase.ENTERED, zone_id=None, rule_revision="hazard-vlm-only-1",
+        severity=Severity.WARNING, title="Possible fire or smoke (scene model only, unconfirmed)", observed_utc=T0,
+        boot_id=BOOT, observed_mono_ns=MONO0, reason="test", payload="{}", notifiable=False))
+    document = read_store(store.path)["incidents"]
+    assert set(document) == {"unresolved", "recent"} and "entries" not in document["recent"][0]
+    overview = store.overview()
+    assert "qualifying" not in overview and "Zone entries" not in overview and "eeds review" not in overview
+    assert "entries" not in read_incident(store.path, document["recent"][0]["incident_id"])
+
+
+def test_what_the_running_rules_hold_is_listed_up_to_a_bound() -> None:
+    assert entries.presence_view(None, []) is None  # before the rules' first evaluation
+    held = [ZonePresence("door", f"zone-{n}", mono(0.0), mono(n * 0.5)) for n in range(entries.PRESENCES_LISTED + 3)]
+    view = entries.presence_view(MonoInstant(BOOT, mono(99.0)), held, unrecorded=2)
+    assert view == {"boot_id": BOOT, "evaluated_mono_ns": mono(99.0), "omitted": 3, "unrecorded": 2,
+                    "present": {f"zone-{n}": [n * 500, 99_000 - n * 500] for n in range(entries.PRESENCES_LISTED)}}
+
+
+# ---------------------------------------------------------------- the pages and their documents
+
+
+def test_a_cases_own_page_states_its_entries_and_its_question(store: Store) -> None:
+    store.record(entered(1, at_s=2.0), ended(1, at_s=2.0, dwell_s=3.0),
+                 entered(2, at_s=20.0), ended(2, at_s=20.0, dwell_s=2.9, why=END_TEXT["no_video"]))
+    detail = read_incident(store.path, store.case()["incident_id"])
+    assert detail["entries"]["episodes"] == 2 and detail["entries"]["review"]["cause"] == "video_lost"
+    summary = text_of(incident_regions({"generated_utc": T0.isoformat(), **detail})["summary"])
+    assert "Entries 2 qualifying entries in restricted zone door; 1 without an observed departure." in summary
+    assert ("Needs review Did this person leave door? Departure not observed: video was lost (stall, outage or "
+            "disconnect); last measured in the zone 12:00:22.900 UTC.") in summary
+    assert "from 12:00:02.000 UTC 3.0 s in zone 3.0 s, then left" in summary
+    assert "from 12:00:20.000 UTC 2.9 s in zone at least 2.9 s; departure not observed: video was lost" in summary
+    assert "A tracker that loses a person and finds them again counts two entries." in summary
+
+
+def test_an_earlier_runs_case_states_its_entries_from_its_finished_record(tmp_path: Path) -> None:
+    """Beta.2 phase 2's list of earlier runs: an entry whose end that run never recorded is one whose departure is
+    unknown (the record ends), in the list and on the case's page."""
+    root = tmp_path / "observe"
+    (root / "obs-20261125T110000Z" / "db").mkdir(parents=True)
+    (root / "obs-20261125T120000Z" / "db").mkdir(parents=True)
+    earlier = Store(root / "obs-20261125T110000Z" / "db")
+    earlier.record(entered(1, at_s=2.0), ended(1, at_s=2.0, dwell_s=3.0), entered(2, at_s=20.0))
+    earlier.db.close()
+    runs = RunRecords(root=root, current="obs-20261125T120000Z", data="db", database="sentinel.db")
+    view = read_earlier(runs)
+    [case] = view["recent"]
+    assert set(case) == {"incident_id", "kind", "zone_id", "severity", "status", "title", "first_observed_utc",
+                         "last_observed_utc", "created_utc", "run", "entries"}
+    assert [(e["state"], e["cause"]) for e in case["entries"]["shown"]] == [
+        ("left", None), ("departure_unknown", "record_ends")]
+    page = text_of(status_regions(build_status(RUNTIME, read_store(tmp_path / "none.db"), T0) | {"earlier_runs": view})[
+        "incidents"])
+    assert "from 12:00:20.000 UTC in zone at least 1.0 s; departure unknown: the record ends without one" in page
+    assert sorted(p.name for p in (root / "obs-20261125T110000Z" / "db").iterdir()) == [
+        "sentinel.db", "sentinel.db.lock"]  # the earlier run's folder is left as it was
+
+
+def test_the_page_reads_the_runtimes_status_before_the_database(tmp_path: Path, monkeypatch) -> None:
+    """The entries compare what the rules hold with the stored cases; that is sound only if the database is read
+    after the status (it is then never older). The overview and a case's page both do so, and the status document
+    does not carry the runtime's presence facts."""
+    store = Store(tmp_path)
+    store.record(entered(1, at_s=2.0))
+    order: list[str] = []
+    held = presence((1, 7.0), at_s=9.0)
+
+    def snapshot() -> dict[str, Any]:
+        order.append("status")
+        return {**RUNTIME, "zone_presence": held}
+
+    import sentinel.status_page as page
+    real_store, real_incident = page.read_store, page.read_incident
+    monkeypatch.setattr(page, "read_store", lambda *a, **k: (order.append("database"), real_store(*a, **k))[1])
+    monkeypatch.setattr(page, "read_incident", lambda *a, **k: (order.append("database"), real_incident(*a, **k))[1])
+    server = StatusServer(0, snapshot, store.path, now=lambda: T0)
+    try:
+        status = server.status()
+        assert order == ["status", "database"]
+        assert status["incidents"]["recent"][0]["entries"]["shown"][0]["state"] == "present"
+        assert "zone_presence" not in status and "zone_presence" not in json.dumps(status)
+        order.clear()
+        detail = server.incident(status["incidents"]["recent"][0]["incident_id"])
+        assert order == ["status", "database"] and detail["entries"]["shown"][0]["dwell_ms"] == 7000
+    finally:
+        server._httpd.server_close()
+        store.db.close()
+
+
+def test_the_status_document_with_entries_fits_the_strict_evidence_profile(store: Store, tmp_path: Path) -> None:
+    """The launcher's status samples are checked against a strict vocabulary: the new fields are in it, with exactly
+    the labels this build writes."""
+    runner = str(Path(__file__).resolve().parents[2] / "benchmarks" / "runner")
+    if runner not in sys.path:
+        sys.path.insert(0, runner)
+    import face_evidence
+
+    assert face_evidence.ENTRY_STATES.values == frozenset(entries.STATES)
+    assert face_evidence.ENTRY_CAUSES.values == frozenset(entries.CAUSES)
+    assert face_evidence.ZONE_RULES.values == frozenset(ZONE_KINDS) == frozenset(entries.RULES.values())
+    store.service._new_id = lambda now: f"inc-{now:%Y%m%dT%H%M%SZ}-{len(store.cases()):012x}"  # the runtime's ID form
+    store.record(entered(1, at_s=2.0), ended(1, at_s=2.0, dwell_s=3.0),
+                 entered(2, at_s=20.0), ended(2, at_s=20.0, dwell_s=2.9, why=END_TEXT["expired"]),
+                 entered(3, at_s=30.0, zone="gate"))
+    for name, read in (("n1", {}), ("n2", {"presence": presence(at_s=90.0)})):
+        status = build_status(RUNTIME, read_store(store.path, **read), T0)
+        assert status["incidents"]["review"] == (1 if name == "n1" else 2)
+        sample = tmp_path / f"status-{name}.json"
+        sample.write_text(json.dumps(status))
+        assert face_evidence.read(sample, "f2").nonconforming == []

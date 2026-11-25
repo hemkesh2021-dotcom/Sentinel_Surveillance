@@ -159,9 +159,10 @@ def test_stall_ends_the_observation_and_a_reconnect_starts_a_new_episode() -> No
     (_, first), (second_ms, second) = run.entered
     [(ended_ms, ended)] = run.ended
     # The person is no longer seen 1 s after the last frame (track expiry), so the
-    # presence ends there; it is not carried through the stall.
+    # presence ends there; it is not carried through the stall. No frame arrived after the
+    # track's last detection: the record says the video stalled, not that the detector lost the person.
     assert ended_ms == last + 1000 and ended.episode_id == first.episode_id
-    assert ended.reason.endswith("track expired (not detected for the track expiry period)")
+    assert ended.reason.endswith("no frame arrived after its last detection (video stalled)")
     # After the reconnect the same tracker ID is a new track in a new epoch: a new episode.
     assert second.track.stream_epoch > first.track.stream_epoch and second.track.track_id == 1
     assert second.episode_id != first.episode_id

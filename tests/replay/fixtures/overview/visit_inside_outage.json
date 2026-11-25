@@ -1,0 +1,18 @@
+{
+  "name": "visit_inside_outage",
+  "title": "Control, an unobservable visit: the camera is disconnected for 9 s, and a person stands in the door zone for 4 s within that time",
+  "order": 7,
+  "required": false,
+  "start_utc": "2026-11-25T12:00:00Z",
+  "end_ms": 20000,
+  "zones": [{"zone_id": "door", "rule": "restricted", "polygon": [[0.6, 0.6], [1.0, 0.6], [1.0, 1.0], [0.6, 1.0]], "min_duration_s": 1.0, "gap_tolerance_s": 1.0, "severity": "warning"}],
+  "labels": {"labelled_by": "by hand from the script of the scene (where each person stands and when, and when the camera delivers frames); not from any Sentinel output", "visits": [{"zone": "door", "enters_ms": 5000, "leaves_ms": 9000, "departure_seen": false, "departure_unknown_because": "video_lost", "note": "entirely inside the outage: no frame shows it"}], "coverage_gaps_ms": [[2900, 12000]]},
+  "timeline": [
+    {"event": "timeline", "name": "visit-inside-outage", "description": "Control, an unobservable visit: the camera is disconnected for 9 s, and a person stands in the door zone for 4 s within that time"},
+    {"at_ms": 0, "event": "connect"},
+    {"at_ms": 0, "event": "frame", "repeat": 30, "every_ms": 100, "persons": []},
+    {"at_ms": 3000, "event": "disconnect"},
+    {"at_ms": 12000, "event": "connect"},
+    {"at_ms": 12000, "event": "frame", "repeat": 80, "every_ms": 100, "persons": []}
+  ]
+}

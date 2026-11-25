@@ -86,6 +86,26 @@ _DIAGNOSTIC_RUN_WITH = (
     "synthetic tests on the reference device only: synthetic frames and tracks, temporary databases, stand-ins for "
     "the camera, the detector and the memory guard; the drawer and the encoder with this device's OpenCV on synthetic "
     "pictures. No run with a camera or a model has used it")
+# Revision 10, beta.2 incident analytics, increment 1 (synthetic observations and labelled replays; temporary databases).
+_ZONE_ENTRIES = (
+    "zone entries on the dashboard (revision 10, beta.2 incident analytics, increment 1): a zone rule's case states, "
+    "in the dashboard's list and on its own page, what its stored rule observations say: how many qualifying entries "
+    "it holds (distinct episodes: a repeated observation or an entry's end never counts as another, and two entries "
+    "that share a case stay two), when each began, the measured time in the zone, and how it ended: seen leaving, "
+    "still held by the running rule, or with the departure unknown and why (lost video, a reconnect, a lost track, a "
+    "record that ends). A case asks for review only while nobody has acknowledged it and an entry's departure is "
+    "unknown; nothing more is notified, and no incident, severity or alert is changed. Per case the latest 512 "
+    "evidence rows are read without their payloads, and the payloads of its three latest entries")
+_END_REASONS = (
+    "what an ended presence records (revision 10, beta.2 incident analytics): the reason of an ENDED observation says "
+    "\"left the zone\" only when the track was detected outside the zone. A track that was still current and not "
+    "detected for longer than the gap tolerance (possible when that is shorter than the track expiry) is recorded as "
+    "not detected, where it was recorded as having left; a track that expired because no frame arrived after its "
+    "last detection is recorded as a video stall, where it was recorded as an expired track. When a presence ends, "
+    "and which entries and incidents are recorded, are unchanged")
+_ENTRIES_RUN_WITH = (
+    "synthetic tests on the reference device only: synthetic observations, frames and tracks on a fake clock, "
+    "temporary databases, and labelled synthetic replays. No run with a camera or a model has used it")
 CHANGED_SINCE_ACCEPTED = {
     "benchmarks/runner/step5_guard.py": (
         "process ownership in the memory guard (session 116, part 40): after a run it signals only processes that "
@@ -114,7 +134,10 @@ CHANGED_SINCE_ACCEPTED = {
         "chat) and for scene analysis with chat as a --chat-validation run without face recognition, and never "
         "for a feature the record does not name; a face validation run on a schema-1 record starts as before. "
         "Revision 10 (beta.2 doorway): " + _ZONE_DIAGNOSTIC + "; this file records the decisions per frame and hands "
-        "the live view each frame once its decisions exist. Without the option nothing differs",
+        "the live view each frame once its decisions exist. Without the option nothing differs. Revision 10 (beta.2 "
+        "incident analytics): the runtime's status snapshot carries what the zone rules hold now (the presences that "
+        "entered and have not ended, at most 16, and the frame time decided up to) for the status page's zone "
+        "entries; it is not part of the status document",
         _ROUTE_RUN_AFTER_A_REAL_RECORD),
     "src/sentinel/cli.py": (
         "the device-artifacts route (session 116, part 41): the option --device-artifacts FILE of `sentinel run`, "
@@ -188,7 +211,10 @@ CHANGED_SINCE_ACCEPTED = {
         "be read is named. An earlier run's database is only read, so that the folder of a run that stopped "
         "cleanly does not change, and the plain /status.json is unchanged. An incident's page names as its opening "
         "observation the incident's first evidence row, not the first entry among the latest rows shown (for a "
-        "case with more rows than shown, that was a later entry). Nothing else of the page is changed",
+        "case with more rows than shown, that was a later entry). Also " + _ZONE_ENTRIES + ": this file reads them "
+        "with each case (the runtime's status before the database), words them, and carries them in /status.json as "
+        "counts, times and fixed labels (incidents.recent[].entries, incidents.zones, incidents.review); a case "
+        "that is not a zone rule's, and a page that lists none, are as before. Nothing else of the page is changed",
         _NOTIFY_RUN_WITH),
     "src/sentinel/chat_evidence.py": (
         "which observations may notify a channel (revision 10, S1/T2): chat's recorded-fact answer about alerts "
@@ -199,18 +225,25 @@ CHANGED_SINCE_ACCEPTED = {
     "src/sentinel/rules/zones.py": (
         _ZONE_TIMING + ": this file documents it; the rule's own logic is unchanged. Also " + _ZONE_DIAGNOSTIC
         + ": given a list, the rule appends each of its decisions to it, beside its logic, which decides exactly as "
-        "without one", _ZONE_RUN_WITH),
+        "without one. Also " + _END_REASONS + "; and the rule lists the presences it holds (entered, not ended) "
+        "and the frame time it has decided up to, for the dashboard's zone entries", _ZONE_RUN_WITH),
     "src/sentinel/runtime.py": (
         _ZONE_TIMING + ": this file passes that time to the zone rules. Also, only when the runtime asks for it, "
-        + _ZONE_DIAGNOSTIC + ": this file collects each step's decisions. Nothing else is changed", _ZONE_RUN_WITH),
+        + _ZONE_DIAGNOSTIC + ": this file collects each step's decisions. Also, for the dashboard's zone entries "
+        "(revision 10, beta.2 incident analytics), it hands the runtime the presences the zone rules hold. Nothing "
+        "else is changed", _ZONE_RUN_WITH),
     "src/sentinel/media/health.py": (
         _ZONE_TIMING + ": this file names the newest frame it was given, read by the runtime for that. Nothing else "
         "is changed", _ZONE_RUN_WITH),
     "src/sentinel/zone_overlay.py": (
         "a new file: " + _ZONE_DIAGNOSTIC + ". It keeps the decisions of the last 64 frames, the foot points of "
         "each hold in progress (at most 600) and the last 8 holds (numbers and fixed labels), plans the marks and "
-        "text of a picture, and draws them with OpenCV only when a picture is made",
+        "text of a picture, and draws them with OpenCV only when a picture is made. It words the zone rule's reason "
+        "for a dwell that a video stall reset (revision 10, beta.2 incident analytics)",
         _DIAGNOSTIC_RUN_WITH),
+    "src/sentinel/incidents/entries.py": (
+        "a new file: " + _ZONE_ENTRIES + ". This file derives those facts from the incident database, read only, "
+        "and from what the running zone rules hold", _ENTRIES_RUN_WITH),
     "src/sentinel/live_preview.py": (
         _ZONE_DIAGNOSTIC + ": only when the runtime gives it a drawing for each frame, the live view asks the encoder "
         "to draw it, and makes no picture for a frame without its own decisions. Without it nothing differs",
@@ -236,18 +269,19 @@ PACKAGE_FILES_CHANGED = {
     "QUICKSTART.md": "revision 10, in development and not released: core monitoring is what a new installation "
                      "starts, with no enrollment, passphrase or optional model; the two optional features, each by "
                      "itself; the read-only Ready state, the bounded wait and the lighter launch; a record that "
-                     "names its features; eighteen application files, not six, named as not the accepted build's; "
+                     "names its features; nineteen application files, not six, named as not the accepted build's; "
                      "this revision's name in the two lines that check and unpack the archive; after a stop and a "
                      "new launch, the dashboard lists the earlier runs' incidents and each incident's page names its "
                      "run, and lost video shows as Degraded and OFFLINE; an incident's page and preview show the "
                      "observation that opened it; zone timing; the zone diagnostic, for one launch "
-                     "(--zone-overlay); revision 10 changes seventeen application files",
+                     "(--zone-overlay); the zone entries a case states on the dashboard, and what an ended presence "
+                     "records; revision 10 changes eighteen application files",
     "README.md": "what revisions 6 to 10 changed: revision 10 is in development, not released; a new installation "
-                 "is core monitoring and needs no enrollment; which steps an optional feature adds; seventeen "
-                 "application files changed in revision 10 (eighteen since the accepted build), checked with synthetic "
+                 "is core monitoring and needs no enrollment; which steps an optional feature adds; eighteen "
+                 "application files changed in revision 10 (nineteen since the accepted build), checked with synthetic "
                  "tests only; a zone edit takes effect at the next launch, and the next launch's dashboard lists the "
                  "earlier runs' incidents; zone timing while a person is measured out of a zone; the opt-in zone "
-                 "diagnostic with its holds",
+                 "diagnostic with its holds; a zone rule's case states its entries on the dashboard",
     "start.sh": "a launch starts what the configuration enables: core monitoring always, face recognition and "
                 "visual chat each only with its adapter. Core monitoring needs the detector engine alone: no "
                 "enrollment, passphrase, face weights, llama.cpp build or scene model is looked for, and the guard "
@@ -477,11 +511,14 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
                "dashboard's incidents of earlier runs and each incident's run, also through the launcher with "
                "synthetic devices in a test browser; an incident's opening observation on its page and in the "
                "dashboard's preview; zone timing and the zone diagnostic, with synthetic frames and tracks and, "
-               "for the diagnostic's drawing, this device's OpenCV on synthetic pictures) alike: "
+               "for the diagnostic's drawing, this device's OpenCV on synthetic pictures; the zone entries a case "
+               "states on the dashboard and what an ended presence records, with synthetic observations and "
+               "labelled synthetic replays) alike: "
                "no file of this "
                "revision that differs from revision 5 (package_files_without_real_device_evidence above, the "
                "application's version file, the dashboard's script, those six files, the guard, the route's "
-               "three files and the six of zone timing and the zone diagnostic) has run a download, a build, an "
+               "three files, the six of zone timing and the zone diagnostic and the zone entries' file) has run a "
+               "download, a build, an "
                "export, a model, a camera or a notification on any "
                "device in the form packaged here\n")
     members["VERSION"] = version.encode()

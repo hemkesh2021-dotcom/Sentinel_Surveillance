@@ -100,6 +100,15 @@ no sessions, roles, API or media. It is reached over an SSH port forward.
   acknowledged, but has no acknowledge action: that is ``sentinel incident
   ack``, run while monitoring is stopped (D68). There is no clip: the page says
   so instead of hiding it.
+- **Zone entries on the overview (beta.2 incident analytics, increment 1).** A case of a zone rule states, in the
+  dashboard's list and on its own page, what its stored rule observations say (``incidents.entries``): how many
+  qualifying entries it holds (distinct episodes; two entries that share a case stay two), when each began, the
+  measured time in the zone, and how it ended: seen leaving, still in the zone, or with the departure unknown and why
+  (lost video, a reconnect, a lost track, a record that ends). It appears when the rule's observation is recorded, at
+  the case's own severity, and changes as later observations arrive. A case asks for review only when nobody has
+  acknowledged it and an entry's departure is unknown: the page names that question. Nothing is notified for it: the
+  channels keep the incident service's policy. The plain ``/status.json`` carries the same facts as numbers, times
+  and fixed labels (``incidents.recent[].entries``, ``incidents.zones``, ``incidents.review``).
 - **Earlier runs (beta.2 phase 2; only with ``sentinel run --earlier-runs DIR``).** The personal-beta package keeps
   one records folder per launch, each with its own database (``RunRecords``). The dashboard lists the latest incidents
   of the earlier runs under their own heading, apart from this run's, and their pages open here, so that a case can be
@@ -146,6 +155,7 @@ from urllib.parse import urlsplit
 from pydantic import ValidationError
 
 from .contracts import Evidence, EvidenceStatus, SourceTimeQuality
+from .incidents import entries as zone_entries
 from .incidents.service import UNRESOLVED, latest_acknowledgment
 from .incidents.snapshots import SNAPSHOT_DIR, SnapshotPolicy, file_name as snapshot_file_name
 from .live_preview import STREAM_WAIT_S, LivePreview, PreviewPicture, frame_facts, parse_token, time_label
@@ -171,6 +181,7 @@ MAX_EARLIER_INCIDENTS = 20
 RUN_NAME = re.compile(r"obs-\d{8}T\d{6}Z")  # the launcher's records folders; any other, a copy among them, is not read
 EARLIER_COLUMNS = ("incident_id", "kind", "zone_id", "severity", "status", "title", "first_observed_utc",
                    "last_observed_utc", "created_utc")
+EARLIER_READ = (*EARLIER_COLUMNS, "last_boot_id", "last_mono_ns")  # the last two for the cases' zone entries only
 EARLIER_NOTE = (f"Incidents that this installation's earlier runs recorded, each run in its own records folder: the "
                 f"latest {MAX_EARLIER_INCIDENTS} from the latest {MAX_EARLIER_RUNS} runs. They are read only; each opens "
                 "its page, which names the run that recorded it. A case of an older run still opens from its address.")
@@ -351,8 +362,10 @@ def delivery_state(status: str, attempts: int, withdrawn: bool = False) -> str:
     return "attempted" if attempts > 0 else "queued"
 
 
-def read_store(db_path: Path) -> dict[str, Any]:
-    """Recent incidents and deliveries from the database, read only."""
+def read_store(db_path: Path, *, presence: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Recent incidents and deliveries from the database, read only. ``presence``: what the running zone rules hold
+    (the runtime status's ``zone_presence``, read before this call), for the cases' zone entries
+    (``incidents.entries``)."""
     try:
         connection = connect_reader(db_path)
     except sqlite3.Error as exc:
@@ -366,15 +379,18 @@ def read_store(db_path: Path) -> dict[str, Any]:
             ).fetchone()[0]
             incidents = [
                 dict(zip(("incident_id", "kind", "zone_id", "severity", "status", "title",
-                          "first_observed_utc", "last_observed_utc", "annotations"), row))
+                          "first_observed_utc", "last_observed_utc", "annotations", "_boot", "_mono"), row))
                 for row in connection.execute(
                     """SELECT i.incident_id, i.kind, i.zone_id, i.severity, i.status, i.title,
                               i.first_observed_utc, i.last_observed_utc,
-                              (SELECT count(*) FROM incident_annotations a WHERE a.incident_id = i.incident_id)
+                              (SELECT count(*) FROM incident_annotations a WHERE a.incident_id = i.incident_id),
+                              i.last_boot_id, i.last_mono_ns
                        FROM incidents i ORDER BY i.created_utc DESC, i.rowid DESC LIMIT ?""",
                     (MAX_INCIDENTS,),
-                )
+                ).fetchall()
             ]
+            for incident in incidents:
+                _add_entries(connection, incident, presence=presence)
             totals = {state: 0 for state in DELIVERY_STATES}
             ambiguous = 0
             columns = _outbox_columns(connection)
@@ -398,9 +414,28 @@ def read_store(db_path: Path) -> dict[str, Any]:
         connection.close()
     return {
         "state": "available",
-        "incidents": {"unresolved": unresolved, "recent": incidents},
+        "incidents": {"unresolved": unresolved, "recent": incidents, **_entries_totals(incidents)},
         "delivery": {"totals": {**totals, "ambiguous": ambiguous}, "recent": deliveries},
     }
+
+
+def _add_entries(c: sqlite3.Connection, incident: dict[str, Any], *, presence: Mapping[str, Any] | None = None,
+                 finished: bool = False) -> None:
+    """A zone rule's case gains ``entries`` (``incidents.entries.case_entries``); the columns read for it are dropped.
+    A case of any other kind is left as it was."""
+    boot_id, last_mono_ns = incident.pop("_boot", None), incident.pop("_mono", None)
+    entries = zone_entries.case_entries(c, incident["incident_id"], incident["kind"], incident["status"],
+                                        boot_id=boot_id, last_mono_ns=last_mono_ns, presence=presence,
+                                        finished=finished)
+    if entries is not None:
+        incident["entries"] = entries
+
+
+def _entries_totals(incidents: list[dict[str, Any]]) -> dict[str, Any]:
+    """Over the loaded cases: distinct entries per zone and rule, and how many cases ask for review. Nothing for a
+    list without a zone rule's case, so that document is as it was."""
+    zones = zone_entries.zone_rollup(incidents)
+    return {"zones": zones, "review": sum(zone["review"] for zone in zones)} if zones else {}
 
 
 OUTBOX_COLUMNS = (
@@ -526,7 +561,7 @@ def read_earlier(runs: RunRecords) -> dict[str, Any]:
             connection = connect_finished(path)
             try:
                 rows = connection.execute(
-                    f"SELECT {', '.join(EARLIER_COLUMNS)} FROM incidents ORDER BY created_utc DESC, rowid DESC LIMIT ?",
+                    f"SELECT {', '.join(EARLIER_READ)} FROM incidents ORDER BY created_utc DESC, rowid DESC LIMIT ?",
                     (MAX_EARLIER_INCIDENTS,)).fetchall()
             finally:
                 connection.close()
@@ -534,10 +569,34 @@ def read_earlier(runs: RunRecords) -> dict[str, Any]:
             unreadable.append({"run": name, "problem": f"database_unreadable:{type(exc).__name__}"})
             continue
         read += 1
-        found += [{**dict(zip(EARLIER_COLUMNS, row)), "run": name} for row in rows]
+        found += [{**dict(zip((*EARLIER_COLUMNS, "_boot", "_mono"), row)), "run": name} for row in rows]
     found.sort(key=lambda item: (str(item["created_utc"]), item["run"]), reverse=True)
     older = len(runs.earlier(None)) - len(listed)  # runs with records beyond the latest ones: not read for the list
-    return {"runs": read, "unreadable": unreadable, "older_runs": older, "recent": found[:MAX_EARLIER_INCIDENTS]}
+    recent = found[:MAX_EARLIER_INCIDENTS]
+    _add_earlier_entries(dict(listed), recent)
+    return {"runs": read, "unreadable": unreadable, "older_runs": older, "recent": recent}
+
+
+def _add_earlier_entries(paths: Mapping[str, Path], recent: list[dict[str, Any]]) -> None:
+    """The zone entries of the earlier runs' cases that are listed, each from its own run's finished record (an entry
+    without a recorded end there stays one whose departure is unknown). A record that can no longer be read leaves
+    its cases as they were listed, without entries."""
+    by_run: dict[str, list[dict[str, Any]]] = {}
+    for item in recent:
+        by_run.setdefault(item["run"], []).append(item)
+    for name, items in by_run.items():
+        try:
+            connection = connect_finished(paths[name])
+            try:
+                for item in items:
+                    _add_entries(connection, item, finished=True)
+            finally:
+                connection.close()
+        except (sqlite3.Error, OSError):
+            pass
+        for item in items:  # whatever happened, the columns read for the entries are not part of the listing
+            item.pop("_boot", None)
+            item.pop("_mono", None)
 
 
 def holds(db_path: Path, incident_id: str, connect: Callable[[Path], sqlite3.Connection]) -> str:
@@ -574,9 +633,12 @@ def earlier_signature(runs: RunRecords) -> tuple[tuple[Any, ...], ...]:
 
 
 def read_incident(db_path: Path, incident_id: str, *,
-                  connect: Callable[[Path], sqlite3.Connection] = connect_reader) -> dict[str, Any]:
+                  connect: Callable[[Path], sqlite3.Connection] = connect_reader,
+                  presence: Mapping[str, Any] | None = None, finished: bool = False) -> dict[str, Any]:
     """One incident's evidence chain, read only. ``state`` is available, not_found or unavailable. ``connect``: how
-    the database is opened (an earlier run's: ``connect_finished``)."""
+    the database is opened (an earlier run's: ``connect_finished``). For a zone rule's case, its entries
+    (``incidents.entries``): ``presence`` is what the running zone rules hold (the runtime status's
+    ``zone_presence``, read before this call); ``finished`` says the database is a finished run's record."""
     if not INCIDENT_ID.fullmatch(incident_id):
         return {"state": "not_found"}
     try:
@@ -586,7 +648,7 @@ def read_incident(db_path: Path, incident_id: str, *,
     try:
         connection.execute("BEGIN")
         try:
-            detail = _incident_detail(connection, incident_id)
+            detail = _incident_detail(connection, incident_id, presence=presence, finished=finished)
         finally:
             connection.execute("COMMIT")
     except sqlite3.Error as exc:
@@ -616,12 +678,18 @@ ANNOTATION_COLUMNS = (
 ATTEMPT_COLUMNS = ("attempt", "started_utc", "finished_utc", "outcome", "detail")
 
 
-def _incident_detail(c: sqlite3.Connection, incident_id: str) -> dict[str, Any]:
+def _incident_detail(c: sqlite3.Connection, incident_id: str, *, presence: Mapping[str, Any] | None = None,
+                     finished: bool = False) -> dict[str, Any]:
     row = c.execute(
         f"SELECT {', '.join(INCIDENT_COLUMNS)} FROM incidents WHERE incident_id = ?", (incident_id,)
     ).fetchone()
     if row is None:
         return {"state": "not_found"}
+    boot_id, last_mono_ns = c.execute(
+        "SELECT last_boot_id, last_mono_ns FROM incidents WHERE incident_id = ?", (incident_id,)).fetchone()
+    entries = zone_entries.case_entries(  # None for a case that is not a zone rule's: the document is as it was
+        c, incident_id, row[INCIDENT_COLUMNS.index("kind")], row[INCIDENT_COLUMNS.index("status")],
+        boot_id=boot_id, last_mono_ns=last_mono_ns, presence=presence, finished=finished)
     # Schema 4 records what may notify. NULL: the incident is kept on this device. An older database does not say.
     local_only = _records_notifiability(c) and c.execute(
         "SELECT notifiable_severity IS NULL FROM incidents WHERE incident_id = ?", (incident_id,)).fetchone()[0]
@@ -671,6 +739,7 @@ def _incident_detail(c: sqlite3.Connection, incident_id: str) -> dict[str, Any]:
         "annotations": annotations,
         "deliveries": {"total": total, "shown": deliveries},
         "snapshot": _snapshot_detail(c, incident_id),
+        **({} if entries is None else {"entries": entries}),
     }
 
 
@@ -1906,9 +1975,147 @@ def _chat_about(view: Mapping[str, Any] | None) -> str:
     return f'<p class=note>{_e(view.get("reason"))}.</p>'
 
 
+# Beta.2 incident analytics (increment 1): a zone rule's case in words, from ``incidents.entries``. Why a departure is
+# unknown, as a clause after "departure not observed:" (the presence ended without one being measured) or "departure
+# unknown:" (its record ends).
+DEPARTURE_NOT_OBSERVED = {
+    zone_entries.VIDEO_LOST: "video was lost (stall, outage or disconnect)",
+    zone_entries.RECONNECTED: "the stream reconnected",
+    zone_entries.TRACK_LOST: "the track was lost (not detected for the track expiry period)",
+    zone_entries.NOT_DETECTED: "the person was no longer detected (longer than the gap tolerance)",
+    zone_entries.TRACK_UNCONFIRMED: "the track was no longer confirmed",
+}
+DEPARTURE_NOT_RECORDED = {
+    zone_entries.RECORD_ENDS: "the record ends without one",
+    zone_entries.END_NOT_RECORDED: "no end was recorded, and the rule no longer follows this presence",
+    zone_entries.END_UNREADABLE: "its end is recorded in a form this build does not read",
+}
+ZONE_RULE_NAMES = {"restricted": "restricted zone", "dwell": "dwell zone"}
+# A presence the rule still holds reads "still in the zone" only if it was measured there this recently; the rule
+# keeps a presence for the gap tolerance after its latest in-zone detection, and the page then says for how long the
+# person has not been measured in the zone. Both are as of the runtime's last report, never "now" (D71).
+SEEN_IN_ZONE_MS = 500
+ENTRIES_NOTE = (
+    "An entry is one continuous presence of one tracked person that lasted the zone's minimum time. Time in zone is "
+    "measured between its first and latest detections in the zone; it is the whole visit only for an entry that was "
+    "seen leaving (detected outside the zone), and a lower bound otherwise. A tracker that loses a person and finds "
+    "them again counts two entries.")
+
+
+def _dwell_text(ms: object) -> str | None:
+    """A measured time in the zone: ``3.1 s``, or minutes and seconds from two minutes on."""
+    if not isinstance(ms, int) or isinstance(ms, bool):
+        return None
+    return f"{ms / 1000:.1f} s" if ms < 120_000 else f"{ms // 60_000} min {ms % 60_000 // 1000:02d} s"
+
+
+def _departure_clause(cause: object) -> str:
+    if cause in DEPARTURE_NOT_OBSERVED:
+        return f"departure not observed: {DEPARTURE_NOT_OBSERVED[cause]}"
+    return f"departure unknown: {DEPARTURE_NOT_RECORDED.get(cause, 'not stated in the record')}"
+
+
+def _entry_text(entry: Mapping[str, Any]) -> str:
+    """What one entry's record says after its start time: the measured time in the zone and how it ended."""
+    state, dwell = entry.get("state"), _dwell_text(entry.get("dwell_ms"))
+    if state == zone_entries.LEFT:
+        return f"in zone {dwell}, then left" if dwell else "left; its time in the zone is not readable"
+    if state == zone_entries.PRESENT:
+        unseen = entry.get("unseen_ms")
+        if isinstance(unseen, int) and unseen > SEEN_IN_ZONE_MS:
+            return (f"in zone {dwell} so far; not measured in it for the last {_dwell_text(unseen)}, at the last "
+                    "report")
+        return f"still in the zone at the last report, {dwell} so far"
+    if state == zone_entries.SCHEDULE_ENDED:
+        return (f"in zone {dwell} until its schedule ended; still in the zone then" if dwell
+                else "still in the zone when its schedule ended")
+    measured = f"in zone at least {dwell}" if dwell else "time in the zone not readable"
+    if state == zone_entries.NO_END_YET:
+        return f"{measured}; no departure recorded yet"
+    return f"{measured}; {_departure_clause(entry.get('cause'))}"
+
+
+def _entry_start(entry: Mapping[str, Any]) -> str:
+    """The time an entry is listed under: its first detection in the zone, or when it qualified."""
+    began = zone_entries.began_or_entered(entry)
+    return f"from {_clock(began)}" if began else "start not recorded"
+
+
+def _entries_count(entries: Mapping[str, Any]) -> str:
+    count = entries.get("episodes") or 0
+    return (f"{'at least ' if entries.get('at_least') else ''}{_e(count)} qualifying "
+            f"{'entry' if count == 1 else 'entries'}")
+
+
+def _review_text(entries: Mapping[str, Any], zone_id: object) -> str:
+    """The question a case asks (``entries['review']``): whether the person of an entry left the zone."""
+    review = entries["review"]
+    several = review.get("entries", 1) > 1
+    last = review.get("last_in_zone_utc")
+    return ((f"{_e(review['entries'])} entries have no observed departure from {_e(zone_id)}. The latest: "
+             if several else f"Did this person leave {_e(zone_id)}? ")
+            + _e(_departure_clause(review.get("cause")).capitalize())
+            + (f"; last measured in the zone {_clock(last)}." if last else "."))
+
+
+def _entries_lines(entries: Mapping[str, Any] | None, zone_id: object) -> str:
+    """A zone rule's case in the dashboard's list: the zone and its count of entries, the latest entries with their
+    start, measured time and end, and the question it asks, if any. Empty for a case of another kind."""
+    if not entries:
+        return ""
+    shown = entries.get("shown") or []
+    earlier = (entries.get("episodes") or 0) - len(shown)
+    unknown = entries.get("departure_unknown") or 0
+    lines = [f"<span class=inc-meta><span>Zone <strong>{_e(zone_id)}</strong></span><span>{_entries_count(entries)}</span>"
+             + (f"<span>{_e(unknown)} without an observed departure</span>" if unknown else "")
+             + (f"<span>the latest {len(shown)} listed</span>" if earlier > 0 else "") + "</span>"]
+    lines += [f"<span class=inc-meta><span>{_entry_start(entry)}</span><span>{_e(_entry_text(entry))}</span></span>"
+              for entry in shown]
+    if entries.get("review"):
+        lines.append(f"<span class=inc-meta>{_badge('warn', 'Needs review', glyph='bell')}"
+                     f"<strong>{_review_text(entries, zone_id)}</strong></span>")
+    return "".join(lines)
+
+
+def _entries_section(entries: Mapping[str, Any] | None, zone_id: object) -> str:
+    """The same facts on a case's own page, under "What happened"."""
+    if not entries:
+        return ""
+    shown = entries.get("shown") or []
+    earlier = (entries.get("episodes") or 0) - len(shown)
+    review = (f"<div class='alertbox k-warn'>{icon('bell')}<div><strong>Needs review</strong>"
+              f"<p>{_review_text(entries, zone_id)}</p></div></div>" if entries.get("review") else "")
+    rows = [[_Markup(_entry_start(entry)), _dwell_text(entry.get("dwell_ms")), _entry_text(entry)] for entry in shown]
+    return (f"<h3>Entries</h3><p class=reason>{_entries_count(entries)} in {_e(ZONE_RULE_NAMES.get(entries.get('rule')))} "
+            f"{_e(zone_id)}"
+            + (f"; {_e(entries['departure_unknown'])} without an observed departure" if entries.get("departure_unknown")
+               else "")
+            + (f"; the latest {len(shown)} are listed here, every one is in the rows below" if earlier > 0 else "")
+            + f".</p>{review}"
+            + _table(["start (UTC)", "measured in zone", "what the record says"], rows, "No entry is listed.")
+            + f"<p class=note>{_e(ENTRIES_NOTE)}</p>")
+
+
+def _zone_totals(incidents: Mapping[str, Any]) -> str:
+    """Above the list: distinct entries per zone and rule over the loaded cases, and how many cases ask for review."""
+    zones = incidents.get("zones") or []
+    if not zones:
+        return ""
+    parts = "".join(
+        f"<span>{_e(zone['zone_id'])} ({_e(ZONE_RULE_NAMES.get(zone['rule']))}): "
+        f"{'at least ' if zone['at_least'] else ''}{_e(zone['episodes'])} "
+        f"{'entry' if zone['episodes'] == 1 else 'entries'} in {_e(zone['cases'])} "
+        f"{'case' if zone['cases'] == 1 else 'cases'}</span>" for zone in zones)
+    review = incidents.get("review") or 0
+    call = (f"{_badge('warn', f'{review} need review' if review != 1 else '1 needs review', glyph='bell')}" if review
+            else "<span>none needs review</span>")
+    return f"<p class=inc-meta><span>Zone entries in the loaded cases:</span>{parts}{call}</p>"
+
+
 def _incident_item(i: Mapping[str, Any], theme: Look | str | None, *, run: str | None = None) -> str:
     """One incident in a dashboard list: a link to its page, with a preview button, or plain text for an ID that has
-    no page. ``run``: the earlier run that recorded it (beta.2 phase 2), named in its line."""
+    no page. ``run``: the earlier run that recorded it (beta.2 phase 2), named in its line. A zone rule's case also
+    states its entries (``_entries_lines``)."""
     incident_id = i["incident_id"]
     meta = (f"<span class=inc-meta><span>first {_clock(i['first_observed_utc'])}</span>"
             f"<span>latest {_clock(i['last_observed_utc'])}</span>"
@@ -1916,7 +2123,7 @@ def _incident_item(i: Mapping[str, Any], theme: Look | str | None, *, run: str |
             + (f"<span>run <span class=mono>{_e(run)}</span></span>" if run is not None else "")
             + "</span>")
     body = (f"<span class=inc-meta>{_severity(i['severity'])}{_status(i['status'])}</span>"
-            f"<span class=inc-title>{_e(i['title'])}</span>"
+            f"<span class=inc-title>{_e(i['title'])}</span>{_entries_lines(i.get('entries'), i.get('zone_id'))}"
             f"<span class=inc-meta><span class=mono>{_e(incident_id)}</span></span>{meta}")
     fields = f'data-status="{_e(i["status"])}" data-severity="{_e(i["severity"])}"'  # D96: the filters' fields
     if isinstance(incident_id, str) and INCIDENT_ID.fullmatch(incident_id):
@@ -2066,7 +2273,8 @@ def status_regions(status: Mapping[str, Any], *, theme: Look | str | None = None
         "incidents-meta": (f"<span class=muted data-loaded={len(recent)}>{_e(incidents.get('unresolved'))} unresolved "
                            f"in {'the' if earlier is None else 'this run' + chr(39) + 's'} database; the latest "
                            f"{len(recent)} of at most {MAX_INCIDENTS} are loaded here</span>"),
-        "incidents": (f"{incident_list}<p class=note>Waiting to be recorded: {_e(recording.get('pending_signals'))}. "
+        "incidents": (f"{_zone_totals(incidents)}{incident_list}<p class=note>Waiting to be recorded: "
+                      f"{_e(recording.get('pending_signals'))}. "
                       f"Limitation: {_e(durability)}.</p>" + ("" if earlier is None else _earlier_runs(earlier, theme))),
         "faces": _faces(status),
         "health": (f"<div class=phead><h2>{icon('shield')}System health</h2>{summary}</div>{problems}"
@@ -2466,7 +2674,8 @@ def incident_regions(detail: Mapping[str, Any], *, theme: Look | str | None = No
             "<p class=note>Saved by an earlier run: the retention above applied only while that run ran.</p>"
             if (detail.get("run") or {}).get("this_run") is False and (detail.get("snapshot") or {}).get("state") == "saved"
             else ""),
-        "summary": f"{why}<div class=wrap><table class=kv>{summary}</table></div>",
+        "summary": (f"{why}{_entries_section(detail.get('entries'), incident['zone_id'])}"
+                    f"<div class=wrap><table class=kv>{summary}</table></div>"),
         "ack": ack,
         "delivery": (f"<p class=note>{len(deliveries['shown'])} of {deliveries['total']} alert rows shown. Delivery is at "
                      "least once: an ambiguous attempt may have reached the chat, and a repeat carries the same incident "
@@ -2648,7 +2857,8 @@ class StatusServer:
         """``with_picture`` (pages only): let the live view encode a picture if one is due. ``for_page`` adds the chat's
         availability, which the plain /status.json does not carry."""
         snapshot = self._page_snapshot if for_page and self._page_snapshot is not None else self._snapshot
-        status = build_status(snapshot(), read_store(self._db_path), self._now(),
+        runtime = snapshot()  # before the database is read: the cases' zone entries compare the two (incidents.entries)
+        status = build_status(runtime, read_store(self._db_path, presence=runtime.get("zone_presence")), self._now(),
                               self.preview_view(with_picture=with_picture))
         if not for_page:
             return status
@@ -2797,13 +3007,16 @@ class StatusServer:
     def incident(self, incident_id: str) -> dict[str, Any]:
         """One incident's document. With ``runs`` (beta.2 phase 2) an incident of an earlier run is found in that run's
         records too, and the document names the run that recorded it (``run``)."""
+        presence = self._snapshot().get("zone_presence")  # before the database is read (incidents.entries)
         if self._runs is None:
-            return {"generated_utc": self._now().isoformat(), **read_incident(self._db_path, incident_id)}
+            return {"generated_utc": self._now().isoformat(),
+                    **read_incident(self._db_path, incident_id, presence=presence)}
         where = self.where(incident_id)
         if isinstance(where, str):
             return {"generated_utc": self._now().isoformat(), "state": where}
         path, connect, run = where
-        detail = read_incident(path, incident_id, connect=connect)
+        detail = (read_incident(path, incident_id, connect=connect, presence=presence) if run["this_run"]
+                  else read_incident(path, incident_id, connect=connect, finished=True))
         return {"generated_utc": self._now().isoformat(), **detail,
                 **({"run": run} if detail["state"] == "available" else {})}
 

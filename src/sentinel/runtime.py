@@ -45,7 +45,7 @@ from .media.clock import Clock, MonoInstant
 from .media.frames import FrameNovelty
 from .media.health import FreshnessMonitor, VideoFreshness, VideoState
 from .rules.scene_hazard import HazardCandidate, SceneHazardRule
-from .rules.zones import ZoneDecision, ZoneObservation, ZoneRules
+from .rules.zones import ZoneDecision, ZoneObservation, ZonePresence, ZoneRules
 from .scene.lane import SceneAnalyzer, SceneLane, SceneLaneSettings
 from .scene.state import CurrentScene, Routing, SceneView, route_evidence
 from .tracking.tracks import TrackTable
@@ -402,6 +402,11 @@ class EdgeCore:
             "identity_reported": len(self._reported),
             **({} if self._retention is None else {"identity_associations": self._retention.tracked}),
         }
+
+    def zone_presences(self) -> tuple[MonoInstant | None, tuple[ZonePresence, ...]]:
+        """What the zone rules hold now, for the runtime's status (incidents.entries): the frame time they have
+        decided up to (None before their first evaluation), and the presences that have entered and not ended."""
+        return self._zones.evaluated, tuple(self._zones.presences())
 
     @property
     def identity_counters(self) -> dict[str, int]:

@@ -310,6 +310,18 @@ PREVIEW_COUNTERS = vocab(  # LivePreview counters
 ZONE_DECISIONS = vocab(  # rules.zones.DECISIONS: what a zone rule did with a track (the zone diagnostic)
     "prediction", "not_new", "not_confirmed", "outside", "outside_schedule", "started", "counting", "entered",
     "inside", "reset", "ended")
+# Beta.2 incident analytics: a zone rule's case as the status page states it (incidents.entries: STATES, CAUSES)
+ENTRY_STATES = vocab("left", "present", "no_end_yet", "schedule_ended", "departure_unknown")
+ENTRY_CAUSES = vocab("video_lost", "reconnected", "track_lost", "not_detected", "track_unconfirmed", "record_ends",
+                     "end_not_recorded", "end_unreadable")
+ZONE_RULES = vocab("restricted", "dwell")  # rules.zones.ZONE_KINDS
+CASE_ENTRIES = {  # incidents.entries.case_entries: counts, times and fixed labels; never a reason text or a track
+    "rule": ZONE_RULES, "episodes": INT, "at_least": BOOL, "departure_unknown": INT,
+    "shown[].entered_utc": maybe(ISO), "shown[].began_utc": maybe(ISO), "shown[].last_in_zone_utc": maybe(ISO),
+    "shown[].dwell_ms": COUNT, "shown[].unseen_ms": COUNT, "shown[].state": ENTRY_STATES,
+    "shown[].cause": maybe(ENTRY_CAUSES),
+    "review": NULL, "review.question": vocab("departure_unknown"), "review.entries": INT,
+    "review.cause": ENTRY_CAUSES, "review.last_in_zone_utc": maybe(ISO)}
 SNAPSHOT_POLICY = {"retention_s": NUM, "quota_bytes": INT, "max_count": INT, "reserve_min_bytes": INT,
                    "reserve_fraction": NUM, "max_bytes": INT, "max_width": INT, "max_height": INT,
                    "jpeg_quality": INT, "prune_interval_s": NUM}  # incidents.snapshots.SnapshotPolicy
@@ -462,7 +474,8 @@ OPTIONAL_STATUS = {  # build_status's preview, and DemoRuntime's preview, snapsh
     "components.preview.zone_overlay.holds[].zones[].dwell_ms": COUNT,
     "components.preview.zone_overlay.holds[].zones[].outcome": vocab(
         "entered", "reset", "ended", "counting", "not_confirmed", "outside_schedule", "outside"),
-    "components.preview.zone_overlay.holds[].zones[].why": maybe(vocab("gap", "expired", "no_video", "new_epoch")),
+    "components.preview.zone_overlay.holds[].zones[].why": maybe(vocab("gap", "expired", "no_video", "new_epoch",
+                                                                         "stalled")),
     "components.snapshots.state": vocab("not_started", "running", "stopped"), "components.snapshots.queued": INT,
     "components.snapshots.held_frames": INT, "components.snapshots.problem": maybe(TEXT),
     "components.snapshots.writer.*": INT, "components.snapshots.store.*": INT,
@@ -893,6 +906,12 @@ STATUS = JsonProfile({  # demo_runtime.DemoRuntime.snapshot through status_page.
     "incidents.recent[].status": INCIDENT_STATUS, "incidents.recent[].title": INCIDENT_TITLE,
     "incidents.recent[].first_observed_utc": ISO, "incidents.recent[].last_observed_utc": ISO,
     "incidents.recent[].annotations": INT,
+    # beta.2 incident analytics: a zone rule's case states its entries; over the loaded cases, distinct entries per
+    # zone and rule, and how many cases ask for review (absent from a page that lists no zone rule's case)
+    **{f"incidents.recent[].entries.{k}": v for k, v in CASE_ENTRIES.items()},
+    "incidents.zones[].zone_id": maybe(TEXT), "incidents.zones[].rule": ZONE_RULES,
+    "incidents.zones[].episodes": INT, "incidents.zones[].at_least": BOOL, "incidents.zones[].cases": INT,
+    "incidents.zones[].review": INT, "incidents.review": INT,
     "delivery.totals.*": INT, "delivery.recent[].outbox_id": INT, "delivery.recent[].incident_id": INCIDENT_ID,
     "delivery.recent[].channel": TEXT, "delivery.recent[].message_kind": TEXT, "delivery.recent[].state": TEXT,
     "delivery.recent[].attempts": INT, "delivery.recent[].in_flight": BOOL, "delivery.recent[].ambiguous": BOOL,

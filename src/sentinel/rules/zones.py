@@ -16,6 +16,19 @@ track in one zone is an *episode*:
   the zone for longer than ``gap_tolerance``, the track is no longer current,
   the video is not fresh (stall, outage) or the stream reconnected.
 
+An ENDED observation's reason says what was measured, and ``end_cause`` reads it
+back as a fixed label (the incident analytics and the dashboard use it): "left
+the zone" only when the track was detected outside the zone after its last
+detection in it. A track that is still current but was not detected again for
+longer than ``gap_tolerance`` (possible when that is shorter than the track
+expiry) ended "not detected for longer than the gap tolerance": nobody measured
+a departure. A track that expired says whether frames went on arriving without
+it ("track expired": the detector no longer found the person) or none arrived
+after its last detection ("video stalled": coverage was lost before the capture
+reported a disconnect). ``presences`` lists the presences that have entered and
+not ended, as the rule holds them now, for a reader that must tell "still in
+the zone" from "its end was never recorded".
+
 Durations come from source ingest times on the monotonic clock, so they do not
 move with wall-clock steps: the runtime (``EdgeCore``) passes the ingest time of
 the newest frame it was given as ``now``, so a step that runs late does not end a
@@ -106,12 +119,32 @@ STARTED, COUNTING, ENTERED, INSIDE, RESET, ENDED = "started", "counting", "enter
 DECISIONS = (PREDICTION, NOT_NEW, NOT_CONFIRMED, OUTSIDE, OUTSIDE_SCHEDULE, STARTED, COUNTING, ENTERED, INSIDE,
              RESET, ENDED)
 # Why a presence stopped (RESET and ENDED): no in-zone detection for longer than gap_tolerance, or the track is no
-# longer current.
+# longer current (EXPIRED, STALLED, NO_VIDEO, NEW_EPOCH).
 GAP, EXPIRED, NO_VIDEO, NEW_EPOCH = "gap", "expired", "no_video", "new_epoch"
+# The track expired, and no frame had arrived after its last detection: the video stalled (``now`` is frame time in
+# the runtime). EXPIRED is a track that expired while frames arrived without it.
+STALLED = "stalled"
 _NOT_IN_ZONE = {"track not confirmed": NOT_CONFIRMED, "left the zone": OUTSIDE,
                 "outside the zone's schedule": OUTSIDE_SCHEDULE}
+_STALLED = "no frame arrived after its last detection (video stalled)"
 _GONE = {"no fresh video (stall, outage or disconnect)": NO_VIDEO, "stream reconnected (new epoch)": NEW_EPOCH,
-         "track expired (not detected for the track expiry period)": EXPIRED}
+         "track expired (not detected for the track expiry period)": EXPIRED, _STALLED: STALLED}
+# A presence that ended after the gap tolerance with no detection of its track since the last one in the zone: the
+# track was still current (predicted), so nothing was measured outside the zone. Not a departure.
+UNDETECTED = "undetected"
+_UNDETECTED = "not detected for longer than the gap tolerance"
+# How a presence that had entered ended, by the text its ENDED observation's reason ends with (end_cause): OUTSIDE (it
+# was measured outside the zone: it left), NOT_CONFIRMED, OUTSIDE_SCHEDULE, UNDETECTED, NO_VIDEO, NEW_EPOCH, EXPIRED,
+# STALLED.
+END_CAUSES = {**_NOT_IN_ZONE, **_GONE, _UNDETECTED: UNDETECTED}
+_ENDED = " ended: "
+
+
+def end_cause(reason: str) -> str | None:
+    """How a presence ended, from its ENDED observation's reason: one of END_CAUSES' labels, or None for a text this
+    build does not write (another build's, or not an ENDED reason)."""
+    _, found, why = reason.rpartition(_ENDED)
+    return END_CAUSES.get(why) if found else None
 
 
 @dataclass(frozen=True)
@@ -140,13 +173,25 @@ class ZoneDecision:
     unseen_ms: int | None = None
 
 
+@dataclass(frozen=True)
+class ZonePresence:
+    """A presence that has entered and not ended, as its rule holds it now (numbers and IDs only)."""
+
+    zone_id: str
+    episode_id: str
+    first_mono_ns: int  # its first in-zone detection
+    last_mono_ns: int  # its latest in-zone detection
+
+
 @dataclass
 class _Episode:
     episode_id: str
     first: TrackObservation
     last: TrackObservation  # latest in-zone detection
     entered: bool = False
-    out_reason: str = "left the zone"  # why the latest detection did not count as in the zone
+    # Why the track's latest detection did not count as in the zone; None while it has had no detection since its
+    # latest one in the zone (it is in the zone, or only predicted: nothing was measured outside it).
+    out_reason: str | None = None
 
 
 class ZoneRule:
@@ -167,6 +212,12 @@ class ZoneRule:
     def active_episodes(self) -> int:
         return len(self._episodes)
 
+    def presences(self) -> list[ZonePresence]:
+        """The presences that have entered and not ended (at most one per current track)."""
+        return [ZonePresence(self.zone.zone_id, episode.episode_id, episode.first.observed_mono_ns,
+                             episode.last.observed_mono_ns)
+                for episode in self._episodes.values() if episode.entered]
+
     def evaluate(
         self,
         tracks: Sequence[TrackObservation],
@@ -182,7 +233,8 @@ class ZoneRule:
         for key in list(self._episodes):
             if key not in current:
                 episode = self._episodes.pop(key)
-                why = self._gone_reason(key, live)
+                # no frame since this track's latest detection: it expired because the video stalled
+                why = self._gone_reason(key, live, stalled=now.ns <= self._seen.get(key, -1))
                 out += self._ended(episode, why)
                 if trace is not None:
                     trace.append(self._stopped(key, episode, _GONE[why], now.ns))
@@ -197,7 +249,7 @@ class ZoneRule:
         for key, episode in list(self._episodes.items()):
             if now.ns - episode.last.observed_mono_ns > self.zone.gap_tolerance_ns:
                 del self._episodes[key]
-                out += self._ended(episode, episode.out_reason)
+                out += self._ended(episode, episode.out_reason or _UNDETECTED)
                 if trace is not None:
                     trace.append(self._stopped(key, episode, GAP, now.ns))
         return out
@@ -217,7 +269,7 @@ class ZoneRule:
             return out
         if episode is not None and track.observed_mono_ns - episode.last.observed_mono_ns > self.zone.gap_tolerance_ns:
             del self._episodes[key]
-            out += self._ended(episode, episode.out_reason)
+            out += self._ended(episode, episode.out_reason or _UNDETECTED)
             if trace is not None:
                 trace.append(self._stopped(key, episode, GAP, track.observed_mono_ns))
             episode = None
@@ -229,7 +281,7 @@ class ZoneRule:
         elif episode.entered:
             label = INSIDE
         episode.last = track
-        episode.out_reason = "left the zone"
+        episode.out_reason = None
         if not episode.entered and track.observed_mono_ns - episode.first.observed_mono_ns >= self.zone.min_duration_ns:
             episode.entered = True
             label = ENTERED
@@ -282,7 +334,7 @@ class ZoneRule:
         return None
 
     @staticmethod
-    def _gone_reason(key: TrackKey, live: StreamIdentity | None) -> str:
+    def _gone_reason(key: TrackKey, live: StreamIdentity | None, *, stalled: bool = False) -> str:
         if live is None:
             return "no fresh video (stall, outage or disconnect)"
         if (key.camera_id, key.boot_id, key.run_id, key.stream_epoch) != (
@@ -292,6 +344,8 @@ class ZoneRule:
             live.stream_epoch,
         ):
             return "stream reconnected (new epoch)"
+        if stalled:
+            return _STALLED
         return "track expired (not detected for the track expiry period)"
 
     def _ended(self, episode: _Episode, why: str) -> list[ZoneObservation]:
@@ -352,10 +406,21 @@ class ZoneRules:
 
     def __init__(self, zones: Sequence[ZoneConfig]) -> None:
         self._rules = [ZoneRule(zone) for zone in zones if zone.enabled]
+        self._evaluated: MonoInstant | None = None
 
     @property
     def active_episodes(self) -> int:
         return sum(rule.active_episodes for rule in self._rules)
+
+    @property
+    def evaluated(self) -> MonoInstant | None:
+        """The ``now`` of the latest ``evaluate`` (None before the first): every detection up to it has been decided
+        on, so an entry observed at or before it is among ``presences()`` unless its presence has ended since."""
+        return self._evaluated
+
+    def presences(self) -> list[ZonePresence]:
+        """Every zone's presences that have entered and not ended."""
+        return [presence for rule in self._rules for presence in rule.presences()]
 
     def evaluate(
         self,
@@ -367,4 +432,5 @@ class ZoneRules:
         out: list[ZoneObservation] = []
         for rule in self._rules:
             out += rule.evaluate(tracks, live, now, trace)
+        self._evaluated = now
         return out

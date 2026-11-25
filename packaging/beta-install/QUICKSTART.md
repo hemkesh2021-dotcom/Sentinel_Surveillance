@@ -26,7 +26,7 @@ what it starts.
 llama.cpp build, no device-artifacts record, no observation data. For core monitoring you download the detector
 weights, build the detector engine and record it, on your own device; an optional feature adds its own files.
 
-**Eighteen application files are not the accepted build's.** The package's name carries a modification mark (`-mod…`)
+**Nineteen application files are not the accepted build's.** The package's name carries a modification mark (`-mod…`)
 for that reason, and `VERSION` names each of them with the accepted and the packaged SHA-256, and every file of the
 package itself that changed since revision 9. Everything else under `app/` equals `949da67`.
 
@@ -81,6 +81,17 @@ package itself that changed since revision 9. Everything else under `app/` equal
   a new file, `app/src/sentinel/live_preview.py` and `app/src/sentinel/media/jpeg.py`, and its option in
   `rules/zones.py`, `runtime.py`, `demo_runtime.py` and `cli.py`, all named above): the live view's pictures show
   what the zone rule saw and decided. Without the option nothing of it runs.
+- Zone entries on the dashboard (revision 10; one new file, `app/src/sentinel/incidents/entries.py`, and in
+  `status_page.py`, `rules/zones.py`, `runtime.py`, `demo_runtime.py` and `zone_overlay.py`, all named above): a
+  zone's case says, in the dashboard's list and on its own page, how many qualifying entries it holds, when each
+  began, the measured time in the zone, and how it ended: seen leaving, still held by the rule, or with the
+  departure unknown and why (section 9). It is read from the observations already stored; no incident, severity or
+  alert is changed, and nothing more is notified.
+- What an ended presence records (revision 10; in `rules/zones.py`): a presence is recorded as having left the zone
+  only when the person was detected outside it. Before, a person who was merely no longer detected, in a zone whose
+  `gap_tolerance_s` is shorter than the track expiry, was recorded as having left; and a presence that ended
+  because no frame arrived any more was recorded as an expired track, where it now says that the video stalled.
+  When a presence ends, and which entries are recorded, are unchanged.
 
 **What has run where.** Revision 5 of this package ran for real on the reference device, without a camera: the
 installation, the Python environment, the downloads, both builds, the record of the built files, its verification
@@ -89,9 +100,9 @@ installation's own cache locations, `guarded-build.sh`). Revision 7 changed the 
 and notice files. Revision 8 corrected the release designation and the version string, and how two documents name
 the licence file. Revision 9, the archive of the pre-release v2.0.0-beta.1, changed one file of the application:
 the dashboard's script (above). This revision, 10, is in development after that archive and has not been released;
-it changes seventeen files of the application (the six that decide which observations may notify a channel, the
-guard and the three files of the device-artifacts route, the dashboard's script again, the three of zone timing
-and the three of the zone diagnostic, all above) and the
+it changes eighteen files of the application (the six that decide which observations may notify a channel, the
+guard and the three files of the device-artifacts route, the dashboard's script again, the three of zone timing,
+the three of the zone diagnostic and the one of the zone entries, all above) and the
 launcher: core monitoring from a new
 installation, with no enrollment (sections 7 to 9). `VERSION`
 lists the files; **those changes were verified offline only**, with temporary directories and stand-ins, the
@@ -224,8 +235,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod4d4a11a-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod4d4a11a-r10.tar.gz && cd sentinel-personal-beta-949da67-mod4d4a11a-r10
+sha256sum -c sentinel-personal-beta-949da67-modbbad6dd-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-modbbad6dd-r10.tar.gz && cd sentinel-personal-beta-949da67-modbbad6dd-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -567,6 +578,16 @@ nothing else on the Jetson until `OBS_exit`.
   read only, and each incident's page names the run, by that folder, that recorded it; a case of an older run still
   opens from its address. Lost video shows as Degraded (`video stale`, then `video offline`) and OFFLINE in the
   live view, until frames arrive again.
+- **What a zone's case says in the list.** Each case of a zone states its entries without being opened: how many
+  qualifying entries it holds (an entry is one continuous presence of one tracked person that lasted the zone's
+  minimum time), and for the latest three when each began and what its record says: `in zone 3.1 s, then left`
+  (the person was detected outside the zone afterwards: the whole visit was measured); `still in the zone at the
+  last report, 12.4 s so far`; or `in zone at least 2.9 s; departure not observed: video was lost` (also: the track
+  was lost, the stream reconnected, the person was no longer detected, or the record ends). A time given as "at
+  least" is what was measured, not the length of the visit. **Needs review** appears only on a case that nobody has
+  acknowledged and that holds an entry whose departure is unknown, with the question: did this person leave the
+  zone? Nothing else asks for a decision. A tracker that loses a person and finds them again counts two entries, and
+  a visit while no frame arrives is not recorded at all: the list does not say that video was lost meanwhile.
 - **A zone diagnostic, for one launch (opt-in).** When a zone does not record what you expect, launch once with
   `--zone-overlay` added: `bash ~/sentinel-beta/package/start.sh --device-artifacts
   ~/sentinel-beta-data/config/device-artifacts.json --zone-overlay` (`check.sh` takes it too). Every picture of the
@@ -711,7 +732,10 @@ package's launcher and runtime with synthetic devices, in a test browser (a stop
 found again); and an incident's opening observation on its page and in the dashboard's preview, checked with a
 synthetic case and in a test browser. Zone timing, and the zone diagnostic with its holds, checked with synthetic
 frames and tracks, the diagnostic also through the package's launcher and runtime with synthetic devices, and its
-drawing with this device's OpenCV on synthetic pictures. **Nothing that
+drawing with this device's OpenCV on synthetic pictures. The zone entries a case states on the dashboard, and what
+an ended presence records, checked with synthetic observations in temporary databases and with seven labelled
+synthetic replays (an outside pass, an entry, repeated observations, two entries in one case, lost video during a
+visit, a lost track, a visit while no frame arrives); no camera or model has shown them. **Nothing that
 revisions 6, 7, 8, 9 or 10 changed has run a download, a build, an export, a model or a camera on any device.**
 
 **Not verified:** anything on another device; stock JetPack 6 on Ubuntu 22.04 (JetPack's `python3-libnvinfer`
