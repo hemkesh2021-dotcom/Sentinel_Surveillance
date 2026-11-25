@@ -1,6 +1,6 @@
 # Sentinel v2 — implementation status
 
-## Beta.2 fix handoff — 2026-11-22 to 2026-11-24 (Claude Code)
+## Beta.2 fix handoff — 2026-11-22 to 2026-11-26 (Claude Code)
 
 Branch `codex/beta2-core`, base `2f99eec44b887b554a4cb4442c654d8e9c77bddf` (public `master`; its `src/` and
 `packaging/` equal the tag `v2.0.0-beta.1`, `59be406`). Source of the work: the beta.2 fix handoff and release plan
@@ -11,7 +11,7 @@ system was touched; nothing is pushed, tagged, built for release or published.**
 Selected packages, in the order committed: (1) S1/T2, a model-only smoke warning stays local; (2) E22 with S3, a
 zone edit opens a linked successor incident; (3) P1/E26/O2/O1, enrollment-free core monitoring; (4) the
 follow-ups from two independent reviews of those three commits, one commit per area; (5) the release plan's phase
-2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
+2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
 be wrong is marked *Corrected*, and entry 4 says what changed. Hardware checks and the next task are at the end.
 
 ### 1. S1/T2: a scene-model-only smoke warning stays on the device
@@ -542,6 +542,185 @@ track expiry should be timed by the frames too (a behaviour change, not made); w
 show detections the tracker did not publish (the tracking diagnostic records them, in face-validation runs only); the
 bottom-edge decision (entry 5) now has a concrete case.
 
+### 7. Incident analytics, increment 1: a zone's case states its entries on the overview (one commit)
+
+**Request (the maintainer, 2026-11-25).** On the existing dashboard, show a qualifying restricted-zone entry at its
+configured priority as soon as the rule fires and update it as evidence arrives: the zone, the time, the number of
+qualifying entries, the measured dwell or the end reason, and a link to the case. Ordinary movement asks nothing of
+the operator; a call for review only for a specific unanswered question; the existing notification policy. Reuse
+the stored rule observations, their episode IDs and the case grouping. Compare the current and proposed dashboards
+on labelled synthetic replays in a temporary database. Camera and models off; the doorway retest stays deferred.
+
+**Before.** The overview listed a case with its severity, status, title and its first and latest times. How many
+entries it held, how long each lasted and whether anyone was seen leaving were only in the rows of the case's page
+(Technical provenance). Every case had to be opened to say what happened.
+
+**Now (`incidents/entries.py`, read and worded by `status_page.py`).** A zone rule's case states, in the list and on
+its own page:
+
+- the zone and the number of **qualifying entries**: distinct episode IDs among the case's stored observations. A
+  repeated observation is dropped by the incident service as before; an entry's ENDED observation changes that entry
+  and is never another; two entries that share a case stay two. Above the list: distinct entries per zone and rule
+  over the loaded cases, and how many cases ask for review;
+- for the latest three entries, when each began (its first in-zone detection) and what its record says:
+  `in zone 3.1 s, then left`; `still in the zone at the last report, 12.4 s so far`; `in zone 3.1 s so far; not
+  measured in it for the last 0.8 s, at the last report`; `in zone at least 2.9 s; departure not observed: video was
+  lost (stall, outage or disconnect)`, and likewise for a lost track, a reconnect, a person no longer detected, a
+  track no longer confirmed; `departure unknown: the record ends without one`; `in zone 30.0 s until its schedule
+  ended; still in the zone then`;
+- **Needs review**, with its question (did this person leave the zone?), only on a case that is candidate or open
+  and holds an entry whose departure is unknown. A complete visit, a presence the rule still holds and a zone
+  schedule that ended ask nothing; acknowledging the case clears the call and leaves the uncertainty stated.
+
+It appears at the poll after the rule's observation is recorded, at the case's own severity, and the same list item
+changes as later observations arrive. Nothing is notified for it: the outbox is the incident service's, unchanged
+(one "opened" per case, nothing for an end or a joined entry). `/status.json` carries the same facts as counts,
+times and fixed labels (`incidents.recent[].entries`, `incidents.zones`, `incidents.review`), declared in the strict
+evidence profile; a case that is not a zone rule's, and a page that lists none, are byte-for-byte as before.
+
+**Measured, and what "at least" means.** Dwell is the span between a presence's first and latest in-zone detections
+on the monotonic clock of its boot (`ZoneObservation.duration_ms`): the ENDED observation's once it exists, else
+the ENTERED one's, or the span the running rule reports. It is the whole visit only for an entry that was seen
+leaving; otherwise it is a lower bound and the text says "at least". Times of day are the stored ingest times, for
+display.
+
+**Still in the zone, or never recorded.** The database cannot tell an entry whose presence continues from one whose
+end was never written. The runtime's status snapshot now carries what the zone rules hold (`zone_presence`: the
+presences that entered and have not ended, at most 16, with their span so far and the time since their latest
+in-zone detection; the frame time decided up to; how many observations wait to be recorded). It is not part of the
+status document. The page reads the status first and the database second, so the database is never the older of the
+two. An entry without an end is "still in the zone" only while the rule holds it; "no departure recorded yet" while
+that cannot be decided (no runtime facts, a status older than the case's newest entry, an observation still waiting
+to be recorded, more presences than listed); and "departure unknown" when the rule that observed it no longer holds
+it and nothing was recorded, or is gone (another start of the runtime; a finished run's record, also in the
+earlier-runs list). A database that refuses writes for a moment never produces a call for review (tested through
+the runtime loop).
+
+**Two defects in what an ended presence records, found on the way (each reproduced first).** The overview reads an
+ENDED observation's reason back, so the reason must say what was measured.
+
+1. *"Left the zone" without a measured departure.* In a zone whose `gap_tolerance_s` is shorter than the track
+   expiry (0.5 s against 1.0 s), a person the detector stopped seeing inside the zone, still predicted by the
+   tracker, was recorded as "left the zone". Not reachable with the defaults (1.0 s each: the track expires first).
+   Now: "not detected for longer than the gap tolerance". Two existing tests had pinned the old wording for exactly
+   this case, one of them written on 2026-11-24 (entry 6), and are corrected.
+2. *A video stall recorded as a lost track.* When no frame arrives, a track expires after 1.0 s, before the video is
+   stale (2.0 s) and before the capture reports a disconnect. That end was recorded as "track expired (not detected
+   for the track expiry period)", the same as a person the detector no longer finds while frames arrive. The rule's
+   time is frame time since entry 6, so it can tell them apart: no frame after the track's last detection is now
+   "no frame arrived after its last detection (video stalled)". Two existing tests of the stall are corrected. The
+   zone diagnostic words the new reason (a hold that a stall reset reads `RESET (stalled)`).
+
+When a presence ends, and which entries and incidents are recorded, are unchanged by both. A database written before
+this commit keeps its wording: such a record can still say "left the zone" (case 1) or "track expired" (case 2).
+
+**Bounds.** Per case and page read: one query for its latest 512 evidence rows without payloads (a case with more
+reports its count as "at least"), one for the payloads of the three latest entries; at most 20 cases. Measured on this device with synthetic databases (median of 60 reads of the overview's store read): 1.3 ms for one case; 4.0 ms for 20 cases of one entry each; 12.5 ms for 20 cases of 30 entries each; 53.8 ms at the bound (20 cases of 300 entries each: 512 rows read per case). The read before this commit, which reads no evidence rows, took 1.0 to 1.7 ms on the same databases. A page polls every 2 s. If the bound's cost ever matters, the entries can be kept per case revision (every change to a case raises its revision); not done.
+
+**The comparison (`benchmarks/runner/overview_compare.py`; fixtures in `tests/replay/fixtures/overview/`).** Seven
+synthetic replays on a fake clock, each into a temporary database through the zone rules and the incident service,
+with the runtime's frameless steps every 250 ms and the page polled every 2 s of replay time. Both overviews are
+rendered from the same database at the same moment; "current" is this build's rendering without the entry fields,
+which the code of `fbd6fbc` itself renders byte-identically on every poll and case page (`--baseline-src`, checked).
+The labels are written from each scene's script (each visit's start and end, whether the departure was in view, the
+intervals without frames) and checked against the frames with the zone geometry alone; expected entries are counted
+from the labels, also where Sentinel recorded nothing. One fixed operator procedure reads the text the pages show:
+answer from the overview where a case states its entries, else open the case's page; the answers (how many entries,
+when each began, how long or why unknown) are checked against the labels.
+
+| Replay | Qualifying entries (labelled) | Current: tells from overview | Current: case pages to open | Proposed: tells from overview | Proposed: case pages to open |
+|---|---|---|---|---|---|
+| outside_pass | 0 | yes | 0 | yes | 0 |
+| qualifying_entry | 1 | no | 1 | yes | 0 |
+| duplicate_observations | 1 | no | 1 | yes | 0 |
+| two_entries_one_case | 2 | no | 1 | yes | 0 |
+| coverage_lost_during_visit | 1 | no | 1 | yes | 0 |
+| track_lost_during_visit (control) | 1 | no | cannot (1 opened) | no | cannot (0 opened) |
+| visit_inside_outage (control) | 1 | no | cannot (0 opened) | no | cannot (0 opened) |
+
+On the five requested replays: 4 case pages opened with the current overview, 0 with the proposed one; 5 of 5
+labelled qualifying entries shown as entries of their own (the current overview shows 4: the second entry of the
+shared case is inside the case only); each recorded on the frame it qualified and shown at the next poll (0.0 s and
+1.0 s after here; at most one poll period, 2 s); no false or duplicate prompt in either; one call for review, on
+the visit whose departure nobody could see, and none missed; one alert queued per case and none for an end, a
+joined entry or a repeat (the six repeated observations: one created, one end noted, four duplicates).
+
+The two controls are limits, the same for both overviews, and are reported rather than hidden:
+
+- *track_lost_during_visit:* one person, one 8 s visit; the detector misses them for 1.5 s and the tracker gives a
+  new ID. Sentinel records two entries (the first with its track lost), so an operator reads two entries where one
+  happened, and the proposed overview calls for review although the person left in view: 1 false call (225 per
+  covered camera-hour if scaled from this 16 s replay, which is not a rate in use). The current overview hides the
+  same two entries inside the case.
+- *visit_inside_outage:* a 4 s visit while the camera is disconnected. No case exists; the labelled entry is
+  expected and missed (1 of 1, not observable). Neither overview says afterwards that video was lost meanwhile.
+
+Coverage, labelled against measured (the runtime's own video state): the stall is measured as not fresh from 2.0 s
+after its last frame (6.9 to 15.0 s against the labelled 4.9 to 15.0 s; covered 15.9 s against 13.9 s), a disconnect
+at once (3.0 to 12.0 s against 2.9 to 12.0 s). All seven replays together cover 113 s of camera time.
+
+**Not done, and decisions for the maintainer.**
+
+- *Coverage gaps are not on the overview.* They are measured in the comparison only. A visit during an outage leaves
+  no trace, and nothing afterwards says the camera was not covering. Recording gaps durably (a bounded table, or a
+  bounded in-memory list) is the natural next increment; entry 5's open decision (coverage on a case) is the same.
+- *One visit, two entries after a tracker ID switch.* The count is of episodes, as asked. Whether to mark an entry
+  that begins shortly after another's track was lost in the same zone as possibly the same visit, and whether such
+  a pair should still call for review, is a product decision (identity is separate from access rules).
+- *A call for review clears only by acknowledging the case*, and acknowledging is the command-line step with
+  monitoring stopped (D68). On a long run a call stays on the list until then.
+- *The earlier wording stays in earlier records* (the two defects above).
+- *Not changed:* the incident store's schema, correlation, lifecycle, the outbox and its policy; the list's order
+  (newest first) and its filters; the dashboard's script and stylesheet; the case preview pane.
+
+**Verification** (offline; logs in `~/sentinel-validation/beta2-core-claude/analytics/logs/`; the interpreters of
+entry 6; the comparison's output in `…/analytics/compare-38ecb50/`).
+
+| Check | Code | Result | Log |
+|---|---|---|---|
+| The end-reason regression before its fix | `fbd6fbc` and the test | 1 failed (it recorded "left the zone") | `01-…` |
+| The stall regression before its fix | working tree | 1 failed (it recorded "track expired") | `02-…` |
+| Zones, the zone diagnostic, entries, the runtime loop, status page, incidents, chat evidence, replays | working tree | 550 passed, 2 skipped (numpy) | `03-…` |
+| Package tests (`tests/unit/test_beta_install_*.py`) | working tree | 251 passed | `04-…` |
+| The comparison, entries, the browser test, zones | working tree | 69 passed; the browser test 4 of 4 runs | `05-…` |
+| Overview read cost, this build and `fbd6fbc` | working tree | the figures under Bounds | `06-…` |
+| The comparison with "current" rendered by `fbd6fbc`'s own code | `38ecb50` | identical to the in-tree rendering on every poll and case page; criterion met | `08-…` |
+| Full suite, Python 3.10.14, clean clone | `38ecb50` | **4530 passed, 10 skipped, 2 failed** | `90-full-suite-py310-38ecb50.txt` |
+| Full suite, Python 3.12.3, clean clone | `38ecb50` | **4531 passed, 10 skipped, 1 failed** | `92-full-suite-py312-38ecb50.txt` |
+| As CI, package check, Python 3.10.14 | `38ecb50` | **252 passed, 49 skipped** | `95-…-py310-38ecb50.txt` |
+| As CI, package check, Python 3.12.3 | `38ecb50` | **252 passed, 49 skipped** | `95-…-py312-38ecb50.txt` |
+| The snapshot test against free disk space | `38ecb50` | passes; with 1.5 GB less free space it fails with the same error; passes again when the space is back | `07-…` |
+| The launcher journey test alone | `38ecb50` | 1 passed | — |
+
+*The three failures are two tests, and neither is this commit's.*
+
+- `test_sentinel_run_saves_shows_and_keeps_the_snapshot_across_a_restart` failed in both full runs (`KeyError: 'id'`:
+  no snapshot was saved). **The reference device's disk is at the snapshot store's reserve.** The store refuses to
+  save under the greater of 1 GB and 10% of the volume free: 12.39 GB on this 123.9 GB volume, which had 13.1 to
+  13.5 GB free. A pytest session that keeps every test's temporary folder uses more than that margin by the time
+  this test runs, and the real `sentinel run --snapshots` in it then records the snapshot as missing
+  (`free_space_reserve`), as designed. Shown directly: the test passes, fails identically with 1.5 GB of free space
+  taken away, and passes again. It passed alone and within its file every time. The same margin applies to the
+  product on this device: a launch with `--snapshots` stops saving pictures under 12.39 GB free.
+- `test_the_core_journey_install_check_start_ready_one_zone_entry_stop_uninstall` failed once, in the 3.10 run ("the
+  launcher did not end"), about 90 s after eight parallel agents started beside the suite (worktree creation and
+  their own test runs). It passed alone, in the 3.12 full run and in both CI-style runs. Not explained beyond that
+  coincidence; it is the same kind of single stop failure as entry 6's.
+
+The full suites are repeated on the batch's last commit with each test's temporary folder removed as it ends
+(`-o tmp_path_retention_policy=none`) and no agent running tests.
+
+**Reproduce (offline, from the repository root; no camera, no model):**
+
+```bash
+P=~/sentinel-validation/ci-fix-7a10718/venv310/bin/python
+PYTHONPATH=src $P benchmarks/runner/overview_compare.py --out /tmp/overview --require-success   # the table and samples
+PYTHONPATH=src $P -m pytest -q tests/replay/test_overview_compare.py tests/unit/test_incident_entries.py \
+  tests/unit/test_incident_entries_browser.py tests/unit/test_zones.py tests/unit/test_demo_runtime.py
+git archive fbd6fbc src | tar -x -C /tmp/base && PYTHONPATH=src $P benchmarks/runner/overview_compare.py \
+  --baseline-src /tmp/base/src --out /tmp/overview-base   # "current" rendered by the commit before
+```
+
 **Decisions left open (maintainer's), from all entries.**
 
 - *Core's memory figure* (entry 3). No run of core monitoring alone has been measured. The launcher uses the guard's
@@ -555,12 +734,18 @@ bottom-edge decision (entry 5) now has a concrete case.
   as the accepted launcher did; LIGHTER is offered at both prompts when it fits.
 - *Schema 4 is refused by beta.1* (entry 1); the device-artifacts option stays opt-in, optional features are enabled
   by uncommenting `live.yaml`, the Python environment is still the full pinned set, snapshots stay off (entry 3).
-- *Package bookkeeping:* revision 10, in development, not released; the eighteen changed application files
-  (seventeen of them changed in revision 10) are declared with these follow-ups', phase 2's and the doorway
-  investigation's reasons; the package name's modification mark follows them in `QUICKSTART.md`.
+- *Package bookkeeping:* revision 10, in development, not released; the nineteen changed application files
+  (eighteen of them changed in revision 10) are declared with these follow-ups', phase 2's, the doorway
+  investigation's and the incident analytics' reasons; the package name's modification mark follows them in
+  `QUICKSTART.md` (`modbbad6dd` at `38ecb50`; the retest archive of entry 6 is `765cb83`'s and is unchanged).
 - *Phase 2's* (entry 5): a person cut off by the bottom of the picture is in no zone (a ready one-line fix, if
   wanted); a coverage gap does not end correlation; coverage and delivery are not shown on a case; one store per
   launch (kept) or one per installation; the bounded earlier-runs list; `check.sh` counts zones without naming them.
+- *The incident analytics'* (entry 7): coverage gaps on the overview (measured in the comparison only, not shown by
+  the product); one visit counted as two entries after a tracker ID switch, with a call for review; a call for review
+  clears only by acknowledging the case, which is the command-line step with monitoring stopped.
+- *The reference device's disk* (entry 7): 13 GB free of 124 GB, within about 1 GB of the snapshot store's reserve.
+  Below 12.39 GB free a launch with `--snapshots` saves no pictures, and a full test session crosses that margin.
 - *The doorway investigation's* (entry 6): a decoded picture larger than the sub stream under the `sub` profile
   (accepted silently, its size not recorded); track expiry by frame time (not changed); showing the detections the
   tracker did not publish; the bottom-edge decision now has a concrete case.
