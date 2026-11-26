@@ -1,0 +1,13 @@
+# The tests that CI's browser job requires (.github/workflows/v2-portable.yml, job "browser-journey").
+#
+# Each test listed here must have executed and passed in that job. One that is skipped (no browser, a condition of
+# the platform, any other reason), deselected, renamed or not collected fails the job: a skip is not a pass there.
+# Everywhere else these tests keep their skips. The command, also for a local replay from the repository's root:
+#
+#     python tests/support/required_tests.py tests/support/required_browser_tests.txt
+#
+# One pytest node ID per line, as pytest prints it from the repository's root. When a listed test is renamed, its
+# line changes in the same commit: tests/unit/test_required_tests.py checks that every line names a test that exists.
+
+# The packaged dashboard journey: the package's own launcher and runtime with synthetic devices, driven in a browser.
+tests/unit/test_core_journey_browser.py::test_the_tester_finds_a_doorway_case_again_after_a_restart_in_a_real_browser
