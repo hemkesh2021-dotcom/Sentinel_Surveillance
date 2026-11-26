@@ -1,6 +1,6 @@
 # Sentinel v2 — implementation status
 
-## Beta.2 fix handoff — 2026-11-22 to 2026-11-26 (Claude Code)
+## Beta.2 fix handoff — 2026-11-22 to 2026-11-27 (Claude Code)
 
 Branch `codex/beta2-core`, base `2f99eec44b887b554a4cb4442c654d8e9c77bddf` (public `master`; its `src/` and
 `packaging/` equal the tag `v2.0.0-beta.1`, `59be406`). Source of the work: the beta.2 fix handoff and release plan
@@ -11,7 +11,7 @@ system was touched; nothing is pushed, tagged, built for release or published.**
 Selected packages, in the order committed: (1) S1/T2, a model-only smoke warning stays local; (2) E22 with S3, a
 zone edit opens a linked successor incident; (3) P1/E26/O2/O1, enrollment-free core monitoring; (4) the
 follow-ups from two independent reviews of those three commits, one commit per area; (5) the release plan's phase
-2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
+2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
 be wrong is marked *Corrected*, and entry 4 says what changed. Hardware checks and the next task are at the end.
 
 ### 1. S1/T2: a scene-model-only smoke warning stays on the device
@@ -920,6 +920,190 @@ second half of the private runner `~/sentinel-validation/beta2-core-claude/analy
 - The release condition: which of the review's implementation steps 2 and 3 are required for beta.2 (they set the
   denominator), and the register's other owner questions.
 
+### 9. The analytics replay scorer; the stop after Ctrl-C that did not end (P1/E26); deleting the tester's data without the decryption dependency (E14, with P3's delete path) (three commits)
+
+**Request (the maintainer, 2026-11-26).** Three local tasks from the register: fix the analytics replay scorer from
+the private premium review (two labelled visits and one recorded entry must be one shown, one missed and a failed
+replay; one entry to at most one visit; a correct overview answer required for a pass; the outage and tracker-ID-switch
+controls kept); investigate the intermittent Ctrl-C stop that did not end, shared by P1 and E26, against the passing
+runs on `813413d`, exercising the launcher in a disposable installation, and fix it with a regression if a defect is
+reproduced, the hardware checks kept open; implement E14's cleanup when the decryption dependency is missing, tested on
+disposable synthetic data (preview, preserve-data, explicitly confirmed removal, recovery after interruption, an
+unrelated neighbouring file). Focused checks first, then the full and package checks one at a time on the combined
+code. Push, publication and the live retest stay the maintainer's.
+
+**The analytics replay scorer (`dbd20d6`).** `benchmarks/runner/overview_compare.py` scored each labelled visit by
+itself: with the qualifying entry's person (2.0 to 5.2 s) and a second person labelled from 1.9 to 4.9 s whom the
+detector never finds, the one entry Sentinel rightly records was credited to both, none was missed, and the replay
+passed, although the overview's own answer was wrong; `success()` computed that answer and did not require it. Now
+`assign()` credits each stated or stored entry, each case's opening on the current overview and each recorded
+observation to at most one visit and each visit with at most one of them (the most visits, then the most whose person
+was in view at the entry's time, then the smallest start error; exact, over every assignment), and shown, recorded in a
+case only, missed, the time to first display and to the stored entry, the extra entries of one visit and the
+operator's mistakes all use it. The criterion is met only when the proposed overview alone answers correctly on every
+required replay, and the summary says whether it did. Three regressions, each failing on `521e315`: the overlap, with
+the labels in either order (1 shown, 1 missed and not observable, no pass, the credit to the visit in view; before: 2
+shown, 0 missed, passed); two people overlapping in the zone, both detected, an entry each, built frame by frame and
+checked against the scene's geometry (both shown, no extra entry; before, the two right entries counted as 2
+duplicates); and every entry shown with no false prompt but a wrong time in the zone (not met; before, met). The seven
+committed replays give the same `results.json` and samples as entry 7's comparison, rendered with the baseline's own
+code, byte for byte (the summary gains one line); the outage control (`visit_inside_outage`) and the tracker-ID-switch
+control (`track_lost_during_visit`) are unchanged. The review's `verify_overlap.py` exits 0 (1 before).
+
+**The stop after Ctrl-C that did not end (P1, E26).** *What was recorded.* Two failures, both under Python 3.10 and
+both after the run was ready: `765cb83`'s CI-style package check (the zone diagnostic's launch test; "the runtime had
+not written its stop line"), and `38ecb50`'s full suite (the core journey, about 90 s after eight agents started beside
+it). In each, nothing at all was printed after Ctrl-C, and the test gave up after 60 s. The passing runs on `813413d`
+(both full suites and both CI-style checks, with both tests) differ in nothing recorded but the outcome: neither log
+times a test. *What happens on one Ctrl-C in those tests.* The core tests' guard stand-in starts the runtime in the
+launcher's own process group (the real guard gives it a session of its own), so one Ctrl-C reaches the runtime twice at
+once: directly, and forwarded by the guard. Timed in disposable installations (`stop_trials.py`, private: each trial a
+fresh temporary root, the package built from the checkout and installed blank, the core journey to its zone entry
+through `start.sh` on a pseudo-terminal, then one Ctrl-C to the launcher's group): on `521e315` the runtime handled two
+stop requests in 18 of 20 stops (the other two coalesced into one); all 20 ended cleanly in 0.68 to 1.0 s, ten of them
+with six busy processes beside them. *The defect.* `sentinel run`'s handler calls `DemoRuntime.request_stop()`, which
+called `threading.Event.set()`; that holds the event's own lock, which is not reentrant. Python runs a signal's handler
+between two bytecodes of the main thread, and that can be inside the handler of the first signal: a second handler
+that runs while the first holds the lock waits for it forever. The runtime then never leaves its loop, never writes its
+stop line, and the guard waits for its grace (90 s; the stand-in's 180 s), longer than the test's 60 s: exactly the
+recorded symptom. *Reproduced:* with one more SIGINT delivered while the stop event's lock is held (the event's `set()`
+otherwise the standard library's; `request_stop` counted, not changed), both launcher trials on `521e315` hung: after
+Ctrl-C nothing came but the feature summary printed when the run was ready, no `Observation ended` line and no stop
+line after 75 s, and the dumped stacks show the main thread inside the second handler,
+waiting in `Condition.__enter__` under the first one's `Event.set` (`cli.py:1057` → `request_stop` → `Event.set`); the
+same with no launcher, in `sentinel run` itself, under Python 3.10 and 3.12. `sentinel track probe --preview` has the
+same handler (`stop.set()`) and hung the same way. *Fixed:* `request_stop` sets a plain flag before it takes any lock and
+returns at once when it finds it set, so a nested call either returns at once or runs to its end before the outer one
+takes a lock; the probe's handler asks for its stop once (`stop_once`). A single stop request is unchanged. After: 3 of
+3 injected launcher trials stopped in 0.69 to 0.76 s (the launcher's exit 0, `ended_by=you`, three stop requests
+handled), and 10 of 10 ordinary ones in 0.67 to 0.76 s. Two regressions (`tests/unit/test_nested_stop_signals.py`), each hanging on `521e315` until
+killed at 60 s under both interpreters and passing in about 5 s. *What the offline evidence establishes:* a real
+deadlock in the runtime's stop path when two stop signals arrive together, reproduced through the launcher, that
+produces every recorded detail of the two failures, and its fix. It does not establish that both recorded failures were
+this one (no stack was taken then); it is the one mechanism found that gives that symptom, and its natural rate is low
+(none of the 20 ordinary stops hung). On a device the real guard starts the runtime in its own session and forwards one
+SIGINT, and `stop.sh` signals the guard only, so a device launch normally delivers one stop signal; two at once need
+another sender (`sentinel run` started in a terminal by hand and signalled twice within microseconds, or a supervisor
+of its own). The hardware checks stay open: a launch, a stop and a restart of this package on the device (checks 1
+and 7).
+
+**Deleting the tester's data without the decryption dependency (E14, with P3's delete path).** Baseline: `identity.sh`
+stopped every command, purge included, when python3-cryptography was missing (its check came first), although purge
+decrypts nothing; and uninstall had one data choice: the data directory was never removed (P3's second choice did not
+exist, so E14's path could not either). Now:
+- `uninstall.sh` offers both of P3's choices. By default the data directory is kept, its place is shown, and the
+  other choice is named. `--delete-data` lists every item of Sentinel's in the data directory and everything it keeps
+  (what Sentinel did not make, by name), and deletes only when DELETE is typed; `--yes` never answers it. `--preview`
+  shows either choice and changes nothing.
+- The items are found by location alone: the enrollment (the sealed gallery, its staged and previous copies, its
+  lock, the audit log, everything in the inbox), each run's folder (`observe/obs-<UTC>`: incidents, the database's
+  write-ahead files, pictures, launch and guard records), the build records (`builds/`), the configuration, the
+  settings and the device-artifacts record, and the temporary files an interrupted write leaves. Nothing is read,
+  opened or decrypted: it runs under the system `python3` with the standard library only, without the runtime's
+  environment and without python3-cryptography. A link where one of Sentinel's files would be is removed as a link; a
+  link where one of its folders would be is not followed, nor anything below it.
+- The enrollment goes first and the marker last; every location is looked at again after the deletion, and anything
+  of Sentinel's still there is reported by name, with nothing of the app removed. A record in the prefix
+  (`data-removal.json`, named in the installer's manifest) keeps a confirmed deletion until it is complete: the same
+  command finishes an interrupted one, or, without `--delete-data`, keeps what is left; `install.sh` refuses until
+  then. Exports, backups and delivered notifications are outside it, and it says so.
+- `identity.sh purge` no longer needs python3-cryptography; enroll, list and revoke still stop without it and now name
+  purge as the way to delete.
+
+Tests (`tests/unit/test_beta_install_data_removal.py`, 14): the preview of both choices; the default keeps the data
+and names the other choice; DELETE alone confirms and `--yes` never does; the confirmed deletion with
+python3-cryptography made missing for every interpreter (a private user and mount namespace in which its package's
+`__init__.py` raises ImportError) and no Python environment, every listed item gone and everything else there byte for
+byte, the file beside the data directory included; a data directory with nothing else in it removed entirely; an
+interruption injected after the enrollment (said on the next preview, install refused, finished by the same command);
+keeping what is left after an interruption; a file that cannot be deleted (named, the app kept, finished once it can
+be); links removed as links or not followed, and nothing reached below a linked enrollment folder (a defect of the
+first version of this change, found in its review before any commit; with that version's handling put back, this test
+fails, the photo outside the data directory deleted through the link, and the other link test passes); no marker, nothing deleted; the build steps'
+record names; and `identity.sh purge --yes` without python3-cryptography. On `521e315` 13 of 14 fail (the namespace
+check passes): there, purge stops with "the gallery is sealed by /usr/bin/python3 with the system package
+python3-cryptography, which is missing", and uninstall has no such option.
+
+**Package bookkeeping.** `cli.py` and `demo_runtime.py` were already declared changed since acceptance (23 files);
+their reasons now name the stop. `identity.sh` and `uninstall.sh` now differ from revision 9 and are declared, with
+`lib/beta.py`, `QUICKSTART.md` and `README.md` reasons extended; the package name's modification mark is `mod2c541d3`
+(`QUICKSTART.md`, three times).
+
+**Counts after this entry** (the register rebuilt from the results below): of the 105 IDs, 9 verified, 24
+partial, 44 open, 13 awaiting measurement, 6 owner skips, 3 owner deferrals, 2 deferred to a delegated review, 1
+scope decision and 3 dropped proposals (before: 7 verified, 25 partial, 45 open). E14 and P3 (later or optional)
+moved to verified; P1 and E26 stay partial, for device evidence only; S7's and E21's notes record the scorer's fix and
+the new delete path. Of the 24 fixes selected for beta.2, 8 are verified (S1, T2, E22, S11, R6, R10, E10, E14), 8
+partial (S3, P1, X1, O2, T3, R7, E2, E26), 1 awaiting measurement (O1) and 7 open (O3, R8, S9, E1, E9, E16, E21);
+before, 7, 8, 1 and 8. **The release condition of the product batch is not met:** 16 of the 24 are neither verified
+nor deferred by the owner. The product batch is not started.
+
+**Verification.** The focused checks first, then the combined commit `ebba25d` (a clean clone detached at
+`ebba25d`; one run at a time under one lock; `-o tmp_path_retention_policy=failed`; free space on `/` sampled every 10
+s during the combined run, from 12,762,230,784 bytes at the start to a lowest 12,535,767,040, above the snapshot
+store's 12,388,792,320-byte reserve throughout; finished 03:42 IST on 2026-11-27; logs
+`~/sentinel-validation/beta2-core-claude/fix3/logs/`, the combined run in `…/combined/`, the launcher trials and their
+driver `stop_trials.py` in `…/fix3/trials/`, all private):
+
+| Check | Code | Result | Log |
+|---|---|---|---|
+| The review's `verify_overlap.py` | `521e315` | **exit 1**: the overlap 2 shown, 0 missed, the replay passed | `01-verify-overlap-on-521e315.txt` |
+| The review's `verify_overlap.py` | the scorer change, before its commit | **exit 0**: the overlap 1 shown, 1 missed (not observable), not passed; its one-visit control 1 shown, passed | `03-scorer-fixed.txt` |
+| `tests/replay/test_overview_compare.py` (22) | `521e315` with the new tests | **4 failed, 18 passed** | `02-scorer-regressions-on-521e315.txt` |
+| The same | the scorer change | **22 passed** | `03-scorer-fixed.txt` |
+| The seven committed replays against entry 7's comparison | the scorer change | `results.json` and samples identical, byte for byte; the summary one line longer | `fix3/compare-scorer-fix/` |
+| `tests/unit/test_nested_stop_signals.py` (2), Python 3.10.14 and 3.12.3 | `521e315` with the new tests | **2 failed** under each: both hung until killed at 60 s | `04-nested-signal-regressions-on-521e315-py310/312.txt` |
+| The same | the stop change, before its commit | **2 passed** under each (4.7 s; 5.1 s) | `05-nested-signal-regressions-fixed-py310/312.txt` |
+| Launcher trials, one more SIGINT while the stop event's lock is held, Python 3.10.14 | `521e315` | **2 of 2 hung**: no stop line after 75 s; the stacks in the second handler, under `Event.set` | `trials/10-…` |
+| Launcher trials, one Ctrl-C | `521e315` | **10 of 10** ended in 0.676 to 0.698 s; with six busy processes **10 of 10** in 0.711 to 1.000 s; two stop requests handled in 18 of the 20 | `trials/11-…`, `trials/12-…` |
+| Launcher trials with the extra SIGINT | the stop change | **3 of 3** ended in 0.685 to 0.763 s, exit 0, three stop requests each | `trials/20-…` |
+| Launcher trials, one Ctrl-C | the stop change | **10 of 10** ended in 0.672 to 0.756 s | `trials/21-…` |
+| `tests/unit/test_beta_install_data_removal.py` (14) | `521e315` with the new tests | **13 failed, 1 passed** (the namespace check) | `07-data-removal-tests-on-521e315-py310.txt` |
+| Its two link tests, the first version's link handling put back (a throwaway clone) | `ebba25d` without the check of the folders above | **1 failed, 1 passed**: the photo in the linked enrollment's inbox deleted | `10-link-guard-removed-py310.txt` |
+| Focused, Python 3.10.14, first pass: the three changes' tests, the runtime, the CLI's output, enrollment, every `test_beta_install*` file | the working tree on `dbd20d6` | **1 failed, 496 passed**: the guide test still pinned "Your data directory is never removed" (its pin updated) | `08-focused-py310-worktree.txt` |
+| The same files, Python 3.10.14 and 3.12.3 | the working tree on `dbd20d6` with the stop and E14 changes, before their commits | **498 passed** under each | `09-focused-py310/312-final.txt` |
+| Full suite, Python 3.10.14, clean clone | `ebba25d` | **4,716 passed, 10 skipped, 0 failed** (1:04:30) | `combined/90-full-suite-py310-ebba25d.txt` |
+| Full suite, Python 3.12.3, clean clone | `ebba25d` | **4,716 passed, 10 skipped, 0 failed** (1:02:22) | `combined/92-full-suite-py312-ebba25d.txt` |
+| As CI, package check, Python 3.10.14 | `ebba25d` | **252 passed, 49 skipped** | `combined/95-…-py310-ebba25d.txt` |
+| As CI, package check, Python 3.12.3 | `ebba25d` | **252 passed, 49 skipped** | `combined/95-…-py312-ebba25d.txt` |
+
+The ten skips are the optional imports these environments lack (torch, numpy, cv2), and the package check's 49 are
+the CUDA 12.6 compiler's hidden path, as in every earlier run. The suites collect 20 more tests than on `813413d`
+(4,726 against 4,706): the scorer's four, the stop's two and the deletion's fourteen (the changed test files collect 122
+tests on `521e315` and 142 on `ebba25d`). The package check runs the same four files as before, so its count is
+unchanged; the deletion's tests ran in both full suites. The register's evidence for E14 and P3, and the offline
+evidence for P1 and E26, cite these runs. *Not run:* a release archive (not built: the tag, the archive and
+publication stay for the release step); anything on the device: a launch, a Ctrl-C stop, `stop.sh` and a restart of
+this package, and `--delete-data` on a real installation's data (hardware checks 1, 7 and 9); the hosted CI (nothing
+is pushed); anything with the camera, a model or a notification provider; the live doorway retest (deferred).
+
+**Reproduce (offline, from the repository root; no camera, no model):**
+
+```bash
+P=~/sentinel-validation/ci-fix-7a10718/venv310/bin/python     # and venv312
+# the full suite as run here; this device's disk is near the snapshot reserve, so keep `failed`
+PYTHONPATH=src $P -m pytest -q -rs -p no:cacheprovider -o tmp_path_retention_policy=failed
+# the three changes' own tests (the deletion's need unprivileged user and mount namespaces, as R6's do)
+PYTHONPATH=src $P -m pytest -q -p no:cacheprovider tests/replay/test_overview_compare.py \
+  tests/unit/test_nested_stop_signals.py tests/unit/test_beta_install_data_removal.py
+# a preview of the deletion on an installed package (changes nothing)
+bash uninstall.sh --delete-data --preview
+```
+
+The review's `verify_overlap.py` and the launcher trials' driver are private (the maintainer's handoff folder and
+`~/sentinel-validation/beta2-core-claude/fix3/trials/stop_trials.py`); the CI-style package check is the second half
+of the private runner `~/sentinel-validation/beta2-core-claude/analytics/run-final-checks.sh`.
+
+**Owner decisions from this entry** (recorded, not taken):
+
+- E14/P3: whether `--delete-data` should also offer to delete the kept items it lists (today it never deletes what
+  Sentinel did not make); whether DELETE must be typed again to finish an interrupted deletion (it must, today);
+  whether the data directory's own folder may be removed when only Sentinel's emptied folders were in it (it is).
+- E21 (open): the raw-capture store of `--face-capture-raw DIR` is written where the operator names and is not in this
+  path; it can now be added to it.
+- P1/E26: whether the core tests' guard stand-in should start the runtime in its own session, as the real guard does
+  (kept as it is: it now tests the double signal on every journey run).
+
 **Decisions left open (maintainer's), from all entries.**
 
 - *Core's memory figure* (entry 3). No run of core monitoring alone has been measured. The launcher uses the guard's
@@ -935,22 +1119,25 @@ second half of the private runner `~/sentinel-validation/beta2-core-claude/analy
   by uncommenting `live.yaml`, the Python environment is still the full pinned set, snapshots stay off (entry 3).
 - *Package bookkeeping:* revision 10, in development, not released; the twenty-three changed application files
   (twenty-two of them changed in revision 10) are declared with these follow-ups', phase 2's, the doorway
-  investigation's, the incident analytics' and entry 8's reasons; the package name's modification mark follows them
-  in `QUICKSTART.md` (`modbbad6dd` at `38ecb50`, `mod378f023` at `cb61812`; the archive also carries `SECURITY.md`
-  since `cb61812`; the retest archive of entry 6 is `765cb83`'s and is unchanged).
+  investigation's, the incident analytics', entry 8's and entry 9's reasons; the package name's modification mark
+  follows them in `QUICKSTART.md` (`modbbad6dd` at `38ecb50`, `mod378f023` at `cb61812`, `mod2c541d3` at `988e6a7`;
+  the archive also carries `SECURITY.md` since `cb61812`; `identity.sh` and `uninstall.sh` differ from revision 9
+  since `ebba25d`; the retest archive of entry 6 is `765cb83`'s and is unchanged).
 - *Phase 2's* (entry 5): a person cut off by the bottom of the picture is in no zone (a ready one-line fix, if
   wanted); a coverage gap does not end correlation; coverage and delivery are not shown on a case; one store per
   launch (kept) or one per installation; the bounded earlier-runs list; `check.sh` counts zones without naming them.
 - *The incident analytics'* (entry 7): coverage gaps on the overview (measured in the comparison only, not shown by
   the product); one visit counted as two entries after a tracker ID switch, with a call for review; a call for review
   clears only by acknowledging the case, which is the command-line step with monitoring stopped.
-- *The reference device's disk* (entries 7 and 8): 13.0 GB free of 124 GB, within about 0.65 GB of the snapshot
-  store's reserve. Below 12.39 GB free a launch with `--snapshots` saves no pictures; a full test session that keeps
+- *The reference device's disk* (entries 7 to 9): 12.8 GB free of 124 GB on 2026-11-27, within about 0.4 GB of the
+  snapshot store's reserve. Below 12.39 GB free a launch with `--snapshots` saves no pictures; a full test session that keeps
   its temporary folders crosses that margin (the test no longer depends on it, entry 8). R6's database-volume warning
   (1 GB) sits far below that reserve.
 - *Entry 8's:* listed at the end of entry 8 (S11's notification and timings, R6's levels and cadence, R10's
   migration form and counters, T3's browser pin and push, X1's release-page pointer, the integrated commits' author
   line, and which implementation steps the release condition requires).
+- *Entry 9's:* listed at the end of entry 9 (whether `--delete-data` may also delete the kept items it lists, DELETE
+  again to finish an interrupted deletion, E21's raw-capture store, the core tests' guard stand-in's process group).
 - *The doorway investigation's* (entry 6): a decoded picture larger than the sub stream under the `sub` profile
   (accepted silently, its size not recorded); track expiry by frame time (not changed); showing the detections the
   tracker did not publish; the bottom-edge decision now has a concrete case.
@@ -976,13 +1163,17 @@ second half of the private runner `~/sentinel-validation/beta2-core-claude/analy
    full or read-only under a running launch, and failing storage (R6; shown only on namespace volumes); R10's read
    cost on a real installation's history. Not hardware, but not run: the hosted `browser journey` job (T3), which
    needs the branch pushed.
+9. Entry 9's on a device: a launch, a Ctrl-C stop and a restart of this package (with checks 1 and 7; the stop's
+   deadlock was reproduced only with two stop signals delivered at once, which a device launch does not normally
+   send); `uninstall.sh --delete-data` on a real installation's data (shown on synthetic data only).
 
 **Next concrete task.** Offline, and the maintainer's first: which of the review's implementation steps 2 and 3 the
 release condition requires (they set the denominator of 24 in-scope fixes), and the owner questions of entry 8 and
 of the register (`register/owner-questions.txt`, private). Then the in-scope fixes not yet verified, one commit each
-with a test that fails first, and both full suites on the last commit: partial S3 (the visual zone editor), P1, O2,
-R7, E2 and E26; open O3, R8, S9, E1, E9, E14, E16 and E21. X1 lacks only the maintainer's pointer on the public
-release entry, T3 only the push that lets its hosted job run, and O1 its measurement. The product batch (a shift
+with a test that fails first, and both full suites on the last commit: partial S3 (the visual zone editor), O2, R7
+and E2; open O3, R8, S9, E1, E9, E16 and E21 (E21 can now extend P3's delete path). P1 and E26 lack only device
+evidence (entry 9), X1 only the maintainer's pointer on the public release entry, T3 only the push that lets its hosted
+job run, and O1 its measurement. The product batch (a shift
 summary, incident lookup, a picture-quality advisory) starts only when that condition is met; it is not started.
 
 *Deferred at the maintainer's word, unchanged:* the operator's retest on the package built from
