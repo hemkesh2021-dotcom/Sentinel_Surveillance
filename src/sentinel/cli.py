@@ -630,6 +630,21 @@ def _capture_probe(
     return 0 if summary["status"] == "frames_received" and summary["worker"]["stopped"] else 1
 
 
+def stop_once(request: Callable[[], Any]) -> Callable[..., None]:
+    """A SIGINT/SIGTERM handler that makes ``request`` once. Python can run a signal's handler inside the handler of an
+    earlier signal; ``threading.Event.set`` holds a lock that is not reentrant, so a second ``set()`` inside the first
+    would wait for it forever. The flag is set before anything else, and a handler that finds it set returns at once."""
+    asked = [False]
+
+    def handler(*_: object) -> None:
+        if asked[0]:
+            return
+        asked[0] = True
+        request()
+
+    return handler
+
+
 def _track_probe(
     config: SentinelConfig,
     seconds: float,
@@ -702,7 +717,8 @@ def _track_probe(
                 return 1
             observers.append(feed.observe)
             stop = threading.Event()
-            handlers = {sig: signal.signal(sig, lambda *_: stop.set()) for sig in (signal.SIGINT, signal.SIGTERM)}
+            on_signal = stop_once(stop.set)
+            handlers = {sig: signal.signal(sig, on_signal) for sig in (signal.SIGINT, signal.SIGTERM)}
             server.start()
         backend = tracker_backend(engine)
         started = time.monotonic()

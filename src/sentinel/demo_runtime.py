@@ -515,6 +515,7 @@ class DemoRuntime:
         self._samples: deque[tuple[int, int, int, int]] = deque()
         self._next_status_ns = 0
         self._state = RuntimeState.STARTING
+        self._stop_asked = False  # set before any lock is taken (request_stop)
         self._stop = threading.Event()
         self._status_lock = threading.Lock()
         self._snapshot: dict[str, Any] = {}
@@ -567,10 +568,20 @@ class DemoRuntime:
 
     @property
     def stop_requested(self) -> bool:
-        return self._stop.is_set()
+        return self._stop_asked or self._stop.is_set()
 
     def request_stop(self) -> None:
-        """Safe from a signal handler or another thread."""
+        """Safe from a signal handler, also from one that runs inside another call of it, and from another thread.
+
+        Python runs a signal's handler between two bytecodes of the main thread, and that can be inside the handler of
+        an earlier signal: one Ctrl-C can reach the runtime twice at once (directly in the launcher's process group,
+        and again forwarded by its supervisor). threading.Event.set() holds the event's own lock, which is not
+        reentrant, so a second set() inside the first waited for it forever and the runtime never stopped. A plain
+        flag is set first, before any lock is taken, and a call that finds it set returns at once: a nested call
+        either returns at once or runs to its end before the outer one takes a lock."""
+        if self._stop_asked:
+            return
+        self._stop_asked = True
         self._stop.set()
         self._slot.close()
 

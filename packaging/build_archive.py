@@ -177,7 +177,10 @@ CHANGED_SINCE_ACCEPTED = {
         "open period at the stop, and reports components.detector.health once a frame has failed. Also "
         + _RECORDING_HEALTH + ": this file reports each write's outcome, runs the idle check, publishes "
         "components.incidents.recording and .volume, and refuses to start, by a fixed label, on a database it "
-        "cannot open for writing instead of ending with a traceback",
+        "cannot open for writing instead of ending with a traceback. Revision 10 (beta.2 P1/E26, the stop after "
+        "Ctrl-C): request_stop sets a plain flag before it takes any lock and returns at once when it finds it "
+        "set, so a second stop signal handled inside the first no longer waits forever on the stop event's "
+        "lock; a single stop request is unchanged",
         _ROUTE_RUN_AFTER_A_REAL_RECORD),
     "src/sentinel/cli.py": (
         "the device-artifacts route (session 116, part 41): the option --device-artifacts FILE of `sentinel run`, "
@@ -189,7 +192,9 @@ CHANGED_SINCE_ACCEPTED = {
         "the status page, and a data directory DIR/<run>/<folder>): the status page also shows the incidents of the "
         "installation's earlier runs; without it the command decides as before, with one more difference in how "
         "it is typed: the abbreviation --e, which used to select --engine, is now ambiguous. Revision 10 (beta.2 "
-        "doorway) adds the option --zone-overlay, " + _ZONE_DIAGNOSTIC + "; without it the command decides as before",
+        "doorway) adds the option --zone-overlay, " + _ZONE_DIAGNOSTIC + "; without it the command decides as before. "
+        "Revision 10 (beta.2 P1/E26): the track probe's signal handler (with --preview) asks for the stop once and "
+        "returns at once on a second signal, which no longer waits forever on the stop event's lock",
         _ROUTE_RUN_WITH),
     VERSION_FILE: (
         "the version string only (session 116, parts 48 and 49): 2.0.0b1, for the pre-release v2.0.0-beta.1, where "
