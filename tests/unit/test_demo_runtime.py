@@ -42,7 +42,7 @@ from sentinel.demo_runtime import (
     environment_notifiers,
 )
 from sentinel.incidents.service import IncidentService
-from sentinel.incidents.snapshots import SnapshotStore, SnapshotWriter
+from sentinel.incidents.snapshots import SnapshotPolicy, SnapshotStore, SnapshotWriter
 from sentinel.incidents.signals import IncidentSignal, SignalPhase
 from sentinel.jobs import OutcomeKind, WorkerOutcome
 from sentinel.live_state import Capability, Occupancy, SceneStatus
@@ -1832,13 +1832,55 @@ def test_an_unusable_snapshot_directory_refuses_before_any_model_loads(tmp_path)
     Database.open(tmp_path / "sentinel.db").close()  # the database was released
 
 
+# The reference device's root volume, and its free space when a full suite's own temporary files had taken it under
+# the production reserve (Python 3.12 suite on fec146a, 26 November 2026: the store recorded the snapshot as missing,
+# reason free_space_reserve). The reserve is max(1 GB, 10 % of the volume) = 12,388,792,320 bytes there.
+DEVICE_VOLUME_BYTES = 123_887_923_200
+ROOMY_VOLUME = SimpleNamespace(total=DEVICE_VOLUME_BYTES, free=50_000_000_000)
+UNDER_THE_RESERVE = SimpleNamespace(total=DEVICE_VOLUME_BYTES, free=11_551_256_576)
+
+
+def snapshot_volume(monkeypatch: pytest.MonkeyPatch, usage: Any) -> dict[str, list[Any]]:
+    """Make the snapshot store that ``sentinel run`` builds read ``usage`` as its folder's volume, through the store's
+    own ``disk_usage`` argument; everything else, the run's policy and so the production reserve included, stays what
+    the run gives it. Without this, whether a run's snapshot is saved depends on how full the test volume happens to
+    be (a full session's temporary files took the reference device's under the reserve). Returns the policies the
+    stores were built with and the folders each disk reading was asked about."""
+    import sentinel.demo_runtime as demo_runtime
+
+    real = demo_runtime.SnapshotStore
+    seen: dict[str, list[Any]] = {"policies": [], "read": []}
+
+    def reading(path: Path) -> Any:
+        seen["read"].append(Path(path))
+        return usage
+
+    def store(*args: Any, **kwargs: Any) -> SnapshotStore:
+        assert "disk_usage" not in kwargs  # the run passes none: in production the store reads the real volume
+        built = real(*args, disk_usage=reading, **kwargs)
+        seen["policies"].append(built.policy)
+        return built
+
+    monkeypatch.setattr(demo_runtime, "SnapshotStore", store)
+    return seen
+
+
+def production_reserve(policies: list[SnapshotPolicy]) -> bool:
+    """The run built one store, with the default policy, whose reserve is the production one (1 GB or 10 %)."""
+    return (policies == [SnapshotPolicy()]
+            and (policies[0].reserve_min_bytes, policies[0].reserve_fraction) == (1_000_000_000, 0.10))
+
+
 def test_sentinel_run_saves_shows_and_keeps_the_snapshot_across_a_restart(tmp_path, capsys, monkeypatch) -> None:
+    """The success path, on a deterministic roomy volume reading (``snapshot_volume``); its control, under the
+    reserve, is the next test, and the store's own reserve test is in test_incident_snapshots.py."""
     import http.client
     import stat
 
     from sentinel.status_page import StatusServer
     from sentinel.storage.database import connect_reader
 
+    volume = snapshot_volume(monkeypatch, ROOMY_VOLUME)
     monkeypatch.setenv("SENTINEL_RTSP_URL", FAKE_URL)
     config = tmp_path / "config.yaml"
     config.write_text("config_version: 1\ncamera: {id: cam-1}\nzones:\n"
@@ -1887,6 +1929,7 @@ def test_sentinel_run_saves_shows_and_keeps_the_snapshot_across_a_restart(tmp_pa
                  "--status-port", str(port), "--snapshots"], devices=devices)
     out = capsys.readouterr()
     assert code == 0, out.err
+    assert production_reserve(volume["policies"]) and set(volume["read"]) == {data_dir / "snapshots"}
     incident_id = fetched["id"][2].decode()
     status, headers, page = fetched["page"]
     assert status == 200 and f'<img src="/incidents/{incident_id}/snapshot.jpg"' in page.decode()
@@ -1915,6 +1958,71 @@ def test_sentinel_run_saves_shows_and_keeps_the_snapshot_across_a_restart(tmp_pa
     finally:
         assert later.stop(2.0)
     assert fetched["after"][0] == 200 and fetched["after"][2] == fetched["jpg"][2]
+
+
+def test_sentinel_run_saves_no_snapshot_under_the_free_space_reserve_and_says_why(tmp_path, capsys, monkeypatch) -> None:
+    """The control of the success path, through the same ``sentinel run --snapshots``: with the production reserve
+    and the reference device's own volume reading when its full suite failed (11,551,256,576 bytes free of
+    123,887,923,200, under the 12,388,792,320 reserved), the incident is recorded, its snapshot is recorded as missing
+    by the fixed reason, no picture is written, and the status and the incident's page say why."""
+    import http.client
+
+    from sentinel.storage.database import connect_reader
+
+    volume = snapshot_volume(monkeypatch, UNDER_THE_RESERVE)
+    monkeypatch.setenv("SENTINEL_RTSP_URL", FAKE_URL)
+    config = tmp_path / "config.yaml"
+    config.write_text("config_version: 1\ncamera: {id: cam-1}\nzones:\n"
+                      "  - {zone_id: room, rule: restricted, polygon: [[0, 0], [1, 0], [1, 1], [0, 1]], "
+                      "min_duration_s: 0.2}\n")
+    data_dir = tmp_path / "data"
+    port = free_port()
+    seen: dict[str, Any] = {}
+
+    def fetch(path: str) -> bytes:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", path, headers={"Host": f"127.0.0.1:{port}"})
+        body = conn.getresponse().read()
+        conn.close()
+        return body
+
+    def recorded() -> list[tuple[str, str, str | None]]:
+        try:
+            reader = connect_reader(data_dir / "sentinel.db")
+        except sqlite3.Error:
+            return []
+        try:
+            rows = reader.execute("SELECT incident_id, state, reason FROM incident_snapshots").fetchall()
+        except sqlite3.Error:
+            rows = []
+        reader.close()
+        return [tuple(row) for row in rows]
+
+    def on_read(reads: int) -> None:
+        if 40 <= reads and "rows" not in seen:
+            rows = recorded()
+            # the store records the row, then its problem; the runtime publishes that in a later step's status
+            status = json.loads(fetch("/status.json")) if rows else None
+            if status is not None and status["components"]["snapshots"]["problem"] is not None:
+                seen.update(rows=rows, status=status, page=fetch(f"/incidents/{rows[0][0]}").decode())
+        if "rows" in seen or reads == 600:
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    backend = FakeBackend()
+    backend.script.extend([PERSON] * 1000)
+    devices = fake_devices(ThreadedSource(1000, on_read=on_read), backend)
+    devices.encode = label_encode
+    code = main(["run", str(config), "--data-dir", str(data_dir), "--engine", str(tmp_path / "x.engine"),
+                 "--status-port", str(port), "--snapshots"], devices=devices)
+    out = capsys.readouterr()
+    assert code == 0, out.err
+    assert production_reserve(volume["policies"]) and set(volume["read"]) == {data_dir / "snapshots"}
+    [(incident_id, state, reason)] = seen["rows"]
+    assert (state, reason) == ("missing", "free_space_reserve")
+    assert list((data_dir / "snapshots").iterdir()) == []
+    assert seen["status"]["components"]["snapshots"]["problem"] == "free_space_reserve"
+    assert "saving it would have left less free space than the reserve" in seen["page"]
+    assert f"/incidents/{incident_id}/snapshot.jpg" not in seen["page"]
 
 
 # ---------------------------------------------------------------- D99: features turned off and on at runtime
