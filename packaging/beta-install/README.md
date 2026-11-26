@@ -86,6 +86,7 @@ anybody comes with it.
 | *Optional, face recognition:* your enrollment | `bash identity.sh enroll me --consent-confirmed --consent-date YYYY-MM-DD` | no | **yes: reads your photos and writes your sealed enrollment** |
 | Stop | Ctrl-C once, or `bash stop.sh` | ends the run | none |
 | Remove | `bash uninstall.sh` | no | none (your data directory is kept) |
+| Remove and delete your data | `bash uninstall.sh --delete-data` (shows what it deletes; asks DELETE) | no | **deletes your enrollment and your run records**, by location |
 
 Memory preparation before the engine build (closing a desktop, releasing the page cache) is your own manual step;
 no script does it for you. The dashboard is reached through an SSH tunnel

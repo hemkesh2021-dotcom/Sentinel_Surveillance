@@ -465,7 +465,8 @@ No name is stored anywhere.
 
 At most 8 photos; at least 2 must pass (one clear face each, and they must agree with each other). The face model
 runs on the CPU for a few seconds per photo. To withdraw: `bash identity.sh list`, then
-`bash identity.sh revoke idn-…`; to delete everything: `bash identity.sh purge --yes`. The enrollment records the
+`bash identity.sh revoke idn-…`; to delete everything: `bash identity.sh purge --yes` (it needs no
+python3-cryptography; `uninstall.sh --delete-data` deletes it too, section 11). The enrollment records the
 versions of the face libraries: if the Python environment is ever rebuilt with other versions, enrol again.
 
 ## 7. Settings, zones and the optional features
@@ -679,20 +680,28 @@ run's folder also keeps the record it used (`device-artifacts.json`) and `launch
 ## 11. Uninstall and recovery
 
 ```bash
-bash ~/sentinel-beta/package/uninstall.sh            # asks UNINSTALL; --keep-assets keeps the downloaded models and builds
+bash ~/sentinel-beta/package/uninstall.sh            # remove the app, KEEP my data (asks UNINSTALL); --keep-assets keeps the downloaded models and builds
+bash ~/sentinel-beta/package/uninstall.sh --delete-data   # remove the app AND delete my local Sentinel data (shows it all, asks DELETE)
+bash ~/sentinel-beta/package/uninstall.sh --delete-data --preview   # only show what it would delete and keep; nothing changes
 ```
 
 | | Removed | Kept |
 |---|---|---|
 | `uninstall.sh` | the package, the Python environment, the assets, `cache/`, `tmp/`, the installer's two record files; then the prefix itself if nothing else is in it | your data directory, and anything in the prefix that the installer did not make |
 | `uninstall.sh --keep-assets` | the same, without the assets | the assets (the downloads and both builds), and a small `uninstall.sh` in the prefix to remove them later |
+| `uninstall.sh --delete-data` | the same, and in your data directory: the enrollment (sealed gallery, its copies, the inbox's photos, the audit log), every run's records (incidents, their pictures, launch and guard records), the build records, the configuration and settings, the device-artifacts record | anything in the data directory that Sentinel did not make (listed by name), and copies, exports, backups or delivered notifications outside it |
 
 It removes only what the installer's own record names, and refuses while anything from the installation runs.
-**Your data directory is never removed**: configuration, the device-artifacts record, enrollment, run records and
-build records stay until you delete them yourself (`bash identity.sh purge --yes` deletes the enrollment first). If
-you kept the assets, or an uninstall was interrupted, finish with `bash ~/sentinel-beta/uninstall.sh`. No sudo;
-nothing outside the two directories is touched. The directory of an extracted TensorRT binding (section 2) and the
-extracted archive are yours to delete.
+**By default your data directory is kept**, unchanged, and its place is shown: for an upgrade or a reinstall. With
+`--delete-data` it lists every item it would delete and everything it keeps, then deletes only when you type
+`DELETE` (`--yes` never answers that question). It finds Sentinel's data by where Sentinel writes it; nothing is read
+or decrypted, so it works without the Python environment and without python3-cryptography. Each item is looked at
+again after it is deleted: anything still there is reported by name, nothing of the app is removed then, and the
+same command finishes it once the item can be deleted. An interrupted deletion is finished the same way (`bash
+~/sentinel-beta/uninstall.sh --delete-data`, or without `--delete-data` to keep what is left). Deletion cannot be
+undone. If you kept the assets, or an uninstall was interrupted, finish with `bash ~/sentinel-beta/uninstall.sh`. No
+sudo; nothing outside the two directories is touched. The directory of an extracted TensorRT binding (section 2) and
+the extracted archive are yours to delete.
 
 Recovery, in one place: an interrupted `install.sh` or `uninstall.sh` is completed by running it again; an
 interrupted download or environment setup by running that script again; builds as in section 5; a lost launch
@@ -703,6 +712,7 @@ window with `stop.sh` (section 9).
 | Step | Camera | Face data |
 |---|---|---|
 | `preflight.sh`, `install.sh`, `setup-env.sh`, `fetch-assets.sh`, `guarded-build.sh`, the build scripts, `record-artifacts.sh`, `configure.sh`, `uninstall.sh` | no | none (the two face *model* files are downloaded and hashed; they describe nobody) |
+| `uninstall.sh --delete-data` | no | deletes the sealed enrollment and the inbox's photos as files, after you type DELETE; nothing is opened |
 | `identity.sh enroll … --dry-run` | no | reads your photos; stores nothing |
 | `identity.sh enroll …` | no | reads your photos, writes the sealed enrollment, deletes the copies in the inbox |
 | `identity.sh list`, `revoke`, `purge` | no | reads or changes the sealed enrollment |

@@ -529,7 +529,8 @@ def test_the_guide_describes_this_package_and_keeps_the_three_memory_figures_apa
         assert f"`{variable}`" in guide, variable
     assert "**A value you have set in your shell is not used.**" in flat and "**The face weights are not a cache.**" in flat
     assert "the package, the Python environment, the assets, `cache/`, `tmp/`" in flat
-    assert "**Your data directory is never removed**" in flat
+    assert "**By default your data directory is kept**" in flat  # P3: the first of uninstall's two data choices
+    assert "| `uninstall.sh --delete-data` |" in guide and "only when you type `DELETE`" in flat
     assert "**This is the only step that opens a camera, and only after you type START.**" in flat
     assert "**This step collects face data: your own.**" in flat and "| `start.sh`, after you type START | **yes: the camera's main stream**" in guide
     assert "**Nothing private comes with it:**" in flat and "no device-artifacts record" in flat

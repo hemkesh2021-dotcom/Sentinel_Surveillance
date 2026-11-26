@@ -620,9 +620,9 @@ RECORDING_HEALTH = ("src/sentinel/storage/write_health.py",)
 NEW_PACKAGE_FILES: tuple = ("lib/launch_gate.py",)  # since revision 9: the read-only reading of the guard's start conditions
 # Revision 10's launcher changes (enrollment-free core monitoring), with the two documents: what differs from revision 9
 CHANGED_PACKAGE_FILES: tuple = (
-    "QUICKSTART.md", "README.md", "check.sh", "configure.sh", "fetch-assets.sh", "install.sh", "lib/admission_check.py",
-    "lib/artifacts.py", "lib/beta.py", "lib/common.sh", "lib/features.py", "lib/launch_gate.py", "record-artifacts.sh",
-    "start.sh", "templates/live.yaml")
+    "QUICKSTART.md", "README.md", "check.sh", "configure.sh", "fetch-assets.sh", "identity.sh", "install.sh",
+    "lib/admission_check.py", "lib/artifacts.py", "lib/beta.py", "lib/common.sh", "lib/features.py", "lib/launch_gate.py",
+    "record-artifacts.sh", "start.sh", "templates/live.yaml", "uninstall.sh")  # identity.sh, uninstall.sh: P3/E14
 SINCE_REAL_EVIDENCE: tuple = (  # the package's own files that revision 5, which ran for real, did not have in this form
     "QUICKSTART.md", "README.md", "THIRD_PARTY_NOTICES.md", "build-engine.sh", "build-llama.sh", "check.sh",
     "configure.sh", "fetch-assets.sh", "guarded-build.sh", "identity.sh", "install.sh", "lib/admission_check.py",
@@ -871,10 +871,11 @@ def test_the_version_names_every_file_of_the_route_and_every_package_file_that_c
         assert f"package_file_changed={path} previous_sha256={was} packaged_sha256={sha256(own[path])}" in version, path
         assert any(line.startswith(f"package_file_changed_reason={path}: ") and len(line) > len(path) + 40 for line in version)
     assert differs == sorted(CHANGED_PACKAGE_FILES)  # the launcher's core monitoring, and the two documents
-    # every pin, build recipe, the process scan, the stop and the uninstall are revision 9's, byte for byte
+    # every pin, build recipe, the process scan and the stop are revision 9's, byte for byte (the uninstall's two
+    # data choices and the enrollment's purge without python3-cryptography changed uninstall.sh and identity.sh: P3, E14)
     for path in ("THIRD_PARTY_NOTICES.md", "stop.sh", "lib/hostprep.py", "manifest/assets.json",
-                 "manifest/requirements-pypi.txt", "manifest/requirements-jetson.txt", "uninstall.sh", "setup-env.sh",
-                 "build-llama.sh", "build-engine.sh", "guarded-build.sh", "identity.sh", "preflight.sh",
+                 "manifest/requirements-pypi.txt", "manifest/requirements-jetson.txt", "setup-env.sh",
+                 "build-llama.sh", "build-engine.sh", "guarded-build.sh", "preflight.sh",
                  "lib/guarded_build.py", "lib/guarded_run.py"):
         assert path in own and not any(line.startswith(f"package_file_changed={path} ") for line in version), path
     for path in CHANGED_PACKAGE_FILES:

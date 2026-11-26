@@ -10,7 +10,8 @@ touches anything outside the prefix and the data directory it is given. Sub-comm
                                              settings and temporary files: inside <prefix>/cache and <prefix>/tmp
   install      --source DIR --prefix DIR --data-dir DIR --python310 FILE [--tensorrt-python DIR]
   own          --prefix DIR NAME             record that the installer made <prefix>/NAME (venv, assets, cache, tmp)
-  uninstall    --prefix DIR [--keep-assets] [--yes]  remove what the installer owns; never the data directory
+  uninstall    --prefix DIR [--keep-assets] [--yes] [--delete-data] [--preview]   remove what the installer owns;
+                                             the data directory's Sentinel data only with --delete-data and a typed DELETE
   active       --prefix DIR                  this user's processes started from this installation
   watch-run    --guard-pidfile FILE --out DIR --record FILE   record what descends from a run's guard
   after-guard  --record FILE --data-dir DIR --verdict FILE --stop-script FILE   nothing of a run is left running
@@ -30,8 +31,10 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -43,7 +46,8 @@ MANIFEST_NAME = "install-manifest.txt"
 MANIFEST_HEAD = "sentinel-beta-install-manifest/1"
 CONF_NAME = "install.conf"
 DATA_MARKER = ".sentinel-beta-data"
-DATA_MARKER_TEXT = "This directory holds one Sentinel personal-beta tester's own data. The installer never deletes it.\n"
+DATA_MARKER_TEXT = ("This directory holds one Sentinel personal-beta tester's own data. The installer never deletes it, "
+                    "unless you choose so at uninstall (--delete-data, and DELETE typed).\n")
 OWNED_ALWAYS = ("package", CONF_NAME, MANIFEST_NAME)  # what install itself makes
 # what setup-env.sh, fetch-assets.sh and the build scripts make; cache and tmp: what local-env makes for every script
 OWNED_LATER = ("venv", "assets", "cache", "tmp")
@@ -65,7 +69,8 @@ LOCAL_UNSET = ("PYTHONPYCACHEPREFIX", "TEMP", "TMP", "HF_HUB_CACHE", "HUGGINGFAC
 LOCAL_TOP = ("cache", "tmp")
 OWNED_TRANSIENT = ("package.new", "package.old")  # only while an installation is under way
 OWNED_CLEANUP = ("uninstall.sh", "uninstall-helper.py")  # only while an uninstall is unfinished, or assets are kept
-OWNED = OWNED_LATER + OWNED_TRANSIENT + OWNED_ALWAYS + OWNED_CLEANUP  # every name the manifest may hold
+DATA_REMOVAL_NAME = "data-removal.json"  # only while a confirmed deletion of the tester's data is unfinished
+OWNED = OWNED_LATER + OWNED_TRANSIENT + OWNED_ALWAYS + OWNED_CLEANUP + (DATA_REMOVAL_NAME,)  # every name the manifest may hold
 # The tester's own settings (<data dir>/config/site.conf): where an asset is, when it is not in <prefix>/assets.
 SITE_KEYS = ("ENGINE", "LLAMA_SERVER", "SCENE_MODEL", "SCENE_MMPROJ", "DEEPFACE_HOME")
 SITE_TEMPLATE = """# Your own settings for the Sentinel personal beta. The installer never overwrites this file.
@@ -371,6 +376,10 @@ def command_install(args: argparse.Namespace) -> int:
     if os.path.lexists(prefix) and existing is None and (not prefix.is_dir() or any(prefix.iterdir())):
         raise Stop(f"{prefix} exists and was not made by this installer: choose another --prefix (nothing was changed)")
     owned = set(existing or [])
+    if DATA_REMOVAL_NAME in owned:
+        raise Stop(f"an uninstall of {prefix} was deleting your Sentinel data and did not finish. Finish it first: bash "
+                   f"{prefix / 'uninstall.sh'} --delete-data (or without --delete-data to keep what is left), then "
+                   "install again (nothing was changed)")
     for name in ("package", "package.new", "package.old", CONF_NAME):
         if os.path.lexists(prefix / name) and name not in owned:
             raise Stop(f"{prefix / name} exists and was not made by this installer: it is neither used nor removed. "
@@ -488,8 +497,9 @@ def command_local_env(args: argparse.Namespace) -> int:
 
 CLEANUP_SCRIPT = """#!/bin/bash
 # Left here by the Sentinel personal-beta uninstaller. It removes what is still the installer's in this directory:
-# the assets you asked it to keep, or the rest of an uninstall that was interrupted. It removes nothing else, and
-# never your data directory.   bash uninstall.sh [--keep-assets] [--yes]
+# the assets you asked it to keep, or the rest of an uninstall that was interrupted. It removes nothing else. Your
+# data directory's Sentinel data only with --delete-data, after a preview and DELETE typed (this finishes a deletion
+# that was interrupted, too).   bash uninstall.sh [--keep-assets] [--yes] [--delete-data] [--preview]
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 [ "$(id -u)" != 0 ] || { echo "STOP: run as your own user, without sudo" >&2; exit 1; }
@@ -497,10 +507,204 @@ cd / && exec python3 -I -B "$HERE/uninstall-helper.py" uninstall --prefix "$HERE
 """
 
 
+# ---------------------------------------------------------------- the tester's data: deleted only on request (P3, E14)
+#
+# The second of uninstall's two data choices: remove the app AND delete the local Sentinel data. What is deleted is
+# found by location alone: the names the installer, the launcher, the enrollment and the guarded builds write in the
+# data directory. Nothing is read, opened or decrypted, so it needs neither the runtime's environment nor cryptography
+# (the sealed gallery is deleted as a file, like the rest). Anything else there is not Sentinel's: listed and kept.
+# A link where one of Sentinel's files would be is removed as a link; a link where one of its folders would be is not
+# followed, and what it points at is not deleted (the installer makes neither).
+
+STAMP = r"\d{8}T\d{6}Z"  # date -u +%Y%m%dT%H%M%SZ, as start.sh and guarded_build.py name their records
+
+
+def _temporary(name: str) -> str:
+    """The temporary file atomic_write (and guarded_build.py's state) leaves for ``name`` if it is interrupted."""
+    return rf"\.{re.escape(name)}\.\d+\.tmp"
+
+
+CONFIG_FILES = ("live.yaml", "site.conf", "device-artifacts.json")
+# Sentinel's folders in the data directory, most private first (the order of deletion): what each holds, the names of
+# its files, the patterns of its files, the patterns of its folders that are deleted whole, and whether everything in
+# it is Sentinel's (the inbox: the enrollment's photo copies, which the gallery's own purge deletes too).
+DATA_FOLDERS_OWNED = (
+    ("identity", "your enrollment: the sealed gallery, its staged and previous copies, its lock, the audit log",
+     ("gallery.sealed", ".gallery.sealed.staged", ".gallery.sealed.previous", ".gallery.lock", "audit.jsonl"), (), (),
+     False),
+    (os.path.join("identity", "inbox"), "your enrollment's photo copies (everything in the inbox)", (), (), (), True),
+    ("observe", "your run records: each run's incidents and their pictures, its launch and guard records", (), (),
+     (rf"obs-{STAMP}",), False),
+    ("builds", "your build records (guarded-build.sh)", ("lock", "state.json", "STOP-REQUEST"),
+     (rf"refused-(engine|llama)-{STAMP}\.txt", _temporary("state.json")), (rf"(engine|llama)-{STAMP}",), False),
+    ("config", "your configuration and settings, and the device-artifacts record", CONFIG_FILES,
+     tuple(_temporary(name) for name in CONFIG_FILES), (), False),
+)
+NOT_LOCAL = ("Not on this device, so not deleted here: copies or exports you made, backups, and notifications already "
+             "delivered elsewhere.")
+
+
+def _is_dir(path: Path) -> bool:
+    """A directory itself, not a link to one."""
+    try:
+        return stat.S_ISDIR(os.lstat(path).st_mode)
+    except FileNotFoundError:
+        return False
+
+
+def _reached_without_links(data: Path, key: str) -> bool:
+    """Every folder from ``data`` down to ``data/key`` is a directory itself: nothing on the way is a link, so
+    nothing found below it lies outside the data directory (identity/inbox through a linked identity would)."""
+    path = data
+    for part in Path(key).parts:
+        path = path / part
+        if not _is_dir(path):
+            return False
+    return True
+
+
+class DataPlan:
+    """What the delete-data choice deletes in ``data``, found by location as the directory is now: ``targets`` (path
+    and the folder it is Sentinel's in), ``kept`` (path and why) and ``refusal`` (why nothing may be deleted)."""
+
+    def __init__(self, data: Path) -> None:
+        self.data = data
+        self.targets: list[tuple[Path, str]] = []
+        self.kept: list[tuple[Path, str]] = []
+        self.refusal: str | None = None
+        if not os.path.lexists(data):
+            return  # nothing there, nothing to delete
+        if not _is_dir(data):
+            self.refusal = f"{data} is a link or is not a directory: nothing is deleted through it"
+            return
+        marker = data / DATA_MARKER
+        if not os.path.lexists(marker) or not stat.S_ISREG(os.lstat(marker).st_mode):
+            self.refusal = f"{data} is not marked as this installer's data directory ({DATA_MARKER}): nothing in it is deleted"
+            return
+        tops = {key for key, *_ in DATA_FOLDERS_OWNED if os.sep not in key}
+        self.kept += [(data / name, "not made by Sentinel") for name in sorted(os.listdir(data))
+                      if name != DATA_MARKER and name not in tops]
+        for key, _, names, patterns, wholes, everything in DATA_FOLDERS_OWNED:
+            folder = data / key
+            parent = os.path.dirname(key)
+            if parent and not _reached_without_links(data, parent):
+                continue  # below a folder that is a link or not there: reported with that folder, never reached
+            if not os.path.lexists(folder):
+                continue
+            if not _is_dir(folder):
+                self.kept.append((folder, "a link or a file where Sentinel's folder would be: not followed, not deleted"))
+                continue
+            inner = {os.path.basename(k) for k, *_ in DATA_FOLDERS_OWNED if os.path.dirname(k) == key}
+            for name in sorted(os.listdir(folder)):
+                if name in inner:
+                    continue  # one of Sentinel's folders: taken by itself
+                path = folder / name
+                whole = _is_dir(path) and any(re.fullmatch(pattern, name) for pattern in wholes)
+                single = not _is_dir(path) and (name in names or any(re.fullmatch(p, name) for p in patterns))
+                if everything or whole or single:
+                    self.targets.append((path, key))
+                else:
+                    self.kept.append((path, "not made by Sentinel"))
+
+    def folders(self) -> list[Path]:
+        """Sentinel's own folders here (directories, not links), deepest first: each removed once it is empty."""
+        keys = sorted((key for key, *_ in DATA_FOLDERS_OWNED), key=lambda key: -key.count(os.sep))
+        return [self.data / key for key in keys if _reached_without_links(self.data, key)]
+
+
+def _size(path: Path) -> str:
+    """Files and bytes at ``path``, links not followed, as the preview says it."""
+    if not _is_dir(path):
+        return f"{os.lstat(path).st_size} bytes"
+    files = size = 0
+    for folder, _, names in os.walk(path, followlinks=False):
+        for name in names:
+            files += 1
+            try:
+                size += os.lstat(os.path.join(folder, name)).st_size
+            except OSError:
+                pass
+    return f"a folder: {files} file(s), {size} bytes"
+
+
+def show_data_plan(plan: DataPlan) -> None:
+    say(f"It also DELETES your local Sentinel data in {plan.data}, found by where Sentinel writes it (nothing is read "
+        "or decrypted):")
+    if not plan.targets:
+        say("  nothing of Sentinel's is there")
+    for key, what, *_ in DATA_FOLDERS_OWNED:
+        mine = [path for path, owner in plan.targets if owner == key]
+        if mine:
+            say(f"  {what}:")
+            for path in mine:
+                say(f"    {path}  ({_size(path)})")
+    for path, why in plan.kept:
+        say(f"  KEPT: {path} ({why})")
+    say(f"  {NOT_LOCAL}")
+
+
+def delete_by_location(path: Path) -> str | None:
+    """Delete one target where it is (a folder with everything in it; a link as a link), then look at that location
+    again: None when nothing is there any more, else why something still is."""
+    reason = "still there"
+    try:
+        if _is_dir(path):
+            shutil.rmtree(path)  # never follows a link inside it
+        else:
+            os.unlink(path)
+    except FileNotFoundError:
+        pass
+    except OSError as exc:
+        reason = exc.strerror or type(exc).__name__
+    return reason if os.path.lexists(path) else None
+
+
+def delete_data(plan: DataPlan) -> list[tuple[Path, str]]:
+    """Delete every target in order; look at every location again (a new plan of the directory as it is then); only
+    when nothing of Sentinel's is left, remove its emptied folders, the marker, and the directory if it is empty.
+    Returns what of Sentinel's is still there, with why."""
+    failed = {path: reason for path, _ in plan.targets if (reason := delete_by_location(path)) is not None}
+    left = [(path, failed.get(path, "still there")) for path, _ in DataPlan(plan.data).targets]
+    if left:
+        return left
+    for folder in plan.folders():
+        try:
+            folder.rmdir()
+        except OSError:
+            pass  # it holds something that is not Sentinel's: kept, and listed
+    reason = delete_by_location(plan.data / DATA_MARKER)
+    if reason is not None:
+        return [(plan.data / DATA_MARKER, reason)]
+    try:
+        plan.data.rmdir()
+    except OSError:
+        pass  # it holds the tester's own files: kept, and listed
+    return []
+
+
+def read_removal_record(prefix: Path, names: list[str]) -> dict[str, str] | None:
+    """The record of a confirmed deletion of the tester's data that has not finished, if there is one."""
+    path = prefix / DATA_REMOVAL_NAME
+    if DATA_REMOVAL_NAME not in names or path.is_symlink() or not path.is_file():
+        return None
+    try:
+        record = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError):
+        record = None
+    return record if isinstance(record, dict) else {"data_dir": "", "confirmed_utc": "unknown"}
+
+
 def command_uninstall(args: argparse.Namespace) -> int:
     """Removes what the manifest names and nothing else. Restartable: a cleanup entry (uninstall.sh and its helper)
     is put in the prefix first and removed last, so an interrupted uninstall, or assets kept on purpose, can always
-    be finished with `bash <prefix>/uninstall.sh`. The data directory is never touched."""
+    be finished with `bash <prefix>/uninstall.sh`.
+
+    The data directory: the first choice (the default) keeps it and says where it is. The second, --delete-data,
+    shows what of Sentinel's it would delete there and what it keeps, and goes on only when DELETE is typed (--yes
+    never answers it). It deletes the data first, while the installation still says where the data is; a record of
+    the confirmed deletion stays in the prefix until every location has been looked at again and nothing of
+    Sentinel's is left. If something is left (an interruption, a file that cannot be deleted), nothing of the app is
+    removed and the same command finishes it. --preview shows either choice and changes nothing."""
     prefix = absolute(args.prefix, "--prefix")
     names = read_manifest(prefix)
     if names is None:
@@ -509,17 +713,44 @@ def command_uninstall(args: argparse.Namespace) -> int:
     if running:
         raise Stop(f"something from this installation is still running (process {', '.join(map(str, running))}). "
                    f"Stop it first: bash {prefix / 'package' / 'stop.sh'} (nothing was removed)")
-    for name in OWNED_CLEANUP:
+    for name in OWNED_CLEANUP + (DATA_REMOVAL_NAME,):
         if os.path.lexists(prefix / name) and name not in names:
             raise Stop(f"{prefix / name} exists and was not made by this installer: move it away yourself, then "
                        "uninstall again (nothing was removed)")
-    data = read_conf(prefix / CONF_NAME).get("DATA_DIR", "")
+    record = read_removal_record(prefix, names)
+    data = read_conf(prefix / CONF_NAME).get("DATA_DIR", "") or (record or {}).get("data_dir", "")
     keep = {"assets"} if args.keep_assets and "assets" in names else set()
+    plan = None
+    if args.delete_data:
+        if not data:
+            raise Stop("no data directory is recorded for this installation; nothing was removed")
+        plan = DataPlan(Path(data))
+        if plan.refusal and record is not None and record.get("data_dir") == data \
+                and os.path.lexists(data) and not os.path.lexists(Path(data) / DATA_MARKER):
+            plan.refusal = None  # the marker is deleted last: this deletion got that far, nothing of Sentinel's is left
+        if plan.refusal:
+            raise Stop(f"{plan.refusal} (nothing was removed)")
     say(f"This removes what the installer made in {prefix}: "
         + ", ".join(name for name in OWNED_LATER + ("package", CONF_NAME) if name in names and name not in keep)
         + (f". It keeps {prefix / 'assets'}" if keep else "") + ".")
-    say(f"It does NOT remove your data{(' at ' + data) if data else ''}, or anything else in {prefix}.")
-    if not args.yes:
+    if record is not None:
+        say(f"An earlier uninstall was deleting your Sentinel data (confirmed {record.get('confirmed_utc', 'unknown')}) "
+            "and did not finish.")
+    if plan is not None:
+        show_data_plan(plan)
+    else:
+        say(f"It does NOT remove your data{(' at ' + data) if data else ''}, or anything else in {prefix}.")
+        if data:
+            say("The other choice, to remove the app and delete your local Sentinel data: add --delete-data (it shows "
+                "what it would delete, and goes on only when you type DELETE).")
+    if args.preview:
+        say("PREVIEW: nothing was removed or changed.")
+        return 0
+    if plan is not None:
+        say("type DELETE to remove the app and delete the data listed above, or press Enter to keep everything: ")
+        if sys.stdin.readline().strip() != "DELETE":
+            raise Stop("nothing was removed or deleted")
+    elif not args.yes:
         say("type UNINSTALL to remove it, or press Enter to keep everything: ")
         if sys.stdin.readline().strip() != "UNINSTALL":
             raise Stop("nothing was removed")
@@ -533,6 +764,34 @@ def command_uninstall(args: argparse.Namespace) -> int:
             descriptor = os.open(prefix / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
             with os.fdopen(descriptor, "wb") as handle:
                 handle.write(content)
+    if plan is not None:
+        # recorded before the first deletion, and kept until nothing of Sentinel's is left in the data directory
+        owned.add(DATA_REMOVAL_NAME)
+        write_manifest(prefix, owned)
+        atomic_write(prefix / DATA_REMOVAL_NAME, json.dumps({
+            "schema": "sentinel-beta-data-removal/1", "data_dir": str(plan.data),
+            "confirmed_utc": (record or {}).get("confirmed_utc") or datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}) + "\n",
+            0o600)
+        left = delete_data(plan)
+        if left:
+            for path, why in left:
+                say(f"NOT DELETED: {path} ({why})")
+            say(f"The deletion of your Sentinel data is INCOMPLETE: {len(left)} item(s) above are still there. Nothing "
+                f"of the app was removed. Once they can be deleted, finish it with: "
+                f"bash {prefix / 'uninstall.sh'} --delete-data")
+            return 1
+        say(f"deleted: your Sentinel data in {plan.data} ({len(plan.targets)} item(s), each looked at again where it was)")
+        for path, why in plan.kept:
+            say(f"kept: {path} ({why})")
+        say(NOT_LOCAL)
+        remove_owned(prefix, DATA_REMOVAL_NAME)
+        owned.discard(DATA_REMOVAL_NAME)
+        write_manifest(prefix, owned)
+    elif record is not None:
+        say(f"The earlier deletion stays unfinished: what is left of your data at {data or 'its directory'} is kept now.")
+        remove_owned(prefix, DATA_REMOVAL_NAME)
+        owned.discard(DATA_REMOVAL_NAME)
+        write_manifest(prefix, owned)
     for name in OWNED_LATER + OWNED_TRANSIENT + ("package", CONF_NAME):
         if name not in owned or name in keep:
             continue
@@ -548,13 +807,13 @@ def command_uninstall(args: argparse.Namespace) -> int:
             remove_owned(prefix, name)
         (prefix / MANIFEST_NAME).unlink()
     ours = set(OWNED_CLEANUP) | {"assets", MANIFEST_NAME} if keep else set()
-    left = sorted(p.name for p in prefix.iterdir() if p.name not in ours)
-    if left:
-        say(f"left in place, not made by this installer: {', '.join(str(prefix / name) for name in left)}")
+    left_in_prefix = sorted(p.name for p in prefix.iterdir() if p.name not in ours)
+    if left_in_prefix:
+        say(f"left in place, not made by this installer: {', '.join(str(prefix / name) for name in left_in_prefix)}")
     elif not keep:
         prefix.rmdir()
         say(f"removed: {prefix}")
-    if data:
+    if data and plan is None:
         say(f"NOT removed, yours to keep or delete: {data} (your configuration, your enrollment and your run records)")
     return 0
 
@@ -1043,6 +1302,8 @@ def build_parser() -> argparse.ArgumentParser:
     uninstall.add_argument("--prefix", required=True)
     uninstall.add_argument("--keep-assets", action="store_true")
     uninstall.add_argument("--yes", action="store_true")
+    uninstall.add_argument("--delete-data", action="store_true")  # P3's second choice: never answered by --yes
+    uninstall.add_argument("--preview", action="store_true")  # show what either choice would do; change nothing
     commands.add_parser("active").add_argument("--prefix", required=True)
     watch = commands.add_parser("watch-run")
     watch.add_argument("--guard-pidfile", required=True)

@@ -344,14 +344,17 @@ PACKAGE_FILES_CHANGED = {
                      "observation that opened it; zone timing; the zone diagnostic, for one launch "
                      "(--zone-overlay); the zone entries a case states on the dashboard, and what an ended presence "
                      "records; detector health; incident recording health; the notification timeout; revision 10 changes twenty-two "
-                     "application files. The reporting section links to the security policy included in the package",
+                     "application files. The reporting section links to the security policy included in the package. "
+                     "Uninstall's two data choices: the data kept by default, or deleted with --delete-data after a "
+                     "preview and DELETE typed, without python3-cryptography; purge needs no python3-cryptography",
     "README.md": "what revisions 6 to 10 changed: revision 10 is in development, not released; a new installation "
                  "is core monitoring and needs no enrollment; which steps an optional feature adds; twenty-two "
                  "application files changed in revision 10 (twenty-three since the accepted build), checked with synthetic "
                  "tests only; a zone edit takes effect at the next launch, and the next launch's dashboard lists the "
                  "earlier runs' incidents; zone timing while a person is measured out of a zone; the opt-in zone "
                  "diagnostic with its holds; a zone rule's case states its entries on the dashboard. The reporting "
-                 "section links to the security policy included in the package",
+                 "section links to the security policy included in the package. The steps table names uninstall's "
+                 "second data choice, --delete-data",
     "start.sh": "a launch starts what the configuration enables: core monitoring always, face recognition and "
                 "visual chat each only with its adapter. Core monitoring needs the detector engine alone: no "
                 "enrollment, passphrase, face weights, llama.cpp build or scene model is looked for, and the guard "
@@ -385,7 +388,19 @@ PACKAGE_FILES_CHANGED = {
                            "An existing configuration is never overwritten and keeps what it enables",
     "lib/beta.py": "assets by feature: verify-assets and fetch-assets take --features and leave the files of a "
                    "feature that is not selected alone; configure shows each path under the feature that needs it "
-                   "and no longer tells a core user to enroll",
+                   "and no longer tells a core user to enroll. Uninstall's two data choices (beta.2 P3, E14): by "
+                   "default the data directory is kept and its place is shown, with the other choice named; "
+                   "--delete-data lists every item of Sentinel's in it and everything it keeps, deletes only when "
+                   "DELETE is typed, finds the items by location and reads or decrypts nothing (no Python "
+                   "environment, no python3-cryptography), looks at every location again and reports by name what "
+                   "is left, keeping the app until nothing is; a record in the prefix lets the same command finish an "
+                   "interrupted deletion, and install refuses until it is finished or declined; --preview changes "
+                   "nothing",
+    "uninstall.sh": "its description and options only: the two data choices (--delete-data) and --preview; what it "
+                    "removes of the installation is unchanged (lib/beta.py)",
+    "identity.sh": "purge no longer needs python3-cryptography (it deletes the gallery, its copies and the inbox's "
+                   "photos by location and decrypts nothing); enroll, list and revoke still stop without it and now "
+                   "name purge as the way to delete; its usage text names uninstall's --delete-data",
     "lib/artifacts.py": "the device-artifacts record names its features (schema 2) and holds exactly their files; "
                         "a schema-1 record of an earlier revision is still read and verified as the full profile's; "
                         "verify takes the launch's features, refuses a launch of a feature the record does not "
