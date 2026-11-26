@@ -291,6 +291,110 @@ def test_an_expected_entry_without_any_case_is_a_miss(tmp_path: Path) -> None:
     assert not oc.success([result])["met"]
 
 
+# ---------------------------------------------------------------- one entry, one visit (the scorer's own regressions)
+
+
+def overlapping(order: str = "seen first") -> oc.Fixture:
+    """The qualifying entry's replay with a second person labelled in the zone from 1.9 to 4.9 s whom the detector
+    never finds: the detector input, and so what Sentinel records, are the control's."""
+    control = FIXTURES["qualifying_entry"]
+    seen, = control.visits
+    unseen = dataclasses.replace(seen, enters_ms=1900, leaves_ms=4900, undetected_ms=((1900, 4900),))
+    return dataclasses.replace(control, visits=(seen, unseen) if order == "seen first" else (unseen, seen))
+
+
+@pytest.mark.parametrize("order", ["seen first", "unseen first"])
+def test_one_entry_is_credited_to_one_of_two_overlapping_visits_and_the_other_is_missed(order: str,
+                                                                                      tmp_path: Path) -> None:
+    """Two labelled visits overlap and Sentinel records one entry: the visit whose person was in view is shown, the
+    undetected one is missed (and could not have been seen), and the replay does not pass. Before, the one entry was
+    credited to both visits and the replay passed although the overview's answer was wrong."""
+    fixture = overlapping(order)
+    result = oc.compare(fixture)
+    for kind in ("current", "proposed"):
+        measured = result[kind]
+        assert (measured["qualifying_expected"], measured["entries_recorded"], measured["shown_as_entries"],
+                measured["recorded_in_a_case_only"], measured["missed"], measured["missed_not_observable"],
+                measured["duplicate_entries_recorded"]) == (2, 1, 1, 0, 1, 1, 0)
+        assert measured["first_display_after_ms"] == [1000]  # the shown visit's, as in the control
+        assert measured["tells_from_overview"] is False
+    assert result["proposed"]["problems"] == ["reads 1 qualifying entry; 2 happened", "no entry stated near 1.9 s"]
+    assert result["replay"]["recorded_after_ms"] == [0]
+    assert oc.success([result])["met"] is False and oc.success([oc.compare(FIXTURES["qualifying_entry"])])["met"]
+    # the credit goes to the visit in view, whichever order the labels list them in
+    run = oc.replay(fixture, tmp_path)
+    seen_index = [v.undetected_ms for v in fixture.qualifying].index(())
+    for kind in ("current", "proposed"):
+        final = oc.read_overview(getattr(run.polls[-1], kind), fixture.start_utc)
+        assert oc.shown_visits(final, kind, fixture) == {seen_index}
+
+
+def two_people_overlapping(tmp_path: Path) -> oc.Fixture:
+    """Two people in the door zone at once, both detected: one from 2.0 to 5.2 s, the other from 2.5 to 5.7 s; each
+    walks in from outside it and leaves in view. Built here, frame by frame every 100 ms, with its labels."""
+    control = FIXTURES["qualifying_entry"]
+    near, inside = [0.05, 0.2, 0.25, 0.9], [0.65, 0.2, 0.85, 0.9]
+    beside, inside_too = [0.30, 0.25, 0.50, 0.95], [0.70, 0.25, 0.90, 0.95]
+    frames = []
+    for at in range(0, 12000, 100):
+        persons = []
+        if 1000 <= at < 8000:
+            persons.append({"track": 1, "box": inside if 2000 <= at < 5200 else near})
+        if 1500 <= at < 8500:
+            persons.append({"track": 2, "box": inside_too if 2500 <= at < 5700 else beside})
+        frames.append({"at_ms": at, "event": "frame", "repeat": 1, "every_ms": 100, "persons": persons})
+    data_title = "Two people in the door zone at once, both detected, each leaving in view"
+    data = {"name": "two_people_overlapping", "title": data_title, "order": 99, "required": True,
+            "start_utc": "2026-11-25T12:00:00Z", "end_ms": 12000, "zones": list(control.zones),
+            "labels": {"visits": [
+                {"zone": "door", "enters_ms": 2000, "leaves_ms": 5200, "departure_seen": True},
+                {"zone": "door", "enters_ms": 2500, "leaves_ms": 5700, "departure_seen": True}],
+                "coverage_gaps_ms": []},
+            "timeline": [{"event": "timeline", "name": "two-people-overlapping", "description": data_title},
+                         {"at_ms": 0, "event": "connect"}, *frames]}
+    path = tmp_path / "two_people_overlapping.json"
+    path.write_text(json.dumps(data))
+    return oc.load_fixture(path)
+
+
+def test_two_overlapping_visits_with_an_entry_each_are_both_shown_and_no_entry_is_a_duplicate(tmp_path: Path) -> None:
+    """The neighbouring case: two people overlap in the zone and each makes an entry. Each entry could belong to
+    either visit; each is credited to one, so both are shown and neither is an extra entry. Before, each visit
+    counted both entries, and the two right entries were reported as two duplicates."""
+    fixture = two_people_overlapping(tmp_path)
+    frames, gaps = scene(fixture)  # the labels, against the scene's own geometry
+    feet_in = {track: [at for at in sorted(frames) for who, inside in frames[at] if who == track and inside]
+               for track in (1, 2)}
+    assert gaps == [] and {track: (ats[0], ats[-1] + EVERY_MS, len(ats)) for track, ats in feet_in.items()} == {
+        1: (2000, 5200, 32), 2: (2500, 5700, 32)}
+    result = oc.compare(fixture)
+    proposed = result["proposed"]
+    assert (proposed["qualifying_expected"], proposed["entries_recorded"], proposed["shown_as_entries"],
+            proposed["missed"], proposed["duplicate_entries_recorded"], proposed["duplicate_prompts"]) == (2, 2, 2, 0, 0, 0)
+    assert proposed["tells_from_overview"] is True and proposed["problems"] == []
+    assert len(proposed["first_display_after_ms"]) == 2 and result["replay"]["recorded_after_ms"] == [0, 0]
+    # the current overview lists the case once: one visit shown, the other recorded in the case only
+    assert (result["current"]["shown_as_entries"], result["current"]["recorded_in_a_case_only"],
+            result["current"]["duplicate_entries_recorded"]) == (1, 1, 0)
+
+
+def test_the_criterion_requires_the_overviews_own_answer_to_be_right() -> None:
+    """Every entry shown, promptly, with no false prompt and fewer pages opened, and yet the overview's answer is
+    wrong (it says 3.1 s in the zone; the labels say 5.2 s): the required replays have not met the criterion. Before,
+    the wrong answer was reported and the criterion still said met."""
+    control = FIXTURES["qualifying_entry"]
+    seen, = control.visits
+    longer = dataclasses.replace(control, visits=(dataclasses.replace(seen, leaves_ms=7200),))
+    result = oc.compare(longer)
+    proposed = result["proposed"]
+    assert (proposed["shown_as_entries"], proposed["qualifying_expected"], proposed["false_prompts"],
+            proposed["duplicate_prompts"], proposed["case_pages_opened"]) == (1, 1, 0, 0, 0)
+    assert proposed["tells_from_overview"] is False
+    assert proposed["problems"] == ["the entry at 2.0 s is read as 3.1 s in the zone; it was 5.2 s"]
+    done = oc.success([result])
+    assert (done["all_answered_from_overview"], done["met"]) == (False, False)
+
+
 def test_the_command_writes_its_report_and_gives_the_same_one_again(tmp_path: Path, capsys) -> None:
     first, second = tmp_path / "a", tmp_path / "b"
     assert oc.main(["--out", str(first), "--require-success"]) == 0

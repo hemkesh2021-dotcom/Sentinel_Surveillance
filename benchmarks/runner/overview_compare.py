@@ -40,9 +40,13 @@ Usage (from the repository root):
     PYTHONPATH=src python benchmarks/runner/overview_compare.py --out DIR [--baseline-src DIR] [--require-success]
 
 It prints the summary; with ``--out`` it also writes ``results.json``, ``summary.md`` and each replay's final overviews
-as text (``samples/``). ``--require-success`` exits 1 unless, on the required replays, the proposed overview needs
-fewer page openings than the current one, shows every labelled qualifying entry within one poll of its being
-recorded, and raises no false or duplicate prompt.
+as text (``samples/``). ``--require-success`` exits 1 unless, on the required replays, the proposed overview alone
+answers correctly, needs fewer page openings than the current one, shows every labelled qualifying entry within one
+poll of its being recorded, and raises no false or duplicate prompt.
+
+**Scoring.** Each recorded or shown entry (and, on the current overview, each case's opening) is credited to at most
+one labelled visit, and each visit with at most one of them (``assign``): two overlapping visits with one entry
+between them are one visit shown and one missed, never two shown.
 """
 
 from __future__ import annotations
@@ -59,6 +63,7 @@ import sys
 import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime
+from functools import lru_cache
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
@@ -140,6 +145,10 @@ class Fixture:
         """Does this visit leave a question for the operator: it could be seen entering, and nobody could see it
         leave."""
         return visit in self.qualifying and self.observable(visit) and not visit.departure_seen
+
+    def in_view(self, visit: Visit, at_ms: int) -> bool:
+        """Was this visit's person in view at ``at_ms``: frames delivered, and the detector finding them?"""
+        return not any(start <= at_ms < end for start, end in (*self.gaps_ms, *visit.undetected_ms))
 
 
 def load_fixture(path: Path) -> Fixture:
@@ -564,9 +573,49 @@ def read_case_page(markup: str, start: datetime, zone: str | None) -> list[State
 
 
 def _belongs(entry: Stated, visit: Visit) -> bool:
-    """Is a recorded or stated entry part of this labelled visit: in its zone, begun during it?"""
+    """Could a recorded or stated entry be part of this labelled visit: in its zone, begun during it? Overlapping
+    visits can each pass this for one entry; ``assign`` credits it to one of them."""
     return (entry.zone == visit.zone and entry.began_ms is not None
             and visit.enters_ms - START_TOLERANCE_MS <= entry.began_ms < visit.leaves_ms)
+
+
+def _qualifies_ms(visit: Visit, fixture: Fixture) -> int:
+    return visit.enters_ms + fixture.min_duration_ms(visit.zone)
+
+
+def assign(fixture: Fixture, visits: tuple[Visit, ...], items: list[Any], fits: Any, at: Any, error: Any,
+           first: frozenset[int] = frozenset()) -> dict[int, int]:
+    """Credit each item (a stated or recorded entry, a case's opening, a recorded observation) to at most one of the
+    labelled ``visits``, and each visit with at most one item: one person's visit is one entry, however many
+    overlapping visits an entry could belong to. Of the pairs ``fits(item, visit)`` allows, the assignment taken has
+    the most visits in ``first`` credited, then the most visits credited, then the most pairs whose person was in view
+    at the item's time (``at(item)``: someone the detector could not see made no entry), then the smallest total
+    ``error(item, visit)``; a remaining tie goes to the earlier item. Exact: it compares every assignment, remembering
+    the ones it has scored (a replay holds a handful of entries). Returns {visit index: item index}."""
+    candidates = [[j for j, item in enumerate(items) if fits(item, visit)] for visit in visits]
+
+    @lru_cache(maxsize=None)
+    def best(i: int, used: int) -> tuple[tuple[int, int, int, int], tuple[tuple[int, int], ...]]:
+        if i == len(visits):
+            return (0, 0, 0, 0), ()
+        options = [best(i + 1, used)]  # visit i credited with nothing
+        for j in candidates[i]:
+            if not used >> j & 1:
+                score, pairs = best(i + 1, used | 1 << j)
+                gain = (int(i in first), 1, int(fixture.in_view(visits[i], at(items[j]))), -error(items[j], visits[i]))
+                options.append((tuple(a + b for a, b in zip(score, gain)), ((i, j), *pairs)))
+        return max(options, key=lambda option: option[0])
+
+    return dict(best(0, 0)[1])
+
+
+def _stated_near(entry: Stated, visit: Visit) -> bool:
+    return (entry.zone == visit.zone and entry.began_ms is not None
+            and abs(entry.began_ms - visit.enters_ms) <= START_TOLERANCE_MS)
+
+
+def _start_error(entry: Stated, visit: Visit) -> int:
+    return abs(entry.began_ms - visit.enters_ms)  # type: ignore[operator]  # only for entries that fit, which begin
 
 
 def mistakes(stated: list[Stated], fixture: Fixture) -> list[str]:
@@ -575,14 +624,12 @@ def mistakes(stated: list[Stated], fixture: Fixture) -> list[str]:
     wrong = []
     if len(stated) != len(key):
         wrong.append(f"reads {len(stated)} qualifying entr{'y' if len(stated) == 1 else 'ies'}; {len(key)} happened")
-    left = list(stated)
-    for visit in key:
-        match = next((e for e in left if e.zone == visit.zone and e.began_ms is not None
-                      and abs(e.began_ms - visit.enters_ms) <= START_TOLERANCE_MS), None)
-        if match is None:
+    credited = assign(fixture, key, stated, _stated_near, lambda e: e.began_ms, _start_error)
+    for index, visit in enumerate(key):
+        if index not in credited:
             wrong.append(f"no entry stated near {visit.enters_ms / 1000:.1f} s")
             continue
-        left.remove(match)
+        match = stated[credited[index]]
         if visit.departure_seen:
             length = visit.leaves_ms - visit.enters_ms
             if match.outcome != LEFT:
@@ -616,13 +663,23 @@ def read_as_operator(cases: list[CaseShown], pages: dict[str, list[Stated]], fix
     }
 
 
-def _shows(case: CaseShown, visit: Visit, kind: str, fixture: Fixture) -> bool:
-    """Does the overview show this visit as an entry of its own: a listed entry that began during it (proposed), or
-    the case's own opening at the moment it qualified (current: the case is all the list shows)."""
+def shown_visits(cases: list[CaseShown], kind: str, fixture: Fixture) -> frozenset[int]:
+    """The labelled qualifying visits (indices into ``fixture.qualifying``) that an overview shows as entries of their
+    own, each credited with one thing it shows and nothing shown credited twice: a listed entry that began during the
+    visit (proposed), or a case's own opening at the moment the visit qualified (current: the case is all the list
+    shows)."""
+    key = fixture.qualifying
     if kind == PROPOSED:
-        return any(_belongs(entry, visit) for entry in case.entries)
-    qualifies = visit.enters_ms + fixture.min_duration_ms(visit.zone)
-    return case.zone == visit.zone and case.first_ms is not None and abs(case.first_ms - qualifies) <= START_TOLERANCE_MS
+        listed = [entry for case in cases for entry in case.entries]
+        return frozenset(assign(fixture, key, listed, _belongs, lambda e: e.began_ms, _start_error))
+    opened = [case for case in cases if case.first_ms is not None]
+
+    def opens_it(case: CaseShown, visit: Visit) -> bool:
+        return (case.zone == visit.zone
+                and abs(case.first_ms - _qualifies_ms(visit, fixture)) <= START_TOLERANCE_MS)  # type: ignore[operator]
+
+    return frozenset(assign(fixture, key, opened, opens_it, lambda c: c.first_ms,
+                            lambda c, v: abs(c.first_ms - _qualifies_ms(v, fixture))))
 
 
 def measure(run: Run, kind: str) -> dict[str, Any]:
@@ -633,16 +690,19 @@ def measure(run: Run, kind: str) -> dict[str, Any]:
     result = read_as_operator(final, pages, fixture)
     key = fixture.qualifying
     recorded = [(case, entry) for case in final for entry in pages[case.incident_id]]
-    shown = [v for v in key if any(_shows(case, v, kind, fixture) for case in final)]
-    inside = [v for v in key if v not in shown and any(_belongs(entry, v) for _, entry in recorded)]
-    missed = [v for v in key if v not in shown and v not in inside]
-    delays = []
-    for visit in shown:
-        qualifies = visit.enters_ms + fixture.min_duration_ms(visit.zone)
-        first = next(poll.at_ms for poll in run.polls
-                     if any(_shows(case, visit, kind, fixture)
-                            for case in read_overview(getattr(poll, kind), fixture.start_utc)))
-        delays.append(first - qualifies)
+    shown = shown_visits(final, kind, fixture)
+    # every stored entry credited to at most one visit, the shown visits first: a visit the overview shows holds the
+    # stored entry behind it, and only an entry left over can make another visit "recorded in a case only"
+    held = assign(fixture, key, [entry for _, entry in recorded], _belongs, lambda e: e.began_ms, _start_error,
+                  first=shown)
+    inside = [i for i in range(len(key)) if i not in shown and i in held]
+    missed = [key[i] for i in range(len(key)) if i not in shown and i not in held]
+    polls_shown = [(poll.at_ms, shown_visits(read_overview(getattr(poll, kind), fixture.start_utc), kind, fixture))
+                   for poll in run.polls]
+    delays = [next(at for at, visible in polls_shown if i in visible) - _qualifies_ms(key[i], fixture)
+              for i in sorted(shown)]
+    extra_entries = [entry for j, (_, entry) in enumerate(recorded)
+                     if j not in held.values() and any(_belongs(entry, v) for v in key)]
     prompts = [case for case in final if case.status in UNRESOLVED]
     false_prompts = [case for case in prompts
                      if not any(_belongs(entry, v) for entry in pages[case.incident_id] for v in key)]
@@ -671,7 +731,8 @@ def measure(run: Run, kind: str) -> dict[str, Any]:
         "false_prompts": len(false_prompts),
         "duplicate_prompts": duplicate_prompts,
         "entries_recorded": len(recorded),
-        "duplicate_entries_recorded": sum(max(0, sum(1 for _, e in recorded if _belongs(e, v)) - 1) for v in key),
+        # stored entries left over once each visit holds one, that still began during a labelled visit
+        "duplicate_entries_recorded": len(extra_entries),
         "review_calls": len(asked) if kind == PROPOSED else None,  # the current overview has no such signal
         "review_calls_expected": len(expected),
         "false_review_calls": false_calls if kind == PROPOSED else None,
@@ -685,17 +746,16 @@ def measure(run: Run, kind: str) -> dict[str, Any]:
 
 def recorded_delays(run: Run) -> list[int]:
     """For each labelled qualifying visit that was recorded: ms from the moment it qualified to its stored entry."""
-    delays = []
+    fixture = run.fixture
+    key = fixture.qualifying
     entered = sorted(at for at, phase, _, outcome in run.recorded if phase == ZonePhase.ENTERED.value
                      and outcome in ("created", "joined"))
-    for visit in run.fixture.qualifying:
-        qualifies = visit.enters_ms + run.fixture.min_duration_ms(visit.zone)
-        at = next((at for at in entered if qualifies - START_TOLERANCE_MS <= at < visit.leaves_ms + START_TOLERANCE_MS),
-                  None)
-        if at is not None:
-            delays.append(at - qualifies)
-            entered.remove(at)
-    return delays
+
+    def during(at: int, visit: Visit) -> bool:
+        return _qualifies_ms(visit, fixture) - START_TOLERANCE_MS <= at < visit.leaves_ms + START_TOLERANCE_MS
+
+    credited = assign(fixture, key, entered, during, lambda at: at, lambda at, v: abs(at - _qualifies_ms(v, fixture)))
+    return [entered[credited[i]] - _qualifies_ms(key[i], fixture) for i in range(len(key)) if i in credited]
 
 
 def compare(fixture: Fixture, *, baseline_src: Path | None = None) -> dict[str, Any]:
@@ -745,8 +805,10 @@ def _gaps(gaps: list[list[int]]) -> str:
 
 
 def success(results: list[dict[str, Any]]) -> dict[str, Any]:
-    """The request's criterion, on the required replays: fewer case openings, every labelled qualifying entry shown
-    within one poll of being recorded, and no false or duplicate prompt."""
+    """The request's criterion, on the required replays: the proposed overview alone answers correctly (how many
+    qualifying entries, when each began, how each ended), with fewer case openings than the current one; every
+    labelled qualifying entry is shown within one poll of being recorded; and no prompt or review call is false,
+    duplicated or missing."""
     required = [r for r in results if r["required"]]
     pages = {kind: sum(r[kind]["case_pages_opened"] for r in required) for kind in (CURRENT, PROPOSED)}
     expected = sum(r[PROPOSED]["qualifying_expected"] for r in required)
@@ -754,10 +816,11 @@ def success(results: list[dict[str, Any]]) -> dict[str, Any]:
     worst = max((ms for r in required for ms in r[PROPOSED]["first_display_after_ms"]), default=0)
     prompt_faults = sum(r[PROPOSED][k] for r in required
                         for k in ("false_prompts", "duplicate_prompts", "false_review_calls", "missed_review_calls"))
+    answered = all(r[PROPOSED]["tells_from_overview"] for r in required)
     return {"required_replays": len(required), "case_pages_opened": pages, "qualifying_expected": expected,
             "shown_as_entries": shown, "worst_first_display_ms": worst, "prompt_faults": prompt_faults,
-            "all_answered_from_overview": all(r[PROPOSED]["tells_from_overview"] for r in required),
-            "met": (pages[PROPOSED] < pages[CURRENT] and shown == expected and prompt_faults == 0
+            "all_answered_from_overview": answered,
+            "met": (answered and pages[PROPOSED] < pages[CURRENT] and shown == expected and prompt_faults == 0
                     and worst <= POLL_MS + START_TOLERANCE_MS)}
 
 
@@ -819,6 +882,8 @@ def summary_markdown(results: list[dict[str, Any]]) -> str:
               f"{done['qualifying_expected']}; the slowest first appeared {done['worst_first_display_ms'] / 1000:.1f} s "
               f"after it qualified (the page polls every {POLL_MS // 1000} s).",
               f"- False, duplicate or missed prompts and review calls by the proposed overview: {done['prompt_faults']}.",
+              "- The proposed overview alone answers correctly on every required replay: "
+              f"{'yes' if done['all_answered_from_overview'] else 'NO'}.",
               f"- Met: {'yes' if done['met'] else 'NO'}.", "",
               f"All replays together cover {covered:.0f} s of camera time: the per-hour figures are the counts above "
               "scaled to an hour, not an estimate of a rate in use.", "",
