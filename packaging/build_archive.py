@@ -103,6 +103,18 @@ _END_REASONS = (
     "not detected, where it was recorded as having left; a track that expired because no frame arrived after its "
     "last detection is recorded as a video stall, where it was recorded as an expired track. When a presence ends, "
     "and which entries and incidents are recorded, are unchanged")
+# Revision 10, beta.2 S11 (synthetic frames and a fake detector on a fake clock; temporary databases).
+_DETECTOR_HEALTH = (
+    "detector health (revision 10, beta.2 S11): a period in which person detection could not report on arriving "
+    "video is kept as one health incident on the device. It opens when 10 s without a usable result (the video's "
+    "offline threshold) falls within 2 min (the incident merge window), and ends after 2 min of arriving video "
+    "without a failure; repeated failures and brief recoveries in between add to the same incident, and a brief "
+    "failure under the grace is counted in the status only. The incident queues no alert (kept on the device), "
+    "and states the measured time without a usable result. A quiet, healthy period and a period without detection "
+    "therefore no longer leave the same record")
+_HEALTH_RUN_WITH = (
+    "synthetic tests on the reference device only: synthetic frames and a fake detector backend through the real "
+    "runtime loop on a fake clock, temporary databases. No run with a camera or a model has used it")
 _ENTRIES_RUN_WITH = (
     "synthetic tests on the reference device only: synthetic observations, frames and tracks on a fake clock, "
     "temporary databases, and labelled synthetic replays. No run with a camera or a model has used it")
@@ -137,7 +149,9 @@ CHANGED_SINCE_ACCEPTED = {
         "the live view each frame once its decisions exist. Without the option nothing differs. Revision 10 (beta.2 "
         "incident analytics): the runtime's status snapshot carries what the zone rules hold now (the presences that "
         "entered and have not ended, at most 16, and the frame time decided up to) for the status page's zone "
-        "entries; it is not part of the status document",
+        "entries; it is not part of the status document. Also " + _DETECTOR_HEALTH + ": this file feeds the rule "
+        "the frames the detector was asked about, records its observations as incidents are recorded, records an "
+        "open period at the stop, and reports components.detector.health once a frame has failed",
         _ROUTE_RUN_AFTER_A_REAL_RECORD),
     "src/sentinel/cli.py": (
         "the device-artifacts route (session 116, part 41): the option --device-artifacts FILE of `sentinel run`, "
@@ -218,7 +232,10 @@ CHANGED_SINCE_ACCEPTED = {
         "case with more rows than shown, that was a later entry). Also " + _ZONE_ENTRIES + ": this file reads them "
         "with each case (the runtime's status before the database), words them, and carries them in /status.json as "
         "counts, times and fixed labels (incidents.recent[].entries, incidents.zones, incidents.review); a case "
-        "that is not a zone rule's, and a page that lists none, are as before. Nothing else of the page is changed",
+        "that is not a zone rule's, and a page that lists none, are as before. Also " + _DETECTOR_HEALTH + ": this "
+        "file reads a health case with the runtime's status, words it in the list, on the case's page and in the "
+        "health panel, and carries it as counts, times and fixed labels (incidents.recent[].health). Nothing else of "
+        "the page is changed",
         _NOTIFY_RUN_WITH),
     "src/sentinel/chat_evidence.py": (
         "which observations may notify a channel (revision 10, S1/T2): chat's recorded-fact answer about alerts "
@@ -248,6 +265,14 @@ CHANGED_SINCE_ACCEPTED = {
     "src/sentinel/incidents/entries.py": (
         "a new file: " + _ZONE_ENTRIES + ". This file derives those facts from the incident database, read only, "
         "and from what the running zone rules hold", _ENTRIES_RUN_WITH),
+    "src/sentinel/rules/detector_health.py": (
+        "a new file: " + _DETECTOR_HEALTH + ". This file is the rule: it measures stretches of frame time without a "
+        "usable result on the monotonic clock of one boot, decides the periods, and keeps bounded state (one period "
+        "and the latest brief failures)", _HEALTH_RUN_WITH),
+    "src/sentinel/incidents/health.py": (
+        "a new file: " + _DETECTOR_HEALTH + ". This file turns the rule's observations into incident signals of kind "
+        "health.detector that may not notify, and reads a stored health case back, read only, with its wording",
+        _HEALTH_RUN_WITH),
     "src/sentinel/live_preview.py": (
         _ZONE_DIAGNOSTIC + ": only when the runtime gives it a drawing for each frame, the live view asks the encoder "
         "to draw it, and makes no picture for a frame without its own decisions. Without it nothing differs",
@@ -273,16 +298,16 @@ PACKAGE_FILES_CHANGED = {
     "QUICKSTART.md": "revision 10, in development and not released: core monitoring is what a new installation "
                      "starts, with no enrollment, passphrase or optional model; the two optional features, each by "
                      "itself; the read-only Ready state, the bounded wait and the lighter launch; a record that "
-                     "names its features; nineteen application files, not six, named as not the accepted build's; "
+                     "names its features; twenty-one application files, not six, named as not the accepted build's; "
                      "this revision's name in the two lines that check and unpack the archive; after a stop and a "
                      "new launch, the dashboard lists the earlier runs' incidents and each incident's page names its "
                      "run, and lost video shows as Degraded and OFFLINE; an incident's page and preview show the "
                      "observation that opened it; zone timing; the zone diagnostic, for one launch "
                      "(--zone-overlay); the zone entries a case states on the dashboard, and what an ended presence "
-                     "records; revision 10 changes eighteen application files",
+                     "records; detector health; revision 10 changes twenty application files",
     "README.md": "what revisions 6 to 10 changed: revision 10 is in development, not released; a new installation "
-                 "is core monitoring and needs no enrollment; which steps an optional feature adds; eighteen "
-                 "application files changed in revision 10 (nineteen since the accepted build), checked with synthetic "
+                 "is core monitoring and needs no enrollment; which steps an optional feature adds; twenty "
+                 "application files changed in revision 10 (twenty-one since the accepted build), checked with synthetic "
                  "tests only; a zone edit takes effect at the next launch, and the next launch's dashboard lists the "
                  "earlier runs' incidents; zone timing while a person is measured out of a zone; the opt-in zone "
                  "diagnostic with its holds; a zone rule's case states its entries on the dashboard",
@@ -517,11 +542,13 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
                "dashboard's preview; zone timing and the zone diagnostic, with synthetic frames and tracks and, "
                "for the diagnostic's drawing, this device's OpenCV on synthetic pictures; the zone entries a case "
                "states on the dashboard and what an ended presence records, with synthetic observations and "
-               "labelled synthetic replays) alike: "
+               "labelled synthetic replays; detector health, with synthetic frames and a fake detector through the "
+               "runtime loop) alike: "
                "no file of this "
                "revision that differs from revision 5 (package_files_without_real_device_evidence above, the "
                "application's version file, the dashboard's script, those six files, the guard, the route's "
-               "three files, the six of zone timing and the zone diagnostic and the zone entries' file) has run a "
+               "three files, the six of zone timing and the zone diagnostic, the zone entries' file and the two of "
+               "detector health) has run a "
                "download, a build, an "
                "export, a model, a camera or a notification on any "
                "device in the form packaged here\n")

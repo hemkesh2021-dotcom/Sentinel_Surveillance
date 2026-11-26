@@ -282,7 +282,8 @@ IDENTITY_REASON = template(*(fixed(t) for t in (
     "face recognition disabled", "face recognition unavailable", *NOT_CARRIED)),
     r"(\d+) consistent matches")
 INCIDENT_TITLE = template(r"Person in restricted zone '(.*)'", r"Person dwelling in zone '(.*)'",
-                          fixed("Possible fire or smoke (scene model only, unconfirmed)"))
+                          fixed("Possible fire or smoke (scene model only, unconfirmed)"),
+                          fixed("Person detection could not report on arriving video"))  # beta.2 S11 (incidents.health)
 
 # D78: what --live-preview (D69, D75), --snapshots (D70) and --chat [--chat-validation] (D74, D77) add to a run's
 # evidence, field by field, so that a combined run is read as strictly as a face-only one. A run without those flags
@@ -322,6 +323,21 @@ CASE_ENTRIES = {  # incidents.entries.case_entries: counts, times and fixed labe
     "shown[].cause": maybe(ENTRY_CAUSES),
     "review": NULL, "review.question": vocab("departure_unknown"), "review.entries": INT,
     "review.cause": ENTRY_CAUSES, "review.last_in_zone_utc": maybe(ISO)}
+# Beta.2 S11: the detector's health (rules.detector_health.VIEW_STATES, DetectorHealth.view) and a health case's
+# period (incidents.health.STATES, case_health): numbers, times and fixed labels; problem is the tracker's label
+DETECTOR_HEALTH_STATES = vocab("reporting", "failing", "recovering")
+HEALTH_CASE_STATES = vocab("failing", "recovering", "ended", "run_stopped", "no_end_yet", "end_not_recorded",
+                           "unreadable")
+DETECTOR_HEALTH = {
+    "state": DETECTOR_HEALTH_STATES, "incident": BOOL, "since_utc": maybe(ISO), "last_failed_utc": maybe(ISO),
+    "unreported_ms": COUNT, "stretches": INT, "frames": INT, "reporting_ms": COUNT, "asked_utc": maybe(ISO),
+    "periods": INT, "brief.count": INT, "brief.frames": INT, "brief.last_utc": maybe(ISO),
+    **{f"policy.{k}": NUM for k in ("grace_s", "brief_s", "recovery_s")}}
+CASE_HEALTH = {
+    "state": HEALTH_CASE_STATES, "at_least": BOOL, "problem": maybe(TEXT),
+    **{k: maybe(ISO) for k in ("since_utc", "last_failed_utc", "opened_utc", "reported_since_utc", "ended_utc",
+                               "asked_utc")},
+    **{k: COUNT for k in ("unreported_ms", "stretches", "frames", "reporting_ms", "grace_ms", "recovery_ms")}}
 SNAPSHOT_POLICY = {"retention_s": NUM, "quota_bytes": INT, "max_count": INT, "reserve_min_bytes": INT,
                    "reserve_fraction": NUM, "max_bytes": INT, "max_width": INT, "max_height": INT,
                    "jpeg_quality": INT, "prune_interval_s": NUM}  # incidents.snapshots.SnapshotPolicy
@@ -869,6 +885,7 @@ STATUS = JsonProfile({  # demo_runtime.DemoRuntime.snapshot through status_page.
     **{f"components.detector.tracking.{k}": INT for k in ("kept", "dropped", "truncated_lines", "bytes",
                                                            "max_line_bytes_seen", "limit", "byte_limit")},
     "components.detector.tracking.problems.*": INT,
+    **nest("components.detector.health", DETECTOR_HEALTH),  # beta.2 S11: only once a frame has failed in the run
     "components.scene.state": CAPABILITY, "components.scene.problem": maybe(TEXT),
     **nest("components.scene.server", SCENE_SERVER), "components.scene.lane.*": INT, "components.scene.worker.*": INT,
     "components.face.state": CAPABILITY, "components.face.problem": maybe(TEXT),
@@ -909,6 +926,7 @@ STATUS = JsonProfile({  # demo_runtime.DemoRuntime.snapshot through status_page.
     # beta.2 incident analytics: a zone rule's case states its entries; over the loaded cases, distinct entries per
     # zone and rule, and how many cases ask for review (absent from a page that lists no zone rule's case)
     **{f"incidents.recent[].entries.{k}": v for k, v in CASE_ENTRIES.items()},
+    **nest("incidents.recent[].health", CASE_HEALTH),  # beta.2 S11: a detector-health case's period
     "incidents.zones[].zone_id": maybe(TEXT), "incidents.zones[].rule": ZONE_RULES,
     "incidents.zones[].episodes": INT, "incidents.zones[].at_least": BOOL, "incidents.zones[].cases": INT,
     "incidents.zones[].review": INT, "incidents.review": INT,

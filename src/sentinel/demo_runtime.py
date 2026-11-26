@@ -145,6 +145,7 @@ from .identity.window_stage import prepare as prepare_windows
 from .identity.vault import Secret, VaultError
 from .identity.worker import FaceWorker
 from .incidents.entries import presence_view
+from .incidents.health import signal_from_detector_health
 from .incidents.service import IncidentService, RecordOutcome
 from .incidents.snapshots import (
     SNAPSHOT_DIR,
@@ -186,6 +187,7 @@ from .memory_policy import (
     release_component_files,
     release_file_cache,
 )
+from .rules.detector_health import DetectorHealth, DetectorHealthObservation, DetectorHealthPolicy, HealthPhase
 from .rules.zones import ZonePhase
 from .identity.continuity import ContinuityPolicy
 from .identity.retention import ESTABLISHED, NONE as NO_ASSOCIATION, RetentionPolicy, reported_numbers
@@ -496,6 +498,8 @@ class DemoRuntime:
         self._record_problem: str | None = None
         self._annotate_problem: str | None = None
         self._last_frame_problem: str | None = None  # the latest tracker failure, until a frame succeeds
+        # Beta.2 S11: periods in which the detector could not report on live frames, one health incident each
+        self._health = DetectorHealth(DetectorHealthPolicy.from_config(config.freshness, config.incidents))
         self._live: LiveState | None = None
         self.counters: Counter[str] = Counter()
         self._samples: deque[tuple[int, int, int, int]] = deque()
@@ -618,6 +622,8 @@ class DemoRuntime:
         preview = self._preview
         if preview is not None:  # D75: its encoder thread, if a viewer started it; waiting requests are answered
             stopped["live_view"] = attempt("live_view", lambda: preview.close(1.0), False)
+        # beta.2 S11: an open detector-health period records what was measured up to the stop, then the last flush
+        attempt("flush", lambda: self._note_health(self._health.stopped()))
         attempt("flush", lambda: self._flush(force=True))  # last chance for observations that are still waiting
         snapshots = self._snapshots
         if snapshots is not None:  # saves what is queued, including incidents the flush just created
@@ -812,6 +818,7 @@ class DemoRuntime:
         if result.outcome is FrameOutcome.PROCESSED:
             self.counters["frames_processed"] += 1
             self._last_frame_problem = None
+            self._note_health(self._health.reported(frame))
             self._core.set_detector(Capability.AVAILABLE)
             output = self._core.on_frame(frame, result.persons, connected)
             if self._tracking is not None:
@@ -831,10 +838,18 @@ class DemoRuntime:
             self.counters["frames_failed"] += 1
             detail = f" ({result.error_type})" if result.error_type else ""
             self._last_frame_problem = f"{result.problem}{detail}"
+            self._note_health(self._health.failed(frame, self._last_frame_problem))
             self._core.set_detector(Capability.UNAVAILABLE)  # occupancy is unknown, never empty (D18)
             return self._core.on_frame(frame, (), connected)
-        self.counters["frames_skipped"] += 1
+        self.counters["frames_skipped"] += 1  # not asked about this frame: nothing for the detector's health
         return self._core.tick(connected)
+
+    def _note_health(self, observations: list[DetectorHealthObservation]) -> None:
+        """Beta.2 S11: a detector-health period's observations wait with the rules' others, in order, to be recorded.
+        An opening carries its frame for the incident's snapshot, as a zone entry does; an end carries none."""
+        for observation in observations:
+            shot = observation.observed_source if observation.phase is HealthPhase.ENTERED else None
+            self._enqueue(signal_from_detector_health(observation), None, shot)
 
     def _handle(self, output: CoreOutput | None) -> None:
         outputs = deque([output] if output is not None else [None])
@@ -1124,6 +1139,9 @@ class DemoRuntime:
             # and the frame time decided up to), with how many observations still wait to be recorded. The status
             # page reads it with the stored cases (incidents.entries); it is not part of the status document.
             "zone_presence": presence_view(*self._core.zone_presences(), unrecorded=len(self._pending)),
+            # Beta.2 S11: the detector-health period the rule follows, with its ID, likewise for the page only
+            # (incidents.health.case_health); the status document carries components.detector.health instead
+            "detector_health": {**self._health.held(), "unrecorded": len(self._pending)},
         }
         if self._controls is not None:  # D99: only with --feature-controls, as every new output key
             snapshot["features"] = self._features_view()
@@ -1164,9 +1182,11 @@ class DemoRuntime:
         if self._tracker is None:
             return {"state": Capability.UNAVAILABLE.value, "problem": self._detector_problem}
         state = Capability.UNAVAILABLE if self._last_frame_problem else Capability.AVAILABLE
+        health = self._health.view()  # beta.2 S11: only once a frame has failed, so other runs' documents are unchanged
         return {"state": state.value, "problem": self._last_frame_problem,
                 "counters": dict(sorted(self._tracker.counters.items())),
-                **({"tracking": self._tracking_status()} if self._tracking is not None else {})}
+                **({"tracking": self._tracking_status()} if self._tracking is not None else {}),
+                **({"health": health} if health is not None else {})}
 
     def _scene_status(self) -> dict[str, Any]:
         if self._scene is None:

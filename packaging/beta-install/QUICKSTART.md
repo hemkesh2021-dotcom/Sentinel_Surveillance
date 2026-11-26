@@ -26,7 +26,7 @@ what it starts.
 llama.cpp build, no device-artifacts record, no observation data. For core monitoring you download the detector
 weights, build the detector engine and record it, on your own device; an optional feature adds its own files.
 
-**Nineteen application files are not the accepted build's.** The package's name carries a modification mark (`-mod…`)
+**Twenty-one application files are not the accepted build's.** The package's name carries a modification mark (`-mod…`)
 for that reason, and `VERSION` names each of them with the accepted and the packaged SHA-256, and every file of the
 package itself that changed since revision 9. Everything else under `app/` equals `949da67`.
 
@@ -94,6 +94,11 @@ package itself that changed since revision 9. Everything else under `app/` equal
   `gap_tolerance_s` is shorter than the track expiry, was recorded as having left; and a presence that ended
   because no frame arrived any more was recorded as an expired track, where it now says that the video stalled.
   When a presence ends, and which entries are recorded, are unchanged.
+- Detector health (revision 10; two new files, `app/src/sentinel/rules/detector_health.py` and
+  `app/src/sentinel/incidents/health.py`, and in `demo_runtime.py` and `status_page.py`, named above): a period in
+  which person detection could not report while video kept arriving is kept as one health incident on this device
+  (section 9). Before, nothing was kept once detection worked again: a quiet hour and an hour without detection left
+  the same record.
 
 **What has run where.** Revision 5 of this package ran for real on the reference device, without a camera: the
 installation, the Python environment, the downloads, both builds, the record of the built files, its verification
@@ -102,9 +107,9 @@ installation's own cache locations, `guarded-build.sh`). Revision 7 changed the 
 and notice files. Revision 8 corrected the release designation and the version string, and how two documents name
 the licence file. Revision 9, the archive of the pre-release v2.0.0-beta.1, changed one file of the application:
 the dashboard's script (above). This revision, 10, is in development after that archive and has not been released;
-it changes eighteen files of the application (the six that decide which observations may notify a channel, the
+it changes twenty files of the application (the six that decide which observations may notify a channel, the
 guard and the three files of the device-artifacts route, the dashboard's script again, the three of zone timing,
-the three of the zone diagnostic and the one of the zone entries, all above) and the
+the three of the zone diagnostic, the one of the zone entries and the two of detector health, all above) and the
 launcher: core monitoring from a new
 installation, with no enrollment (sections 7 to 9). `VERSION`
 lists the files; **those changes were verified offline only**, with temporary directories and stand-ins, the
@@ -237,8 +242,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod31afeb3-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod31afeb3-r10.tar.gz && cd sentinel-personal-beta-949da67-mod31afeb3-r10
+sha256sum -c sentinel-personal-beta-949da67-mod774c3b6-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod774c3b6-r10.tar.gz && cd sentinel-personal-beta-949da67-mod774c3b6-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -590,6 +595,14 @@ nothing else on the Jetson until `OBS_exit`.
   acknowledged and that holds an entry whose departure is unknown, with the question: did this person leave the
   zone? Nothing else asks for a decision. A tracker that loses a person and finds them again counts two entries, and
   a visit while no frame arrives is not recorded at all: the list does not say that video was lost meanwhile.
+- **When person detection cannot report.** While video arrives but the detector returns no usable result (it fails
+  on every frame, or keeps failing), the live view says occupancy is unknown and the health panel says for how long
+  detection could not report. Once that reaches 10 s within 2 minutes it becomes one health incident, kept on this
+  device and never sent to a channel; repeated failures and short recoveries add to the same incident, and it ends
+  after 2 minutes of arriving video without a failure, stating the measured time without a usable result. A single
+  failed frame, or a few seconds of them, is counted in the health panel and opens nothing. Time without any frame
+  is lost video, not a detector failure. Those timings are the video's offline threshold and the incident merge
+  window, not measured choices; a health incident stays open until you act on it, like every incident.
 - **A zone diagnostic, for one launch (opt-in).** When a zone does not record what you expect, launch once with
   `--zone-overlay` added: `bash ~/sentinel-beta/package/start.sh --device-artifacts
   ~/sentinel-beta-data/config/device-artifacts.json --zone-overlay` (`check.sh` takes it too). Every picture of the
@@ -737,7 +750,11 @@ frames and tracks, the diagnostic also through the package's launcher and runtim
 drawing with this device's OpenCV on synthetic pictures. The zone entries a case states on the dashboard, and what
 an ended presence records, checked with synthetic observations in temporary databases and with seven labelled
 synthetic replays (an outside pass, an entry, repeated observations, two entries in one case, lost video during a
-visit, a lost track, a visit while no frame arrives); no camera or model has shown them. **Nothing that
+visit, a lost track, a visit while no frame arrives); no camera or model has shown them. Detector health, checked
+with synthetic frames and a fake detector through the runtime loop: failing on every frame, failing in bursts,
+failing slowly while the camera keeps delivering, single failures minutes apart, a brief glitch, a camera that
+stalls, the stop while it fails, and the entry after recovery; no real detector failure has been observed.
+**Nothing that
 revisions 6, 7, 8, 9 or 10 changed has run a download, a build, an export, a model or a camera on any device.**
 
 **Not verified:** anything on another device; stock JetPack 6 on Ubuntu 22.04 (JetPack's `python3-libnvinfer`
