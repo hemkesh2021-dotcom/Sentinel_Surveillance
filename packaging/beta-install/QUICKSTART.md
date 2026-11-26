@@ -26,7 +26,7 @@ what it starts.
 llama.cpp build, no device-artifacts record, no observation data. For core monitoring you download the detector
 weights, build the detector engine and record it, on your own device; an optional feature adds its own files.
 
-**Twenty-two application files are not the accepted build's.** The package's name carries a modification mark (`-mod…`)
+**Twenty-three application files differ from the accepted build.** The package's name carries a modification mark (`-mod…`)
 for that reason, and `VERSION` names each of them with the accepted and the packaged SHA-256, and every file of the
 package itself that changed since revision 9. Everything else under `app/` equals `949da67`.
 
@@ -105,6 +105,10 @@ package itself that changed since revision 9. Everything else under `app/` equal
   before writes fail (section 9). Before, a database that could not be written was noticed only when an incident
   needed recording, and a full volume could be reported as "no transaction is active".
 
+- The notification settings in `app/src/sentinel/config.py` require the request timeout to be at most half the
+  worker lease. If you set `notifications.lease_s` below 20 seconds, set `notifications.request_timeout_s`
+  explicitly. Its default is 10 seconds.
+
 **What has run where.** Revision 5 of this package ran for real on the reference device, without a camera: the
 installation, the Python environment, the downloads, both builds, the record of the built files, its verification
 and the route's admission decision (section 14 has the details). Revision 6 changed the packaging (the
@@ -112,10 +116,10 @@ installation's own cache locations, `guarded-build.sh`). Revision 7 changed the 
 and notice files. Revision 8 corrected the release designation and the version string, and how two documents name
 the licence file. Revision 9, the archive of the pre-release v2.0.0-beta.1, changed one file of the application:
 the dashboard's script (above). This revision, 10, is in development after that archive and has not been released;
-it changes twenty-one files of the application (the six that decide which observations may notify a channel, the
+it changes twenty-two files of the application (the six that decide which observations may notify a channel, the
 guard and the three files of the device-artifacts route, the dashboard's script again, the three of zone timing,
-the three of the zone diagnostic, the one of the zone entries, the two of detector health and the one of recording
-health, all above) and the
+the three of the zone diagnostic, the one of the zone entries, the two of detector health, the one of recording
+health and the notification configuration, all above) and the
 launcher: core monitoring from a new
 installation, with no enrollment (sections 7 to 9). `VERSION`
 lists the files; **those changes were verified offline only**, with temporary directories and stand-ins, the
@@ -248,8 +252,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod1cc8d49-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod1cc8d49-r10.tar.gz && cd sentinel-personal-beta-949da67-mod1cc8d49-r10
+sha256sum -c sentinel-personal-beta-949da67-mod378f023-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod378f023-r10.tar.gz && cd sentinel-personal-beta-949da67-mod378f023-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```

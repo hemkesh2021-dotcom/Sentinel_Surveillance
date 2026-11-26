@@ -655,12 +655,12 @@ def test_the_package_ships_the_corrected_guard_and_names_it_as_changed() -> None
     assert b"backend.kill(pid, signum)" in accepted and b"backend.kill(" not in packaged  # the cleanup by name is gone
     version = members["VERSION"].decode().splitlines()
     changed = sorted([GUARD, *ROUTE, VERSION_FILE, PAGE_SCRIPT, *NOTIFY, *ZONE_TIMING, *ZONE_DIAGNOSTIC, *ZONE_ENTRIES,
-                      *DETECTOR_HEALTH, *RECORDING_HEALTH])
-    assert sorted(build.CHANGED_SINCE_ACCEPTED) == changed and len(changed) == 22
+                      *DETECTOR_HEALTH, *RECORDING_HEALTH, "src/sentinel/config.py"])
+    assert sorted(build.CHANGED_SINCE_ACCEPTED) == changed and len(changed) == 23
     mark = build.modification_mark({path: sha256(members[f"app/{path}"]) for path in changed})
     assert name == f"sentinel-personal-beta-949da67-mod{mark[:7]}-r0-worktree" and version[0] == name
     assert f"accepted_code_commit={build.ACCEPTED}" in version and f"modification_mark={mark}" in version
-    assert ("application=the accepted code with 22 file(s) changed or added after acceptance (below); this is NOT the "
+    assert (f"application=the accepted code with {len(changed)} file(s) changed or added after acceptance (below); this is NOT the "
             "unchanged accepted build") in version
     assert f"changed_file=app/{GUARD} accepted_sha256={sha256(accepted)} packaged_sha256={sha256(packaged)}" in version
     assert any(line.startswith(f"changed_file_reason=app/{GUARD}: process ownership") for line in version)
@@ -670,7 +670,7 @@ def test_the_package_ships_the_corrected_guard_and_names_it_as_changed() -> None
     # every other application file is the accepted commit's, by content
     application = {path[len("app/"):]: content for path, content in members.items() if path.startswith("app/")}
     assert build.differing(build.blobs(build.ACCEPTED, build.APP_TREE, *build.GUARD_FILES), application) == changed
-    assert (f"unchanged_from_accepted={len(application) - 22} application files: every other file under app/src/sentinel "
+    assert (f"unchanged_from_accepted={len(application) - len(changed)} application files: every other file under app/src/sentinel "
             "and app/benchmarks/runner") in version
     # the fifth: one line of one file, the version string, and the package says so
     was, now = build.git("show", f"{build.ACCEPTED}:{VERSION_FILE}").decode(), members[f"app/{VERSION_FILE}"].decode()
@@ -761,10 +761,10 @@ def test_the_package_names_the_zone_entries_file_and_what_an_ended_presence_reco
     assert "A time given as \"at least\" is what was measured, not the length of the visit." in guide
     assert "a visit while no frame arrives is not recorded at all" in guide
     assert "a presence is recorded as having left the zone only when the person was detected outside it" in guide
-    assert "twenty-one files of the application" in guide and "the one of the zone entries" in guide
+    assert "twenty-two files of the application" in guide and "the one of the zone entries" in guide
     assert "no camera or model has shown them" in guide
     readme = " ".join(members["README.md"].decode().split())
-    assert "changes twenty-one application files and the launcher" in readme
+    assert "changes twenty-two application files and the launcher" in readme
     assert "A zone's case states its entries in the dashboard's list" in readme
 
 
@@ -925,7 +925,7 @@ def test_the_version_names_every_file_of_the_route_and_every_package_file_that_c
     assert released.endswith("-r10") and build.DEFAULT_REVISION == 10
     guide = members["QUICKSTART.md"].decode()
     assert f"sha256sum -c {released}.tar.gz.sha256\ntar -xzf {released}.tar.gz && cd {released}\n" in guide
-    assert "**Twenty-two application files are not the accepted build's.**" in guide and "stops every `llama-server`" not in guide
+    assert "**Twenty-three application files differ from the accepted build.**" in guide and "stops every `llama-server`" not in guide
     assert "`app/src/sentinel/web/dashboard.js`" in guide and "mod960fcc3" not in guide  # revision 9's name is not this one's
     for path in NOTIFY:
         assert f"`app/{path}`" in guide, path
@@ -947,7 +947,8 @@ def test_the_version_names_every_file_of_the_route_and_every_package_file_that_c
      "as changed; changed but not declared: src/sentinel/cli.py"),
     ("CHANGED_SINCE_ACCEPTED", "drop:src/sentinel/device_artifacts.py", "changed but not declared: src/sentinel/device_artifacts.py"),
     ("CHANGED_SINCE_ACCEPTED", "drop:src/sentinel/web/dashboard.js", "changed but not declared: src/sentinel/web/dashboard.js"),
-    ("CHANGED_SINCE_ACCEPTED", "add:src/sentinel/config.py", "declared but identical: src/sentinel/config.py"),
+    ("CHANGED_SINCE_ACCEPTED", "drop:src/sentinel/config.py", "changed but not declared: src/sentinel/config.py"),
+    ("CHANGED_SINCE_ACCEPTED", "add:src/sentinel/media/clock.py", "declared but identical: src/sentinel/media/clock.py"),
     ("PACKAGE_FILES_CHANGED", "drop:README.md",
      "the package's own files that differ from sentinel-personal-beta-949da67-mod960fcc3-r9 are not exactly the ones "
      "this package declares as changed; changed but not declared: README.md"),

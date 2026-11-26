@@ -133,6 +133,13 @@ _ENTRIES_RUN_WITH = (
     "synthetic tests on the reference device only: synthetic observations, frames and tracks on a fake clock, "
     "temporary databases, and labelled synthetic replays. No run with a camera or a model has used it")
 CHANGED_SINCE_ACCEPTED = {
+    "src/sentinel/config.py": (
+        "notification request timeout (revision 10, beta.2 E10). The YAML loader checks the effective timeout "
+        "against half the worker lease, including the default of 10 seconds. It accepts equality and reports "
+        "an excessive timeout at notifications.request_timeout_s",
+        "offline YAML loader tests on Python 3.10 and 3.12 with temporary files, plus delivery tests with a fake "
+        "provider",
+    ),
     "benchmarks/runner/step5_guard.py": (
         "process ownership in the memory guard (session 116, part 40): after a run it signals only processes that "
         "descend from it, by number and start time through a process handle; another llama-server of the same user "
@@ -323,17 +330,17 @@ PACKAGE_FILES_CHANGED = {
     "QUICKSTART.md": "revision 10, in development and not released: core monitoring is what a new installation "
                      "starts, with no enrollment, passphrase or optional model; the two optional features, each by "
                      "itself; the read-only Ready state, the bounded wait and the lighter launch; a record that "
-                     "names its features; twenty-two application files, not six, named as not the accepted build's; "
+                     "names its features; twenty-three application files differ from the accepted build; "
                      "this revision's name in the two lines that check and unpack the archive; after a stop and a "
                      "new launch, the dashboard lists the earlier runs' incidents and each incident's page names its "
                      "run, and lost video shows as Degraded and OFFLINE; an incident's page and preview show the "
                      "observation that opened it; zone timing; the zone diagnostic, for one launch "
                      "(--zone-overlay); the zone entries a case states on the dashboard, and what an ended presence "
-                     "records; detector health; incident recording health; revision 10 changes twenty-one "
+                     "records; detector health; incident recording health; the notification timeout; revision 10 changes twenty-two "
                      "application files",
     "README.md": "what revisions 6 to 10 changed: revision 10 is in development, not released; a new installation "
-                 "is core monitoring and needs no enrollment; which steps an optional feature adds; twenty-one "
-                 "application files changed in revision 10 (twenty-two since the accepted build), checked with synthetic "
+                 "is core monitoring and needs no enrollment; which steps an optional feature adds; twenty-two "
+                 "application files changed in revision 10 (twenty-three since the accepted build), checked with synthetic "
                  "tests only; a zone edit takes effect at the next launch, and the next launch's dashboard lists the "
                  "earlier runs' incidents; zone timing while a person is measured out of a zone; the opt-in zone "
                  "diagnostic with its holds; a zone rule's case states its entries on the dashboard",
@@ -569,12 +576,13 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
                "for the diagnostic's drawing, this device's OpenCV on synthetic pictures; the zone entries a case "
                "states on the dashboard and what an ended presence records, with synthetic observations and "
                "labelled synthetic replays; detector health, with synthetic frames and a fake detector through the "
-               "runtime loop; incident recording health, with real read-only and full volumes in a namespace) alike: "
+               "runtime loop; incident recording health, with real read-only and full volumes in a namespace; "
+               "notification timeout validation with local YAML files) alike: "
                "no file of this "
                "revision that differs from revision 5 (package_files_without_real_device_evidence above, the "
                "application's version file, the dashboard's script, those six files, the guard, the route's "
                "three files, the six of zone timing and the zone diagnostic, the zone entries' file and the two of "
-               "detector health and the one of recording health) has run a "
+               "detector health, the one of recording health, and the notification configuration) has run a "
                "download, a build, an "
                "export, a model, a camera or a notification on any "
                "device in the form packaged here\n")

@@ -369,7 +369,7 @@ class NotificationsConfig(_Section):
     min_severity: Literal["info", "warning", "critical"] = "warning"
     # Delivery (guide ch. 10). Proposed starting values; they do not change the policy revision.
     lease_s: Seconds = 60.0  # a worker that holds a row longer is presumed dead; the row is retried
-    request_timeout_s: Seconds = 10.0  # must stay well below lease_s
+    request_timeout_s: Seconds = Field(default=10.0, validate_default=True)  # must stay well below lease_s
     max_attempts: Annotated[int, Field(ge=1, le=50)] = 8
     max_age_s: Seconds = 6 * 3600.0  # older undelivered rows are dead-lettered
     backoff_base_s: Seconds = 5.0

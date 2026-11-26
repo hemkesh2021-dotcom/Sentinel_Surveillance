@@ -77,6 +77,37 @@ def test_capture_defaults_and_bounds(tmp_path: Path) -> None:
     ]
 
 
+def test_notification_default_timeout_must_fit_a_short_lease(tmp_path: Path) -> None:
+    problems = problems_for(tmp_path, "config_version: 1\ncamera: {id: cam-1}\nnotifications: {lease_s: 15.0}\n")
+    assert len(problems) == 1, problems
+    assert problems[0].startswith("notifications.request_timeout_s: "), problems
+    assert problems[0].endswith("must be at most half of lease_s (10.0 > 15.0 / 2)"), problems
+
+
+def test_notification_explicit_timeout_above_half_of_the_lease_is_refused(tmp_path: Path) -> None:
+    problems = problems_for(
+        tmp_path,
+        "config_version: 1\ncamera: {id: cam-1}\nnotifications: {lease_s: 20.0, request_timeout_s: 10.5}\n",
+    )
+    assert len(problems) == 1, problems
+    assert problems[0].startswith("notifications.request_timeout_s: "), problems
+    assert problems[0].endswith("must be at most half of lease_s (10.5 > 20.0 / 2)"), problems
+
+
+def test_notification_timeout_of_exactly_half_the_lease_is_accepted(tmp_path: Path) -> None:
+    text = "config_version: 1\ncamera: {id: cam-1}\nnotifications: {lease_s: 20.0, request_timeout_s: 10.0}\n"
+    config = load_config(write_config(tmp_path, text))
+    assert (config.notifications.lease_s, config.notifications.request_timeout_s) == (20.0, 10.0)
+
+
+def test_notification_default_timeout_is_accepted_when_it_fits_the_lease(tmp_path: Path) -> None:
+    config = load_config(write_config(tmp_path, "config_version: 1\ncamera: {id: cam-1}\n"))
+    assert (config.notifications.lease_s, config.notifications.request_timeout_s) == (60.0, 10.0)
+    text = "config_version: 1\ncamera: {id: cam-1}\nnotifications: {lease_s: 20.0}\n"
+    config = load_config(write_config(tmp_path, text))
+    assert (config.notifications.lease_s, config.notifications.request_timeout_s) == (20.0, 10.0)
+
+
 def test_offline_threshold_must_exceed_stale_threshold(tmp_path: Path) -> None:
     problems = problems_for(
         tmp_path,
