@@ -106,6 +106,9 @@ local privacy law does not allow it.
 
 ## Reporting a problem
 
+Report security problems privately using the instructions in `SECURITY.md` at the top of the extracted package.
+[Read the security policy online](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/blob/master/SECURITY.md).
+
 Open an installation issue:
 <https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/issues/new?template=installation-issue.md>
 

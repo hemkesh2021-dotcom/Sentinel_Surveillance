@@ -856,8 +856,8 @@ def test_the_version_names_every_file_of_the_route_and_every_package_file_that_c
     for commit in (build.PREVIOUS_PACKAGE_COMMIT, build.REAL_EVIDENCE_PACKAGE_COMMIT):
         assert build.git("rev-parse", "--verify", f"{commit}^{{commit}}").decode().strip() == commit
     assert build.git("merge-base", "--is-ancestor", build.REAL_EVIDENCE_PACKAGE_COMMIT, build.PREVIOUS_PACKAGE_COMMIT) == b""
-    own = {path: content for path, content in members.items()  # LICENSE is the repository's file, named apart
-           if not path.startswith("app/") and path not in ("VERSION", "SHA256SUMS", "LICENSE")}
+    own = {path: content for path, content in members.items()  # package sources exclude the two repository documents
+           if not path.startswith("app/") and path not in ("VERSION", "SHA256SUMS", "LICENSE", "SECURITY.md")}
     previous = {path[len(build.PACKAGE_SOURCE) + 1:]: blob
                 for path, blob in build.blobs(build.PREVIOUS_PACKAGE_COMMIT, build.PACKAGE_SOURCE).items()}
     differs = build.differing(previous, own)

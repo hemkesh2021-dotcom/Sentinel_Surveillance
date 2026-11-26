@@ -7,6 +7,7 @@ files say what they must and name what the manifests pin; it says nothing about 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -27,6 +28,24 @@ def pins() -> dict[str, str]:
         for match in re.finditer(r"^([A-Za-z0-9_.-]+)==([^\s\\]+)", (PACKAGE / "manifest" / name).read_text(), re.M):
             found[match.group(1)] = match.group(2)
     return found
+
+
+def test_the_archive_carries_the_repositorys_security_policy_unchanged() -> None:
+    _, members = build_archive.package_members(build_archive.DEFAULT_REVISION, worktree=True)
+    policy = (REPO / "SECURITY.md").read_bytes()
+    assert members["SECURITY.md"] == policy
+    assert f"{hashlib.sha256(policy).hexdigest()}  SECURITY.md" in members["SHA256SUMS"].decode().splitlines()
+    assert not (PACKAGE / "SECURITY.md").exists()  # one policy file, the repository's, put in by the builder
+
+
+def test_the_readme_and_the_quickstart_point_private_security_reports_to_the_policy() -> None:
+    policy = "https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/blob/master/SECURITY.md"
+    _, members = build_archive.package_members(build_archive.DEFAULT_REVISION, worktree=True)
+    for document in ("README.md", "QUICKSTART.md"):
+        reporting = members[document].decode().split("Reporting a problem\n", 1)[1].split("\n## ", 1)[0]
+        assert "privately" in reporting and "`SECURITY.md`" in reporting, document
+        assert f"]({policy})" in reporting, document
+        assert ISSUES in reporting, document
 
 
 def test_the_archive_carries_the_repositorys_licence_and_says_what_it_does_not_cover() -> None:

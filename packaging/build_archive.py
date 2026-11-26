@@ -14,6 +14,7 @@ What goes in, and nothing else:
     build;
   - LICENSE: the repository's own licence file, as committed. What the package's scripts download keeps its own
     licences and is not packaged; packaging/beta-install/THIRD_PARTY_NOTICES.md lists it;
+  - SECURITY.md contains the reporting instructions from the repository at the package commit.
   - VERSION (what this package is) and SHA256SUMS (every other file in it). VERSION also names every one of the
     package's own files that differs from the previous revision's (PACKAGE_FILES_CHANGED), with both SHA-256 values
     and the reason, and every one that differs from the revision that ran for real on the reference device.
@@ -40,6 +41,7 @@ from pathlib import Path
 
 ACCEPTED = "949da67e8a172e8295528fd756aea30e703d1948"  # the accepted implementation (session 116, part 35)
 PACKAGE_SOURCE = "packaging/beta-install"
+SECURITY_FILE = "SECURITY.md"  # the repository's security policy, packaged at the top of the archive
 LICENSE_FILE = "LICENSE"  # the repository's licence, packaged at the top of the archive
 VERSION_FILE = "src/sentinel/__init__.py"  # holds the application's version string
 GUARD_FILES = ("benchmarks/runner/step5_guard.py", "benchmarks/runner/operator_check.py",
@@ -337,13 +339,14 @@ PACKAGE_FILES_CHANGED = {
                      "observation that opened it; zone timing; the zone diagnostic, for one launch "
                      "(--zone-overlay); the zone entries a case states on the dashboard, and what an ended presence "
                      "records; detector health; incident recording health; the notification timeout; revision 10 changes twenty-two "
-                     "application files",
+                     "application files. The reporting section links to the security policy included in the package",
     "README.md": "what revisions 6 to 10 changed: revision 10 is in development, not released; a new installation "
                  "is core monitoring and needs no enrollment; which steps an optional feature adds; twenty-two "
                  "application files changed in revision 10 (twenty-three since the accepted build), checked with synthetic "
                  "tests only; a zone edit takes effect at the next launch, and the next launch's dashboard lists the "
                  "earlier runs' incidents; zone timing while a person is measured out of a zone; the opt-in zone "
-                 "diagnostic with its holds; a zone rule's case states its entries on the dashboard",
+                 "diagnostic with its holds; a zone rule's case states its entries on the dashboard. The reporting "
+                 "section links to the security policy included in the package",
     "start.sh": "a launch starts what the configuration enables: core monitoring always, face recognition and "
                 "visual chat each only with its adapter. Core monitoring needs the detector engine alone: no "
                 "enrollment, passphrase, face weights, llama.cpp build or scene model is looked for, and the guard "
@@ -460,10 +463,13 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
     else:
         app_files = tracked(APP_TREE) + list(GUARD_FILES)
         package_files = tracked(PACKAGE_SOURCE)
-        if git("status", "--porcelain", "--", APP_TREE, *GUARD_FILES, PACKAGE_SOURCE, LICENSE_FILE).strip():
+        if git("status", "--porcelain", "--", APP_TREE, *GUARD_FILES, PACKAGE_SOURCE, LICENSE_FILE, SECURITY_FILE).strip():
             raise SystemExit("STOP: uncommitted changes under the packaged paths; commit them first")
     application_files = {path: read(path, worktree) for path in app_files}
     own_files = {path[len(PACKAGE_SOURCE) + 1:]: read(path, worktree) for path in package_files}
+    for root_file in (LICENSE_FILE, SECURITY_FILE):
+        if root_file in own_files:
+            raise SystemExit(f"STOP: {PACKAGE_SOURCE}/{root_file} would hide the repository's own {root_file}")
     # what is packaged (HEAD, or the working tree for the tests) against the accepted commit and against the previous
     # revision of the package: by content, so a new file counts as well as a changed one
     accepted = blobs(ACCEPTED, APP_TREE, *GUARD_FILES)
@@ -472,8 +478,6 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
     previous = {path[len(PACKAGE_SOURCE) + 1:]: blob for path, blob in blobs(PREVIOUS_PACKAGE_COMMIT, PACKAGE_SOURCE).items()}
     declared_exactly(differing(previous, own_files), PACKAGE_FILES_CHANGED,
                      f"the package's own files that differ from {PREVIOUS_PACKAGE_NAME}")
-    if LICENSE_FILE in own_files:
-        raise SystemExit(f"STOP: {PACKAGE_SOURCE}/{LICENSE_FILE} would hide the repository's own {LICENSE_FILE}")
     licence = read(LICENSE_FILE, worktree)
     version_line = [line for line in application_files[VERSION_FILE].decode().splitlines() if line.startswith("__version__ = ")]
     if len(version_line) != 1:
@@ -481,6 +485,7 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
     app_version = version_line[0].split('"')[1]
     members: dict[str, bytes] = dict(own_files)
     members[LICENSE_FILE] = licence
+    members[SECURITY_FILE] = read(SECURITY_FILE, worktree)
     for path, content in application_files.items():
         members[f"app/{path}"] = content
     changed = sorted(CHANGED_SINCE_ACCEPTED)
