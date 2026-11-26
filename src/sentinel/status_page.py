@@ -174,6 +174,7 @@ from .scene.chat_routing import GUIDES, HISTORY, VISUAL, Route, route
 from .scene.roi import SCAN_DEADLINE_S
 from .scene.report import SceneReport
 from .scene.state import SCENE_STATE_KIND
+from .storage import write_health
 from .storage.database import connect_reader
 from .web import GRAIN, GRAIN_PATH, SPRITE, TAB_ICON, csp_hash, head_script, icon, script, stylesheet
 from .web.palettes import DEFAULT_PALETTE, PRESETS
@@ -2277,8 +2278,15 @@ def status_regions(status: Mapping[str, Any], *, theme: Look | str | None = None
     recent = incidents.get("recent") or []
     if recent:
         incident_list = f"<ol class=inc-list>{''.join(_incident_item(i, theme) for i in recent)}</ol>"
+    elif database.get("state") == "unavailable":  # R6: not read is not empty
+        incident_list = (f"<p class=empty>{icon('warn')}The incident records could not be read "
+                         f"({_e(database.get('problem'))}): whether any are recorded is not known here.</p>")
     else:
         incident_list = f"<p class=empty>{icon('check')}No incidents recorded.</p>"
+    # R6: whether records can be written, from the runtime's own status (it never depends on reading the database)
+    recording_notes = "".join(
+        f"<div class='alertbox k-warn'>{icon('warn')}<div><p>{_e(text)}</p></div></div>" if level == "warn"
+        else f"<p class=note>{_e(text)}</p>" for level, text in write_health.page_notes(recording))
     earlier = status.get("earlier_runs")  # beta.2 phase 2: only with --earlier-runs, and only in the page's documents
     delivery_rows = [
         [_incident_link(d["incident_id"], theme), d["channel"], d["message_kind"],
@@ -2323,7 +2331,7 @@ def status_regions(status: Mapping[str, Any], *, theme: Look | str | None = None
         "incidents-meta": (f"<span class=muted data-loaded={len(recent)}>{_e(incidents.get('unresolved'))} unresolved "
                            f"in {'the' if earlier is None else 'this run' + chr(39) + 's'} database; the latest "
                            f"{len(recent)} of at most {MAX_INCIDENTS} are loaded here</span>"),
-        "incidents": (f"{_zone_totals(incidents)}{incident_list}<p class=note>Waiting to be recorded: "
+        "incidents": (f"{recording_notes}{_zone_totals(incidents)}{incident_list}<p class=note>Waiting to be recorded: "
                       f"{_e(recording.get('pending_signals'))}. "
                       f"Limitation: {_e(durability)}.</p>" + ("" if earlier is None else _earlier_runs(earlier, theme))),
         "faces": _faces(status),

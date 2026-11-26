@@ -192,7 +192,7 @@ class Harness:
                  snapshots: bool = False, chat: bool = False, chat_run: Any = None,
                  chat_admission: ChatAdmission = CHAT_ADMISSION, chat_validation: bool = False,
                  pressure: Any = lambda: 2_000_000_000, feature_controls: bool = False, zone_overlay: bool = False,
-                 zone_render: Any = None) -> None:
+                 zone_render: Any = None, recording: Any = None) -> None:
         self.clock = FakeClock(utc=T0)
         self.config = config or make_config()
         self.db = Database.open(tmp_path / "sentinel.db")
@@ -222,6 +222,8 @@ class Harness:
             chat_validation=chat_validation, pressure=pressure,  # never this machine's own memory
             feature_controls=feature_controls, zone_overlay=zone_overlay,
             **({"zone_render": zone_render} if zone_render is not None else {}),
+            # R6: what `sentinel run` gives its runtime is write_health.monitor(database, clock); None: real outcomes only
+            **({"recording": recording(self.db, self.clock)} if recording is not None else {}),
         )
         self.capture.connect()
 

@@ -26,6 +26,10 @@ What the loop keeps:
   after a commit whose return was lost changes nothing. At most
   MAX_PENDING_SIGNALS wait. Beyond that, new signals are dropped, counted and
   shown as lost durability: this is not a spool, and nothing pretends it is.
+  Every write's outcome, an idle one-page write check and the database
+  volume's headroom are kept in memory (storage.write_health, R6), so the
+  status says that records cannot be written without reading the database,
+  and keeps the measured interruption once writes work again.
 - **Enrichment (D35).** Evidence that names an incident is passed to
   ``annotate()``. A newly created zone incident asks the scene lane to enrich
   its own source frame while scene analysis runs.
@@ -146,7 +150,7 @@ from .identity.vault import Secret, VaultError
 from .identity.worker import FaceWorker
 from .incidents.entries import presence_view
 from .incidents.health import signal_from_detector_health
-from .incidents.service import IncidentService, RecordOutcome
+from .incidents.service import AnnotationOutcome, IncidentService, RecordOutcome
 from .incidents.snapshots import (
     SNAPSHOT_DIR,
     STOP_TIMEOUT_S as SNAPSHOT_STOP_TIMEOUT_S,
@@ -212,7 +216,9 @@ from .scene.roi import PinnedFrames
 from .scene.chat_gate import SAMPLE_INTERVAL_S as CHAT_GATE_SAMPLE_S, ChatGate, read_pressure
 from .scene.llama_server import PROFILED_FLAGS, PROMPT_CACHE_FLAGS
 from .scene.models import FALLBACK_SCENE_MODEL_SET, ROLLBACK_SCENE_MODEL_SET, SceneModelSet, scene_model_set
+from .storage import write_health
 from .storage.database import Database, DatabaseError
+from .storage.write_health import RecordingHealth
 from .tracking.diagnostic import (
     DiagnosticBounds,
     TrackerDiagnostics,
@@ -393,6 +399,7 @@ class DemoRuntime:
         tracking_diagnostic: DiagnosticBounds | None = None,
         zone_overlay: bool = False,
         zone_render: Renderer = render_zone_overlay,
+        recording: RecordingHealth | None = None,
     ) -> None:
         if tracker is None and detector_problem is None:
             detector_problem = "detector_not_configured"
@@ -497,6 +504,9 @@ class DemoRuntime:
         self._retry_at_ns = 0
         self._record_problem: str | None = None
         self._annotate_problem: str | None = None
+        # R6: whether incident records can be written, from this loop's own write outcomes (and, from ``sentinel run``,
+        # an idle probe and the volume's headroom: write_health.monitor); held here, so it is said without the database
+        self._recording = recording if recording is not None else RecordingHealth(clock)
         self._last_frame_problem: str | None = None  # the latest tracker failure, until a frame succeeds
         # Beta.2 S11: periods in which the detector could not report on live frames, one health incident each
         self._health = DetectorHealth(DetectorHealthPolicy.from_config(config.freshness, config.incidents))
@@ -672,6 +682,7 @@ class DemoRuntime:
                 self._keep_record(self._core.on_face_comparison(comparison).record(self._identity_schema))
         if self._pending:
             self._handle(None)
+        self._recording.probe_if_due(waiting=len(self._pending))  # R6: only while nothing waits to be recorded
         self._observe_chat_gate()
         if self._chat is not None:  # part 28: held pictures and pinned frames end on time, whoever is or is not asking
             self._chat.expire_pictures()
@@ -957,12 +968,16 @@ class DemoRuntime:
             except Exception as exc:  # noqa: BLE001 - enrichment is history; core monitoring continues
                 self.counters["annotations_failed"] += 1
                 self._annotate_problem = f"annotate_failed:{type(exc).__name__}"
+                self._recording.annotation_failed(exc)
                 continue
             self.counters[f"annotation_{result.outcome.value}"] += 1
+            if result.outcome is AnnotationOutcome.ANNOTATED:  # the only outcome that wrote something
+                self._recording.annotation_stored()
 
     def _enqueue(self, signal: IncidentSignal, enrich: FrameKey | None, source: FrameKey | None = None) -> None:
         if len(self._pending) >= MAX_PENDING_SIGNALS:
             self.counters["signals_dropped"] += 1
+            self._recording.observation_lost()
             return
         self._pending.append((signal, enrich, self._shot(source)))
 
@@ -996,6 +1011,7 @@ class DemoRuntime:
         """
         enrich: list[tuple[FrameRef, str]] = []
         if not force and self._clock.monotonic_ns() < self._retry_at_ns:
+            self._recording.observations_held(len(self._pending))  # R6: they wait past their step: recorded late
             return enrich
         while self._pending:
             signal, source, shot = self._pending[0]
@@ -1005,8 +1021,10 @@ class DemoRuntime:
                 self.counters["record_failures"] += 1
                 self._record_problem = f"record_failed:{type(exc).__name__}"
                 self._retry_at_ns = self._clock.monotonic_ns() + RECORD_RETRY_NS
+                self._recording.observation_failed(exc, waiting=len(self._pending))
                 break
             self._pending.popleft()  # acknowledged only now (D31)
+            self._recording.observation_acknowledged(stored=result.outcome is not RecordOutcome.DUPLICATE)
             self._unpin(shot)
             self._record_problem = None
             self.counters[f"record_{result.outcome.value}"] += 1
@@ -1092,19 +1110,22 @@ class DemoRuntime:
         while len(self._samples) > 2 and now.ns - self._samples[1][0] >= RATE_WINDOW_NS:
             self._samples.popleft()
         capture = self._capture.status()
+        recording = self._recording.view()  # R6: "recording" and "volume", measured here, never read from the database
         components = {
             "capture": self._capture_status(capture),
             "detector": self._detector_status(),
             "scene": self._scene_status(),
             "face": self._face_status(),
             "incidents": {
-                "state": "degraded" if self._pending or self.counters["signals_dropped"] else "ok",
+                "state": ("degraded" if self._pending or self.counters["signals_dropped"]
+                          or write_health.degraded(recording) else "ok"),
                 "pending_signals": len(self._pending),
                 "pending_limit": MAX_PENDING_SIGNALS,
                 "durability": PENDING_DURABILITY,
                 "signals_dropped": self.counters["signals_dropped"],
-                "problem": self._record_problem,
+                "problem": self._record_problem or write_health.problem(recording),
                 "annotation_problem": self._annotate_problem,
+                **recording,
             },
             "notifications": self._notification_status(),
         }
@@ -1367,6 +1388,7 @@ def degradation(snapshot: Mapping[str, Any]) -> list[str]:
         reasons.append(f"{incidents['pending_signals']} rule observation(s) not yet recorded ({incidents['problem']})")
     if incidents["signals_dropped"]:
         reasons.append(f"{incidents['signals_dropped']} rule observation(s) lost: not recorded")
+    reasons.extend(write_health.reasons(incidents))  # R6: writes failing, or the database's volume low or read-only
     notifications = components["notifications"]
     for channel, state in notifications["channels"].items():
         if state["state"] != "available":
@@ -2043,6 +2065,8 @@ def assemble(
         database = Database.open(options.data_dir / DATABASE_NAME)
     except DatabaseError as exc:
         raise StartupRefused(f"database: {exc}") from None
+    except write_health.STORAGE_ERRORS as exc:  # R6: a read-only or full volume, a folder it may not write; by cause
+        raise StartupRefused(f"database_unusable:{write_health.cause_of(exc)}") from None
     server = None
     store = None
     try:
@@ -2257,6 +2281,7 @@ def assemble(
                       if options.chat and scene is not None and scene_set is not None
                       and devices.chat_request is not None else None),
             tracking_diagnostic=tracking,
+            recording=write_health.monitor(database, clock),  # R6: the idle write check and the volume's headroom
         )
         if runtime.preview is not None:  # only when enabled, as every new output key (evidence profiles are strict)
             startup["live_preview"] = runtime.preview.bounds()

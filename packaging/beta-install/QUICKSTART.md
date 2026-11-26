@@ -26,7 +26,7 @@ what it starts.
 llama.cpp build, no device-artifacts record, no observation data. For core monitoring you download the detector
 weights, build the detector engine and record it, on your own device; an optional feature adds its own files.
 
-**Twenty-one application files are not the accepted build's.** The package's name carries a modification mark (`-mod…`)
+**Twenty-two application files are not the accepted build's.** The package's name carries a modification mark (`-mod…`)
 for that reason, and `VERSION` names each of them with the accepted and the packaged SHA-256, and every file of the
 package itself that changed since revision 9. Everything else under `app/` equals `949da67`.
 
@@ -99,6 +99,11 @@ package itself that changed since revision 9. Everything else under `app/` equal
   which person detection could not report while video kept arriving is kept as one health incident on this device
   (section 9). Before, nothing was kept once detection worked again: a quiet hour and an hour without detection left
   the same record.
+- Incident recording health (revision 10; one new file, `app/src/sentinel/storage/write_health.py`, and in
+  `demo_runtime.py`, `status_page.py` and `storage/database.py`, named above): the dashboard says, from the
+  runtime's own measurements, whether incident records can still be written, and warns of a nearly full volume
+  before writes fail (section 9). Before, a database that could not be written was noticed only when an incident
+  needed recording, and a full volume could be reported as "no transaction is active".
 
 **What has run where.** Revision 5 of this package ran for real on the reference device, without a camera: the
 installation, the Python environment, the downloads, both builds, the record of the built files, its verification
@@ -107,9 +112,10 @@ installation's own cache locations, `guarded-build.sh`). Revision 7 changed the 
 and notice files. Revision 8 corrected the release designation and the version string, and how two documents name
 the licence file. Revision 9, the archive of the pre-release v2.0.0-beta.1, changed one file of the application:
 the dashboard's script (above). This revision, 10, is in development after that archive and has not been released;
-it changes twenty files of the application (the six that decide which observations may notify a channel, the
+it changes twenty-one files of the application (the six that decide which observations may notify a channel, the
 guard and the three files of the device-artifacts route, the dashboard's script again, the three of zone timing,
-the three of the zone diagnostic, the one of the zone entries and the two of detector health, all above) and the
+the three of the zone diagnostic, the one of the zone entries, the two of detector health and the one of recording
+health, all above) and the
 launcher: core monitoring from a new
 installation, with no enrollment (sections 7 to 9). `VERSION`
 lists the files; **those changes were verified offline only**, with temporary directories and stand-ins, the
@@ -242,8 +248,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod774c3b6-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod774c3b6-r10.tar.gz && cd sentinel-personal-beta-949da67-mod774c3b6-r10
+sha256sum -c sentinel-personal-beta-949da67-mod1cc8d49-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod1cc8d49-r10.tar.gz && cd sentinel-personal-beta-949da67-mod1cc8d49-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -603,6 +609,14 @@ nothing else on the Jetson until `OBS_exit`.
   failed frame, or a few seconds of them, is counted in the health panel and opens nothing. Time without any frame
   is lost video, not a detector failure. Those timings are the video's offline threshold and the incident merge
   window, not measured choices; a health incident stays open until you act on it, like every incident.
+- **When incident records cannot be written.** The runtime checks that it can still write its incident database:
+  every write's outcome, and while nothing happens a small check once a minute (one write of the database's own
+  header, no record changed). If writes fail (a full or read-only disk, an input/output error), the dashboard shows
+  Degraded with the cause, and the incidents panel says since when, what waits in memory to be retried, and that
+  observations made meanwhile are kept only in memory. A volume with less than 1 GB free is reported before writes
+  fail. When writes work again it says for how long they failed, how many observations were recorded late and how
+  many were lost: a time without records is not a time in which nothing happened. On this reference device the
+  snapshot store already stops saving pictures below 10% of the disk free, earlier than this warning.
 - **A zone diagnostic, for one launch (opt-in).** When a zone does not record what you expect, launch once with
   `--zone-overlay` added: `bash ~/sentinel-beta/package/start.sh --device-artifacts
   ~/sentinel-beta-data/config/device-artifacts.json --zone-overlay` (`check.sh` takes it too). Every picture of the
@@ -754,6 +768,10 @@ visit, a lost track, a visit while no frame arrives); no camera or model has sho
 with synthetic frames and a fake detector through the runtime loop: failing on every frame, failing in bursts,
 failing slowly while the camera keeps delivering, single failures minutes apart, a brief glitch, a camera that
 stalls, the stop while it fails, and the entry after recovery; no real detector failure has been observed.
+Incident recording health, checked with real read-only and full volumes (a small tmpfs in an unprivileged
+namespace) and SQLite's real read-only and full errors: what the dashboard shows while idle and after a failed
+write, the resumption with its measured interval, and the next entry recorded exactly once; not on a real failing
+disk.
 **Nothing that
 revisions 6, 7, 8, 9 or 10 changed has run a download, a build, an export, a model or a camera on any device.**
 

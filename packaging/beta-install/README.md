@@ -33,7 +33,7 @@ only the summary.
     checked **offline only**, with tests, temporary directories and stand-ins; the dashboard's script in a test
     browser.
   - This revision, 10, is **in development and not released**: the archive of v2.0.0-beta.1 is revision 9. It
-    changes twenty application files and the launcher. The scene model's own unconfirmed fire/smoke warning stays
+    changes twenty-one application files and the launcher. The scene model's own unconfirmed fire/smoke warning stays
     on the device and is no longer queued for a notification channel (synthetic tests only; the launcher keeps
     channels off). In one incident database, the first entry after a zone is edited opens a new incident linked
     to the earlier one (synthetic tests only); through the launcher an edit takes effect at the next launch, which
@@ -45,7 +45,8 @@ only the summary.
     measured time in the zone, and whether the person was seen leaving or why that is unknown; it asks for review
     only for an unknown departure nobody has acknowledged (synthetic tests and labelled synthetic replays only). A
     period in which person detection could not report on arriving video is kept as one health incident on the
-    device (synthetic tests only).
+    device (synthetic tests only). The dashboard says whether incident records can still be written and warns of a
+    nearly full disk before writes fail (real read-only and full volumes in a test namespace only).
     And a new installation starts core monitoring
     with no enrollment: the launcher changes nothing on the device before START, says when memory is short and
     offers a bounded wait (stand-ins only: **no launch of core monitoring has been made on any device**, and its

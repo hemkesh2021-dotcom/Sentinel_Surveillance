@@ -115,6 +115,20 @@ _DETECTOR_HEALTH = (
 _HEALTH_RUN_WITH = (
     "synthetic tests on the reference device only: synthetic frames and a fake detector backend through the real "
     "runtime loop on a fake clock, temporary databases. No run with a camera or a model has used it")
+# Revision 10, beta.2 R6 (real read-only and full volumes in an unprivileged namespace; temporary databases).
+_RECORDING_HEALTH = (
+    "incident recording health (revision 10, beta.2 R6): the runtime says in its own status, from what it measured "
+    "and not from the database, whether incident records can be written: every write's outcome, named by a fixed "
+    "cause (read-only, full, an input/output error, locked, ...); a small idle check (one commit that rewrites the "
+    "database header's version with the value it has: no table, row or schema changes), at most once a minute while "
+    "healthy and every 5 s while writes fail, waiting at most 100 ms for another writer; and the free space and file "
+    "entries of the database's volume, low under 1 GB or 1,000 entries. When writes work again it states the "
+    "measured interval, how many observations were recorded late and how many were lost, and that a time without "
+    "records is not a time in which nothing happened")
+_RECORDING_RUN_WITH = (
+    "synthetic tests on the reference device only: real read-only and full volumes (a tmpfs in an unprivileged user "
+    "and mount namespace), SQLite's real read-only and full errors, temporary databases, and the runtime loop on a "
+    "fake clock. No run with a camera or a model has used it, and no failing storage of a real device")
 _ENTRIES_RUN_WITH = (
     "synthetic tests on the reference device only: synthetic observations, frames and tracks on a fake clock, "
     "temporary databases, and labelled synthetic replays. No run with a camera or a model has used it")
@@ -151,7 +165,10 @@ CHANGED_SINCE_ACCEPTED = {
         "entered and have not ended, at most 16, and the frame time decided up to) for the status page's zone "
         "entries; it is not part of the status document. Also " + _DETECTOR_HEALTH + ": this file feeds the rule "
         "the frames the detector was asked about, records its observations as incidents are recorded, records an "
-        "open period at the stop, and reports components.detector.health once a frame has failed",
+        "open period at the stop, and reports components.detector.health once a frame has failed. Also "
+        + _RECORDING_HEALTH + ": this file reports each write's outcome, runs the idle check, publishes "
+        "components.incidents.recording and .volume, and refuses to start, by a fixed label, on a database it "
+        "cannot open for writing instead of ending with a traceback",
         _ROUTE_RUN_AFTER_A_REAL_RECORD),
     "src/sentinel/cli.py": (
         "the device-artifacts route (session 116, part 41): the option --device-artifacts FILE of `sentinel run`, "
@@ -211,7 +228,10 @@ CHANGED_SINCE_ACCEPTED = {
         "for the orders incidents are listed in (the dashboard's newest incidents, an incident's linked ones, the "
         "latest incident of a rule and zone when an observation is recorded), so those reads no longer sort the "
         "whole history; indexes only, no row changes, in one transaction; a schema-4 build then refuses the "
-        "database for writing, as it refuses every newer schema, and the pages read it as before", _NOTIFY_RUN_WITH),
+        "database for writing, as it refuses every newer schema, and the pages read it as before. Also "
+        + _RECORDING_HEALTH + ": a write transaction rolls back only while one is still open, so a full or failing "
+        "volume is reported as such and no longer hidden behind \"no transaction is active\", and it takes an "
+        "optional shorter wait for another writer (the idle check's)", _NOTIFY_RUN_WITH),
     "src/sentinel/alerts/outbox.py": (
         "which observations may notify a channel (revision 10, S1/T2): a message states the severity that evidence "
         "which may notify supports, an \"opened-<severity>\" alert reads as an opening, and an operator's retry no "
@@ -234,8 +254,10 @@ CHANGED_SINCE_ACCEPTED = {
         "counts, times and fixed labels (incidents.recent[].entries, incidents.zones, incidents.review); a case "
         "that is not a zone rule's, and a page that lists none, are as before. Also " + _DETECTOR_HEALTH + ": this "
         "file reads a health case with the runtime's status, words it in the list, on the case's page and in the "
-        "health panel, and carries it as counts, times and fixed labels (incidents.recent[].health). Nothing else of "
-        "the page is changed",
+        "health panel, and carries it as counts, times and fixed labels (incidents.recent[].health). Also "
+        + _RECORDING_HEALTH + ": this file shows the runtime's own recording notes in the incidents panel, and says "
+        "that the records could not be read, instead of \"No incidents recorded.\", when its database read fails. "
+        "Nothing else of the page is changed",
         _NOTIFY_RUN_WITH),
     "src/sentinel/chat_evidence.py": (
         "which observations may notify a channel (revision 10, S1/T2): chat's recorded-fact answer about alerts "
@@ -273,6 +295,9 @@ CHANGED_SINCE_ACCEPTED = {
         "a new file: " + _DETECTOR_HEALTH + ". This file turns the rule's observations into incident signals of kind "
         "health.detector that may not notify, and reads a stored health case back, read only, with its wording",
         _HEALTH_RUN_WITH),
+    "src/sentinel/storage/write_health.py": (
+        "a new file: " + _RECORDING_HEALTH + ". This file keeps the outcomes, the idle check, the volume's headroom "
+        "and the interruptions in memory (bounded), and words them for the status and the page", _RECORDING_RUN_WITH),
     "src/sentinel/live_preview.py": (
         _ZONE_DIAGNOSTIC + ": only when the runtime gives it a drawing for each frame, the live view asks the encoder "
         "to draw it, and makes no picture for a frame without its own decisions. Without it nothing differs",
@@ -298,16 +323,17 @@ PACKAGE_FILES_CHANGED = {
     "QUICKSTART.md": "revision 10, in development and not released: core monitoring is what a new installation "
                      "starts, with no enrollment, passphrase or optional model; the two optional features, each by "
                      "itself; the read-only Ready state, the bounded wait and the lighter launch; a record that "
-                     "names its features; twenty-one application files, not six, named as not the accepted build's; "
+                     "names its features; twenty-two application files, not six, named as not the accepted build's; "
                      "this revision's name in the two lines that check and unpack the archive; after a stop and a "
                      "new launch, the dashboard lists the earlier runs' incidents and each incident's page names its "
                      "run, and lost video shows as Degraded and OFFLINE; an incident's page and preview show the "
                      "observation that opened it; zone timing; the zone diagnostic, for one launch "
                      "(--zone-overlay); the zone entries a case states on the dashboard, and what an ended presence "
-                     "records; detector health; revision 10 changes twenty application files",
+                     "records; detector health; incident recording health; revision 10 changes twenty-one "
+                     "application files",
     "README.md": "what revisions 6 to 10 changed: revision 10 is in development, not released; a new installation "
-                 "is core monitoring and needs no enrollment; which steps an optional feature adds; twenty "
-                 "application files changed in revision 10 (twenty-one since the accepted build), checked with synthetic "
+                 "is core monitoring and needs no enrollment; which steps an optional feature adds; twenty-one "
+                 "application files changed in revision 10 (twenty-two since the accepted build), checked with synthetic "
                  "tests only; a zone edit takes effect at the next launch, and the next launch's dashboard lists the "
                  "earlier runs' incidents; zone timing while a person is measured out of a zone; the opt-in zone "
                  "diagnostic with its holds; a zone rule's case states its entries on the dashboard",
@@ -543,12 +569,12 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
                "for the diagnostic's drawing, this device's OpenCV on synthetic pictures; the zone entries a case "
                "states on the dashboard and what an ended presence records, with synthetic observations and "
                "labelled synthetic replays; detector health, with synthetic frames and a fake detector through the "
-               "runtime loop) alike: "
+               "runtime loop; incident recording health, with real read-only and full volumes in a namespace) alike: "
                "no file of this "
                "revision that differs from revision 5 (package_files_without_real_device_evidence above, the "
                "application's version file, the dashboard's script, those six files, the guard, the route's "
                "three files, the six of zone timing and the zone diagnostic, the zone entries' file and the two of "
-               "detector health) has run a "
+               "detector health and the one of recording health) has run a "
                "download, a build, an "
                "export, a model, a camera or a notification on any "
                "device in the form packaged here\n")

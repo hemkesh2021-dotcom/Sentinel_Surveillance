@@ -309,14 +309,30 @@ class Database:
         return cls(path, connection, lock_fd)
 
     @contextmanager
-    def write(self) -> Iterator[sqlite3.Connection]:
-        """One short write transaction; rolled back on any exception."""
+    def write(self, *, busy_timeout_ms: int | None = None) -> Iterator[sqlite3.Connection]:
+        """One short write transaction; rolled back on any exception.
+
+        SQLite rolls a transaction back itself on some errors (a full database or volume, an I/O error): a second
+        ROLLBACK would then raise "no transaction is active" and hide why the write failed (beta.2 R6).
+
+        ``busy_timeout_ms``: how long this transaction waits for another connection's write lock, instead of the
+        connection's BUSY_TIMEOUT_MS; only its BEGIN waits for that lock (in WAL mode, the commit needs no other). The
+        idle write check waits less, so that it never holds the runtime loop for the full timeout (beta.2 R6)."""
         with self._lock:
-            self.connection.execute("BEGIN IMMEDIATE")
+            if busy_timeout_ms is None:
+                self.connection.execute("BEGIN IMMEDIATE")
+            else:
+                previous = self.connection.execute("PRAGMA busy_timeout").fetchone()[0]
+                self.connection.execute(f"PRAGMA busy_timeout = {int(busy_timeout_ms)}")
+                try:
+                    self.connection.execute("BEGIN IMMEDIATE")
+                finally:  # restored under the lock: no other write of this connection sees the shorter wait
+                    self.connection.execute(f"PRAGMA busy_timeout = {int(previous)}")
             try:
                 yield self.connection
             except BaseException:
-                self.connection.execute("ROLLBACK")
+                if self.connection.in_transaction:
+                    self.connection.execute("ROLLBACK")
                 raise
             self.connection.execute("COMMIT")
 

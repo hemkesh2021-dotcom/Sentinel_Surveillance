@@ -267,7 +267,16 @@ DEGRADED = template(r"capture (\S+)(?: \((.+)\))?", r"video (\S+)", r"detector u
                     r"scene analysis unavailable \((.*)\)", r"face recognition unavailable \((.*)\)",
                     r"(\d+) rule observation\(s\) not yet recorded \((.*)\)",
                     r"(\d+) rule observation\(s\) lost: not recorded", r"(\S+) unavailable \((.*)\); its alerts stay "
-                    r"queued", r"delivery worker problem \((.*)\)", fixed("delivery worker stopped"))
+                    r"queued", r"delivery worker problem \((.*)\)", fixed("delivery worker stopped"),
+                    # beta.2 R6: storage.write_health.reasons (the cause is one of write_health.CAUSES)
+                    r"incident records cannot be written: (\d+) write attempt\(s\) failed over (\d+\.\d) s "
+                    r"\(([a-z_]+)\)",
+                    fixed("incident database volume mounted read-only"),
+                    r"incident database volume low on space: (\d+) bytes free \(warning below (\d+)\)",
+                    r"incident database volume low on inodes: (\d+) free \(warning below (\d+)\)",
+                    r"incident database volume: free space could not be read \((.+)\)",
+                    # status_page.build_status when its read of the database failed (status_page._unavailable)
+                    r"incident database unavailable \(database_unreadable:([A-Za-z0-9_]+)\)")
 TRANSITION_REASON = template(*(fixed(t) for t in (
     *VOTE_NOTES, "no face visible", "face ownership ambiguous", *OWNERSHIP, NOT_ANALYSED_NOTE, "no face observed yet",
     "consistent faces matched nobody", "contradictory face evidence", "track no longer current", *NOT_CARRIED,
@@ -338,6 +347,34 @@ CASE_HEALTH = {
     **{k: maybe(ISO) for k in ("since_utc", "last_failed_utc", "opened_utc", "reported_since_utc", "ended_utc",
                                "asked_utc")},
     **{k: COUNT for k in ("unreported_ms", "stretches", "frames", "reporting_ms", "grace_ms", "recovery_ms")}}
+# Beta.2 R6: storage.write_health.RecordingHealth.view(), in the status's incidents component: numbers, times and
+# fixed labels (tests compare each vocabulary with its constants)
+WRITE_KINDS = vocab("observation", "annotation", "probe")  # write_health.KINDS
+WRITE_CAUSES = vocab("read_only", "full", "permission_denied", "io_error", "locked", "cannot_open", "corrupt",
+                     "database_error", "os_error", "other")  # write_health.CAUSES
+INTERRUPTION = {"cause": WRITE_CAUSES, "first": WRITE_KINDS, "attempts": INT, "last_failure_utc": maybe(ISO),
+                "last_commit_before_utc": maybe(ISO), "unverified_before_ms": INT, "lost": INT,
+                "annotations_lost": INT}
+RECORDING_STATUS = {
+    "recording.state": vocab("unverified", "ok", "failing"), "recording.last_commit_utc": maybe(ISO),
+    "recording.last_commit_kind": maybe(WRITE_KINDS), "recording.probe": NULL,
+    **{f"recording.probe.{k}": NUM for k in ("idle_s", "failing_s")},
+    **{f"recording.probe.{k}": INT for k in ("runs", "failures")},
+    **{f"recording.probe.{k}": SECONDS for k in ("last_ms", "max_ms")},
+    "recording.failing": NULL, "recording.failing.since_utc": ISO, "recording.failing.for_ms": INT,
+    **{f"recording.failing.{k}": v for k, v in INTERRUPTION.items()},
+    "recording.interruptions": INT, "recording.last_interruption": NULL,
+    **{f"recording.last_interruption.{k}": v for k, v in INTERRUPTION.items()},
+    "recording.last_interruption.began_utc": ISO, "recording.last_interruption.resumed_utc": ISO,
+    "recording.last_interruption.interrupted_ms": INT, "recording.last_interruption.resumed_by": WRITE_KINDS,
+    "recording.last_interruption.recorded_late": INT,
+    **{f"recording.totals.{k}": INT for k in ("interrupted_ms", "recorded_late", "lost", "annotations_lost")},
+    "volume": NULL, "volume.state": vocab("ok", "low", "read_only", "unknown"),  # write_health.VOLUME_STATES
+    "volume.low_on[]": vocab("space", "inodes"), "volume.read_only": maybe(BOOL), "volume.checked_utc": ISO,
+    **{f"volume.{k}": COUNT for k in ("free_bytes", "total_bytes", "free_inodes", "total_inodes")},
+    **{f"volume.{k}": INT for k in ("low_free_bytes", "low_free_inodes")},
+    "volume.problem": maybe(template(r"statvfs_failed:([A-Za-z0-9_]+)")),
+}
 SNAPSHOT_POLICY = {"retention_s": NUM, "quota_bytes": INT, "max_count": INT, "reserve_min_bytes": INT,
                    "reserve_fraction": NUM, "max_bytes": INT, "max_width": INT, "max_height": INT,
                    "jpeg_quality": INT, "prune_interval_s": NUM}  # incidents.snapshots.SnapshotPolicy
@@ -912,11 +949,13 @@ STATUS = JsonProfile({  # demo_runtime.DemoRuntime.snapshot through status_page.
     "components.incidents.state": vocab("ok", "degraded"), "components.incidents.problem": maybe(TEXT),
     "components.incidents.annotation_problem": maybe(TEXT), "components.incidents.durability": PENDING_DURABILITY,
     **{f"components.incidents.{k}": INT for k in ("pending_limit", "pending_signals", "signals_dropped")},
+    **nest("components.incidents", RECORDING_STATUS),  # beta.2 R6: whether incident records can be written
     "components.notifications.min_severity": SEVERITY, "components.notifications.channels.*.state": CAPABILITY,
     "components.notifications.channels.*.problem": maybe(TEXT), "components.notifications.worker.state": WORKER,
     "components.notifications.worker.passes": INT, "components.notifications.worker.problem": maybe(TEXT),
     "components.notifications.worker.counters.*": INT,
     "database.state": CAPABILITY, "database.problem": maybe(TEXT), "degraded[]": DEGRADED,
+    "incidents": NULL, "delivery": NULL,  # beta.2 R6: null when the page could not read the database
     "incidents.unresolved": INT, "incidents.recent[].incident_id": INCIDENT_ID, "incidents.recent[].kind": TEXT,
     # zone_id: null for an incident of no zone, such as the scene model's fire/smoke advisory (signal_from_hazard)
     "incidents.recent[].zone_id": maybe(TEXT), "incidents.recent[].severity": SEVERITY,
