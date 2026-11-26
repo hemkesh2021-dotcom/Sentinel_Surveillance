@@ -194,6 +194,21 @@ MIGRATIONS: tuple[str, ...] = (
         WHERE status IN ('pending', 'leased')
           AND incident_id IN (SELECT incident_id FROM incidents WHERE notifiable_severity IS NULL);
     """,
+    # 5: indexes for the orders incidents are listed in (beta.2 R10). The dashboard's poll, the chat and the earlier
+    # runs' list read the newest incidents (created_utc DESC, rowid DESC); an incident's page reads the incidents
+    # linked to it, oldest first; recording an observation looks up the incident recorded last with its rule and zone
+    # (rowid DESC). No index gave these orders, so each read sorted the whole history, or every incident of the key,
+    # for a page of 20 or for one row. An index ends with the rowid, so each order is a walk along one index that
+    # stops at the page, and incidents recorded at the same instant keep the order they were recorded in. Indexes
+    # only: no row changes, and the upgrade is this one transaction. A schema-4 build refuses to write the database
+    # (as every build refuses a newer schema) and its pages read it as before. The pages never migrate: a database no
+    # schema-5 build has opened is read as it is, with the sort. Counts (unresolved incidents, delivery totals) still
+    # read every row they count.
+    """
+    CREATE INDEX incidents_created ON incidents (created_utc);
+    CREATE INDEX incidents_linked ON incidents (linked_incident_id, created_utc);
+    CREATE INDEX incidents_correlation_recorded ON incidents (correlation_key);
+    """,
 )
 SCHEMA_VERSION = len(MIGRATIONS)
 

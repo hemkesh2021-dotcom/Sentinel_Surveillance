@@ -193,7 +193,11 @@ CHANGED_SINCE_ACCEPTED = {
         "upgrade withdraws the alerts that an earlier build queued for a scene-model-only advisory and that were "
         "still waiting or in flight: marked, never deleted, attempts kept, an in-flight one also flagged ambiguous. "
         "Sent and dead rows and every delivery attempt stay as they were. Earlier builds refuse a schema-4 "
-        "database, as they refuse every newer schema", _NOTIFY_RUN_WITH),
+        "database, as they refuse every newer schema. Schema 5 (revision 10, beta.2 R10): three indexes on incidents, "
+        "for the orders incidents are listed in (the dashboard's newest incidents, an incident's linked ones, the "
+        "latest incident of a rule and zone when an observation is recorded), so those reads no longer sort the "
+        "whole history; indexes only, no row changes, in one transaction; a schema-4 build then refuses the "
+        "database for writing, as it refuses every newer schema, and the pages read it as before", _NOTIFY_RUN_WITH),
     "src/sentinel/alerts/outbox.py": (
         "which observations may notify a channel (revision 10, S1/T2): a message states the severity that evidence "
         "which may notify supports, an \"opened-<severity>\" alert reads as an opening, and an operator's retry no "
@@ -505,7 +509,7 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
                "designation and version string, how two documents name the licence file), for revision 9's change "
                "(one file of the application, the dashboard's script: how the Ask panel's conversation is followed "
                "while it is resized) and for this revision's changes (six files of the application: which "
-               "observations may notify a channel, the incident database's schema 4, and a linked successor incident "
+               "observations may notify a channel, the incident database's schemas 4 and 5, and a linked successor incident "
                "after a zone's rule is edited; the guard's core readiness and the route's record of features; the "
                "launcher's core monitoring without enrollment, its read-only Ready state and bounded wait; the "
                "dashboard's incidents of earlier runs and each incident's run, also through the launcher with "

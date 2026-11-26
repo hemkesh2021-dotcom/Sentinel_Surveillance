@@ -90,7 +90,7 @@ def service(db: Database, notifications: NotificationsConfig = TELEGRAM, **incid
 
 def test_new_database_is_migrated_with_durable_settings(db: Database, db_path: Path) -> None:
     c = db.connection
-    assert c.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 4
+    assert c.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 5
     assert c.execute("PRAGMA journal_mode").fetchone()[0] == "wal"
     assert c.execute("PRAGMA synchronous").fetchone()[0] == 2  # FULL
     assert c.execute("PRAGMA busy_timeout").fetchone()[0] == 5000

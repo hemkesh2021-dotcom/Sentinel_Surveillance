@@ -51,7 +51,9 @@ package itself that changed since revision 9. Everything else under `app/` equal
   `app/src/sentinel/alerts/outbox.py`, `app/src/sentinel/status_page.py` and `app/src/sentinel/chat_evidence.py`.
   The scene model's own unconfirmed fire/smoke warning is recorded and shown on the device and is no longer queued
   for a notification channel; a confirmed zone entry is, as before. The incident database moves to schema 4 the
-  first time this revision opens it, and earlier revisions then refuse that database. This package's launcher
+  first time this revision opens it, and earlier revisions then refuse that database; schema 5 adds three indexes
+  so that the dashboard's list of recent incidents no longer sorts the whole history on every refresh (no record is
+  changed). This package's launcher
   keeps notification channels off, so nothing here changes what a launch from it sends: nothing.
 - An incident per rule definition (revision 10; in two of those six files, `incidents/service.py` and
   `status_page.py`): in one incident database, the first entry seen under an edited zone's new definition opens a
@@ -235,8 +237,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-modbbad6dd-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-modbbad6dd-r10.tar.gz && cd sentinel-personal-beta-949da67-modbbad6dd-r10
+sha256sum -c sentinel-personal-beta-949da67-mod31afeb3-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod31afeb3-r10.tar.gz && cd sentinel-personal-beta-949da67-mod31afeb3-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```

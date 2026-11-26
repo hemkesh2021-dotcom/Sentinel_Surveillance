@@ -697,6 +697,8 @@ def test_the_package_ships_the_corrected_guard_and_names_it_as_changed() -> None
         assert "keeps notification channels off" in run_with, path
     reason = next(line for line in version if line.startswith("changed_file_reason=app/src/sentinel/storage/database.py: "))
     assert "schema 4" in reason and "marked, never deleted" in reason and "Earlier builds refuse a schema-4 database" in reason
+    # and beta.2 R10's schema 5, in the same file: indexes only
+    assert "Schema 5 (revision 10, beta.2 R10): three indexes on incidents" in reason and "no row changes" in reason
     # and E22, in two of them: an incident per rule revision after a zone edit, named on its page
     reason = next(line for line in version if line.startswith("changed_file_reason=app/src/sentinel/incidents/service.py: "))
     assert "(revision 10, E22)" in reason and "opens a linked successor incident" in reason

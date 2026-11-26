@@ -325,7 +325,7 @@ def test_the_page_and_chat_read_a_beta1_store_that_no_beta2_runtime_has_opened(t
 
 
 def test_a_new_database_has_the_columns_and_no_incident_is_notifiable_by_default(db: Database) -> None:
-    assert db.connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 4
+    assert db.connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 5  # 5: indexes only (R10)
     service(db).record(zone_entry())
     with pytest.raises(sqlite3.IntegrityError):  # only a severity or NULL
         db.connection.execute("UPDATE incidents SET notifiable_severity = 'loud'")
