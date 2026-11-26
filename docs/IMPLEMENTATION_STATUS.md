@@ -11,7 +11,7 @@ system was touched; nothing is pushed, tagged, built for release or published.**
 Selected packages, in the order committed: (1) S1/T2, a model-only smoke warning stays local; (2) E22 with S3, a
 zone edit opens a linked successor incident; (3) P1/E26/O2/O1, enrollment-free core monitoring; (4) the
 follow-ups from two independent reviews of those three commits, one commit per area; (5) the release plan's phase
-2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
+2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
 be wrong is marked *Corrected*, and entry 4 says what changed. Hardware checks and the next task are at the end.
 
 ### 1. S1/T2: a scene-model-only smoke warning stays on the device
@@ -708,7 +708,9 @@ entry 6; the comparison's output in `…/analytics/compare-38ecb50/`).
   coincidence; it is the same kind of single stop failure as entry 6's.
 
 The full suites are repeated on the batch's last commit with each test's temporary folder removed as it ends
-(`-o tmp_path_retention_policy=none`) and no agent running tests.
+(`-o tmp_path_retention_policy=none`) and no agent running tests. *Corrected (entry 8): `none` does not do that in
+pytest 9.1.1 (it removes the folders only at the end of the session), and the repeated suites failed the same way;
+the runner now passes `failed`, and the test reads a fixed disk reading.*
 
 **Reproduce (offline, from the repository root; no camera, no model):**
 
@@ -720,6 +722,203 @@ PYTHONPATH=src $P -m pytest -q tests/replay/test_overview_compare.py tests/unit/
 git archive fbd6fbc src | tar -x -C /tmp/base && PYTHONPATH=src $P benchmarks/runner/overview_compare.py \
   --baseline-src /tmp/base/src --out /tmp/overview-base   # "current" rendered by the commit before
 ```
+
+### 8. The 105-ID register; the repair batch S11, R6, R10, T3; E10 and X1 integrated; the snapshot test made independent of the disk (eight commits)
+
+**Request (the maintainer, 2026-11-25 and 26).** Reconcile all 105 IDs of the review against commits and acceptance
+checks in one private status table, and take S11, R6, R10 and T3 together, one commit per verified fix, the heavy
+suites one at a time. The product batch (a shift summary, incident lookup, a picture-quality advisory) starts only
+when every ID is accounted for and every fix required for beta.2 has passed its acceptance checks or has an explicit
+owner deferral. The doorway retest stays deferred. Then (2026-11-26, from a private handoff): record the four fixes'
+results against `fec146a`; integrate two commits prepared in a separate checkout, `edb427c` (E10) and `cb61812`
+(X1); give the snapshot success test a deterministic disk reading, keeping the production reserve and the low-space
+refusal test; run the full checks on the combined commit and update the register from them.
+
+**The register** (private, beside the decision log: `REVIEW_STATUS.md`, rebuilt by `build_register.py` from
+`register/chunk-*.json` and `register/updates.json`; the owner questions in `register/owner-questions.txt`). Each of
+the five parts of the review was drafted by one reader and re-checked by another (every cited commit and test
+confirmed to exist; 73 corrections, most of them evidence or scope wording). All 105 IDs have a row: the original
+decision, the parent of a merged ID, the beta.2 scope with the planning text it rests on, the evidence (commit and
+test, or device result), the remaining acceptance check and the status.
+
+**Counts after this entry** (the register rebuilt from the results below): of the 105 IDs, 7 verified, 25
+partial, 45 open, 13 awaiting measurement, 6 owner skips, 3 owner deferrals, 2 deferred to a delegated review, 1
+scope decision and 3 dropped proposals (before: 3 verified, 24 partial, 50 open). Of the 24 fixes selected for
+beta.2, 7 are verified (S1, T2, E22, S11, R6, R10, E10), 8 partial (S3, P1, X1, O2, T3, R7, E2, E26), 1 awaiting
+measurement (O1) and 8 open (O3, R8, S9, E1, E9, E14, E16, E21); before, 3, 9, 1 and 11. **The release condition of
+the product batch is not met:** 17 of the 24 are neither verified nor deferred by the owner. The product batch is
+not started. T7 (its S11 half) and E3 (the database volume's headroom) moved to partial with them.
+
+**R10, recent incident queries (`5a68592`).** The dashboard's poll (`ORDER BY created_utc DESC, rowid DESC LIMIT
+20`) sorted every incident on every poll: no index gave that order up to schema 4, and the earlier runs' list, chat's
+alert answer, an incident's page (its linked incidents) and the incident service's lookup of the latest incident of a
+rule and zone sorted likewise. Migration 5 adds three indexes (`incidents_created`, `incidents_linked`,
+`incidents_correlation_recorded`): indexes only, one transaction. A schema-4 build refuses the upgraded database for
+writing, as it refuses every newer schema, and reads its pages as before; the pages never migrate. Shown on a beta.1
+store filled to 10,000 and 50,000 incidents with ties at every page boundary (pages of 1 to 200): the complete
+ordered pages and every reader's whole document are identical before and after, and no listing statement sorts or
+grows with the history after. Measured here (SQLite 3.45.1, median): the dashboard's store read 37.8 ms before and
+18.1 ms after at 10,000 incidents, 168.5 and 73.0 ms at 50,000; the earlier runs' list 84.1 and 4.5 ms at 50,000;
+recording a new incident 44.4 and 1.2 ms, joining one 24.2 and 0.9 ms (synchronous=FULL); the upgrade of a schema-4
+store of 10,000 incidents 46 ms. What remains linear is counting: the unresolved count and the delivery totals still
+read every row they count (about 73 ms of the poll at 50,000). Tool: `benchmarks/runner/incident_query_check.py`.
+
+**T3, browser CI (`7c06fa1`).** The portable job ran plain pytest: on a runner without a browser the packaged
+dashboard journey skipped and the job stayed green (shown: 1 skipped, exit 0). The new job `browser journey` installs
+Google Chrome from its stable channel, prints its path and version, and runs `tests/support/required_tests.py
+tests/support/required_browser_tests.txt`, which exits 0 only when every listed test executed and passed. Shown on
+the reference device with the real journey through that command: passed with the browser (58.6 s); red with no
+browser, with a browser that does not start, with the test deselected and with its name changed. The portable job is
+unchanged, and unrelated skips keep their meaning. **Not shown: the hosted job has never run** (the branch is not
+pushed); what to read when it does is in the T3 log folder (`10-real-journey.txt` and the result's checklist).
+
+**S11, detector health (`6de70f4`).** Baseline: with fresh video and a detector failing on every frame for 60 s, the
+live status was right (detector unavailable, occupancy unknown) but the incident store stayed empty, and 30 s after
+detection worked again the status, the overview and the store equalled those after a quiet, healthy minute. Now a
+period in which detection could not report on arriving video is one health incident on the device: it opens when
+10 s without a usable result falls within 2 min, repeated failures and brief recoveries add to it, and it ends after
+2 min of arriving video without a failure, with the measured time without a usable result. A brief failure under the
+grace is counted in the health panel only; time without any frame is lost video, not a detector failure. The
+incident queues no alert. After a stable recovery a person standing in a zone is exactly one new entry (that part
+already held at the baseline). An independent review found three blocking defects in the first version (a slowly
+failing detector never opened an incident; a stalling camera kept a recovered period open; brief failures added up
+without a time horizon); each has a test that fails on that version (checked again on the branch: 8 end-to-end tests
+fail on it). 33 unit and 23 end-to-end tests.
+
+**R6, incident recording failure (`fec146a`).** Baseline: idle on a database that could not be written, the page
+said "All components working"; after a failed write it said only that an observation was not yet recorded, without a
+cause; low free space was never shown; after recovery nothing said that writes had failed; a real SQLITE_FULL was
+hidden behind "cannot rollback - no transaction is active"; a data directory that could not be opened for writing
+ended `sentinel run` with a traceback; an unreadable database read as "No incidents recorded." Now the runtime's own
+status says whether incident records can be written, from every write's outcome (by fixed cause) and a small idle
+check (one commit of the database header's own version: no row changes; once a minute while healthy, every 5 s while
+writes fail, waiting at most 100 ms on another writer; median 0.70 ms here), and the database volume's free space and
+file entries (low under 1 GB or 1,000). When writes work again it states the measured interval, how many observations
+were recorded late and lost, and that a time without records is not a time in which nothing happened. The next
+qualifying entry after recovery is recorded exactly once. Real errors: a full and a read-only tmpfs volume in an
+unprivileged user and mount namespace, SQLite's real read-only and full errors, a database file made read-only.
+Not produced: a volume turning read-only under an open database (the kernel refuses that remount unprivileged), or
+failing storage on a real device. The review found the late count wrong (an observation queued behind a failed one
+during the retry wait was not counted); fixed, with a test that fails on the reviewed version. 25 tests.
+
+**How the batch was run.** Each item was investigated and patched by one agent in its own worktree with small test
+runs only, reviewed by another in a fresh worktree (the patch's tests first on the unchanged code), and repaired where
+the review found blocking defects (S11, R6). Integration here, one commit each with its package bookkeeping. Usage
+limits cut the agents off four times; each resumed from its own progress note.
+
+**The four fixes' checks on `fec146a`** (a clean clone; one run at a time under one lock; finished 20:07 IST on
+2026-11-26; logs `~/sentinel-validation/beta2-core-claude/batch/logs/final/`):
+
+| Check on `fec146a` | Python 3.10.14 | Python 3.12.3 |
+|---|---|---|
+| Full suite | 4,687 passed, 10 skipped, **1 failed** (1:03:28) | 4,687 passed, 10 skipped, **1 failed** (1:01:27) |
+| CI-style package check | **252 passed, 49 skipped** | **252 passed, 49 skipped** |
+
+Both failures are `test_sentinel_run_saves_shows_and_keeps_the_snapshot_across_a_restart` (`KeyError: 'id'`: no
+snapshot saved), test 863 of 4,697, and neither is these fixes'. The test ran a real `sentinel run --snapshots`
+against the test volume's actual free space, and the store refuses to save under max(1 GB, 10% of the volume) =
+12,388,792,320 bytes here. In the 3.12 run the store recorded the snapshot as missing, reason
+`free_space_reserve`, with 11,551,256,576 bytes free at 19:14 IST (the private handoff, read from that run's synthetic
+database). The same test passed alone on `fec146a` here at 13.04 GB free, and, on a disposable
+volume with 3,994,914,816 bytes free against its 1,000,000,000-byte reserve, both it and the store's low-space
+refusal test passed under both interpreters after the four checks; on a separate Mac checkout it passed with ample
+space, failed one byte below a simulated reserve and passed above it. Shown here again: the first 863 tests under the
+same setting took free space from 13,043,511,296 to 11,890,659,328 bytes (sampled every 2 s) while the session's
+temporary folders held 927,463,214 bytes (stopped by hand once that was shown).
+
+*Corrected (entry 7):* the runner's `-o tmp_path_retention_policy=none`, chosen in entry 7 to remove each test's
+temporary folder as it ends, does not: in pytest 9.1.1 (both environments here) `none` removes the folders at the
+end of the session, and only `failed` removes a passing test's folder when the test ends (read in
+`_pytest/tmpdir.py`). The runner now passes `failed`.
+
+**E10, the notification timeout against the lease (`edb427c`)** and **X1, the security policy in the tester package
+(`cb61812`)** were prepared by Fable 5.2 through the API in a separate Mac checkout on `fec146a`, from excerpts of
+seven public files of `2f99eec`, and reviewed and integrated here (fast-forward; their author line is
+`Sentinel development <sentinel@localhost>`). E10: the loader checked `request_timeout_s` against half of `lease_s`
+only when the timeout was written; an omitted timeout took its default of 10 s under any lease, so `lease_s: 8`
+loaded with a 10-second request timeout. The default is now validated as well (`validate_default=True`); equality
+stays valid; four loader tests (`tests/unit/test_config.py`), with the existing fake-provider delivery tests and the
+crash-after-acceptance replay. X1: the tester README and quick start point security reports to the policy, by the
+packaged `SECURITY.md` and by its address on the public repository; the builder puts the repository's committed
+`SECURITY.md` at the archive's root, refuses a release build with an uncommitted policy and a competing copy under
+`packaging/beta-install`; two tests in `test_beta_install_release.py`. Their own checks (the handoff): three new
+checks failed on `fec146a` first; 80 focused tests passed on the Mac (3.10.18, 3.12.16) and here (3.10.14, 3.12.3);
+independent builds under both interpreters gave the same archive (816,465 bytes, SHA-256 `b704c5d8…ed7457`, 133
+files, all 132 checksums matching). Inspected here at `cb61812` from the builder's member list (no archive built): 133
+members, `SECURITY.md` at the root equal to the repository's (SHA-256 `2c37f59b…c76213`) and in `SHA256SUMS`, both
+documents pointing to it, 23 declared application files, the name `…mod378f023-r10` three times in `QUICKSTART.md`.
+
+**Integration (two test-only commits).** `5b07457`: the launch test's offline check pins how many application
+files differ from the accepted build (22); E10's `config.py` is the 23rd. That test is in the CI-style package check,
+not among the handoff's focused checks, so it would have failed there. `813413d`: the snapshot success test now
+builds the run's store through the store's existing `disk_usage` argument with a roomy reading of this device's
+volume size, and asserts that the run's own policy reaches the store unchanged (one store, the default policy, the
+1 GB and 10% reserve) and that the reading is asked about the run's snapshots folder; production code is unchanged.
+A new control through the same `sentinel run --snapshots` with the device's reading at the failure: the incident is
+recorded, its snapshot is missing with reason `free_space_reserve`, no picture is written, the status names the
+problem and the incident's page says why. With the two readings swapped each test fails (the success test with the
+suites' `KeyError: 'id'`), so the reading decides the outcome. The store's own reserve test
+(`test_incident_snapshots.py::test_nothing_is_saved_below_the_free_space_reserve`) is unchanged.
+
+**Verification of the combined commit `813413d`** (a clean clone detached at `813413d`; one run at a time under one
+lock; `-o tmp_path_retention_policy=failed`; free space on `/` sampled every 10 s, from 13,000,880,128 bytes at the
+start to a lowest 12,932,136,960, above the 12,388,792,320-byte reserve throughout; finished 23:05 IST on
+2026-11-26; logs `~/sentinel-validation/beta2-core-claude/batch/logs/combined/`, the focused run in `…/final/`):
+
+| Check | Code | Result | Log |
+|---|---|---|---|
+| E10, X1, the outbox and delivery replay, the package tests, the runtime and snapshot store tests, Python 3.10.14 | `cb61812` and the two test changes, before their commits | **330 passed** | `final/97-…` |
+| The two snapshot tests with their disk readings swapped (a temporary copy) | `813413d` | both fail: the success test with the suites' `KeyError: 'id'`, the control with no recorded refusal | `98-swapped-readings-py310-813413d.txt` |
+| Full suite, Python 3.10.14, clean clone | `813413d` | **4,696 passed, 10 skipped, 0 failed** (1:03:33) | `90-full-suite-py310-813413d.txt` |
+| Full suite, Python 3.12.3, clean clone | `813413d` | **4,696 passed, 10 skipped, 0 failed** (1:01:31) | `92-full-suite-py312-813413d.txt` |
+| As CI, package check, Python 3.10.14 | `813413d` | **252 passed, 49 skipped** | `95-…-py310-813413d.txt` |
+| As CI, package check, Python 3.12.3 | `813413d` | **252 passed, 49 skipped** | `95-…-py312-813413d.txt` |
+
+The ten skips are the optional imports these environments lack (torch, numpy, cv2), as in every earlier run. The
+suites collect 8 more tests than on `fec146a` (4,706 against 4,698): E10's four, X1's two, one more row of the review
+test's declaration table, and the new control. The register's evidence for S11, R6, R10, E10 and X1 cites these
+runs. *Not run:* a release archive (not built: the tag, the archive and publication stay for the release step); the
+hosted `browser journey` job (T3); anything with the camera, a model or a notification provider.
+
+**Reproduce (offline, from the repository root; no camera, no model):**
+
+```bash
+P=~/sentinel-validation/ci-fix-7a10718/venv310/bin/python     # and venv312
+# the full suite as run here; this device's disk is near the snapshot reserve, so keep `failed`
+PYTHONPATH=src $P -m pytest -q -rs -p no:cacheprovider -o tmp_path_retention_policy=failed
+# E10, X1, the snapshot tests and the package bookkeeping
+PYTHONPATH=src $P -m pytest -q -p no:cacheprovider tests/unit/test_config.py tests/unit/test_outbox.py \
+  tests/replay/test_v2_15_delivery.py tests/unit/test_beta_install_release.py tests/unit/test_beta_install_review.py \
+  tests/unit/test_beta_install_launch.py tests/unit/test_demo_runtime.py tests/unit/test_incident_snapshots.py
+# the four fixes' own tests (R6's volumes need unprivileged user and mount namespaces)
+PYTHONPATH=src $P -m pytest -q -p no:cacheprovider tests/unit/test_incident_query_index.py \
+  tests/unit/test_required_tests.py tests/unit/test_detector_health.py tests/unit/test_detector_health_runtime.py \
+  tests/unit/test_recording_health.py
+PYTHONPATH=src $P benchmarks/runner/incident_query_check.py --out /tmp/r10 --require      # R10's figures
+PYTHONPATH=src $P tests/support/required_tests.py tests/support/required_browser_tests.txt  # T3; needs a browser (SENTINEL_TEST_BROWSER)
+```
+
+The CI-style package check (a clean environment, an empty home, a namespace without the Jetson-only folders) is the
+second half of the private runner `~/sentinel-validation/beta2-core-claude/analytics/run-final-checks.sh`.
+
+**Owner decisions from this entry** (recorded, not taken):
+
+- S11: whether a health incident should notify (no device-health switch exists); its timings (10 s within 2 min, 2
+  min to recover: the video's offline threshold and the incident merge window); whether a stable recovery resolves the
+  incident; whether a detector that never loaded should get one.
+- R6: the volume warning level (1 GB, below the snapshot store's 12.39 GB reserve on this device); the idle check's
+  cadence (one write-ahead-log page a minute matters on SD or eMMC); `record()`'s existing 5 s busy wait on the loop
+  thread under another writer's lock; whether the component stays degraded for a while after a resumption.
+- R10: the numbered migration (kept) or an unnumbered `CREATE INDEX IF NOT EXISTS`; dropping the now unused
+  `incidents_correlation` index later; whether the poll's remaining counts need maintained counters.
+- T3: pinning the browser version (the channel is named, not pinned); making `browser journey` a required status
+  check (a repository setting); when the branch may be pushed so that hosted CI runs at all.
+- X1: the pointer on the public release entry (the beta.1 release body has none; the handoff suggests "Report
+  security problems privately using the [Sentinel security policy](…/blob/master/SECURITY.md)."), and its check from
+  the public entry point. E10: none of its own; S10's automatic outage recovery and a real delivery stay open.
+- The two integrated commits' author line, if the history should name the maintainer.
+- The release condition: which of the review's implementation steps 2 and 3 are required for beta.2 (they set the
+  denominator), and the register's other owner questions.
 
 **Decisions left open (maintainer's), from all entries.**
 
@@ -734,18 +933,24 @@ git archive fbd6fbc src | tar -x -C /tmp/base && PYTHONPATH=src $P benchmarks/ru
   as the accepted launcher did; LIGHTER is offered at both prompts when it fits.
 - *Schema 4 is refused by beta.1* (entry 1); the device-artifacts option stays opt-in, optional features are enabled
   by uncommenting `live.yaml`, the Python environment is still the full pinned set, snapshots stay off (entry 3).
-- *Package bookkeeping:* revision 10, in development, not released; the nineteen changed application files
-  (eighteen of them changed in revision 10) are declared with these follow-ups', phase 2's, the doorway
-  investigation's and the incident analytics' reasons; the package name's modification mark follows them in
-  `QUICKSTART.md` (`modbbad6dd` at `38ecb50`; the retest archive of entry 6 is `765cb83`'s and is unchanged).
+- *Package bookkeeping:* revision 10, in development, not released; the twenty-three changed application files
+  (twenty-two of them changed in revision 10) are declared with these follow-ups', phase 2's, the doorway
+  investigation's, the incident analytics' and entry 8's reasons; the package name's modification mark follows them
+  in `QUICKSTART.md` (`modbbad6dd` at `38ecb50`, `mod378f023` at `cb61812`; the archive also carries `SECURITY.md`
+  since `cb61812`; the retest archive of entry 6 is `765cb83`'s and is unchanged).
 - *Phase 2's* (entry 5): a person cut off by the bottom of the picture is in no zone (a ready one-line fix, if
   wanted); a coverage gap does not end correlation; coverage and delivery are not shown on a case; one store per
   launch (kept) or one per installation; the bounded earlier-runs list; `check.sh` counts zones without naming them.
 - *The incident analytics'* (entry 7): coverage gaps on the overview (measured in the comparison only, not shown by
   the product); one visit counted as two entries after a tracker ID switch, with a call for review; a call for review
   clears only by acknowledging the case, which is the command-line step with monitoring stopped.
-- *The reference device's disk* (entry 7): 13 GB free of 124 GB, within about 1 GB of the snapshot store's reserve.
-  Below 12.39 GB free a launch with `--snapshots` saves no pictures, and a full test session crosses that margin.
+- *The reference device's disk* (entries 7 and 8): 13.0 GB free of 124 GB, within about 0.65 GB of the snapshot
+  store's reserve. Below 12.39 GB free a launch with `--snapshots` saves no pictures; a full test session that keeps
+  its temporary folders crosses that margin (the test no longer depends on it, entry 8). R6's database-volume warning
+  (1 GB) sits far below that reserve.
+- *Entry 8's:* listed at the end of entry 8 (S11's notification and timings, R6's levels and cadence, R10's
+  migration form and counters, T3's browser pin and push, X1's release-page pointer, the integrated commits' author
+  line, and which implementation steps the release condition requires).
 - *The doorway investigation's* (entry 6): a decoded picture larger than the sub stream under the `sub` profile
   (accepted silently, its size not recorded); track expiry by frame time (not changed); showing the detections the
   tracker did not publish; the bottom-edge decision now has a concrete case.
@@ -767,9 +972,22 @@ git archive fbd6fbc src | tar -x -C /tmp/base && PYTHONPATH=src $P benchmarks/ru
 6. A real notification delivery (the tester launcher keeps channels off).
 7. The phase-2 journey with the camera. *On r10:* the doorway entry recorded nothing (entry 6); the outside pass,
    feed loss and recovery, the next entry and the restart were not reached.
+8. Entry 8's on a device: a detector that fails while the camera delivers (S11); the database's storage turning
+   full or read-only under a running launch, and failing storage (R6; shown only on namespace volumes); R10's read
+   cost on a real installation's history. Not hardware, but not run: the hosted `browser journey` job (T3), which
+   needs the branch pushed.
 
-**Next concrete task.** The operator's retest on the package built from `765cb83` (SHA-256 `cdb3f7bd…ef867d2d`):
-a fresh installation in its private folder, then one launch with `--zone-overlay`, and four holds made alone, each
+**Next concrete task.** Offline, and the maintainer's first: which of the review's implementation steps 2 and 3 the
+release condition requires (they set the denominator of 24 in-scope fixes), and the owner questions of entry 8 and
+of the register (`register/owner-questions.txt`, private). Then the in-scope fixes not yet verified, one commit each
+with a test that fails first, and both full suites on the last commit: partial S3 (the visual zone editor), P1, O2,
+R7, E2 and E26; open O3, R8, S9, E1, E9, E14, E16 and E21. X1 lacks only the maintainer's pointer on the public
+release entry, T3 only the push that lets its hosted job run, and O1 its measurement. The product batch (a shift
+summary, incident lookup, a picture-quality advisory) starts only when that condition is met; it is not started.
+
+*Deferred at the maintainer's word, unchanged:* the operator's retest on the package built from
+`765cb83` (SHA-256 `cdb3f7bd…ef867d2d`): a fresh installation in its private folder, then one launch with
+`--zone-overlay`, and four holds made alone, each
 read on return from the LAST HOLD line, one row per position: the outside control, the centre, the near edge and
 the far edge (the steps and the row sheet are in that folder's `RETEST-SHEET.md`). Before the holds, one screenshot
 records the frame size as decoded and whether the saved polygon lies on the tiles. What each outcome points to: the
