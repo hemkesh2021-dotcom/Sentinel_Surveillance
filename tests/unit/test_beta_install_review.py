@@ -619,6 +619,7 @@ DETECTOR_HEALTH = ("src/sentinel/incidents/health.py", "src/sentinel/rules/detec
 RECORDING_HEALTH = ("src/sentinel/storage/write_health.py",)
 # beta.2 demo finding F1 (recognition beside other people) and E21 (Sentinel's own place for raw captures)
 OVERLAP = ("src/sentinel/identity/continuity.py", "src/sentinel/identity/retention.py", "src/sentinel/identity/state.py")
+ROW_ORDER = ("src/sentinel/face_rows.py",)  # beta.2 F2: the Recognition rows' order (a new file)
 NEW_PACKAGE_FILES: tuple = ("lib/launch_gate.py",)  # since revision 9: the read-only reading of the guard's start conditions
 # Revision 10's launcher changes (enrollment-free core monitoring), with the two documents: what differs from revision 9
 CHANGED_PACKAGE_FILES: tuple = (
@@ -657,8 +658,8 @@ def test_the_package_ships_the_corrected_guard_and_names_it_as_changed() -> None
     assert b"backend.kill(pid, signum)" in accepted and b"backend.kill(" not in packaged  # the cleanup by name is gone
     version = members["VERSION"].decode().splitlines()
     changed = sorted([GUARD, *ROUTE, VERSION_FILE, PAGE_SCRIPT, *NOTIFY, *ZONE_TIMING, *ZONE_DIAGNOSTIC, *ZONE_ENTRIES,
-                      *DETECTOR_HEALTH, *RECORDING_HEALTH, *OVERLAP, "src/sentinel/config.py"])
-    assert sorted(build.CHANGED_SINCE_ACCEPTED) == changed and len(changed) == 26
+                      *DETECTOR_HEALTH, *RECORDING_HEALTH, *OVERLAP, *ROW_ORDER, "src/sentinel/config.py"])
+    assert sorted(build.CHANGED_SINCE_ACCEPTED) == changed and len(changed) == 27
     mark = build.modification_mark({path: sha256(members[f"app/{path}"]) for path in changed})
     assert name == f"sentinel-personal-beta-949da67-mod{mark[:7]}-r0-worktree" and version[0] == name
     assert f"accepted_code_commit={build.ACCEPTED}" in version and f"modification_mark={mark}" in version

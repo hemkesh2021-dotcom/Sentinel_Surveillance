@@ -161,6 +161,7 @@ from urllib.parse import urlsplit
 from pydantic import ValidationError
 
 from .contracts import Evidence, EvidenceStatus, SourceTimeQuality
+from . import face_rows
 from .incidents import entries as zone_entries
 from .incidents import health as detector_health
 from .incidents.service import UNRESOLVED, latest_acknowledgment
@@ -1509,10 +1510,34 @@ def _person(entry: Mapping[str, Any], published: object, policy: Mapping[str, An
             + (f' data-association-ended="{_e(ended.get("reason"))}"' if ended is not None else "")
             + (f' data-evidence="{_e(association.get("evidence"))}"' if association else ""))
     return (f'<li class=person data-key="p-{_e(epoch)}-{_e(track)}" data-state="{_e(state)}" '
-            f'data-basis="{_e(basis or "none")}"{data}><div class=who><strong>{icon("user")}Track {_e(track)}</strong>'
+            f'data-basis="{_e(basis or "none")}" data-group="{face_rows.group(entry)}"{data}>'
+            f'<div class=who><strong>{icon("user")}Track {_e(track)}</strong>'
             f"<span class=muted>stream epoch {_e(epoch)} · {_e(track_text)}</span></div>"
             f"<div class=verdict>{verdict}</div><p class=what>{what}{rule}</p>"
             f"<p class=when>{time_line}</p></li>")
+
+
+def _person_brief(entry: Mapping[str, Any]) -> str:
+    """Beta.2 F2: a track past the panel's full rows, with the badge its full row would have (face_rows.group)."""
+    track, epoch, state = entry.get("track_id"), entry.get("stream_epoch"), entry.get("state")
+    kind = face_rows.group(entry)
+    if kind == "current":
+        verdict = _claim(_badge("ok", "Known · current match", glyph="check"),
+                         _badge("off", "Was a current match", glyph="clock"))
+    elif kind == "retained":
+        association = entry.get("association")
+        retained = isinstance(association, Mapping) and association.get("state") == "retained"
+        verdict = _badge("done", RETAINED_ASSOCIATION if retained else "Known · retained", glyph="clock")
+    elif state == "unknown":
+        verdict = _badge("off", "Unknown", glyph="help")
+    elif state == "uncertain":
+        verdict = _badge("warn", "Uncertain", glyph="warn")
+    else:
+        verdict = _badge("off", "Not recognized", glyph="off")
+    status = "confirmed" if entry.get("track_status") == "confirmed" else "not yet confirmed"
+    return (f'<li class=person data-key="b-{_e(epoch)}-{_e(track)}" data-state="{_e(state)}" data-group="{_e(kind)}">'
+            f"<div class=who><strong>{icon('user')}Track {_e(track)}</strong><span class=muted>stream epoch {_e(epoch)} · "
+            f"{_e(status)}</span></div><div class=verdict>{verdict}</div></li>")
 
 
 def _faces(status: Mapping[str, Any]) -> str:
@@ -1556,7 +1581,10 @@ def _faces(status: Mapping[str, Any]) -> str:
         context += (f"<div class='context k-warn'>{icon('warn')}<p>Video is {_e(video or 'not reported')}: what is "
                     "listed is as the runtime last derived it, not the scene now.</p></div>")
     policy = face.get("policy") or {}
-    entries = live.get("faces") or []
+    # Beta.2 F2: known people first (face_rows: current matches, then retained ones, then everyone else, each group by
+    # stream epoch and track number), by the badge each row is drawn with; the runtime orders before its bound, and the
+    # page orders again whatever it is given
+    entries = sorted((entry for entry in live.get("faces") or [] if isinstance(entry, Mapping)), key=face_rows.order)
     # Tentative tracks are listed apart (session 68): the tracker has not confirmed them as people, and occupancy does
     # not count them, so they never appear in the same form as a person.
     rows = [_person(entry, published, policy) for entry in entries if entry.get("track_status") == "confirmed"]
@@ -1574,8 +1602,14 @@ def _faces(status: Mapping[str, Any]) -> str:
                    "these as people, and occupancy does not count them; what they cover is not known.</p>"
                    f"<ul class=people>{''.join(unconfirmed)}</ul></div>")
     more = live.get("faces_not_shown")
-    extra = (f"<p class=note>{_e(more)} more tracks are not listed (the first {len(entries)} by track number are).</p>"
-             if isinstance(more, int) and more > 0 else "")
+    brief = sorted((entry for entry in live.get("faces_more") or [] if isinstance(entry, Mapping)), key=face_rows.order)
+    if brief:  # beta.2 F2: every track stays reachable; past the full rows, each briefly, in the same order
+        extra = (f"<details class=tech data-key=faces-more><summary>{icon('chevron', 'ic chev')}{len(brief)} more "
+                 f"track{'s' if len(brief) != 1 else ''}, in the same order (known people first)</summary><div class=body>"
+                 f"<ul class=people>{''.join(_person_brief(entry) for entry in brief)}</ul></div></details>")
+    else:  # a runtime before beta.2 counted them only
+        extra = (f"<p class=note>{_e(more)} more tracks are not listed (the first {len(entries)} by track number are).</p>"
+                 if isinstance(more, int) and more > 0 else "")
     report = f"<p class=note>Enrolled identities: {_e(face.get('identities_enrolled'))}.</p>"
     continuity = policy.get("continuity") if isinstance(policy.get("continuity"), Mapping) else None
     kept = (f"retained only while its track is followed without a break (no detection gap over "

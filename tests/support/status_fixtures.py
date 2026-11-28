@@ -76,13 +76,17 @@ class Runtime:
                     "live": {"video": self.video, "detector": "available", "face_recognition": "disabled",
                              "scene_analysis": "disabled", "occupancy": "occupied", "people": 1, "confirmed_people": 1}}
         if self.faces is not None:
-            faces = list(self.faces)
+            from sentinel import face_rows
+            from sentinel.demo_runtime import BRIEF_FACE_KEYS
+
+            faces = sorted(self.faces, key=face_rows.order)  # as DemoRuntime._face_rows: known people first (F2)
             snapshot["components"]["face"] = {"state": "available", "problem": None, "validation_run": True,
                                               "identities_enrolled": 1,
                                               "policy": {"confirmations": 2, "vote_ttl_s": 30.0, "fresh_window_s": 3.0}}
             snapshot["live"].update({"face_recognition": "available", "people": len(faces),
                                      "confirmed_people": sum(f["track_status"] == "confirmed" for f in faces),
                                      "published_utc": updated.isoformat(), "faces": faces[:8],
+                                     "faces_more": [{k: f[k] for k in BRIEF_FACE_KEYS} for f in faces[8:]],
                                      "faces_not_shown": max(0, len(faces) - 8)})
         if self.controls is not None:  # D99: the stand-in's loop applies each waiting change, then reports it
             for change in self.controls.take():

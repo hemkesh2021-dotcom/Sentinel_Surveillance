@@ -185,8 +185,14 @@ CHANGED_SINCE_ACCEPTED = {
         "cannot open for writing instead of ending with a traceback. Revision 10 (beta.2 P1/E26, the stop after "
         "Ctrl-C): request_stop sets a plain flag before it takes any lock and returns at once when it finds it "
         "set, so a second stop signal handled inside the first no longer waits forever on the stop event's "
-        "lock; a single stop request is unchanged",
+        "lock; a single stop request is unchanged. Revision 10 (beta.2 demo finding F2): the status's face rows and "
+        "chat's occupants view are ordered known people first (sentinel/face_rows.py) before their bound of 8 full "
+        "rows, and every other track is listed after them with only what its badge needs (live.faces_more)",
         _ROUTE_RUN_AFTER_A_REAL_RECORD),
+    "src/sentinel/face_rows.py": (
+        "a new file (revision 10, beta.2 demo finding F2): the Recognition rows' order, decided as the dashboard "
+        "decides a row's badge: a current known match, then a retained one, then everyone else, each by stream epoch "
+        "and track number; standard library only", _OVERLAP_RUN_WITH),
     "src/sentinel/cli.py": (
         "the device-artifacts route (session 116, part 41): the option --device-artifacts FILE of `sentinel run`, "
         "refused without --face --face-validation and for a record that cannot be read; the detector is then given "
@@ -278,6 +284,9 @@ CHANGED_SINCE_ACCEPTED = {
         "that the records could not be read, instead of \"No incidents recorded.\", when its database read fails. "
         "Revision 10 (beta.2 demo finding F1): the Recognition panel words a crossing of another detection and a "
         "cleared ambiguous face ownership."
+        " Revision 10 (beta.2 demo finding F2): the Recognition panel lists current known matches first, "
+        "retained ones next, then everyone else, each by stream epoch and track number, by the badge each row is "
+        "drawn with (sentinel/face_rows.py), and lists every track past the full rows briefly in the same order."
         " Nothing else of the page is changed",
         _NOTIFY_RUN_WITH),
     "src/sentinel/chat_evidence.py": (

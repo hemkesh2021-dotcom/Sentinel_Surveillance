@@ -144,6 +144,7 @@ from .identity.legacy_deepface import (
     FaceBackendError,
     static_difference,
 )
+from . import face_rows
 from .identity.window_stage import MIN_FACE_INSIDE_FOR_WINDOWS, WindowSettings
 from .identity.window_stage import prepare as prepare_windows
 from .identity.vault import Secret, VaultError
@@ -245,7 +246,8 @@ FACE_STOP_TIMEOUT_S = 2.0  # a DeepFace call cannot be interrupted; p99 989 ms i
 SHUTDOWN_STEPS = ("status", "face_capture", "tracking_summary", "flush")
 MAX_IDENTITY_RECORDS = 10_000  # identity records (ticks, results, transitions) per run; more are counted, not kept
 MAX_PINNED_SNAPSHOT_FRAMES = 4  # distinct frames whose images wait with unrecorded observations (D70)
-MAX_FACE_ROWS = 8  # D95: people listed with their recognition state on the status page; more are counted, not listed
+MAX_FACE_ROWS = 8  # D95: people listed in full with their recognition state on the status page (beta.2 F2: the rest briefly)
+BRIEF_FACE_KEYS = ("track_id", "stream_epoch", "track_status", "state", "basis")  # beta.2 F2: a track past the bound
 
 
 class Capture(Protocol):
@@ -1085,7 +1087,10 @@ class DemoRuntime:
         labels = self._config.identity.display_labels
         face = ("off" if self._face is None or not self._face_on
                 else {"available": "available", "disabled": "off"}.get(live.face_recognition.value, "unavailable"))
-        people = sorted(live.people, key=lambda p: (p.stream_epoch, p.track_id))
+        people = sorted(live.people, key=lambda p: face_rows.order({  # beta.2 F2: known people first, before the bound
+            "state": p.identity.value, "basis": None if p.identity_basis is None else p.identity_basis.value,
+            "association": None if p.association is None else {"state": p.association.state.value},
+            "stream_epoch": p.stream_epoch, "track_id": p.track_id}))
         rows = []
         for person in people[:MAX_FACE_ROWS]:
             association = person.association
@@ -1348,17 +1353,22 @@ class DemoRuntime:
         it; nothing here votes, retains, expires or changes a state. Part 28 (``retention``): each row also carries the
         track's established association, numbers and fixed labels only, and its most recent end while none stands."""
         people = sorted(live.people, key=lambda p: (p.stream_epoch, p.track_id))
+        rows = sorted((
+            {"track_id": p.track_id, "stream_epoch": p.stream_epoch, "track_status": p.status.value,
+             "predicted": p.predicted, "last_measured_age_ms": p.last_measured_age_ms, "state": p.identity.value,
+             "basis": None if p.identity_basis is None else p.identity_basis.value,
+             "vote_age_ms": p.identity_vote_age_ms, "reason": p.identity_reason,
+             **({"followed_ms": p.identity_followed_ms} if continuity else {}),  # D97
+             **(_association_fields(p) if retention else {})}  # part 28
+            for p in people), key=face_rows.order)  # beta.2 F2: known people first, before the bound
         return {
-            "faces": [
-                {"track_id": p.track_id, "stream_epoch": p.stream_epoch, "track_status": p.status.value,
-                 "predicted": p.predicted, "last_measured_age_ms": p.last_measured_age_ms, "state": p.identity.value,
-                 "basis": None if p.identity_basis is None else p.identity_basis.value,
-                 "vote_age_ms": p.identity_vote_age_ms, "reason": p.identity_reason,
-                 **({"followed_ms": p.identity_followed_ms} if continuity else {}),  # D97
-                 **(_association_fields(p) if retention else {})}  # part 28
-                for p in people[:MAX_FACE_ROWS]
-            ],
-            "faces_not_shown": max(0, len(people) - MAX_FACE_ROWS),
+            "faces": rows[:MAX_FACE_ROWS],
+            # beta.2 F2: every other track too, in the same order, with only what its badge needs (at most MAX_TRACKS)
+            "faces_more": [{key: row[key] for key in BRIEF_FACE_KEYS if key in row}
+                           | ({"association": {"state": row["association"]["state"]}}
+                              if isinstance(row.get("association"), dict) else {})
+                           for row in rows[MAX_FACE_ROWS:]],
+            "faces_not_shown": max(0, len(rows) - MAX_FACE_ROWS),
         }
 
 

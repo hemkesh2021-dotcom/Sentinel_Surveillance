@@ -907,6 +907,11 @@ STATUS = JsonProfile({  # demo_runtime.DemoRuntime.snapshot through status_page.
     "live.faces[].association_ended": NULL, "live.faces[].association_ended.reason": vocab(*ASSOCIATION_ENDS),
     "live.faces[].association_ended.age_ms": INT,
     "live.faces_not_shown": INT,
+    # beta.2 F2: the tracks past the full rows, in the same order, with only what their badge needs (DemoRuntime)
+    "live.faces_more[].track_id": INT, "live.faces_more[].stream_epoch": INT,
+    "live.faces_more[].track_status": TRACK_STATUS, "live.faces_more[].state": vocab(*IDENTITY_STATES),
+    "live.faces_more[].basis": maybe(BASIS), "live.faces_more[].association": NULL,
+    "live.faces_more[].association.state": vocab("current", "retained"),
     "live.scene": SCENE_STATUS, "live.scene_reason": SCENE_REASON, "live.scene_report": NULL,
     "live.scene_report.persons_visible": INT, "live.scene_report.fire_or_smoke": BOOL,
     "live.scene_report.threat": THREAT, "live.scene_report.uncertainty": UNCERTAINTY,
