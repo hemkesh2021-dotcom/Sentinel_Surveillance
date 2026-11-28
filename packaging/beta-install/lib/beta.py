@@ -525,14 +525,23 @@ def _temporary(name: str) -> str:
 
 
 CONFIG_FILES = ("live.yaml", "site.conf", "device-artifacts.json")
+# E21: the diagnostic raw embedding captures of `sentinel run --face-capture-raw NAME` (validation runs only, never the
+# launcher's): each in a private folder of its own in the identity folder's raw-captures/, holding the sealed capture
+# (identity.experiment.RAW_FILE) and, if its write was interrupted, the temporary file of that write
+RAW_CAPTURES = os.path.join("identity", "raw-captures")
+RAW_CAPTURE_FILE = "raw-capture.sealed"
 # Sentinel's folders in the data directory, most private first (the order of deletion): what each holds, the names of
 # its files, the patterns of its files, the patterns of its folders that are deleted whole, and whether everything in
-# it is Sentinel's (the inbox: the enrollment's photo copies, which the gallery's own purge deletes too).
+# it is Sentinel's (the inbox: the enrollment's photo copies, which the gallery's own purge deletes too). In a folder of
+# stores (STORES: raw-captures), the names and patterns are those of each store's files: every folder in it is one store,
+# its matching files are deleted, anything else in it is kept, and each store's folder goes once it is empty.
 DATA_FOLDERS_OWNED = (
     ("identity", "your enrollment: the sealed gallery, its staged and previous copies, its lock, the audit log",
      ("gallery.sealed", ".gallery.sealed.staged", ".gallery.sealed.previous", ".gallery.lock", "audit.jsonl"), (), (),
      False),
     (os.path.join("identity", "inbox"), "your enrollment's photo copies (everything in the inbox)", (), (), (), True),
+    (RAW_CAPTURES, "your diagnostic raw embedding captures (sentinel run --face-capture-raw, validation runs only): "
+     "the sealed capture in each capture's folder", (RAW_CAPTURE_FILE,), (_temporary(RAW_CAPTURE_FILE),), (), False),
     ("observe", "your run records: each run's incidents and their pictures, its launch and guard records", (), (),
      (rf"obs-{STAMP}",), False),
     ("builds", "your build records (guarded-build.sh)", ("lock", "state.json", "STOP-REQUEST"),
@@ -540,8 +549,10 @@ DATA_FOLDERS_OWNED = (
     ("config", "your configuration and settings, and the device-artifacts record", CONFIG_FILES,
      tuple(_temporary(name) for name in CONFIG_FILES), (), False),
 )
+STORES = (RAW_CAPTURES,)
 NOT_LOCAL = ("Not on this device, so not deleted here: copies or exports you made, backups, and notifications already "
-             "delivered elsewhere.")
+             "delivered elsewhere, and a raw capture written with --face-capture-raw to a folder of your own naming "
+             "outside this data directory.")
 
 
 def _is_dir(path: Path) -> bool:
@@ -595,6 +606,9 @@ class DataPlan:
                 self.kept.append((folder, "a link or a file where Sentinel's folder would be: not followed, not deleted"))
                 continue
             inner = {os.path.basename(k) for k, *_ in DATA_FOLDERS_OWNED if os.path.dirname(k) == key}
+            if key in STORES:
+                self._stores(folder, key, names, patterns)
+                continue
             for name in sorted(os.listdir(folder)):
                 if name in inner:
                     continue  # one of Sentinel's folders: taken by itself
@@ -606,10 +620,34 @@ class DataPlan:
                 else:
                     self.kept.append((path, "not made by Sentinel"))
 
+    def _stores(self, folder: Path, key: str, names: tuple[str, ...], patterns: tuple[str, ...]) -> None:
+        """A folder of stores (E21): each folder in it is one store, found by location; its files of those names or
+        patterns are Sentinel's, nothing else in it is. A link or a file in the folder itself is not a store: kept."""
+        for name in sorted(os.listdir(folder)):
+            store = folder / name
+            if not _is_dir(store):
+                self.kept.append((store, "a link or a file where a capture's folder would be: not followed, not deleted"))
+                continue
+            for item in sorted(os.listdir(store)):
+                path = store / item
+                if not _is_dir(path) and (item in names or any(re.fullmatch(p, item) for p in patterns)):
+                    self.targets.append((path, key))
+                else:
+                    self.kept.append((path, "not made by Sentinel"))
+
     def folders(self) -> list[Path]:
-        """Sentinel's own folders here (directories, not links), deepest first: each removed once it is empty."""
+        """Sentinel's own folders here (directories, not links), deepest first: each removed once it is empty; the
+        stores' folders (E21) before the folder that holds them."""
         keys = sorted((key for key, *_ in DATA_FOLDERS_OWNED), key=lambda key: -key.count(os.sep))
-        return [self.data / key for key in keys if _reached_without_links(self.data, key)]
+        found = []
+        for key in keys:
+            if not _reached_without_links(self.data, key):
+                continue
+            if key in STORES:
+                folder = self.data / key
+                found += [folder / name for name in sorted(os.listdir(folder)) if _is_dir(folder / name)]
+            found.append(self.data / key)
+        return found
 
 
 def _size(path: Path) -> str:

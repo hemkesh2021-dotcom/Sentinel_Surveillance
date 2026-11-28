@@ -205,7 +205,8 @@ CHANGED_SINCE_ACCEPTED = {
         "it is typed: the abbreviation --e, which used to select --engine, is now ambiguous. Revision 10 (beta.2 "
         "doorway) adds the option --zone-overlay, " + _ZONE_DIAGNOSTIC + "; without it the command decides as before. "
         "Revision 10 (beta.2 P1/E26): the track probe's signal handler (with --preview) asks for the stop once and "
-        "returns at once on a second signal, which no longer waits forever on the stop event's lock.",
+        "returns at once on a second signal, which no longer waits forever on the stop event's lock. Revision 10 "
+        "(beta.2 E21): --face-capture-raw with a plain name writes the identity folder's raw-captures/NAME",
         _ROUTE_RUN_WITH),
     VERSION_FILE: (
         "the version string only (session 116, parts 48 and 49): 2.0.0b1, for the pre-release v2.0.0-beta.1, where "
@@ -324,6 +325,11 @@ CHANGED_SINCE_ACCEPTED = {
     "src/sentinel/identity/retention.py": (
         _OVERLAP + ": a crossing ends an association (continuity_crossing) where any overlap did (continuity_overlap); "
         "every other rule is unchanged", _OVERLAP_RUN_WITH),
+    "src/sentinel/identity/experiment.py": (
+        "the diagnostic raw capture (revision 10, beta.2 E21): `--face-capture-raw NAME`, a plain name, writes "
+        "<identity dir>/raw-captures/NAME, readable by its owner only, made on first use, which uninstall "
+        "--delete-data lists and "
+        "deletes; a path writes where it names, as before", _ROUTE_RUN_WITH),
     "src/sentinel/media/health.py": (
         _ZONE_TIMING + ": this file names the newest frame it was given, read by the runtime for that. Nothing else "
         "is changed", _ZONE_RUN_WITH),
@@ -430,7 +436,9 @@ PACKAGE_FILES_CHANGED = {
                    "environment, no python3-cryptography), looks at every location again and reports by name what "
                    "is left, keeping the app until nothing is; a record in the prefix lets the same command finish an "
                    "interrupted deletion, and install refuses until it is finished or declined; --preview changes "
-                   "nothing",
+                   "nothing. Revision 10 (beta.2 E21): it also lists and deletes the diagnostic raw embedding captures "
+                   "in the identity folder's raw-captures/ (the sealed capture and its interrupted write's temporary "
+                   "file in each capture's folder), keeps anything else there, and follows no link",
     "uninstall.sh": "its description and options only: the two data choices (--delete-data) and --preview; what it "
                     "removes of the installation is unchanged (lib/beta.py)",
     "identity.sh": "purge no longer needs python3-cryptography (it deletes the gallery, its copies and the inbox's "

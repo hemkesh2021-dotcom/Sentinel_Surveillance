@@ -252,8 +252,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-modb50ec8b-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-modb50ec8b-r10.tar.gz && cd sentinel-personal-beta-949da67-modb50ec8b-r10
+sha256sum -c sentinel-personal-beta-949da67-modcd1ad9d-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-modcd1ad9d-r10.tar.gz && cd sentinel-personal-beta-949da67-modcd1ad9d-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -689,7 +689,7 @@ bash ~/sentinel-beta/package/uninstall.sh --delete-data --preview   # only show 
 |---|---|---|
 | `uninstall.sh` | the package, the Python environment, the assets, `cache/`, `tmp/`, the installer's two record files; then the prefix itself if nothing else is in it | your data directory, and anything in the prefix that the installer did not make |
 | `uninstall.sh --keep-assets` | the same, without the assets | the assets (the downloads and both builds), and a small `uninstall.sh` in the prefix to remove them later |
-| `uninstall.sh --delete-data` | the same, and in your data directory: the enrollment (sealed gallery, its copies, the inbox's photos, the audit log), every run's records (incidents, their pictures, launch and guard records), the build records, the configuration and settings, the device-artifacts record | anything in the data directory that Sentinel did not make (listed by name), and copies, exports, backups or delivered notifications outside it |
+| `uninstall.sh --delete-data` | the same, and in your data directory: the enrollment (sealed gallery, its copies, the inbox's photos, the audit log), any diagnostic raw embedding capture (`identity/raw-captures/`, made only by a validation run with `--face-capture-raw`; the launcher never makes one), every run's records (incidents, their pictures, launch and guard records), the build records, the configuration and settings, the device-artifacts record | anything in the data directory that Sentinel did not make (listed by name), and copies, exports, backups or delivered notifications outside it |
 
 It removes only what the installer's own record names, and refuses while anything from the installation runs.
 **By default your data directory is kept**, unchanged, and its place is shown: for an upgrade or a reinstall. With

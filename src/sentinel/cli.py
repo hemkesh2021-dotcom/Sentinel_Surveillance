@@ -31,6 +31,7 @@ from .config import (
 from .demo_runtime import DATABASE_NAME, Devices, FaceOptions, RunOptions, SceneOptions, StartupRefused, assemble
 from .device_artifacts import DeviceArtifactsError
 from .device_artifacts import load as load_device_artifacts
+from .identity.experiment import raw_capture_directory
 from .identity.gallery import DEFAULT_IDENTITY_DIR
 from .identity.legacy_deepface import DETECTION_DEEPFACE, DETECTION_FULL_SCALE
 from .incidents.snapshots import SnapshotPolicy
@@ -419,11 +420,12 @@ def main(
         "nothing votes differently and the original is never written",
     )
     run.add_argument(
-        "--face-capture-raw", type=Path, metavar="DIR",
+        "--face-capture-raw", metavar="DIR",
         help="with --face-validation on the main_single profile (route B; the multi-pose comparison): keep the one "
         "person's compared faces with their frame numbers and at the stop seal them, with the same passphrase, into "
         "DIR/raw-capture.sealed (a new private directory) for the offline builder; no gallery is written, nothing votes "
-        "differently and the original is never written",
+        "differently and the original is never written. A plain NAME instead of a path writes Sentinel's own place, "
+        "<identity dir>/raw-captures/NAME, which the personal beta's uninstall --delete-data lists and deletes (E21)",
     )
     run.add_argument("--face-capture-consent-date", metavar="YYYY-MM-DD",
                      help="with --face-capture-gallery or --face-capture-raw: the enrolled person's consent date")
@@ -967,7 +969,8 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
                            validation_run=args.face_validation, comparison=args.face_comparison,
                            detection=DETECTION_FULL_SCALE if args.face_full_scale_detection else DETECTION_DEEPFACE,
                            shadow_dir=None if args.face_shadow_gallery is None else args.face_shadow_gallery.expanduser(),
-                           capture_dir=(args.face_capture_raw.expanduser() if args.face_capture_raw is not None
+                           capture_dir=(raw_capture_directory(args.face_capture_raw, args.identity_dir.expanduser())
+                                        if args.face_capture_raw is not None
                                         else None if args.face_capture_gallery is None
                                         else args.face_capture_gallery.expanduser()),
                            capture_raw=args.face_capture_raw is not None,

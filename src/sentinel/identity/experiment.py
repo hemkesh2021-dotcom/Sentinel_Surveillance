@@ -286,6 +286,19 @@ class Capture:
 
 RAW_FORMAT = "sentinel-mpe-raw-capture-1"
 RAW_FILE = "raw-capture.sealed"
+# E21: Sentinel's own place for raw captures, in the identity folder: `--face-capture-raw NAME` (a plain name) writes
+# <identity dir>/raw-captures/NAME, which the personal beta's `uninstall.sh --delete-data` lists, deletes and verifies;
+# a path names the operator's own place, as before, outside that inventory
+RAW_CAPTURES = "raw-captures"
+
+
+def raw_capture_directory(value: str, identity_dir: Path) -> Path:
+    """Where ``--face-capture-raw VALUE`` writes: a plain name, as typed (no ``/``, not ``.``, ``..`` or starting with
+    ``~``), is Sentinel's own place for it, ``identity_dir/raw-captures/VALUE``; anything else is the path given, with a
+    leading ``~`` expanded (``./x`` is a path in the current directory, as before)."""
+    if value and "/" not in value and value not in (".", "..") and not value.startswith("~"):
+        return identity_dir / RAW_CAPTURES / value
+    return Path(value).expanduser()
 RAW_REFUSALS = ("no_faces", "raw_capture_target_exists", "raw_capture_not_verified", "raw_capture_write_failed",
                 "raw_capture_left_on_disk")  # the last: refused, and a file this run made could not be removed
 
@@ -368,6 +381,9 @@ class RawCapture:
                         "sealed_utc": self.utc_now().isoformat(timespec="seconds"), "faces": self._faces}
             plaintext = _raw_plaintext(document)
             associated = {"format": RAW_FORMAT, "faces": len(self._faces)}
+            if directory.parent.name == RAW_CAPTURES and not os.path.lexists(directory.parent):
+                directory.parent.mkdir(mode=PRIVATE_DIR_MODE)  # E21: Sentinel's own place, made private on first use
+                directory.parent.chmod(PRIVATE_DIR_MODE)
             directory.mkdir(mode=PRIVATE_DIR_MODE)
             created = True
             directory.chmod(PRIVATE_DIR_MODE)  # mkdir's mode is masked by the umask

@@ -401,6 +401,111 @@ def test_every_build_step_names_records_the_deletion_finds() -> None:
     assert steps == ["engine", "llama"] and "(engine|llama)-{STAMP}" in text and "refused-(engine|llama)-{STAMP}" in text
 
 
+# ---------------------------------------------------------------- E21: diagnostic raw embedding captures
+
+RAW = "raw-capture.sealed"
+
+
+def raw_captures(world: World) -> tuple[list[Path], dict[Path, bytes], Path]:
+    """Synthetic diagnostic raw captures where `sentinel run --face-capture-raw NAME` writes them (E21): two whole ones,
+    one left by an interrupted write (only its temporary file), a link where a capture's file would be, and beside and
+    among them the tester's own: a note in one capture's folder, a folder of notes, a link to a folder elsewhere that
+    holds a capture of its own. Returns (what the preview should list, the tester's files and link targets with their
+    bytes, the folder elsewhere)."""
+    root = world.data / "identity" / "raw-captures"
+    elsewhere = world.tmp / "another disk"
+    (elsewhere / "kept capture").mkdir(parents=True)
+    files = {root / "mpe-b" / RAW: b"synthetic sealed capture B (placeholder bytes)",
+             root / "mpe-b2" / RAW: b"synthetic sealed capture B2",
+             root / "partial" / f".{RAW}.4242.tmp": b"the temporary file of an interrupted capture write"}
+    own = {root / "mpe-b" / "README.txt": b"the tester's note on capture B",
+           root / "notes" / "what I captured.txt": b"the tester's own notes",
+           elsewhere / "kept capture" / RAW: b"a capture the tester keeps on another disk",
+           elsewhere / "photo.jpg": b"a file a link points at"}
+    for path, data in {**files, **own}.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+    (root / "linked").symlink_to(elsewhere / "kept capture")  # a link where a capture's folder would be: not followed
+    (root / "link-only").mkdir()
+    (root / "link-only" / RAW).symlink_to(elsewhere / "photo.jpg")  # one of Sentinel's names: the link itself
+    listed = [root / "link-only" / RAW, root / "mpe-b" / RAW, root / "mpe-b2" / RAW, root / "partial" / f".{RAW}.4242.tmp"]
+    return listed, own, elsewhere
+
+
+def test_raw_captures_are_listed_in_the_preview_and_the_keep_choice_keeps_them_byte_for_byte(world: World) -> None:
+    installed(world)
+    listed, own, elsewhere = raw_captures(world)
+    before = tree(world.tmp)
+    shown = world.run("uninstall.sh", "--delete-data", "--preview", package=world.installed)
+    assert shown.returncode == 0, said(shown)
+    out = shown.stdout
+    assert "  your diagnostic raw embedding captures (sentinel run --face-capture-raw, validation runs only): the " \
+           "sealed capture in each capture's folder:" in out
+    for path in listed:
+        assert re.search(rf"^    {re.escape(str(path))}  \(", out, re.M), path
+    root = world.data / "identity" / "raw-captures"
+    assert f"  KEPT: {root / 'mpe-b' / 'README.txt'} (not made by Sentinel)" in out
+    assert f"  KEPT: {root / 'notes' / 'what I captured.txt'} (not made by Sentinel)" in out
+    assert f"  KEPT: {root / 'linked'} (a link or a file where a capture's folder would be: not followed, not " \
+           "deleted)" in out
+    assert str(elsewhere) not in out and "a raw capture written with --face-capture-raw to a folder of your own" in out
+    assert tree(world.tmp) == before
+    data = tree(world.data)
+    keep = world.run("uninstall.sh", package=world.installed, stdin="UNINSTALL\n")  # the default choice: data kept
+    assert keep.returncode == 0, said(keep)
+    assert not world.prefix.exists() and tree(world.data) == data
+    assert all(path.read_bytes() == data for path, data in own.items())
+    assert all(os.path.lexists(path) for path in listed)
+
+
+def test_raw_captures_are_deleted_on_delete_and_the_testers_files_and_link_targets_survive(world: World) -> None:
+    installed(world)
+    listed, own, elsewhere = raw_captures(world)
+    target = tree(elsewhere)
+    result = without_cryptography(world, "uninstall.sh", "--delete-data", package=world.installed, stdin="DELETE\n")
+    assert result.returncode == 0, said(result)
+    root = world.data / "identity" / "raw-captures"
+    assert all(gone(path) for path in listed), [str(path) for path in listed if not gone(path)]
+    assert all(path.read_bytes() == data for path, data in own.items()) and tree(elsewhere) == target
+    assert gone(root / "mpe-b2") and gone(root / "partial") and gone(root / "link-only")  # emptied: removed
+    assert (root / "linked").is_symlink() and (root / "mpe-b").is_dir() and (root / "notes").is_dir()
+    assert sorted(str(p.relative_to(root)) for p in root.rglob("*")) == [
+        "linked", "mpe-b", "mpe-b/README.txt", "notes", "notes/what I captured.txt"]
+    assert not world.prefix.exists()
+
+
+def test_an_interrupted_raw_capture_cleanup_needs_delete_typed_afresh_and_then_finishes(
+        world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    installed(world)
+    listed, own, elsewhere = raw_captures(world)
+    interrupted_deletion(world, monkeypatch, after=1)  # the first capture item gone, the others not
+    assert gone(listed[0]) and not any(gone(path) for path in listed[1:])
+    assert (world.prefix / "data-removal.json").is_file() and (world.prefix / "package").is_dir()
+    left = tree(world.tmp)
+    for stdin, args in (("", ()), ("UNINSTALL\n", ()), ("", ("--yes",)), ("yes\n", ("--yes",))):
+        refused = world.run("uninstall.sh", "--delete-data", *args, package=world.prefix, stdin=stdin)
+        assert refused.returncode == 1 and "nothing was removed or deleted" in said(refused), (stdin, args)
+        assert tree(world.tmp) == left, (stdin, args)  # the earlier DELETE does not answer the retry
+    shown = world.run("uninstall.sh", "--delete-data", "--preview", package=world.prefix)
+    assert "An earlier uninstall was deleting your Sentinel data (confirmed " in shown.stdout
+    assert f"    {listed[1]}  (" in shown.stdout and str(listed[0]) not in shown.stdout
+    finish = world.run("uninstall.sh", "--delete-data", package=world.prefix, stdin="DELETE\n")
+    assert finish.returncode == 0, said(finish)
+    assert all(gone(path) for path in listed) and all(path.read_bytes() == data for path, data in own.items())
+    assert not world.prefix.exists()
+
+
+def test_the_deletion_names_the_runtimes_own_raw_capture_files() -> None:
+    """The raw capture's folder and file names and its interrupted write's temporary file, as the runtime writes them
+    (identity.experiment, identity.vault.write_private_atomic): the standard-library helper repeats them."""
+    from sentinel.identity import experiment, vault
+
+    text = (REPO / "packaging/beta-install/lib/beta.py").read_text()
+    assert f'RAW_CAPTURE_FILE = "{experiment.RAW_FILE}"' in text
+    assert f'RAW_CAPTURES = os.path.join("identity", "{experiment.RAW_CAPTURES}")' in text
+    assert 'temporary = directory / f".{path.name}.{os.getpid()}.tmp"' in (Path(vault.__file__)).read_text()
+
+
 # ---------------------------------------------------------------- the enrollment's own purge (identity.sh)
 
 def test_identity_purge_runs_without_cryptography_and_the_other_commands_say_what_is_missing(world: World) -> None:
