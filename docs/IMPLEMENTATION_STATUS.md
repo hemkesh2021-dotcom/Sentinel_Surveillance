@@ -1,6 +1,6 @@
 # Sentinel v2 — implementation status
 
-## Beta.2 fix handoff — 2026-11-22 to 2026-11-27 (Claude Code)
+## Beta.2 fix handoff — 2026-11-22 to 2026-11-28 (Claude Code)
 
 Branch `codex/beta2-core`, base `2f99eec44b887b554a4cb4442c654d8e9c77bddf` (public `master`; its `src/` and
 `packaging/` equal the tag `v2.0.0-beta.1`, `59be406`). Source of the work: the beta.2 fix handoff and release plan
@@ -11,7 +11,7 @@ system was touched; nothing is pushed, tagged, built for release or published.**
 Selected packages, in the order committed: (1) S1/T2, a model-only smoke warning stays local; (2) E22 with S3, a
 zone edit opens a linked successor incident; (3) P1/E26/O2/O1, enrollment-free core monitoring; (4) the
 follow-ups from two independent reviews of those three commits, one commit per area; (5) the release plan's phase
-2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
+2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
 be wrong is marked *Corrected*, and entry 4 says what changed. Hardware checks and the next task are at the end.
 
 ### 1. S1/T2: a scene-model-only smoke warning stays on the device
@@ -1104,6 +1104,246 @@ of the private runner `~/sentinel-validation/beta2-core-claude/analytics/run-fin
 - P1/E26: whether the core tests' guard stand-in should start the runtime in its own session, as the real guard does
   (kept as it is: it now tests the double signal on every journey run).
 
+### 10. Demo findings F1–F3 (recognition beside other people, known people first, a steady chat box), E21, and the launcher's own-session regression for P1/E26 (five commits)
+
+**Request (the maintainer, 2026-11-28).** Five local items, synthetic inputs only, camera and models off: (1) an
+enrolled face recognized while bodies overlap, from an operator-reported observation at a university demonstration; (2)
+known people first in Recognition; (3) the chat box steady while people move; (4) E21, the diagnostic raw embedding
+captures in the delete-data path; (5) the normal launcher regression for P1/E26 with the disposable runtime in its own
+session. The live two-person retest stays for a later operator session.
+
+**The demo findings are kept apart from the 105 IDs.** F1, F2 and F3 are new, operator-reported findings; the register
+records them in a section of their own, with cross-references (F1: P8, P2, E6, T6/E28; F2: P2; F3: none), and they
+change no count of the 105.
+
+**F1, an enrolled face recognized while bodies overlap (`8d03891`).** *Operator-reported:* during a university
+demonstration, with several people in view, the maintainer's enrolled face went unrecognized; the build already tracked
+people with ByteTrack. An offline control on `11e4484` with about 54 % body-box overlap had shown that repeated
+continuity resets could suppress all five clearly owned face samples. *Reproduced on beta.2* through the real runtime
+loop of the launcher's face selection (`main_single`, `--face-validation --identity-retention`: route B's head windows,
+the continuity monitor, the retention ledger), with synthetic people and scripted boxes, track numbers and faces
+(`tests/support/two_person_runtime.py`, adapted from a private preparation harness; only model outputs are synthetic): A
+stands, B sits in front of A's lower body, the boxes overlap by 0.559 intersection over union and each face lies in its
+own person's head region only. On `dcc203a` every face was assigned (16 of 16 in 8 s), yet A was never recognized: the
+monitor broke both tracks on every frame (160 overlap breaks in 8 s), and every face result, applied about a second
+after its frame, came from before the latest break (16 of 16 `before_break`). *The trace:* face sampling (the 1 Hz
+worker, four head windows a tick) and face-to-person ownership (one-to-one, `associate`) were right; the votes never
+counted because overlap alone was a continuity break; so the displayed state stayed "Not recognized". *Fixed:* - overlap
+alone is no break (`identity/continuity.py`). Two overlapping tracks break where their numbers could have changed hands
+(their boxes taken the other way round fit their previous boxes at least as well as the boxes they now hold) or where
+they have passed each other (which side of the other's centre one box's centre lies on, outside a dead zone of a quarter
+of the narrower box's width, has changed since both were last detected): a **crossing**, cause `crossing`, association
+end `continuity_crossing`. Gap and jump are unchanged; a new life (an expired number reused) and a new stream epoch keep
+nothing, as before; - wherever a continuity monitor runs (track retention, the continuity rule), a face result that
+finds a person's face ownership ambiguous clears that track's identity as a break does
+(`IdentityResolver.clear_ambiguous`): its votes, and any result for an earlier frame; until then the association ended
+but the raw votes went on showing the name; - unchanged: the match threshold, the margin, the quality gate, two
+confirmations, the vote expiry, the association geometry, the four-window budget of the face stage, and everything in
+runs without a monitor.
+
+Two fresh, clearly owned matches now establish a current match during body overlap; a retained name is carried while no
+crossing, gap, jump or ambiguity has broken the track; after a crossing, a reused number or a new stream, only new faces
+count. *Scored against the physical people* (`tests/support/overlap_scenes.py`; at every published update and in what a
+page would read then; "a label for A" is what the dashboard's own badge says):
+
+| Scene (A enrolled, B not, C not) | First match | Reacquire | A unlabelled after its first match | Wrong label on B or C, live / page | Real-like clock, page: first match; reacquire | `dcc203a`: first match; A unlabelled |
+|---|---|---|---|---|---|---|
+| `a_first_during_overlap`: A appears behind B, bodies at 0.56 IoU, faces clear | 2.0 | — | 0.0 | 0.0 / 0.0 | 2.5; — | never; 0.0 |
+| `a_already_known`: B slides into the seat in front of a recognized A | 1.9 | — | 0.0 | 0.0 / 0.0 | 2.4; — | 1.9; 5.3 |
+| `clear_faces_overlapping_bodies`: both in view from the start, bodies at 0.56 IoU | 1.9 | — | 0.0 | 0.0 / 0.0 | 2.4; — | never; 0.0 |
+| `face_occlusion`: B stands up in front of A from 4.0 to 6.5 s, hiding A's face | 1.9 | 2.5 | 3.0 | 0.0 / 0.0 | 2.4; 3.0 | never; 0.0 |
+| `crossing_numbers_held`: A and B pass each other; the tracker keeps their numbers | 1.9 | 1.9 | 2.5 | 0.0 / 0.0 | 2.4; 2.1 | 1.9; 2.7 |
+| `crossing_numbers_swapped`: A and B pass each other; their numbers change hands at 5.5 s | 1.9 | 1.9 | 2.5 | 0.0 / 0.0 | 2.4; 2.1 | 1.9; 2.7 |
+| `crossing_held_faces_away`: as held, nobody's face is seen while the boxes meet | 1.9 | 2.6 | 3.5 | 0.0 / 0.0 | 2.4; 2.8 | 1.9; 3.7 |
+| `crossing_swapped_faces_away`: as swapped, nobody's face is seen while the boxes meet | 1.9 | 2.6 | 3.5 | 0.0 / 0.0 | 2.4; 2.8 | 1.9; 3.7 |
+| `crossing_sizes_held`: a larger A and a smaller B pass each other, numbers held, faces away | 1.9 | 2.6 | 3.4 | 0.0 / 0.0 | 2.4; 3.1 | not in that run |
+| `delayed_result_before_crossing`: numbers swapped; the 4.1 s frame's result is applied at about 6.7 s | 1.9 | 1.9 | 2.5 | 0.0 / 0.0 | 2.4; 2.1 | 1.9; 2.7 |
+| `id_reuse`: B gets A's expired track number at A's place | 1.9 | — | 0.0 | 0.0 / 0.0 | 2.4; — | 1.9; 0.0 |
+| `stream_reset`: the stream reconnects; B then stands at A's place with A's number | 1.9 | — | 0.0 | 0.0 / 0.0 | 2.4; — | 1.9; 0.0 |
+| `three_people_ABC`: A seated before B, C apart; detected ABC | 1.9 | — | 0.0 | 0.0 / 0.0 | 2.4; — | 1.9; 0.0 |
+| `three_people_ACB`: A seated before B, C apart; detected ACB | 1.9 | — | 0.0 | 0.0 / 0.0 | 2.4; — | 1.9; 0.0 |
+| `three_people_BAC`: A seated before B, C apart; detected BAC | 1.9 | — | 0.0 | 0.0 / 0.0 | 2.4; — | 1.9; 0.0 |
+| `three_people_BCA`: A seated before B, C apart; detected BCA | 1.9 | — | 0.0 | 0.0 / 0.0 | 2.4; — | 1.9; 0.0 |
+| `three_people_CAB`: A seated before B, C apart; detected CAB | 1.9 | — | 0.0 | 0.0 / 0.0 | 2.4; — | 1.9; 0.0 |
+| `three_people_CBA`: A seated before B, C apart; detected CBA | 1.9 | — | 0.0 | 0.0 / 0.0 | 2.4; — | 1.9; 0.0 |
+
+Seconds, from `13-overlap-scenes-40fd8f4.txt` and `14-…-real-clock-…` (10 frames a second; face results applied 0.9 s
+after their frame, the delayed scene's one result 2.6 s). *First match:* from A's first clearly owned face to the first
+current label on A's row. *Reacquire:* from the separation to A's next current label. *A unlabelled:* how long A's row
+showed no label after its first match: the price of asking for fresh faces after a crossing or an occlusion. *Wrong
+label:* any label for A, current or retained, on another person's row, summed over the published updates, as the runtime
+published them (live) and as a page request would read them (page); current and retained are each 0.0 too. A real-like
+clock: every reading advances it, the tracker takes 60 ms, the page's status is rebuilt at most every 0.5 s. On
+`dcc203a` A was never current while the bodies overlapped, and a recognized A lost the name for 5.3 s once B sat down in
+front; it gave nobody A's name either (it broke both tracks on every overlapping frame).
+
+Wrong-label time is 0.0 s in every scene, live and as a page would read it, on both clocks (on the real-like clock the
+first match comes 2.0 to 2.1 s live and 2.4 to 2.5 s on the page). *What each part prevents* (each removed in turn,
+scenes rerun): without the exchange test B's row carries A for 6.6 s in the swapped crossings and the delayed result;
+without the side test a larger A crossing a smaller B keeps its name through the crossing; without the ambiguity
+clearing A keeps a label while B's face could be A's; without the before-break rule the delayed result from before the
+crossing counts its `match` for the track then on B (B's row reads "face matched", then "contradictory face evidence"
+once B's own face is seen): one vote alone shows no name (two confirmations are needed), so its wrong-label time stays
+0.0 s, but it is evidence for the wrong person (`15-overlap-mutants-40fd8f4.txt`; `17-before-break-trace-40fd8f4.txt`).
+*Limits, stated:* two people who change places between two processed frames, with the tracker's numbers following the
+places, look like two people standing still: only the next face results correct it. Two people of one size side by side
+at 0.54 intersection over union each have their face in both head regions: ambiguous by the unchanged association rule,
+so nobody is recognized there. With three people every person is analysed on every face result in all six detection
+orders; the face stage's budget (four windows a tick, largest first) leaves the smallest people out on every tick only
+with five or more window groups (equal sizes: the detection order decides): E6's measurement, not changed here.
+
+**F2, known people first in Recognition (`244b424`).** The panel lists current known matches first, retained ones next
+("Known — retained from an earlier match" and "Known · retained"), then everyone else, each group by stream epoch and
+track number, so a row moves only when its displayed state changes (`sentinel/face_rows.py`, decided as the badge is).
+The runtime orders before its bound of eight full rows (`DemoRuntime._face_rows`, and chat's occupants view), and lists
+every other track after them with only what its badge needs (`live.faces_more`); the page orders again, on the first
+load and every update, and shows those tracks in a "N more tracks, in the same order" section, so every track stays
+reachable. On `dcc203a` a known person on track 7 among three tracks with the bound at two was not listed at all.
+*Tests:* `tests/unit/test_status_page_faces.py` (2 new: shuffled rows, two current matches, retention by the raw votes
+and by association, expiry, ambiguity, a new stream epoch; one order whatever order the rows arrive in) and
+`tests/unit/test_face_rows_order.py` (2, through the real runtime loop with the bound at two: the known person first and
+every track listed, retained and in a plain run after expiry).
+
+**F3, the chat box steady while people move (`4544f0f`).** *Operator-reported:* the chat box moved while people walked
+through the picture. *Reproduced* on the real dashboard in a real browser (a StatusServer with synthetic status rows; a
+scripted scene model): while a question is written, the track count 1 → 5 moved the question box 828.8 px in headless
+Chromium at a desktop width (at the top of the page, where Chromium's own scroll anchoring does nothing) and 732.3 px in
+WebKitGTK 2.52.6 at both widths (WebKit has no scroll anchoring); at a phone width Chromium's anchoring held it.
+*Fixed* in the page's script (`web/dashboard.js`): while a question is being written (the box focused, or a draft in it
+while in view), what grows above the box during an update is followed by the page's own scroll, by exactly as much and
+in the same task; what would shrink above it keeps its height while the question is being written. *Test*
+(`tests/unit/test_chat_box_steady_browser.py`, desktop 1280×800 and phone 390×844, in Chromium (headless, DevTools) and
+in WebKitGTK 2.52.6 (its own Python bindings, in a private headless Weston compositor;
+`tests/support/webkit_harness.py`): the counts 1 → 5 → 2 → 0 → 3 and a match that reorders the list; after every
+update the box's top is within 0.4 px of where it was, focus, the draft and its selection are kept, the conversation's
+own scroll position is kept, a deliberate scroll of the page by the reader is kept, Recognition shows the new rows (the
+match first), and the question is then sent exactly once. In WebKit the text and selection are set from script (no
+keyboard API); in Chromium the draft is typed (`Input.insertText`).
+
+**E21, diagnostic raw embedding captures in the delete path (`5d85551`).** A raw capture (`sentinel run
+--face-capture-raw`, validation runs only; the launcher never makes one) now has a Sentinel-owned place: a plain name
+writes `<identity dir>/raw-captures/NAME/raw-capture.sealed`, the folder made private on first use; a path writes where
+it names, as before, and is outside the inventory (the preview says so). `uninstall.sh --delete-data` lists each
+capture's sealed file and its interrupted write's temporary file in its preview, keeps the data by default, deletes them
+only after DELETE is typed, looks at each place again, and removes each capture's folder once it is empty; anything else
+there is kept and named, and no link is followed (a link where a capture's file would be is removed as a link, what it
+points at survives). Tests on synthetic files: preview and keep-data byte for byte; confirmed deletion without
+python3-cryptography, the tester's files and the link targets surviving; an interrupted cleanup that DELETE typed
+earlier does not answer (empty input, UNINSTALL, `--yes` all refused, nothing changed), finished only by DELETE typed
+afresh; the helper's names tied to the runtime's.
+
+**P1/E26, the launcher's own-session regression (`40fd8f4`).** The core and launch tests' guard stand-ins now start the
+runtime in a session of its own, as the real guard does (and kill it if they die first, so a failed test leaves nothing
+running); the core journey asserts it (the runtime's session and process group are not the launcher's) and that its one
+Ctrl-C reached the runtime once (one stop request handled). The separate second-signal regression of `988e6a7`
+(`tests/unit/test_nested_stop_signals.py`) is unchanged. On `dcc203a` the runtime shared the launcher's session.
+Hardware checks 1, 7 and 9 stay open.
+
+**Package bookkeeping.** `identity/continuity.py`, `identity/state.py`, `identity/retention.py`,
+`identity/experiment.py` and the new `face_rows.py` are declared changed since acceptance (28 files); the reasons of
+`runtime.py`, `cli.py`, `demo_runtime.py`, `status_page.py`, `web/dashboard.js` and `lib/beta.py` are extended; the
+package name's mark is `modcd1ad9d` (`QUICKSTART.md`, three times).
+
+**Verification.** Each change's tests failing first on `dcc203a` (a clean clone, the new tests copied in), then the
+focused checks, then the combined commit `40fd8f4` (a clean clone detached at `40fd8f4`; one run at a time under one
+lock; logs `~/sentinel-validation/beta2-core-claude/fix4/logs/`, the combined runs in `…/combined/`, all private):
+
+| Check | Code | Result | Log |
+|---|---|---|---|
+| The F1 scenes through the real runtime loop (`overlap_scenes`) | `dcc203a`, the new harness only | A never current while the bodies overlap (`a_first_during_overlap`, `clear_faces_overlapping_bodies`: no first match); `a_already_known` unlabelled 5.3 s; 160 overlap breaks in 8 s, 16 of 16 face results `before_break` | `01-overlap-scenes-on-dcc203a.txt` |
+| `tests/unit/test_face_overlap.py` (25) | `dcc203a` with the new tests | **18 failed, 7 passed** (the crossing tests there fail only on the counter's name: `dcc203a` broke on every overlap, so it was safe at crossings) | `02-overlap-tests-on-dcc203a-py310.txt` |
+| E21's 4 deletion tests and the raw-capture place test | `dcc203a` with the new tests | **5 failed, 14 passed** | `03-e21-tests-on-dcc203a-py310.txt` |
+| The core journey with the session assertions | `dcc203a` with the new tests | **1 failed**: the runtime in the launcher's session | `04-journey-session-on-dcc203a-py310.txt` |
+| `tests/unit/test_face_rows_order.py` (2) | `dcc203a` with the new tests | **2 failed**: the known person on track 7 not listed | `05-row-order-on-dcc203a-py310.txt` |
+| `tests/unit/test_chat_box_steady_browser.py`, Chromium | the other changes, before the page's | **1 failed, 1 passed**: desktop 828.8 px; phone held by Chromium's own scroll anchoring | `06-chat-box-before-fix-chromium.txt` |
+| The same, Chromium and WebKitGTK 2.52.6 | `dcc203a` with the new tests | **4 failed**: Chromium desktop 828.8 px; WebKit desktop and phone 732.3 px; Chromium phone on the order (F2 absent) | `08-chat-box-on-dcc203a-both-engines.txt` |
+| The same | the page's change | **4 passed**, within 0.4 px | `07-chat-box-after-fix-both-engines.txt` |
+| Focused, Python 3.10.14 (the list below) | the five changes, uncommitted, on `dcc203a` | **2 failed, 1,287 passed**: the launch test's pin of 23 declared files (now 28); "private" in the experiment module's declared reason (reworded). The 3.12 pass was stopped there | `09-focused-py310.txt` |
+| The tests those two touch and the raw-capture name rule's, Python 3.10.14 | after those fixes | **356 passed** | `10-refocused-py310.txt` |
+| Each commit in a scratch clone: the review test and the item's tests | `8d03891`, `244b424`, `4544f0f`, `5d85551` | **105, 50, 6, 21 passed** (`40fd8f4` is the combined commit below) | `11-each-commit-py310.txt` |
+| Focused, Python 3.12.3, clean clone | `40fd8f4` | **1,289 passed** (0:42:43), both browser engines run | `12-focused-py312-40fd8f4.txt` |
+| The F1 scene table (above), live rows and as a page would read them | `40fd8f4` | wrong-label time 0.0 s in every scene | `13-overlap-scenes-40fd8f4.txt` |
+| The same scenes on a clock like a real one | `40fd8f4` | wrong-label time 0.0 s everywhere; first match 2.0–2.1 s live, 2.4–2.5 s on the page; reacquire 2.0–2.7 s live, 2.1–3.1 s on the page | `14-overlap-scenes-real-clock-40fd8f4.txt` |
+| Each part of F1's fix removed in turn, every scene rerun | `40fd8f4`, patched in the process | without the exchange test B's row carries A for 6.6 s (1.0–1.7 s current) in both swapped crossings and the delayed result; without the side test the larger A keeps its name through the crossing (reacquire 0.0 s); without the ambiguity clearing A keeps its name through the occlusion (reacquire 0.0 s); without the before-break rule the delayed result's `match` counts on B's track, one vote, no label shown | `15-overlap-mutants-40fd8f4.txt`, `17-before-break-trace-40fd8f4.txt` |
+| Full suite, Python 3.10.14, clean clone | `40fd8f4` | **4,758 passed, 10 skipped, 0 failed** (1:07:01) | `combined/90-full-suite-py310-40fd8f4.txt` |
+| Full suite, Python 3.12.3, clean clone | `40fd8f4` | exit 0 but **not complete: 4,594 passed, 174 skipped**: the Chromium snap refreshed itself during the run (revision 3584, Chromium 157, to 3606, Chromium 158, 01:20–01:24 IST), 3606's binary does not start outside the snap on this system (`GLIBC_2.43' not found`; the system has 2.39), and 164 browser tests skipped | `combined/92-full-suite-py312-40fd8f4.txt` |
+| The same, again, with `SENTINEL_TEST_BROWSER` set to revision 3584's binary (still on disk) | `40fd8f4` | **4,758 passed, 10 skipped, 0 failed** (1:03:58). Started from another session over SSH at 02:14 IST (its log is named `codex`), not from this one: it checked the commit and the four logs above, held the same lock, checked DevTools first (Chrome/157.0.8103.38), and ran without `-o tmp_path_retention_policy=failed` | `combined/96-codex-full-suite-py312-40fd8f4-chromium3584-20261128T204412Z.txt` |
+| As CI, package check, Python 3.10.14 | `40fd8f4` | **252 passed, 49 skipped** | `combined/95-…-py310-40fd8f4.txt` |
+| As CI, package check, Python 3.12.3 | `40fd8f4` | **252 passed, 49 skipped** | `combined/95-…-py312-40fd8f4.txt` |
+
+The ten skips are the optional imports these environments lack (torch, numpy, cv2), and the package check's 49 are the
+CUDA 12.6 compiler's hidden path, as in every earlier run; the first 3.12 run's other 164 were its browser tests, all
+run in the rerun. The suites collect 42 more tests than on `ebba25d` (4,768 against 4,726): the changed test files
+collect 701 tests on `dcc203a` and 743 on `40fd8f4` (`16-collected-changed-files.txt`: `test_face_overlap.py` 25,
+`test_chat_box_steady_browser.py` 4, `test_face_rows_order.py` 2, `test_beta_install_data_removal.py` +4,
+`test_identity_continuity_rule.py` +3, `test_status_page_faces.py` +2, `test_identity_retention.py` +1, `test_mpe.py`
++1). The package check runs the same four files as before, so its count is unchanged. Free space on `/`, sampled every
+10 s from the focused 3.12 run through both package checks: from 13,425,479,680 bytes to a lowest 12,591,222,784, above
+the snapshot store's 12,388,792,320-byte reserve. The rerun kept every test's folder (2.1 GB, still in
+`/tmp/pytest-of-villain8001/pytest-28`) and ended with 10,379,218,944 bytes free, under that reserve: the tests read a
+fixed disk figure since `813413d`, but the product on this device would not save a snapshot until the space is back.
+
+**Browsers that ran.** Headless Chromium 157.0.8103.38 (the snap's revision 3584, driven through DevTools) and
+WebKitGTK 2.52.6 (WebKit 6.0 with GTK 4, through the system Python's bindings, in a private headless Weston 13
+compositor: `weston --backend=headless --renderer=pixman` with its own runtime folder; Ubuntu's headless backend needs
+libpng16, libcairo and libjpeg preloaded or it stops on an undefined symbol). Safari itself was not run: WebKitGTK is
+WebKit's engine on Linux, not Safari. In WebKit the draft and its selection are set from script (WebKitGTK has no
+keyboard API); in Chromium the draft is typed through DevTools.
+
+*Not run:* the live two-person retest (deferred to a later operator session, hardware check 10); the dashboard in the
+operator's own browser; anything on the device: a launch, a Ctrl-C stop and a restart of this package, and
+`--delete-data` on a real installation's data (hardware checks 1, 7 and 9); a release archive (not built); the hosted
+CI (nothing is pushed); anything with the camera, a model or a notification provider.
+
+**Reproduce (offline, from the repository root; no camera, no model):**
+
+```bash
+P=~/sentinel-validation/ci-fix-7a10718/venv310/bin/python     # and venv312
+# the full suite as run here; this device's disk is near the snapshot reserve, so keep `failed`
+PYTHONPATH=src $P -m pytest -q -rs -p no:cacheprovider -o tmp_path_retention_policy=failed
+# the five changes' own tests (the WebKit ones skip with their reason where the system has no WebKitGTK 6.0)
+PYTHONPATH=src $P -m pytest -q -p no:cacheprovider tests/unit/test_face_overlap.py \
+  tests/unit/test_identity_continuity_rule.py tests/unit/test_identity_retention.py tests/unit/test_face_rows_order.py \
+  tests/unit/test_status_page_faces.py tests/unit/test_chat_box_steady_browser.py \
+  tests/unit/test_beta_install_data_removal.py tests/unit/test_mpe.py tests/unit/test_beta_install_core.py
+# the F1 scene table: one line per scene, live rows and as a page would read them
+PYTHONPATH=src:tests/support $P -m overlap_scenes "$(mktemp -d)"
+```
+
+The focused list: `tests/unit/test_face_overlap.py`, `test_face_rows_order.py`, `test_chat_box_steady_browser.py`,
+`test_identity_continuity_rule.py`, `test_identity_continuity.py`, `test_identity_retention.py`, `test_identity.py`,
+`tests/replay/test_r1_face_identity.py`, `tests/unit/test_status_page*.py`, `test_core_journey_browser.py`,
+`test_face_runtime.py`, `test_face_check.py`, `test_features_check.py`, `test_mpe.py`, `test_beta_install*.py`,
+`test_nested_stop_signals.py`, `test_demo_runtime.py` and `test_cli_stdout.py`. The scripts that remove each part of
+F1's fix and the CI-style package check are private (`~/sentinel-validation/beta2-core-claude/fix4/scenes/` and the
+second half of `~/sentinel-validation/beta2-core-claude/analytics/run-final-checks.sh`).
+
+**Counts after this entry** (the register rebuilt): of the 105 IDs, 10 verified, 24 partial, 43 open, 13 awaiting
+measurement, 6 owner skips, 3 owner deferrals, 2 deferred to a delegated review, 1 scope decision and 3 dropped
+proposals (before: 9 verified, 24 partial, 44 open). E21 moved to verified (offline; P2's own purpose and history do
+not exist yet, so there is nothing there to name the store in); P1 and E26 stay partial, for device evidence only; P8's
+notes record F1's part of its decision. Of the 24 fixes selected for beta.2, 9 are verified (S1, T2, E22, S11, R6,
+R10, E10, E14, E21), 8 partial (S3, P1, X1, O2, T3, R7, E2, E26), 1 awaiting measurement (O1) and 6 open (O3, R8, S9,
+E1, E9, E16); before, 8, 8, 1 and 7. The demo findings are in their own section of the register and in none of these
+counts: F1 partial (its live retest), F2 and F3 verified offline. **The release condition of the product batch is not
+met:** 15 of the 24 are neither verified nor deferred by the owner. The product batch is not started.
+
+**Owner decisions from this entry** (recorded, not taken):
+
+- F1: the crossing rule's dead zone (a quarter of the narrower box's width) and the overlap threshold it applies at
+  (0.3, the continuity rule's existing PROPOSED value) are PROPOSED values, set from synthetic scenes only; the live
+  retest should be read against them.
+- F1/E6: the face stage's budget of four head windows a tick, largest first, leaves the smallest people out on every
+  tick with five or more window groups; a fair rotation is E6's, to measure first (not changed here).
+- F1: two people of one size side by side, overlapping by about half, have each face in both head regions; the
+  unchanged one-to-one rule leaves both unresolved. Whether the association geometry should change is for the owner
+  after the retest.
+- E21: a raw capture written to a path the operator names stays outside the inventory (the preview says so); whether
+  `--face-capture-raw` should refuse a path and take only a name.
+- The live two-person retest's schedule (hardware check 10).
+- Test environment: a suite whose browser cannot start skips its browser tests and still exits 0 (as here, after the
+  snap's refresh); whether such a run should fail instead.
+
 **Decisions left open (maintainer's), from all entries.**
 
 - *Core's memory figure* (entry 3). No run of core monitoring alone has been measured. The launcher uses the guard's
@@ -1138,6 +1378,10 @@ of the private runner `~/sentinel-validation/beta2-core-claude/analytics/run-fin
   line, and which implementation steps the release condition requires).
 - *Entry 9's:* listed at the end of entry 9 (whether `--delete-data` may also delete the kept items it lists, DELETE
   again to finish an interrupted deletion, E21's raw-capture store, the core tests' guard stand-in's process group).
+- *Entry 10's:* listed at the end of entry 10 (the crossing rule's dead zone and its PROPOSED values, the face stage's
+  budget beyond four window groups (E6), equal-size people side by side left unresolved by the association rule,
+  whether an operator-named raw-capture path should be refused, the live two-person retest's schedule, whether a suite
+  whose browser cannot start should fail rather than skip).
 - *The doorway investigation's* (entry 6): a decoded picture larger than the sub stream under the `sub` profile
   (accepted silently, its size not recorded); track expiry by frame time (not changed); showing the detections the
   tracker did not publish; the bottom-edge decision now has a concrete case.
@@ -1166,14 +1410,18 @@ of the private runner `~/sentinel-validation/beta2-core-claude/analytics/run-fin
 9. Entry 9's on a device: a launch, a Ctrl-C stop and a restart of this package (with checks 1 and 7; the stop's
    deadlock was reproduced only with two stop signals delivered at once, which a device launch does not normally
    send); `uninstall.sh --delete-data` on a real installation's data (shown on synthetic data only).
+10. Entry 10's, in a later operator session (deferred at the maintainer's word): the live two-person retest of F1
+    (an enrolled A and an unenrolled B, bodies overlapping, a crossing; who carried which label, by the reader of
+    `two-person-prep-20261121`), the Recognition order (F2) and the chat box (F3) in the operator's own browser,
+    and a launch, a Ctrl-C stop and a restart of this package (with checks 1, 7 and 9).
 
 **Next concrete task.** Offline, and the maintainer's first: which of the review's implementation steps 2 and 3 the
 release condition requires (they set the denominator of 24 in-scope fixes), and the owner questions of entry 8 and
 of the register (`register/owner-questions.txt`, private). Then the in-scope fixes not yet verified, one commit each
 with a test that fails first, and both full suites on the last commit: partial S3 (the visual zone editor), O2, R7
-and E2; open O3, R8, S9, E1, E9, E16 and E21 (E21 can now extend P3's delete path). P1 and E26 lack only device
-evidence (entry 9), X1 only the maintainer's pointer on the public release entry, T3 only the push that lets its hosted
-job run, and O1 its measurement. The product batch (a shift
+and E2; open O3, R8, S9, E1, E9 and E16. P1 and E26 lack only device evidence (entries 9 and 10), X1 only the
+maintainer's pointer on the public release entry, T3 only the push that lets its hosted job run, and O1 its
+measurement. Outside the 105 IDs, the demo finding F1 waits for its live two-person retest (check 10). The product batch (a shift
 summary, incident lookup, a picture-quality advisory) starts only when that condition is met; it is not started.
 
 *Deferred at the maintainer's word, unchanged:* the operator's retest on the package built from
