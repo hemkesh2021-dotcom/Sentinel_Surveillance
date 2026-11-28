@@ -63,7 +63,13 @@ if [ "$1" = -m ] && [ "$2" = sentinel.cli ] && [ "$3" = run ]; then exec "$REAL_
 echo "stand-in interpreter: unexpected use: $*" >&2; exit 97
 '''
 GUARD = r'''"""Stand-in for the memory guard: runs the command after "--", forwards one SIGINT to it, writes result.json."""
-import json, os, signal, subprocess, sys
+import ctypes, json, os, signal, subprocess, sys
+def own_session():
+    # As the real guard (step5_guard.Child: start_new_session): the runtime gets a session of its own, so a Ctrl-C in the
+    # launcher's window reaches it once, as this guard forwards it, never also directly (beta.2 P1/E26). It is killed if
+    # this stand-in dies first (PR_SET_PDEATHSIG), so a failed test leaves no runtime running.
+    os.setsid()
+    ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGKILL)
 args = sys.argv[1:]
 out = args[args.index("--out") + 1]
 command = args[args.index("--") + 1:]
@@ -71,7 +77,7 @@ os.makedirs(out, mode=0o700)
 json.dump({"guard_args": args[:args.index("--")]}, open(os.path.join(os.environ["FIXTURE"], "guard.json"), "w"))
 interrupted = {"yes": False}
 with open(os.path.join(out, "run.jsonl"), "wb") as stdout, open(os.path.join(out, "run.err"), "wb") as stderr:
-    child = subprocess.Popen(command, stdout=stdout, stderr=stderr, stdin=subprocess.DEVNULL)
+    child = subprocess.Popen(command, stdout=stdout, stderr=stderr, stdin=subprocess.DEVNULL, preexec_fn=own_session)
     def stop(*_):
         interrupted["yes"] = True
         child.send_signal(signal.SIGINT)

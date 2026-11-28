@@ -82,9 +82,15 @@ ADMISSION = {
 # The memory guard's stand-in for this file: it starts the command, and judges readiness as the guard does, with the
 # package's own function on the runtime's own starting line. A run that is not ready is stopped at once.
 GUARD = r'''"""Stand-in for the memory guard: runs the command after "--", judges readiness with step5_guard.readiness_problem."""
-import json, os, signal, subprocess, sys, time
+import ctypes, json, os, signal, subprocess, sys, time
 sys.path.insert(0, os.path.join(os.getcwd(), "benchmarks", "runner"))
 import step5_guard as real
+def own_session():
+    # As the real guard (step5_guard.Child: start_new_session): the runtime gets a session of its own, so a Ctrl-C in the
+    # launcher's window reaches it once, as this guard forwards it, never also directly (beta.2 P1/E26). It is killed if
+    # this stand-in dies first (PR_SET_PDEATHSIG), so a failed test leaves no runtime running.
+    os.setsid()
+    ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGKILL)
 args = sys.argv[1:]
 head, command = args[:args.index("--")], args[args.index("--") + 1:]
 out = head[head.index("--out") + 1]
@@ -96,7 +102,7 @@ state = {"interrupted": False, "refused": False}
 readiness = {"required": required, "met": False, "reason": "no_starting_line"}
 run = os.path.join(out, "run.jsonl")
 with open(run, "wb") as stdout, open(os.path.join(out, "run.err"), "wb") as stderr:
-    child = subprocess.Popen(command, stdout=stdout, stderr=stderr, stdin=subprocess.DEVNULL)
+    child = subprocess.Popen(command, stdout=stdout, stderr=stderr, stdin=subprocess.DEVNULL, preexec_fn=own_session)
     def stop(*_):
         state["interrupted"] = True
         child.send_signal(signal.SIGINT)
@@ -353,9 +359,16 @@ def test_the_core_journey_install_check_start_ready_one_zone_entry_stop_uninstal
     (launch.tmp / "status-n1.json").write_text(json.dumps(status))  # kept: read against the evidence profile below
     time.sleep(1.5)  # the person stays: still one incident, the entry is not recorded again
     assert len(incidents(observation / "db/sentinel.db")) == 1
-    # a clean stop from the window
+    # a clean stop from the window. Beta.2 P1/E26: as on a device, the runtime runs in a session of its own (the guard
+    # gives it one), so this one Ctrl-C reaches it once, as the guard forwards it; until beta.2 the guard stand-in left
+    # it in the launcher's group, where the same Ctrl-C also reached it directly (test_nested_stop_signals.py keeps
+    # that double signal covered on its own)
+    started = json.loads((launch.tmp / "runtime.json").read_text())
+    assert started["session"] != os.getsid(terminal.process.pid)
+    assert started["process_group"] != os.getpgid(terminal.process.pid)
     terminal.interrupt()
     assert terminal.finish() == 0, terminal.text()
+    assert (launch.tmp / "stop-requests.txt").read_text() == "1\n"  # one stop request, handled once
     text = terminal.text()
     assert re.search(r"Observation ended: status=operator_interrupt returncode=0 ready=True ready_reason=None .* camera_opened=yes clean=yes", text), text
     assert "ended_by=you (Ctrl-C or stop.sh)" in text and "enrollment=not_used" in text and "OBS_exit=0" in text

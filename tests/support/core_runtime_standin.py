@@ -30,7 +30,9 @@ Three things differ from a device, all on purpose and all visible here:
     the export settings and tool versions among them, is the runtime's.
 
 It records what it was given (digests of secrets, never the secrets) in $FIXTURE/runtime.json, like the other
-stand-in, and exits with the runtime's own status.
+stand-in, with its own session and process group (beta.2 P1/E26: the guard gives it a session of its own, as the real
+guard does), and exits with the runtime's own status, writing first how many stop requests the runtime handled
+($FIXTURE/stop-requests.txt: DemoRuntime.request_stop, counted in memory, not changed).
 """
 
 from __future__ import annotations
@@ -49,7 +51,7 @@ from types import MappingProxyType, SimpleNamespace
 
 sys.path.insert(0, os.path.join(os.getcwd(), "src"))  # the launcher starts it in the package's application tree
 
-from sentinel import cli, device_artifacts  # noqa: E402
+from sentinel import cli, demo_runtime, device_artifacts  # noqa: E402
 from sentinel.contracts import PixelFormat  # noqa: E402
 from sentinel.demo_runtime import Devices, MemoryOps  # noqa: E402
 from sentinel.inference.legacy_ultralytics import file_sha256  # noqa: E402
@@ -182,7 +184,8 @@ def main() -> int:
               "passphrase_sha256": digest("SENTINEL_IDENTITY_PASSPHRASE"),
               "deepface_home": os.environ.get("DEEPFACE_HOME"), "ld_preload": os.environ.get("LD_PRELOAD"),
               "telegram": bool(os.environ.get("SENTINEL_TELEGRAM_BOT_TOKEN")), "cwd": os.getcwd(),
-              "hup_ignored": signal.getsignal(signal.SIGHUP) == signal.SIG_IGN, "runtime": "real, synthetic devices"}
+              "hup_ignored": signal.getsignal(signal.SIGHUP) == signal.SIG_IGN, "runtime": "real, synthetic devices",
+              "session": os.getsid(0), "process_group": os.getpgrp()}
     (FIXTURE / ("runtime.json" if url else "runtime-check.json")).write_text(json.dumps(record))
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
@@ -197,7 +200,18 @@ def main() -> int:
         meminfo=lambda: {"MemFree": 7_000_000_000, "MemAvailable": 7_000_000_000},
         notifiers=lambda config: ({}, {}), memory=memory_ops(),
         encode=encode, zone_render=zone_render)
-    return cli.main([*argv[2:], "--status-port", str(port)], devices=devices)
+    stops = []
+    asked = demo_runtime.DemoRuntime.request_stop
+
+    def counted(self: object) -> None:  # a list append: nothing here waits, locks or writes inside a signal handler
+        stops.append(None)
+        asked(self)
+
+    demo_runtime.DemoRuntime.request_stop = counted
+    try:
+        return cli.main([*argv[2:], "--status-port", str(port)], devices=devices)
+    finally:
+        (FIXTURE / "stop-requests.txt").write_text(f"{len(stops)}\n")
 
 
 if __name__ == "__main__":
