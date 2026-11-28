@@ -256,10 +256,55 @@
     }
   }
 
+  // ------------------------------------------------------------------ beta.2 F3: the question box stays put
+
+  // While a question is being written (the box has focus, or holds a draft while it is in view), an update never moves
+  // the question box in the window: what grows above it is followed by the page's own scroll, by exactly as much and in
+  // the same task, before anything is drawn (Chromium's scroll anchoring does some of this, but not at the top of the
+  // page, and WebKit has none); what would shrink above it keeps its height while the question is being written. Nothing
+  // else is scrolled: not the conversation's own list, not what the reader scrolled. The page's script measures only
+  // around its own placement of the server's regions, so a reader's own scrolling in between is never undone.
+  const held = new Map();  // a region above the box -> its own min-height before it was held at its height
+
+  function release() {
+    for (const [region, before] of held) region.style.minHeight = before;
+    held.clear();
+  }
+
+  function holdQuestionBox() {
+    const box = document.getElementById("chat-q");
+    if (!box) return () => {};
+    const first = box.getBoundingClientRect();
+    const writing = document.activeElement === box
+      || (box.value !== "" && first.bottom > 0 && first.top < window.innerHeight);
+    if (!writing) {
+      release();
+      return () => {};
+    }
+    const above = [];
+    for (const region of document.querySelectorAll("[data-region]")) {
+      if (region.contains(box)) continue;
+      const rect = region.getBoundingClientRect();
+      if (rect.top < first.top) above.push([region, rect.height]);
+    }
+    return () => {
+      for (const [region, height] of above) {
+        if (region.getBoundingClientRect().height < height - 0.5) {
+          if (!held.has(region)) held.set(region, region.style.minHeight);
+          region.style.minHeight = `${height}px`;
+        }
+      }
+      const moved = box.getBoundingClientRect().top - first.top;
+      if (Math.abs(moved) >= 0.5) window.scrollBy({top: moved, left: 0, behavior: "instant"});
+    };
+  }
+
   function apply(doc, sent) {
     if (doc.page.instance !== state.instance) state.last = Object.create(null);
+    const steady = holdQuestionBox();  // beta.2 F3
     // Placed elements get their bounded delay from the restart below, in this same task (before any rendering).
     for (const [name, html] of Object.entries(doc.page.regions)) place(name, html);
+    steady();
     if (KIND === "status") {
       if (doc.page.token) state.token = doc.page.token;
       if (player) player.status(doc);

@@ -225,7 +225,12 @@ CHANGED_SINCE_ACCEPTED = {
         "and every other rule of the conversation's scrolling are the accepted commit's",
         "browser tests on the reference device only (headless Chromium with its own scroll anchoring switched off "
         "for the list, synthetic data; for the preview, a synthetic case joined more times than its page shows); "
-        "not run in a browser that has no scroll anchoring, and no run with a camera or a model has used it"),
+        "not run in a browser that has no scroll anchoring, and no run with a camera or a model has used it. "
+        "Revision 10 (beta.2 demo finding F3, operator-reported): while a question is being written (the box "
+        "focused, or a draft in it while in view), an update never moves the question box in the window: what grows "
+        "above it is followed by the page's own scroll in the same task, what would shrink above it keeps its height "
+        "while the question is being written; tested in headless Chromium and in WebKitGTK 2.52 (headless Weston) at a "
+        "desktop and a phone width, with synthetic status rows"),
     "src/sentinel/incidents/signals.py": (
         "which observations may notify a channel (revision 10, S1/T2): every incident signal now says so itself "
         "(notifiable, with no default). A confirmed track's zone observation may; the scene model's own unconfirmed "
