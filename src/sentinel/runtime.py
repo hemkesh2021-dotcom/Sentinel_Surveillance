@@ -37,7 +37,16 @@ from .identity.retention import (
     TrackAssociation,
     reported_numbers,
 )
-from .identity.state import UNKNOWN_VOTE, IdentityPolicy, IdentityResolver, IdentityState, TrackIdentity, VoteRecord
+from .identity.state import (
+    BEFORE_BREAK,
+    BEFORE_EXPIRY,
+    UNKNOWN_VOTE,
+    IdentityPolicy,
+    IdentityResolver,
+    IdentityState,
+    TrackIdentity,
+    VoteRecord,
+)
 from .identity.yunet import YUNET_THRESHOLD
 from .jobs import WorkerOutcome
 from .live_state import Capability, LiveState, Occupancy, PersonState, SceneStatus
@@ -369,9 +378,10 @@ class EdgeCore:
         self._continuity = None if monitored is None else ContinuityMonitor(monitored)
         self._retention = None if retention is None else RetentionLedger(retention)
         self._new_breaks: list[Break] = []
-        # Part 28: which tracks broke on the previous processed frame, and why. A sustained overlap breaks on every
-        # processed frame; in a track-retention run only the first frame of a track's same-cause stretch becomes a record,
-        # so that one overlap cannot use up the run's record budget (MAX_IDENTITY_RECORDS), which would drop later result
+        # Part 28: which tracks broke on the previous processed frame, and why. A sustained break (beta.2: a crossing that
+        # lasts several frames; until then any overlap) breaks on every processed frame; in a track-retention run only the
+        # first frame of a track's same-cause stretch becomes a record,
+        # so that one long stretch cannot use up the run's record budget (MAX_IDENTITY_RECORDS), which would drop later result
         # and association records. Votes and the ledger still take every break, and --face-continuity's records stay one
         # per break (its readers count them).
         self._broke_last_frame: dict[TrackKey, Cause] = {}
@@ -498,6 +508,7 @@ class EdgeCore:
                 association = associate(persons, faces, self._geometry)
                 votes = self._identities.observe(persons, faces, association)
                 self._note_retention_evidence(persons, faces, association.face_of, votes)
+                self._clear_ambiguous(persons, votes)
             if self._lane is not None:
                 new += self._lane.on_frame(frame, freshness.live)
         elif self._lane is not None:
@@ -563,6 +574,7 @@ class EdgeCore:
                 self.face_counters[f"faces_{ownership.value}"] += 1
             votes = self._identities.observe(persons, faces, association)
             self._note_retention_evidence(persons, faces, association.face_of, votes, ambiguous_withheld)
+            self._clear_ambiguous(persons, votes, ambiguous_withheld)
             diagnostics = _diagnostics(frame, persons, faces, association.face_of, votes, geometry, self._shadow,
                                        self._identities.policy)
             if landmarks:  # session 90: diagnostic numbers only; nothing above changes
@@ -589,6 +601,21 @@ class EdgeCore:
             processing_ms, error, diagnostics, full_scale_numbers(full_scale, frame, persons, self._geometry),
             detection_numbers(detection, frame), landmark_ms, None if windows is None else windows.numbers())
         return dataclasses.replace(self._finish(freshness, []), face_result=record)
+
+    def _clear_ambiguous(self, persons: Sequence[TrackObservation], votes: Sequence[VoteRecord],
+                         ambiguous_withheld: frozenset[TrackKey] = frozenset()) -> None:
+        """Beta.2, wherever a continuity monitor runs (track retention, D97): each person whose face ownership this result
+        found ambiguous (decided over everyone, also when the window stage then withheld them) loses what the track had
+        up to that frame (IdentityResolver.clear_ambiguous): a name stands only while its faces are that person's alone.
+        A result the resolver did not count for the track (from before its break or its current life) clears nothing:
+        it says nothing about what was earned since. ``votes`` is in ``persons``' order."""
+        if self._continuity is None:
+            return
+        for person, vote in zip(persons, votes, strict=True):
+            if vote.label in (BEFORE_BREAK, BEFORE_EXPIRY):
+                continue
+            if vote.ownership is Ownership.AMBIGUOUS or vote.key in ambiguous_withheld:
+                self._identities.clear_ambiguous(vote.key, person.observed_mono_ns)
 
     def _note_retention_evidence(self, persons: Sequence[TrackObservation], faces: Sequence[FaceObservation],
                                  face_of: dict[TrackKey, int], votes: Sequence[VoteRecord],

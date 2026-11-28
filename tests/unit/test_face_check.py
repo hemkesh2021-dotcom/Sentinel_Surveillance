@@ -1996,8 +1996,9 @@ def test_the_vocabularies_are_the_codes(mods) -> None:
     assert set(fe.VOTE_NOTES) == set(state._NOTE_LABELS)
     assert set(fe.VOTE_LABELS) == set(state._NOTE_LABELS.values()) | {state.BEFORE_BREAK,  # D97
                                                                       state.BEFORE_EXPIRY}  # review A, finding 6
-    from sentinel.identity.continuity import NOT_CARRIED, Cause, ContinuityPolicy
+    from sentinel.identity.continuity import NOT_CARRIED, NOT_CARRIED_AMBIGUOUS, Cause, ContinuityPolicy
     assert set(fe.CONTINUITY_CAUSES) == {c.value for c in Cause} and set(fe.NOT_CARRIED) == set(NOT_CARRIED.values())
+    assert fe.NOT_CARRIED_AMBIGUOUS == NOT_CARRIED_AMBIGUOUS
     assert set(fe.CONTINUITY_POLICY) == set(ContinuityPolicy().numbers())
     from sentinel import features, status_page
     from sentinel.live_preview import PAUSED, PAUSED_REASON

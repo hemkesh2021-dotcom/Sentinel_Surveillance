@@ -50,6 +50,11 @@ APP_TREE = "src/sentinel"
 # Application files packaged in another form than ACCEPTED has, or that ACCEPTED does not have: path -> (what
 # changed, what it has been run with). The builder refuses unless exactly these differ. An empty table means the
 # package ships the accepted code only.
+# Revision 10, beta.2 demo finding F1: an enrolled face recognized while bodies overlap
+_OVERLAP = ("face recognition beside other people (revision 10, beta.2 demo finding F1, operator-reported): with "
+            "bodies overlapping, every face result had been dropped as from before a break")
+_OVERLAP_RUN_WITH = ("synthetic people through the real runtime loop on the reference device only (scripted boxes, track "
+                     "numbers and faces; no camera, no model)")
 _ROUTE_RUN_WITH = ("synthetic tests on the reference device only (temporary directories, synthetic files, stand-ins); "
                    "never on another device, and no run with a camera or a model has used it")
 # The two files that read and judge a record. Revision 5's form of each ran once on real files; revision 10 changed
@@ -194,7 +199,7 @@ CHANGED_SINCE_ACCEPTED = {
         "it is typed: the abbreviation --e, which used to select --engine, is now ambiguous. Revision 10 (beta.2 "
         "doorway) adds the option --zone-overlay, " + _ZONE_DIAGNOSTIC + "; without it the command decides as before. "
         "Revision 10 (beta.2 P1/E26): the track probe's signal handler (with --preview) asks for the stop once and "
-        "returns at once on a second signal, which no longer waits forever on the stop event's lock",
+        "returns at once on a second signal, which no longer waits forever on the stop event's lock.",
         _ROUTE_RUN_WITH),
     VERSION_FILE: (
         "the version string only (session 116, parts 48 and 49): 2.0.0b1, for the pre-release v2.0.0-beta.1, where "
@@ -271,7 +276,9 @@ CHANGED_SINCE_ACCEPTED = {
         "health panel, and carries it as counts, times and fixed labels (incidents.recent[].health). Also "
         + _RECORDING_HEALTH + ": this file shows the runtime's own recording notes in the incidents panel, and says "
         "that the records could not be read, instead of \"No incidents recorded.\", when its database read fails. "
-        "Nothing else of the page is changed",
+        "Revision 10 (beta.2 demo finding F1): the Recognition panel words a crossing of another detection and a "
+        "cleared ambiguous face ownership."
+        " Nothing else of the page is changed",
         _NOTIFY_RUN_WITH),
     "src/sentinel/chat_evidence.py": (
         "which observations may notify a channel (revision 10, S1/T2): chat's recorded-fact answer about alerts "
@@ -287,8 +294,22 @@ CHANGED_SINCE_ACCEPTED = {
     "src/sentinel/runtime.py": (
         _ZONE_TIMING + ": this file passes that time to the zone rules. Also, only when the runtime asks for it, "
         + _ZONE_DIAGNOSTIC + ": this file collects each step's decisions. Also, for the dashboard's zone entries "
-        "(revision 10, beta.2 incident analytics), it hands the runtime the presences the zone rules hold. Nothing "
-        "else is changed", _ZONE_RUN_WITH),
+        "(revision 10, beta.2 incident analytics), it hands the runtime the presences the zone rules hold. Also "
+        + _OVERLAP + ": where a continuity monitor runs (track retention, the continuity rule), a face result that "
+        "finds a person's face ownership ambiguous clears that track's identity as a break does. Nothing else is "
+        "changed", _OVERLAP_RUN_WITH),
+    "src/sentinel/identity/continuity.py": (
+        _OVERLAP + ": overlapping boxes alone are no break; two overlapping tracks break where their numbers could "
+        "have changed hands (their boxes taken the other way round fit their previous boxes at least as well) or "
+        "where they have passed each other (the side one lies on of the other, outside a dead zone of a quarter of "
+        "the narrower box's width); gap and jump are unchanged", _OVERLAP_RUN_WITH),
+    "src/sentinel/identity/state.py": (
+        _OVERLAP + ": the resolver keeps each track's latest break with the words its row shows, and clears a track "
+        "whose face ownership a result found ambiguous exactly as at a break (only where a continuity monitor runs); "
+        "thresholds, confirmations, expiry and the decision of a vote are unchanged", _OVERLAP_RUN_WITH),
+    "src/sentinel/identity/retention.py": (
+        _OVERLAP + ": a crossing ends an association (continuity_crossing) where any overlap did (continuity_overlap); "
+        "every other rule is unchanged", _OVERLAP_RUN_WITH),
     "src/sentinel/media/health.py": (
         _ZONE_TIMING + ": this file names the newest frame it was given, read by the runtime for that. Nothing else "
         "is changed", _ZONE_RUN_WITH),

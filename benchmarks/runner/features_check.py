@@ -113,7 +113,7 @@ def identity_records(path: Path) -> tuple[dict[str, list[dict]], list[str], Any]
         except ValueError:
             continue
         if isinstance(item, dict) and item.get("identity") == "break":
-            if set(item) != BREAK_KEYS or item["cause"] not in ("gap", "jump", "overlap") \
+            if set(item) != BREAK_KEYS or item["cause"] not in ("gap", "jump", "crossing") \
                     or item["schema"] not in fc.SCHEMAS or type(item["mono_ns"]) is not int \
                     or type(item["track_id"]) is not int:
                 kept.append(f"line {number}: a malformed break record")

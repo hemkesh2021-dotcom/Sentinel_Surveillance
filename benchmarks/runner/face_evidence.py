@@ -183,9 +183,10 @@ OWNERSHIP = ("assigned", "no_face", "no_person", "ambiguous",  # identity.associ
 VOTE_LABELS = ("match", "unknown", "margin", "low_quality", "incompatible", "no_enrollment",  # state._NOTE_LABELS
                "before_break",  # D97: state.BEFORE_BREAK (continuity runs only)
                "before_expiry")  # state.BEFORE_EXPIRY: a late result from the track's earlier life
-CONTINUITY_CAUSES = ("gap", "jump", "overlap")  # identity.continuity.Cause (D97)
+CONTINUITY_CAUSES = ("gap", "jump", "crossing")  # identity.continuity.Cause (D97; beta.2: crossing, was overlap)
 NOT_CARRIED = tuple(f"not carried over a break in tracking ({why})" for why in (  # identity.continuity.NOT_CARRIED
-    "a detection gap", "the box jumped", "another detection overlapped"))
+    "a detection gap", "the box jumped", "it crossed another detection"))
+NOT_CARRIED_AMBIGUOUS = "not carried after its face ownership became ambiguous"  # beta.2: continuity.NOT_CARRIED_AMBIGUOUS
 CONTINUITY_POLICY = ("max_gap_s", "overlap_iou", "min_step_iou", "retention_s")  # ContinuityPolicy.numbers (D97)
 # Track retention (session 116, part 28; PROPOSED, --identity-retention runs only): identity.retention, test-tied
 RETENTION_POLICY = ("max_since_match_s", "contradiction_votes", "contradiction_span_s", "min_face_width_fraction",
@@ -195,7 +196,7 @@ RETENTION_REPORTED = (*RETENTION_POLICY, *RETENTION_MONITOR)  # retention.report
 ASSOCIATION_STATES = ("none", "current", "retained")  # retention.RECORD_STATES
 ASSOCIATION_EVIDENCE = ("none", "match", "unknown", "different_identity", "too_small", "low_quality", "margin",
                         "incompatible", "no_face", "not_analysed")  # retention.Evidence
-ASSOCIATION_ENDS = ("continuity_gap", "continuity_jump", "continuity_overlap", "ambiguous_ownership",
+ASSOCIATION_ENDS = ("continuity_gap", "continuity_jump", "continuity_crossing", "ambiguous_ownership",
                     "track_not_current", "new_track_life", "stream_epoch_change", "video_not_live",
                     "recognition_disabled", "max_since_match", "sustained_contradiction",
                     "conflicting_identity")  # retention.EndReason
@@ -280,6 +281,7 @@ DEGRADED = template(r"capture (\S+)(?: \((.+)\))?", r"video (\S+)", r"detector u
 TRANSITION_REASON = template(*(fixed(t) for t in (
     *VOTE_NOTES, "no face visible", "face ownership ambiguous", *OWNERSHIP, NOT_ANALYSED_NOTE, "no face observed yet",
     "consistent faces matched nobody", "contradictory face evidence", "track no longer current", *NOT_CARRIED,
+    NOT_CARRIED_AMBIGUOUS,  # beta.2
     "face recognition disabled",  # D99: identities end when face recognition is turned off
     *ASSOCIATION_REASONS)),  # part 28: "association" records' reasons, in the same field
     r"(\d+) consistent matches")
@@ -288,7 +290,7 @@ TRACK_STATUS = vocab("tentative", "confirmed")  # contracts.TrackStatus
 IDENTITY_REASON = template(*(fixed(t) for t in (
     *VOTE_NOTES, "no face visible", "face ownership ambiguous", *OWNERSHIP, NOT_ANALYSED_NOTE, "no face observed yet",
     "consistent faces matched nobody", "contradictory face evidence", "no identities enrolled",
-    "face recognition disabled", "face recognition unavailable", *NOT_CARRIED)),
+    "face recognition disabled", "face recognition unavailable", *NOT_CARRIED, NOT_CARRIED_AMBIGUOUS)),
     r"(\d+) consistent matches")
 INCIDENT_TITLE = template(r"Person in restricted zone '(.*)'", r"Person dwelling in zone '(.*)'",
                           fixed("Possible fire or smoke (scene model only, unconfirmed)"),
@@ -873,6 +875,7 @@ FACE_COUNTERS = vocab(*(f"persons_{o}" for o in OWNERSHIP), *(f"faces_{o}" for o
                       *(f"results_{o}" for o in sorted(OUTCOMES.values)), "votes_match", "votes_unknown",
                       "no_vote_margin", "no_vote_low_quality", "no_vote_incompatible", "no_vote_no_enrollment",
                       "persons_before_break", *(f"breaks_{c}" for c in CONTINUITY_CAUSES),  # D97
+                      "clears_ambiguous",  # beta.2: IdentityResolver.clear_ambiguous (continuity and retention runs)
                       "persons_before_expiry",  # state.BEFORE_EXPIRY
                       "associations_established", "association_evidence_late",  # part 28: identity.retention's
                       *(f"association_ended_{r}" for r in ASSOCIATION_ENDS))

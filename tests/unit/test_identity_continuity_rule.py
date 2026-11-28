@@ -1,7 +1,8 @@
 """D97, the continuity rule (opt-in, ``--face-continuity`` validation runs): an identity is kept only while its track is
 followed without a break, never on a track number alone, and for a bounded time.
 
-The monitor's own rules first (gap, jump, overlap, and the two thresholds covering each other), then scenarios on the
+The monitor's own rules first (gap, jump, crossing, and the two thresholds covering each other; beta.2: overlap alone is
+no break, a possible exchange of numbers or a crossing is), then scenarios on the
 real EdgeCore and PersonTracker with a fake clock at 10 frames per second, as test_identity_continuity does for the
 plain rules (which these tests leave untouched): a person who looks away stays known while followed, beyond the plain
 30 s and never beyond the bound; contradicting faces still end it at once; two people crossing lose their identities
@@ -18,7 +19,7 @@ import pytest
 from sentinel.config import ConfigError, parse_config
 from sentinel.contracts import NormalizedBox, PixelFormat, TrackStatus
 from sentinel.identity.association import FaceObservation
-from sentinel.identity.continuity import NOT_CARRIED, Cause, ContinuityMonitor, ContinuityPolicy, iou
+from sentinel.identity.continuity import CROSSING_DEAD_ZONE, NOT_CARRIED, Cause, ContinuityMonitor, ContinuityPolicy, iou
 from sentinel.identity.matching import EnrolledIdentity, Enrollment
 from sentinel.identity.state import BEFORE_BREAK, Basis, IdentityState
 from sentinel.live_state import Capability
@@ -89,19 +90,59 @@ def test_a_jump_breaks_and_ordinary_movement_does_not() -> None:
     assert frames.step(0.1, (1, (330.0, 100.0, 430.0, 400.0))) == [(1, Cause.JUMP)]  # nowhere near its last box
 
 
-def test_overlapping_detections_break_both_and_the_thresholds_cover_any_swap() -> None:
+def test_overlap_alone_is_no_break_and_a_possible_exchange_of_numbers_breaks_both() -> None:
+    """Beta.2, demo finding F1: overlapping boxes alone were a break on every frame (until beta.2), so every face result,
+    about a second late, came from before the latest break and was never counted. Now only a possible exchange is."""
     frames = Frames()
-    frames.step(0.1, (1, SEAT), (2, (400.0, 100.0, 500.0, 400.0)))
-    # track 2 jumps onto a box overlapping track 1 (intersection over union 0.33): a jump for 2, an overlap for 1
-    assert frames.step(0.1, (1, SEAT), (2, (150.0, 100.0, 250.0, 400.0))) == [(2, Cause.JUMP), (1, Cause.OVERLAP)]
-    assert frames.step(0.1, (1, SEAT), (2, (150.0, 100.0, 250.0, 400.0))) == [(1, Cause.OVERLAP), (2, Cause.OVERLAP)]
-    # whatever box a track is swapped onto, one of the two rules fires: the overlap rule when that box overlapped it
-    # by at least overlap_iou, the jump rule otherwise (overlap_iou < min_step_iou)
-    for offset in range(0, 101, 5):
+    near, beside = SEAT, (130.0, 100.0, 230.0, 400.0)  # intersection over union 0.54, more than min_step_iou
+    frames.step(0.1, (1, near), (2, beside))
+    for _ in range(30):  # three seconds side by side: no break
+        assert frames.step(0.1, (1, near), (2, beside)) == []
+    # the numbers change hands: neither box jumped (0.54 >= min_step_iou), but taken the other way round the boxes
+    # overlap their previous boxes fully: both break
+    assert frames.step(0.1, (1, beside), (2, near)) == [(1, Cause.CROSSING), (2, Cause.CROSSING)]
+    assert frames.step(0.1, (1, beside), (2, near)) == []  # held again: nothing more
+    # whatever box a number is moved onto, one of the two rules fires: the crossing rule when that box overlapped it by
+    # at least overlap_iou, the jump rule otherwise (overlap_iou < min_step_iou), here through the monitor itself
+    for offset in range(5, 101, 5):
         other = (100.0 + offset, 100.0, 200.0 + offset, 400.0)
         overlapping = iou(box(*SEAT), box(*other)) >= POLICY.overlap_iou
         jumping = iou(box(*SEAT), box(*other)) < POLICY.min_step_iou
         assert overlapping or jumping, offset
+        pair = Frames()
+        pair.step(0.1, (1, SEAT), (2, other))
+        assert pair.step(0.1, (1, SEAT), (2, other)) == []
+        assert {track for track, _ in pair.step(0.1, (1, other), (2, SEAT))} == {1, 2}, offset
+
+
+def test_two_people_passing_each_other_break_both_with_their_numbers_held() -> None:
+    """Beta.2: a crossing needs fresh evidence even where the numbers were held, here two boxes of different sizes, which
+    never look exchanged (an exchange would change each box's size): the side one lies on of the other tells."""
+    frames = Frames()
+    big = lambda x: (x, 60.0, x + 160.0, 460.0)  # noqa: E731  # nearer the camera
+    small = lambda x: (x + 40.0, 140.0, x + 120.0, 380.0)  # noqa: E731  # further away, inside the big box's height
+    frames.step(0.1, (1, big(100.0)), (2, small(300.0)))
+    found = []
+    for step in range(1, 21):  # 1 walks right, 2 walks left: they pass at the middle
+        found += frames.step(0.1, (1, big(100.0 + 10 * step)), (2, small(300.0 - 10 * step)))
+    assert sorted({track for track, _ in found}) == [1, 2] and {cause for _, cause in found} == {Cause.CROSSING}
+
+
+def test_one_standing_behind_the_other_is_no_crossing_however_their_centres_jitter() -> None:
+    frames = Frames()
+    tall, short = (100.0, 40.0, 220.0, 460.0), (106.0, 200.0, 214.0, 460.0)  # the same centre line
+    zone = CROSSING_DEAD_ZONE * (short[2] - short[0])
+    frames.step(0.1, (1, tall), (2, short))
+    for step in range(40):  # each centre moves to and fro, within the dead zone of the other's
+        jitter = (zone * 0.45) * (1 if step % 2 else -1)  # inside the zone either way, and never a jump
+        assert frames.step(0.1, (1, tall), (2, (short[0] + jitter, short[1], short[2] + jitter, short[3]))) == []
+
+
+def test_a_first_detection_beside_another_is_no_break() -> None:
+    frames = Frames()
+    frames.step(0.1, (2, SEAT))
+    assert frames.step(0.1, (1, (130.0, 100.0, 230.0, 400.0)), (2, SEAT)) == []  # a new track already overlapping
+    assert frames.step(0.1, (1, (130.0, 100.0, 230.0, 400.0)), (2, SEAT)) == []
 
 
 def test_the_policy_refuses_thresholds_that_leave_a_swap_uncovered() -> None:
@@ -248,8 +289,8 @@ def test_two_people_crossing_lose_their_identities_and_neither_inherits_the_othe
     for track in (1, 2):
         person = room.person(track)
         assert person.identity is IdentityState.UNRESOLVED and person.identity_id is None
-        assert person.identity_reason == NOT_CARRIED[Cause.OVERLAP]
-    assert {b["track_id"] for b in room.breaks if b["cause"] == "overlap"} == {1, 2}
+        assert person.identity_reason == NOT_CARRIED[Cause.CROSSING]
+    assert {b["track_id"] for b in room.breaks if b["cause"] == "crossing"} == {1, 2}
     assert room.transitions[0]["to"] == "known" and not any(t["to"] == "known" for t in room.transitions[1:])
     right = NormalizedBox(x1=0.66, y1=0.22, x2=0.75, y2=0.35)  # the head region of the box at 400-500 px
     room.frames(2.0, (1, (400.0, 100.0, 500.0, 400.0)), face=NOBODY, faces_at=right)  # only new faces decide again
@@ -266,11 +307,18 @@ def test_a_jump_drops_the_identity_even_when_the_track_number_stays() -> None:
                                "mono_ns": room.breaks[-1]["mono_ns"]}
 
 
-def test_every_break_is_a_record_here_even_through_a_sustained_overlap() -> None:
-    """Part 28 keeps a track-retention run to one record per same-cause stretch; this rule's records stay one per break."""
+def test_every_break_is_a_record_here_even_through_a_sustained_crossing() -> None:
+    """Part 28 keeps a track-retention run to one record per same-cause stretch; this rule's records stay one per break.
+    Beta.2: a sustained overlap breaks nothing; two numbers changing hands on every frame break both every time."""
     room = Room()
     room.frames(1.0, (1, (100.0, 100.0, 300.0, 460.0)), (2, (160.0, 100.0, 360.0, 460.0)))
-    assert len(room.breaks) == 20 and {b["cause"] for b in room.breaks} == {"overlap"}  # ten frames, two tracks
+    assert room.breaks == []
+    for n in range(10):
+        first, second = (100.0, 100.0, 300.0, 460.0), (160.0, 100.0, 360.0, 460.0)
+        if n % 2 == 0:
+            first, second = second, first
+        room.frames(0.1, (1, first), (2, second))
+    assert len(room.breaks) == 20 and {b["cause"] for b in room.breaks} == {"crossing"}  # ten frames, two tracks
 
 
 def test_an_occlusion_beyond_the_gap_bound_drops_the_identity_even_within_the_track_expiry() -> None:

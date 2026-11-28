@@ -1322,8 +1322,13 @@ UNRESOLVED_TEXT = {  # the core's reasons (identity.state), in plain words
         "The track was lost for a moment, so any earlier identity was dropped; new matches are needed.",
     "not carried over a break in tracking (the box jumped)":
         "The track's box jumped, so any earlier identity was dropped; new matches are needed.",
-    "not carried over a break in tracking (another detection overlapped)":
-        "Another detection overlapped this track, so any earlier identity was dropped; new matches are needed.",
+    "not carried over a break in tracking (it crossed another detection)":
+        "This track crossed another detection, where their numbers could have changed hands, so any earlier identity "
+        "was dropped; new matches are needed.",
+    # beta.2: a face result found this track's face ownership ambiguous (identity.continuity.NOT_CARRIED_AMBIGUOUS)
+    "not carried after its face ownership became ambiguous":
+        "A face could have belonged to this person or another, so any earlier identity was dropped; new matches of "
+        "faces that are this person's alone are needed.",
 }
 
 
@@ -1350,7 +1355,7 @@ ASSOCIATION_EVIDENCE = {  # identity.retention.Evidence, in plain words
 ASSOCIATION_ENDED = {  # identity.retention.EndReason, in plain words
     "continuity_gap": "the track was lost for a moment (a detection gap)",
     "continuity_jump": "the track's box jumped",
-    "continuity_overlap": "another detection overlapped this track",
+    "continuity_crossing": "this track crossed another detection, where their numbers could have changed hands",
     "ambiguous_ownership": "a face could have belonged to more than one person",
     "track_not_current": "the track ended",
     "new_track_life": "this track number began a new track",
@@ -1574,7 +1579,8 @@ def _faces(status: Mapping[str, Any]) -> str:
     report = f"<p class=note>Enrolled identities: {_e(face.get('identities_enrolled'))}.</p>"
     continuity = policy.get("continuity") if isinstance(policy.get("continuity"), Mapping) else None
     kept = (f"retained only while its track is followed without a break (no detection gap over "
-            f"{_e(_number(continuity.get('max_gap_s')) or '–')} s, no jump of its box, no overlapping detection), and "
+            f"{_e(_number(continuity.get('max_gap_s')) or '–')} s, no jump of its box, no crossing of another "
+            "detection, and no face that could have been someone else's), and "
             f"never longer than {_e(_number(continuity.get('retention_s')) or '–')} s after its confirming results; a "
             "break drops it at once, and a result from before the break no longer counts (continuity rule, validation "
             "runs only)" if continuity else
@@ -1609,7 +1615,9 @@ def _retention_paragraph(retention: Mapping[str, Any] | None, policy: Mapping[st
         "the track stays continuous and for at most "
         f"{_e(minutes or '–')} min after its last successful match of that identity: this is not whole-track retention. "
         f"It ends at once at a break in tracking (a detection gap over {_e(gap)} s, its box overlapping its previous box "
-        f"by less than {_e(step)}, or another detection overlapping it by at least {_e(overlap)}; overlap is intersection "
+        f"by less than {_e(step)}, or a crossing: another detection overlapping it by at least {_e(overlap)} where the two "
+        "numbers could have changed hands or the two have passed each other; overlap alone is no break; overlap is "
+        "intersection "
         "over union, geometry only), when a face could belong to more than one person, when the track ends or starts "
         "again, when the video is no longer live (a stall or a stream reconnect) and when face recognition is turned "
         "off; after at least "

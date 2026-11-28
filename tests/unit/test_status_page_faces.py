@@ -279,7 +279,9 @@ def test_the_rules_describe_retention_apart_from_recognition_and_state_its_limit
     assert "at most 5 min after its last successful match of that identity: this is not whole-track retention." in words
     assert "at least 10 reliable contradicting results spanning at least 10 s" in words
     assert ("a break in tracking (a detection gap over 0.5 s, its box overlapping its previous box by less than 0.4, or "
-            "another detection overlapping it by at least 0.3; overlap is intersection over union, geometry only)") in words
+            "a crossing: another detection overlapping it by at least 0.3 where the two numbers could have changed hands "
+            "or the two have passed each other; overlap alone is no break; overlap is intersection over union, geometry "
+            "only)") in words  # beta.2: overlap alone was a break
     assert "when the video is no longer live (a stall or a stream reconnect)" in words
     assert "2 consecutive results for a different enrolled identity within 30 s (the recognition rule's vote expiry)" in words
     assert "A non-matching face narrower than 3 % of the frame's width" in words
@@ -302,3 +304,4 @@ def test_no_row_carries_an_identity_id_or_a_similarity() -> None:
                              kept={**association(), "identity_id": "idn-00000000000a", "similarity": 0.83})],
                         policy=RETENTION_POLICY))
     assert "idn-" not in html and "0.83" not in html
+
