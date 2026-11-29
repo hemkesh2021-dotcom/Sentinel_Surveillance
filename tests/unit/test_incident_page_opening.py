@@ -81,6 +81,10 @@ def test_the_dashboard_preview_of_a_much_joined_case_shows_the_entry_that_opened
         page = browser.page(width=1280, height=900)
         page.navigate(f"{url}/dashboard")
         assert wait_until(lambda: page.evaluate(f"!!document.querySelector('.peek[data-select=\"{case}\"]')"), 10.0)
+        # The button is in the served document; the click handler comes with the page's deferred script. A click made
+        # before that script has run is lost, so the document is complete first, as the other browser tests wait
+        # (found by a full suite on a busy device: the click came first once, and no preview followed).
+        assert wait_until(lambda: page.evaluate("document.readyState") == "complete", 15.0), "the page did not load"
         page.evaluate(f"document.querySelector('.peek[data-select=\"{case}\"]').click()")
         assert wait_until(lambda: "Open the full incident" in (page.evaluate(
             "(document.getElementById('inc-preview') || {}).innerText || ''")), 10.0)
