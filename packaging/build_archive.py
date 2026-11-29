@@ -155,12 +155,13 @@ _REVOCATION_RUN_WITH = (
 # Revision 10, beta.2 E16 (the released beta.1 code on its own store; killed processes; temporary databases).
 _UPGRADE_BACKUP = (
     "a copy before an upgrade (revision 10, beta.2 E16): before a database of an earlier schema is migrated, the one "
-    "path every writer opens it by (`sentinel run`, `sentinel incident ack`) makes a private copy of it with SQLite's "
-    "online backup, under the writer lock, committed records still in the write-ahead log included, and verifies it "
-    "(integrity and foreign-key checks, its schema version, its content against the database's); it is kept beside "
-    "the database in upgrade-backups/ with a record of its checksums. Without a verified copy nothing is migrated and "
-    "the command says why. A verified copy is never overwritten: an interrupted migration leaves it, the next attempt "
-    "keeps it when the database is unchanged and makes a fresh one beside it when the database changed meanwhile")
+    "path every writer opens it by (`sentinel run`, `sentinel incident ack`) makes a copy of it that only its owner "
+    "can read, with SQLite's online backup, under the writer lock, committed records still in the write-ahead log "
+    "included, and verifies it (integrity and foreign-key checks, its schema version, its content against the "
+    "database's); it is kept beside the database in upgrade-backups/ with a record of its checksums. Without a "
+    "verified copy nothing is migrated and the command says why. A verified copy is never overwritten: an "
+    "interrupted migration leaves it, the next attempt keeps it when the database is unchanged and makes a fresh "
+    "one beside it when the database changed meanwhile")
 _UPGRADE_BACKUP_RUN_WITH = (
     "synthetic tests on the reference device only: the store the released v2.0.0-beta.1 wrote, the released beta.1 "
     "code (the tag's, in its own process) writing to it and reading the restored copy, this build's process killed at "
