@@ -1,5 +1,5 @@
 {
-  "collected_at": "2026-11-28T04:56:32.275060Z",
+  "collected_at": "2026-11-29T03:55:17.760573Z",
   "days": {
     "2026-10-05": {
       "clones": {
@@ -484,156 +484,168 @@
     "2026-11-14": {
       "clones": {
         "count": 6,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 3
       },
       "views": {
         "count": 0,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 0
       }
     },
     "2026-11-15": {
       "clones": {
         "count": 25,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 11
       },
       "views": {
         "count": 14,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 1
       }
     },
     "2026-11-16": {
       "clones": {
         "count": 72,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 25
       },
       "views": {
         "count": 48,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 3
       }
     },
     "2026-11-17": {
       "clones": {
         "count": 24,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 10
       },
       "views": {
         "count": 28,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 3
       }
     },
     "2026-11-18": {
       "clones": {
         "count": 65,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 25
       },
       "views": {
         "count": 4,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 4
       }
     },
     "2026-11-19": {
       "clones": {
         "count": 6,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 3
       },
       "views": {
         "count": 3,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 2
       }
     },
     "2026-11-20": {
       "clones": {
         "count": 8,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 7
       },
       "views": {
         "count": 4,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 3
       }
     },
     "2026-11-21": {
       "clones": {
         "count": 17,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 10
       },
       "views": {
         "count": 16,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 4
       }
     },
     "2026-11-22": {
       "clones": {
         "count": 5,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 5
       },
       "views": {
         "count": 19,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 7
       }
     },
     "2026-11-23": {
       "clones": {
         "count": 11,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 9
       },
       "views": {
         "count": 8,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 1
       }
     },
     "2026-11-24": {
       "clones": {
         "count": 34,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 21
       },
       "views": {
         "count": 5,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 3
       }
     },
     "2026-11-25": {
       "clones": {
         "count": 5,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 5
       },
       "views": {
         "count": 5,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 2
       }
     },
     "2026-11-26": {
       "clones": {
         "count": 4,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 3
       },
       "views": {
         "count": 5,
-        "observed_at": "2026-11-28T04:56:32.275060Z",
+        "observed_at": "2026-11-29T03:55:17.760573Z",
+        "uniques": 4
+      }
+    },
+    "2026-11-27": {
+      "clones": {
+        "count": 16,
+        "observed_at": "2026-11-29T03:55:17.760573Z",
+        "uniques": 11
+      },
+      "views": {
+        "count": 6,
+        "observed_at": "2026-11-29T03:55:17.760573Z",
         "uniques": 4
       }
     }
@@ -641,11 +653,6 @@
   "latest": {
     "clones": {
       "clones": [
-        {
-          "count": 15,
-          "timestamp": "2026-11-13T00:00:00Z",
-          "uniques": 8
-        },
         {
           "count": 6,
           "timestamp": "2026-11-14T00:00:00Z",
@@ -710,17 +717,22 @@
           "count": 4,
           "timestamp": "2026-11-26T00:00:00Z",
           "uniques": 3
+        },
+        {
+          "count": 16,
+          "timestamp": "2026-11-27T00:00:00Z",
+          "uniques": 11
         }
       ],
-      "count": 297,
-      "uniques": 124
+      "count": 298,
+      "uniques": 126
     },
     "paths": [
       {
-        "count": 73,
+        "count": 72,
         "path": "/hemkesh2021-dotcom/Sentinel_Surveillance",
         "title": "Overview",
-        "uniques": 18
+        "uniques": 19
       },
       {
         "count": 15,
@@ -747,7 +759,13 @@
         "uniques": 2
       },
       {
-        "count": 5,
+        "count": 4,
+        "path": "/hemkesh2021-dotcom/Sentinel_Surveillance/blob/v2.0.0-beta.1/packaging/beta-install/QUICKSTART.md",
+        "title": "/blob/v2.0.0-beta.1/packaging/beta-install/QUICKSTART.md",
+        "uniques": 4
+      },
+      {
+        "count": 4,
         "path": "/hemkesh2021-dotcom/Sentinel_Surveillance/releases",
         "title": "/releases",
         "uniques": 1
@@ -756,12 +774,6 @@
         "count": 3,
         "path": "/hemkesh2021-dotcom/Sentinel_Surveillance/blob/master/packaging/beta-install/QUICKSTART.md",
         "title": "/blob/master/packaging/beta-install/QUICKSTART.md",
-        "uniques": 3
-      },
-      {
-        "count": 3,
-        "path": "/hemkesh2021-dotcom/Sentinel_Surveillance/blob/v2.0.0-beta.1/packaging/beta-install/QUICKSTART.md",
-        "title": "/blob/v2.0.0-beta.1/packaging/beta-install/QUICKSTART.md",
         "uniques": 3
       },
       {
@@ -779,7 +791,7 @@
     ],
     "referrers": [
       {
-        "count": 33,
+        "count": 31,
         "referrer": "github.com",
         "uniques": 3
       },
@@ -790,24 +802,19 @@
       },
       {
         "count": 3,
-        "referrer": "reddit.com",
+        "referrer": "com.reddit.frontpage",
         "uniques": 3
       },
       {
-        "count": 2,
-        "referrer": "com.reddit.frontpage",
-        "uniques": 2
+        "count": 3,
+        "referrer": "reddit.com",
+        "uniques": 3
       }
     ],
     "views": {
       "count": 165,
-      "uniques": 29,
+      "uniques": 31,
       "views": [
-        {
-          "count": 6,
-          "timestamp": "2026-11-13T00:00:00Z",
-          "uniques": 1
-        },
         {
           "count": 0,
           "timestamp": "2026-11-14T00:00:00Z",
@@ -872,6 +879,11 @@
           "count": 5,
           "timestamp": "2026-11-26T00:00:00Z",
           "uniques": 4
+        },
+        {
+          "count": 6,
+          "timestamp": "2026-11-27T00:00:00Z",
+          "uniques": 4
         }
       ]
     }
@@ -883,9 +895,9 @@
       "peak_14d_views": 3
     },
     "com.reddit.frontpage": {
-      "last_seen": "2026-11-28T04:56:32.275060Z",
-      "peak_14d_uniques": 2,
-      "peak_14d_views": 2
+      "last_seen": "2026-11-29T03:55:17.760573Z",
+      "peak_14d_uniques": 3,
+      "peak_14d_views": 3
     },
     "forums.developer.nvidia.com": {
       "last_seen": "2026-11-24T07:05:27.112750Z",
@@ -893,17 +905,17 @@
       "peak_14d_views": 1
     },
     "github.com": {
-      "last_seen": "2026-11-28T04:56:32.275060Z",
+      "last_seen": "2026-11-29T03:55:17.760573Z",
       "peak_14d_uniques": 3,
       "peak_14d_views": 33
     },
     "hemkesh2021-dotcom.github.io": {
-      "last_seen": "2026-11-28T04:56:32.275060Z",
+      "last_seen": "2026-11-29T03:55:17.760573Z",
       "peak_14d_uniques": 3,
       "peak_14d_views": 5
     },
     "reddit.com": {
-      "last_seen": "2026-11-28T04:56:32.275060Z",
+      "last_seen": "2026-11-29T03:55:17.760573Z",
       "peak_14d_uniques": 3,
       "peak_14d_views": 3
     }
