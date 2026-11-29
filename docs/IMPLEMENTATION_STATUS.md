@@ -1,6 +1,6 @@
 # Sentinel v2 — implementation status
 
-## Beta.2 fix handoff — 2026-11-22 to 2026-11-28 (Claude Code)
+## Beta.2 fix handoff — 2026-11-22 to 2026-11-29 (Claude Code)
 
 Branch `codex/beta2-core`, base `2f99eec44b887b554a4cb4442c654d8e9c77bddf` (public `master`; its `src/` and
 `packaging/` equal the tag `v2.0.0-beta.1`, `59be406`). Source of the work: the beta.2 fix handoff and release plan
@@ -11,7 +11,7 @@ system was touched; nothing is pushed, tagged, built for release or published.**
 Selected packages, in the order committed: (1) S1/T2, a model-only smoke warning stays local; (2) E22 with S3, a
 zone edit opens a linked successor incident; (3) P1/E26/O2/O1, enrollment-free core monitoring; (4) the
 follow-ups from two independent reviews of those three commits, one commit per area; (5) the release plan's phase
-2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
+2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
 be wrong is marked *Corrected*, and entry 4 says what changed. Hardware checks and the next task are at the end.
 
 ### 1. S1/T2: a scene-model-only smoke warning stays on the device
@@ -1344,6 +1344,297 @@ met:** 15 of the 24 are neither verified nor deferred by the owner. The product 
 - Test environment: a suite whose browser cannot start skips its browser tests and still exits 0 (as here, after the
   snap's refresh); whether such a run should fail instead.
 
+### 11. E1, a revocation takes effect during the run; E16, a verified copy before an upgrade (six commits)
+
+**Request (the maintainer, 2026-11-29).** Two repairs from the review's implementation step 2, in sequence, each its own
+local commit, on synthetic fixtures with camera and models off. E1: revoke an enrolled person while a synthetic face
+comparison is in flight; late results from the old gallery rejected; the person's votes and current and retained
+labels cleared; the revoked name unable to reappear on the live dashboard once the revocation has taken effect;
+identity output suspended while the worker cannot confirm; core monitoring continuing. E16: every application path
+that migrates a retained database checked (`sentinel run`, `sentinel incident ack`); a private SQLite backup taken and
+verified in the shared writer path, under the writer lock, before migration; the verified original kept through an
+interrupted migration; a fresh backup, the earlier one preserved, when beta.1 wrote again before the next attempt;
+backup failure before migration tested; a disposable copy restored in beta.1 with the latest committed records, those
+still in the write-ahead log included; backups and incomplete copies outside Earlier runs. The owner decisions stay as
+recorded; the release deferral asked about after entry 10 is undecided and stays open.
+
+**E1 (`083ae52`, with `a180494`, its real-browser test, and `81a450d`, that test's wait for a current page).** *Before:*
+the runtime read the sealed gallery once at startup. `sentinel identity revoke` (and the package's `identity.sh revoke`,
+which does not refuse while a launch runs) rewrote the gallery on disk only, so the revoked person stayed "Known ·
+current match", then "Known · retained", until the next start. *Now* the run follows the gallery file
+(`identity/follow.py`, a new file; `DemoRuntime._follow_gallery`; `EdgeCore.set_enrollment`;
+`IdentityResolver.set_enrollment`; `IdentityStore.fingerprint`):
+
+- *Noticing.* At the start of every loop step the runtime compares the gallery file's identity (one `lstat`: device,
+  inode, size, times; a commit renames a new file over the gallery, a purge deletes it) with the one read **before**
+  the gallery in effect was loaded, so a change between the startup's read and the first step is found too.
+- *The revocation takes effect* in that step, before the step's frame or any face result is applied: face recognition
+  becomes unavailable (`components.face.problem` `gallery_changed_loading`), every vote, note and break is dropped
+  (the resolver), every established association and its remembered end (track retention), the waiting face job is
+  discarded and no further one is offered, a state without the earlier identities is published at once and the status
+  rebuilt, so no page request, no chat occupants view and no published state names anyone. Everyone's labels go, not
+  only the revoked person's: nothing decided against the earlier gallery stands.
+- *Confirming.* The gallery now on disk is loaded on a thread of its own (opening it runs the sealing helper: scrypt;
+  0.62 s here with the product's cost, three loads beside a running test). The loop never waits for it. When it is
+  loaded, recognition continues against it alone, every track unresolved; a face result for a frame from before that
+  moment is rejected whenever it arrives (`rejected_gallery_changed`; one that arrives while recognition is
+  unavailable is `ignored_face_unavailable`, as before). A gallery that changed again while it was loaded is loaded
+  again before anything is put in effect.
+- *When it cannot be confirmed.* A gallery that cannot be read (a wrong passphrase, tampering, permissions, a helper
+  that does not answer) leaves recognition unavailable, with the reason (`gallery_changed_not_loaded:<label>`); the load
+  is tried again when the file changes and otherwise every 15 s. A gallery with nobody in it, or made by another face
+  pipeline, is said as the startup says it (`no_identities_enrolled`, `gallery_incompatible:<field>`), and no face is
+  analysed meanwhile. In a run with an enrollment experiment (validation runs) the experiment's collected faces are
+  discarded at the change, nothing is written at the stop, and recognition stays unavailable for the rest of the run.
+- *Core monitoring continues:* capture, detection, tracking, zones and incidents never touch any of this.
+- The dashboard's Recognition panel says "Face recognition is paused: the enrollment changed", why, and lists nobody.
+  Another enrollment and a purge are followed the same way. The status gains `components.face.gallery` (generation,
+  changes, failed loads, loading) only once the gallery changed, so a run in which nothing changes reports as before.
+
+*What is not changed:* thresholds, confirmations, the association rule, the continuity and retention rules, the face
+stage's budget, the sealing, `revoke`'s own steps and its output. The passphrase stays in the run's memory for the
+run's length (it did already for the experiments' writes at the stop; now also for plain `--face` runs). The cases
+already recorded are not changed (P9's).
+
+*Tests* (`tests/unit/test_identity_revocation.py`, 23; `test_face_runtime.py`, 2 more; the harness
+`tests/support/two_person_runtime.py` takes a sealed gallery; `tests/support/plain_sealer.py`): through the real runtime
+loop, in both face selections (the launcher's: head windows, track retention, the occupants view; and `--face` alone),
+with a real identity store on disk changed by the real `revoke`, `purge` and `commit`, scored against the physical
+people (synthetic A and B enrolled, A revoked): a revocation with a comparison in flight; a retained label; a load
+that fails, then succeeds (nobody named meanwhile, B neither; a third person's zone entry recorded and every frame
+processed during it); a load held for 2 s while twenty steps run; nobody left enrolled (revoke, purge); another
+enrollment; recognition turned off and on in Features while the gallery is not loaded, a stream reconnect and a reused
+track number; `sentinel identity revoke` itself on a gallery sealed by the real helper; a raw capture under way; the
+follower, the fingerprint and the resolver by themselves; the page's wording; and `assemble()`'s wiring (the gallery
+identified before it is read; a gallery of another pipeline; the last identity). In each, from the step the revocation
+takes effect: A has no current and no retained label in the published rows and in what a page reads, chat's occupants
+view never says A's label, and the core holds A's identity for no track. *In a real browser*
+(`tests/unit/test_revocation_dashboard_browser.py`, 2): the dashboard through its own polling updates, in Chromium and
+WebKitGTK: while paused no person row remains in the panel, and from the pause on A's row never carries a known badge.
+Since `81a450d` it waits for the visible badge "Known · current match" before the revocation and when B is recognized
+again, as the existing browser tests do (below: a timing slip of the test's, found by the second full suite).
+
+*Results.* On `92f1ac9` with these tests copied in, 21 of the 23 fail and the other two skip (the follower's own two:
+that tree has no follower); the two browser tests fail there on the panel's text ("Face recognition is unavailable:
+gallery_changed_loading."). On `083ae52` in a clean clone the 23, `test_face_runtime.py` and the package's release tests
+pass (145); the identity modules passed before the commit (383). *Measured on this device beside a running test module,
+not on a camera run:* opening the gallery with the real sealing helper and the product's key-derivation cost took 0.62,
+0.63 and 0.62 s; the store work of `sentinel identity revoke` 1.86 s; one look at the gallery file's identity about 175
+µs the first time.
+
+**E16 (`8ba1a5c`; `a180494` adds the next incident after an interrupted upgrade to its tests; `5c8fd56` rewords its
+entry in the package's version text).** *The paths.* `database.migrate` has one caller, `Database.open`, and every
+writer opens the database through it: `sentinel run` (`demo_runtime.assemble`) and `sentinel incident ack`
+(`cli._incident_ack`); two tools open their own copies or replays through it too
+(`benchmarks/runner/incident_query_check.py`, `overview_compare.py`). The dashboard, the chat's evidence and the
+rehearsal check read through `connect_reader` and never migrate; nothing in the package's scripts opens the database.
+Through the package's launcher every launch starts a new database, so there the acknowledging command on an earlier
+run's folder is the path that meets an earlier build's database; `sentinel run --data-dir` on a kept directory is the
+other. *Before:* either migrated a beta.1 database (schema 3) in place, and beta.1 refuses a database of a newer schema:
+no way back with its records.
+
+*Now* (`storage/backup.py`, a new file; `storage/database.py`): under the writer lock, after the connection is
+configured and before any migration, `Database.open` asks for a verified copy whenever the database holds an earlier
+schema (a new database and one at this build's schema are opened as before):
+
+- *The copy:* SQLite's online backup of the writer's own connection, so committed transactions still in the
+  write-ahead log are in it; written as `<data dir>/upgrade-backups/sentinel.db.schema<N>.<UTC>.backup.incomplete`
+  (the folder 0700, the files 0600), set back to one self-contained file (no write-ahead log of its own), verified,
+  renamed, and only then recorded in `….backup.json` (its SHA-256, its content digest, row counts, how to restore).
+- *Verified* before the migration starts: `PRAGMA integrity_check` ok, `PRAGMA foreign_key_check` empty, the
+  source's schema version, and a content digest (every schema object and every row of every table) equal to the
+  source's. Without that, `UpgradeBackupFailed` names the cause, the unfinished copy is removed and nothing is
+  migrated: `sentinel run` refuses to start (`database: the database (schema 3) was not upgraded …`), `sentinel
+  incident ack` refuses (`upgrade_backup_failed:<cause>`), each changing nothing.
+- *Kept:* a verified copy is never overwritten or deleted. After an interrupted migration the next attempt finds the
+  database's content equal to the copy's and keeps it (no second copy); if the database changed meanwhile (beta.1
+  wrote again, or a migration had committed), it makes a fresh copy of the database as it is then, beside the first.
+  Only an unfinished `.incomplete` copy of an earlier attempt is removed; a copy without its record, or one that no
+  longer matches its record, is left where it is and not relied on.
+- *Said:* a run's starting record (`database_upgrade`) and the acknowledging command's JSON name the copy, only when
+  an upgrade happened. *Outside Earlier runs:* the list reads `<records>/obs-<UTC>/db/sentinel.db` only.
+- *To go back:* copy the `.backup` file into a new, empty data directory as `sentinel.db` and start the earlier build
+  there. Records written after the upgrade are not in the copy.
+
+*Tests* (`tests/unit/test_database_upgrade_backup.py`, 21). beta.1 is the released code: `git archive` of the commit
+the tag names, in its own process (`tests/support/beta1_actions.py`), on the store the released beta.1 wrote; the latest
+committed record is left in the write-ahead log by killing that process after its commit (the database file alone does
+not hold it); an interrupted upgrade is this build's own process killed at a chosen point
+(`tests/support/upgrade_interrupted.py`): the copy and its verification, with the log's record in it; the copy restored
+into a disposable folder, read, acknowledged and written to by beta.1, while beta.1 refuses the upgraded original; both
+commands; eight ways a copy cannot be made or verified (no room, a failing write, permission, a copy that differs, a
+damaged copy, a file or a link in the folder's place, a broken cross-link in the source), each with nothing migrated
+and both commands refusing; four interruption points (after the copy, inside migration 4, after it, inside migration
+5); beta.1 writing between two attempts; unfinished, unrecorded and damaged copies; Earlier runs; the digest.
+
+*Results.* On `083ae52` with these tests copied in, 21 of 21 fail. With the change, the 21 pass, and with them the
+nineteen other modules that open or read the database (the incident, outbox, acknowledging, zone-revision, snapshot,
+rehearsal-check, recording-health, detector-health, chat-evidence, Earlier-runs and command-line tests, the overview
+comparison and three replays): 385 passed, 2 skipped (two browser tests; the snap's current Chromium does not start
+outside the snap, entry 10, and every later run names revision 3584's binary). At `a180494` the interrupted-upgrade
+tests also record the next incident after the earlier ones.
+
+**Limits, as they are.** E1: shown on synthetic people only; no camera run has revoked anyone. The latency from the
+command's rename to the suspension is one loop step (a frame, or the 0.25 s tick without frames) and is not measured on
+a device; `sentinel identity revoke` returns when the gallery is written, not when a running runtime has followed (its
+status and the dashboard say so). A run that started with face recognition unavailable (nobody enrolled, a gallery of
+another pipeline, too little memory for the face model) loaded no face model and follows nothing: a later enrollment
+takes effect at the next start, as before. Recorded cases keep what they recorded (P9). E16: the copy protects a way
+back, not the records written after the upgrade: nothing replays them into the copy (the decision's "replay acknowledged
+operations" is not built), there is no restore command (the restore is a file copy, shown with the released beta.1),
+copies are never pruned (one per distinct database content before an upgrade), and no real installation's database has
+been upgraded by this build. O3 and E2 (staged versions, a lifecycle lock, a config backup) are untouched.
+
+**Package bookkeeping.** Revision 10, in development, not released. Thirty-one changed application files are declared
+(`identity/follow.py`, `identity/gallery.py` and `storage/backup.py` are new declarations; `demo_runtime.py`,
+`runtime.py`, `status_page.py`, `cli.py`, `storage/database.py`, `identity/state.py` and `identity/experiment.py` have
+their reasons extended); the package name's mark in `QUICKSTART.md` is `modb02e6a8` at `083ae52` and `mod60f9bbb` at
+`8ba1a5c` (unchanged by `a180494`, `81a450d` and `f73e7f2`, tests only, and by `5c8fd56`, which changes the builder's
+text and no packaged application file); the guide says what a running launch does at a revocation and what the copy
+before an upgrade is. *Found by the full suite, not by the focused runs:* the version text may not hold the word
+"private" (a check of the licence statement's wording), and E16's declared reason said "a private copy"; before the
+commit only one selected test of that module had been run, not the module. `5c8fd56` says "a copy of it that only its
+owner can read".
+
+**A timing slip in E1's browser test, found by the second full suite.** The full suite on Python 3.12 at `5c8fd56`
+failed once, in `test_the_recognition_panel_through_a_revocation_in_webkit`: both rows were there
+(`data-state=known`) and the panel's visible text held no "Known". The page was right: a current claim ("Known ·
+current match") is shown only for 5 s after the request that brought it (D71's watchdog); past that the badge reads
+"Was a current match" until the next update. The test looked once, as soon as the rows were there, where the
+existing browser tests wait for the badge, so a first look that came after the served document's window (a slow
+start of the headless WebKit beside the suite) failed it. Reproduced on purpose (a private check, not in the
+repository: updates held, the first look made 6.5 s after the page was served, then the test's own steps): the
+committed test fails at the same line with the page showing "Was a current match"; with `81a450d`, which waits for
+the badge, the same late first look passes and the module passes on both interpreters. The product is unchanged.
+
+**A second timing slip, in an existing browser test, found by the next full suite.** The full suite on Python 3.10 at
+`81a450d` failed once, in
+`test_incident_page_opening.py::test_the_dashboard_preview_of_a_much_joined_case_shows_the_entry_that_opened_it` (from
+`e423a06`, entry 5; none of this entry's commits touches it or the code it drives): after its click on the case's
+preview button no preview appeared within 10 s. The button is in the served document; the click handler comes with the
+page's deferred script (`/assets/dashboard.js`). The test clicked as soon as the button existed, where the other browser
+tests wait for the loaded document, so a click that came before the script had run was lost. Reproduced on purpose (a
+private check: the script's request held for 2 s, then the test's own function): the committed test fails at the same
+line, its click made while the document was still `interactive`; with `f73e7f2`, which waits for `document.readyState`
+to be `complete` before the click, the same slow script passes and the module passes on both interpreters. No other
+browser test clicks before the page has loaded (every navigation in `tests/unit` read). The product is unchanged: a
+click on that button in the moment before the page's script has loaded does nothing, as for every scripted control of
+the page.
+
+**Verification.** Each item's tests failing first on the commit before it (a clean clone, the new tests copied in), then
+the focused checks, then both full suites and the package check as CI on the last commit `f73e7f2` (a clean clone
+detached there; one run at a time under the shared lock; logs `~/sentinel-validation/beta2-core-claude/fix5/logs/`,
+private):
+
+| Check | Code | Result | Log |
+|---|---|---|---|
+| E1's tests (`tests/unit/test_identity_revocation.py`, 23), Python 3.10.14 | `92f1ac9` with the new tests | **21 failed, 2 skipped** (the follower's own two) | `01-e1-tests-on-92f1ac9-py310.txt` |
+| E1's browser tests (2), Chromium and WebKitGTK | `92f1ac9` with the new tests | **2 failed**: the panel's text | `12-e1-browser-test-on-92f1ac9-py310.txt` |
+| Thirteen identity modules (`test_identity_revocation.py`, `test_face_runtime.py`, `test_face_experiment.py`, `test_identity.py`, `test_identity_gallery.py`, `test_identity_enroll.py`, `test_identity_continuity.py`, `test_identity_continuity_rule.py`, `test_identity_retention.py`, `test_face_overlap.py`, `test_face_rows_order.py`, `test_status_page_faces.py`, `test_features_check.py`) | E1 uncommitted on `92f1ac9` | **383 passed** | `02-e1-identity-tests-py310.txt` |
+| E1's tests, `test_face_runtime.py`, the package's release tests | `083ae52`, clean clone | **145 passed** | `13-commit-083ae52-own-tests-py310.txt` |
+| A focused run with its temporary folder on the second drive | `083ae52` | stopped at 32%: **1 failed**, `test_face_check.py::test_terms_reach_the_counter_on_stdin_only`, from the drive's mount point, whose name has spaces (the test writes its temporary path unquoted into a shell line); it passes on the root volume (the full suites below) | `04-…stopped-at-32pct.txt`, `05-e1-face-check-py310.txt` |
+| E16's tests (`tests/unit/test_database_upgrade_backup.py`, 21) | `083ae52` with the new tests | **21 failed** | `08-e16-tests-on-083ae52-py310.txt` |
+| E16's tests | E16 uncommitted on `083ae52` | **21 passed** | `06-e16-own-tests-py310.txt` |
+| E16's file and nineteen other modules that open or read the database | the same | **385 passed, 2 skipped** (browser, see above) | `07-e16-database-tests-py310.txt` |
+| The package's launch and core modules, to measure disk use | `8ba1a5c`, clean clone | **130 passed** (0:15:47); at most 7,712,768 bytes used on `/` | `10-space-measure-install-launch-core-py310-8ba1a5c.txt` |
+| E1's browser tests and E16's file | `a180494`'s tests, uncommitted on `8ba1a5c` | **23 passed**; Chromium 157 and WebKitGTK 2.52.6 both ran | `11-e1-browser-and-e16-next-incident-py310.txt` |
+| Full suite, Python 3.10.14, clean clone | `a180494` | **1 failed, 4,805 passed, 10 skipped** (1:07:21): `test_beta_install_review.py::test_the_version_names_every_file_of_the_route_and_every_package_file_that_changed`, the word "private" in E16's declared reason | `20-full-suite-py310-a180494.txt` |
+| The package's review and release modules, whole | the rewording, then committed as `5c8fd56` | **84 passed** | `22-version-wording-review-release-py310.txt` |
+| Full suite, Python 3.12.3, clean clone | `5c8fd56` | **1 failed, 4,805 passed, 10 skipped** (1:05:46): `test_revocation_dashboard_browser.py::test_the_recognition_panel_through_a_revocation_in_webkit`, the test's own timing (above) | `21-full-suite-py312-5c8fd56.txt` |
+| The late first look, made on purpose (a private check), Python 3.12.3 | `5c8fd56` | **1 failed**, at the same line: both rows known, the badge "Was a current match" | `26-first-look-repro-on-5c8fd56-py312.txt` |
+| The same late first look | the test's wait, uncommitted on `5c8fd56`, then `81a450d` | **1 passed** | `27-first-look-repro-with-the-fixed-test-py312.txt` |
+| E1's browser tests (2), Python 3.12.3 and 3.10.14 | the same | **2 passed** on each; Chromium 157 and WebKitGTK 2.52.6 | `28-e1-browser-test-fixed-py312.txt`, `29-e1-browser-test-fixed-py310.txt` |
+| Full suite, Python 3.12.3, clean clone | `81a450d` | **4,806 passed, 10 skipped** (1:05:17) | `30-full-suite-py312-81a450d.txt` |
+| Full suite, Python 3.10.14, clean clone | `81a450d` | **1 failed, 4,805 passed, 10 skipped** (1:07:12): `test_incident_page_opening.py::test_the_dashboard_preview_of_a_much_joined_case_shows_the_entry_that_opened_it`, an existing test's own timing (above) | `31-full-suite-py310-81a450d.txt` |
+| The click before the page's script, made on purpose (a private check), Python 3.10.14 | `81a450d` | **1 failed**, at the same line: the click made while the script was held | `34-click-before-script-repro-on-81a450d-py310.txt` |
+| The same slow script | the test's wait, uncommitted on `81a450d`, then `f73e7f2` | **1 passed** | `35-click-before-script-repro-with-the-fixed-test-py310.txt` |
+| `tests/unit/test_incident_page_opening.py` (2), Python 3.10.14 and 3.12.3 | the same | **2 passed** on each | `36-incident-page-opening-fixed-py310.txt`, `37-incident-page-opening-fixed-py312.txt` |
+| Full suite, Python 3.10.14, clean clone | `f73e7f2` | **4,806 passed, 10 skipped** (1:07:15) | `38-full-suite-py310-f73e7f2.txt` |
+| Full suite, Python 3.12.3, clean clone | `f73e7f2` | **4,806 passed, 10 skipped** (1:05:00) | `39-full-suite-py312-f73e7f2.txt` |
+| As CI, package check, Python 3.10.14 | `f73e7f2` | **252 passed, 49 skipped** (0:10:31) | `40-ci-check-py310-f73e7f2.txt` |
+| As CI, package check, Python 3.12.3 | `f73e7f2` | **252 passed, 49 skipped** (0:10:41) | `41-ci-check-py312-f73e7f2.txt` |
+
+The ten skips are the optional imports these environments lack (torch 1, numpy 5, cv2 4), and the package check's 49 are
+the CUDA 12.6 compiler's hidden path, as in every earlier run; no browser test skipped in a full suite (Chromium 157
+named by `SENTINEL_TEST_BROWSER`, and WebKitGTK 2.52.6). The suites collect 48 more tests than on `40fd8f4` (4,816
+against 4,768): `test_identity_revocation.py` 23, `test_database_upgrade_backup.py` 21,
+`test_revocation_dashboard_browser.py` 2, `test_face_runtime.py` +2. The package check runs the same four files as
+before, so its count is unchanged; E1's and E16's own tests are not among them and run in the full suites only.
+
+**Disk.** Free space on `/` before the large runs: 12,559,609,856 bytes, 170.8 MB above the snapshot store's reserve
+(12,388,792,320). Peak use was measured first, on the two package modules that write the most (launch and core, 130
+tests): at most 7.7 MB on `/`, the temporary folder at most 5.8 MB. Every run had its own `--basetemp`
+(`/tmp/sct-claude/<label>`, on the root volume, on disk), `tmp_path_retention_policy=failed`, its log elsewhere, the
+folder removed at the end, free space sampled every 5 s, and a stop if free space came within 32 MiB of the reserve
+(never reached). The six full suites: free space was lowest at 12,483,358,720 bytes (the 3.12 run on `5c8fd56`), 94.6 MB
+above the reserve; within a run it fell at most 66.9 MB below the run's start, and a run's temporary folder held at most
+43.1 MB. The two package checks as CI on `f73e7f2`: lowest 12,680,658,944 bytes, at most 37.9 MB below the start, the
+temporary folder and the empty home together at most 28.9 MB. At 21:10:39 IST, during the 3.10 run on `f73e7f2`, free
+space rose by 197.5 MB between two samples, from outside these runs (the cause was not established; this work deleted
+nothing but its own temporary folders), so the runs after it had more room than the earlier ones. The second drive was
+tried first for the temporary folders and dropped: its mount point's name has spaces and one test breaks on that
+(above); the folder made there was removed. Nothing else on either drive was deleted.
+
+*Not run:* anything on the device with a camera, a model or a notification provider; a revocation under a running
+launch of this package (hardware check 11); an upgrade of a real installation's database (the same check);
+`uninstall.sh --delete-data` on a data folder that holds copies (they lie inside the run's records folder, which that
+choice deletes whole; not exercised with copies in it); a release archive (not built); the hosted CI (nothing is
+pushed); the full suite on `083ae52` and on `8ba1a5c` alone (their own tests ran on each, the full suites on
+`a180494`, `5c8fd56`, `81a450d` and `f73e7f2`).
+
+**Reproduce (offline, from the repository root; no camera, no model):**
+
+```bash
+P=~/sentinel-validation/ci-fix-7a10718/venv310/bin/python     # and venv312
+# the snap's current Chromium revision does not start here; revision 3584's binary does
+export SENTINEL_TEST_BROWSER=/snap/chromium/3584/usr/lib/chromium-browser/chrome
+# the full suite as run here; a fresh temporary folder on a path without spaces, passing tests' scratch removed
+PYTHONPATH=src $P -m pytest -q -rs -p no:cacheprovider -o tmp_path_retention_policy=failed --basetemp=/tmp/sct/full
+# E1's and E16's own tests (the WebKit one skips with its reason where the system has no WebKitGTK 6.0)
+PYTHONPATH=src $P -m pytest -q -p no:cacheprovider tests/unit/test_identity_revocation.py \
+  tests/unit/test_revocation_dashboard_browser.py tests/unit/test_face_runtime.py \
+  tests/unit/test_database_upgrade_backup.py tests/unit/test_beta_install_review.py \
+  tests/unit/test_beta_install_release.py
+```
+
+E16's tests take the released beta.1 code from the repository's own history (`git archive` of `59be406`, the commit the
+tag `v2.0.0-beta.1` names, an ancestor of this branch); like the package's tests they need the full history (the hosted
+workflow checks out with `fetch-depth: 0`) and fail in a shallow clone. The runner that samples free space and the
+CI-style package check are private (`~/sentinel-validation/beta2-core-claude/fix5/run-tests.sh`, `run-ci-check.sh`).
+
+**Counts after this entry** (the register rebuilt): of the 105 IDs, 11 verified, 25 partial, 41 open, 13 awaiting
+measurement, 6 owner skips, 3 owner deferrals, 2 deferred to a delegated review, 1 scope decision and 3 dropped
+proposals (before: 10 verified, 24 partial, 43 open). E1 moved from open to verified (offline; no camera run has revoked
+anyone) and E16 from open to partial (the verified copy before a migration is built; a replay of later operations, a
+restore command, pruning and O3/E2's staged versions are not); O3's and E2's notes record E16's part of their recovery
+pairing. Of the 24 fixes selected for beta.2, 10 are verified (S1, T2, E22, S11, R6, R10, E10, E14, E21, E1), 9 partial
+(S3, P1, X1, O2, T3, R7, E2, E26, E16), 1 awaiting measurement (O1) and 4 open (O3, R8, S9, E9); before, 9, 8, 1 and 6.
+The demo findings are in their own section of the register and in none of these counts (unchanged: F1 partial, F2 and F3
+verified offline). **The release condition of the product batch is not met:** 14 of the 24 are neither verified nor
+deferred by the owner. The product batch is not started.
+
+**Owner decisions from this entry** (recorded, not taken):
+
+- E1: at a gallery change everyone's votes and labels are dropped, not only the revoked person's; the others are
+  recognized again from fresh faces (about two face results). A narrower clearing (the revoked identity alone) is
+  possible when only identities were removed; whether it is wanted.
+- E1: `sentinel identity revoke` returns when the gallery is written; whether it should wait for, or report, that a
+  running launch has followed (the launch's status and dashboard say so today).
+- E1: the retry interval of a gallery that could not be loaded (15 s) is a PROPOSED value; the run keeps the
+  passphrase in memory for its length so that it can load the gallery again (now also in plain `--face` runs).
+- E1: in a validation run with an enrollment experiment, recognition stays unavailable for the rest of the run after
+  a gallery change, and the experiment's collected faces are discarded.
+- E16: copies are never pruned and count against no budget (R5); they lie beside the database, on its volume; there
+  is no restore command; operations acknowledged after the upgrade are not replayed into the copy. Which of these
+  beta.2 needs.
+- E16: whether the package's launcher should ever reopen an earlier run's database (today each launch starts a new
+  one, so the acknowledging command is the path that upgrades).
+- The release deferral asked about after entry 10 (which of the review's implementation steps 2 and 3 the release
+  condition requires; the recommendation given: E1 required, now done; O3/E2, E16's remaining parts, R8, S9 and E9
+  deferred) is undecided.
+- Test environment: `test_terms_reach_the_counter_on_stdin_only` fails when the temporary folder's path has a space
+  (a quoting slip in the test, not in the product's script; not changed here).
+
 **Decisions left open (maintainer's), from all entries.**
 
 - *Core's memory figure* (entry 3). No run of core monitoring alone has been measured. The launcher uses the guard's
@@ -1357,7 +1648,9 @@ met:** 15 of the 24 are neither verified nor deferred by the owner. The product 
   as the accepted launcher did; LIGHTER is offered at both prompts when it fits.
 - *Schema 4 is refused by beta.1* (entry 1); the device-artifacts option stays opt-in, optional features are enabled
   by uncommenting `live.yaml`, the Python environment is still the full pinned set, snapshots stay off (entry 3).
-- *Package bookkeeping:* revision 10, in development, not released; the twenty-three changed application files
+- *Package bookkeeping:* revision 10, in development, not released; thirty-one changed application files are declared
+  at entry 11 (twenty-eight at entry 10; their marks are in those entries: `modcd1ad9d`, then `mod60f9bbb`). Earlier:
+  the twenty-three changed application files
   (twenty-two of them changed in revision 10) are declared with these follow-ups', phase 2's, the doorway
   investigation's, the incident analytics', entry 8's and entry 9's reasons; the package name's modification mark
   follows them in `QUICKSTART.md` (`modbbad6dd` at `38ecb50`, `mod378f023` at `cb61812`, `mod2c541d3` at `988e6a7`;
@@ -1382,6 +1675,11 @@ met:** 15 of the 24 are neither verified nor deferred by the owner. The product 
   budget beyond four window groups (E6), equal-size people side by side left unresolved by the association rule,
   whether an operator-named raw-capture path should be refused, the live two-person retest's schedule, whether a suite
   whose browser cannot start should fail rather than skip).
+- *Entry 11's:* listed at the end of entry 11 (E1: everyone's labels dropped at a gallery change or the revoked
+  person's alone, whether `revoke` should report that a running launch followed, the 15 s retry and the passphrase
+  kept for the run, experiment runs left unavailable; E16: pruning and a budget for the copies, a restore command,
+  replaying later operations into a copy, the launcher never reopening an earlier database; the release deferral,
+  still undecided).
 - *The doorway investigation's* (entry 6): a decoded picture larger than the sub stream under the `sub` profile
   (accepted silently, its size not recorded); track expiry by frame time (not changed); showing the detections the
   tracker did not publish; the bottom-edge decision now has a concrete case.
@@ -1414,14 +1712,21 @@ met:** 15 of the 24 are neither verified nor deferred by the owner. The product 
     (an enrolled A and an unenrolled B, bodies overlapping, a crossing; who carried which label, by the reader of
     `two-person-prep-20261121`), the Recognition order (F2) and the chat box (F3) in the operator's own browser,
     and a launch, a Ctrl-C stop and a restart of this package (with checks 1, 7 and 9).
+11. Entry 11's on a device: `identity.sh revoke` (or `sentinel identity revoke`) while a launch with face
+    recognition runs and the enrolled person is in view: the Recognition panel pauses, lists nobody, and does not
+    name the revoked person again; the time from the command to the pause; the others recognized again. And an
+    upgrade of a real installation's retained database: `sentinel incident ack` on an earlier run's folder written
+    by beta.1, the copy in `upgrade-backups/`, and that copy opened by the released beta.1.
 
 **Next concrete task.** Offline, and the maintainer's first: which of the review's implementation steps 2 and 3 the
-release condition requires (they set the denominator of 24 in-scope fixes), and the owner questions of entry 8 and
-of the register (`register/owner-questions.txt`, private). Then the in-scope fixes not yet verified, one commit each
-with a test that fails first, and both full suites on the last commit: partial S3 (the visual zone editor), O2, R7
-and E2; open O3, R8, S9, E1, E9 and E16. P1 and E26 lack only device evidence (entries 9 and 10), X1 only the
-maintainer's pointer on the public release entry, T3 only the push that lets its hosted job run, and O1 its
-measurement. Outside the 105 IDs, the demo finding F1 waits for its live two-person retest (check 10). The product batch (a shift
+release condition requires (they set the denominator of 24 in-scope fixes; asked after entry 10, still undecided), and
+the owner questions of entries 8 to 11 and of the register (`register/owner-questions.txt`, private). Then the in-scope
+fixes not yet verified, one commit each with a test that fails first, and both full suites on the last commit: partial
+S3 (the visual zone editor), O2, R7, E2 and E16 (entry 11 lists what E16 does not build: a restore command, replaying
+later operations, pruning; with O3/E2's staged versions and lifecycle lock); open O3, R8, S9 and E9. E1 is verified
+offline (entry 11; its device check is 11). P1 and E26 lack only device evidence (entries 9 and 10), X1 only the
+maintainer's pointer on the public release entry, T3 only the push that lets its hosted job run, and O1 its measurement.
+Outside the 105 IDs, the demo finding F1 waits for its live two-person retest (check 10). The product batch (a shift
 summary, incident lookup, a picture-quality advisory) starts only when that condition is met; it is not started.
 
 *Deferred at the maintainer's word, unchanged:* the operator's retest on the package built from
