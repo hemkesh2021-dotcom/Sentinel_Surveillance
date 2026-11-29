@@ -139,6 +139,19 @@ _RECORDING_RUN_WITH = (
 _ENTRIES_RUN_WITH = (
     "synthetic tests on the reference device only: synthetic observations, frames and tracks on a fake clock, "
     "temporary databases, and labelled synthetic replays. No run with a camera or a model has used it")
+# Revision 10, beta.2 E1 (synthetic people through the real runtime loop; real identity stores; no camera, no model).
+_REVOCATION = (
+    "a revocation takes effect during the run (revision 10, beta.2 E1): the runtime follows the sealed gallery file. "
+    "At its first loop step after `identity revoke`, `purge` or another enrollment changed it, every vote and every "
+    "current and retained label is dropped, face results are ignored and no face is analysed; it recognizes again "
+    "only once it has loaded the gallery now on disk (on its own thread: the loop never waits), against that gallery "
+    "alone, and a result sampled before that is rejected whenever it arrives. While the gallery is not loaded, or "
+    "cannot be used (a wrong passphrase, a different face pipeline, nobody enrolled), nobody is shown as recognized "
+    "and the dashboard says why; capture, detection, tracking, zones and incidents continue")
+_REVOCATION_RUN_WITH = (
+    "synthetic tests on the reference device only: synthetic people, faces and embeddings through the real runtime "
+    "loop on a fake clock, with real identity stores in temporary directories (one sealed by the real helper and "
+    "revoked by `sentinel identity revoke`). No run with a camera or a model has used it")
 CHANGED_SINCE_ACCEPTED = {
     "src/sentinel/config.py": (
         "notification request timeout (revision 10, beta.2 E10). The YAML loader checks the effective timeout "
@@ -187,7 +200,9 @@ CHANGED_SINCE_ACCEPTED = {
         "set, so a second stop signal handled inside the first no longer waits forever on the stop event's "
         "lock; a single stop request is unchanged. Revision 10 (beta.2 demo finding F2): the status's face rows and "
         "chat's occupants view are ordered known people first (sentinel/face_rows.py) before their bound of 8 full "
-        "rows, and every other track is listed after them with only what its badge needs (live.faces_more)",
+        "rows, and every other track is listed after them with only what its badge needs (live.faces_more). "
+        "Revision 10 (beta.2 E1): " + _REVOCATION + "; this file asks the follower at the start of every loop step, "
+        "publishes the cleared state at once, and reports the gallery in effect in the status once it changed",
         _ROUTE_RUN_AFTER_A_REAL_RECORD),
     "src/sentinel/face_rows.py": (
         "a new file (revision 10, beta.2 demo finding F2): the Recognition rows' order, decided as the dashboard "
@@ -293,7 +308,8 @@ CHANGED_SINCE_ACCEPTED = {
         " Revision 10 (beta.2 demo finding F2): the Recognition panel lists current known matches first, "
         "retained ones next, then everyone else, each by stream epoch and track number, by the badge each row is "
         "drawn with (sentinel/face_rows.py), and lists every track past the full rows briefly in the same order."
-        " Nothing else of the page is changed",
+        " Also, when the enrollment changed during the run (revision 10, beta.2 E1), the Recognition panel says that "
+        "recognition is paused, why, and lists nobody. Nothing else of the page is changed",
         _NOTIFY_RUN_WITH),
     "src/sentinel/chat_evidence.py": (
         "which observations may notify a channel (revision 10, S1/T2): chat's recorded-fact answer about alerts "
@@ -311,8 +327,9 @@ CHANGED_SINCE_ACCEPTED = {
         + _ZONE_DIAGNOSTIC + ": this file collects each step's decisions. Also, for the dashboard's zone entries "
         "(revision 10, beta.2 incident analytics), it hands the runtime the presences the zone rules hold. Also "
         + _OVERLAP + ": where a continuity monitor runs (track retention, the continuity rule), a face result that "
-        "finds a person's face ownership ambiguous clears that track's identity as a break does. Nothing else is "
-        "changed", _OVERLAP_RUN_WITH),
+        "finds a person's face ownership ambiguous clears that track's identity as a break does. Also "
+        + _REVOCATION + "; this file puts the loaded gallery in effect and rejects a face result for a frame from "
+        "before that moment. Nothing else is changed", _OVERLAP_RUN_WITH),
     "src/sentinel/identity/continuity.py": (
         _OVERLAP + ": overlapping boxes alone are no break; two overlapping tracks break where their numbers could "
         "have changed hands (their boxes taken the other way round fit their previous boxes at least as well) or "
@@ -321,7 +338,8 @@ CHANGED_SINCE_ACCEPTED = {
     "src/sentinel/identity/state.py": (
         _OVERLAP + ": the resolver keeps each track's latest break with the words its row shows, and clears a track "
         "whose face ownership a result found ambiguous exactly as at a break (only where a continuity monitor runs); "
-        "thresholds, confirmations, expiry and the decision of a vote are unchanged", _OVERLAP_RUN_WITH),
+        "thresholds, confirmations, expiry and the decision of a vote are unchanged. Also " + _REVOCATION
+        + "; the resolver takes the gallery now in effect and forgets what it held", _OVERLAP_RUN_WITH),
     "src/sentinel/identity/retention.py": (
         _OVERLAP + ": a crossing ends an association (continuity_crossing) where any overlap did (continuity_overlap); "
         "every other rule is unchanged", _OVERLAP_RUN_WITH),
@@ -329,7 +347,17 @@ CHANGED_SINCE_ACCEPTED = {
         "the diagnostic raw capture (revision 10, beta.2 E21): `--face-capture-raw NAME`, a plain name, writes "
         "<identity dir>/raw-captures/NAME, readable by its owner only, made on first use, which uninstall "
         "--delete-data lists and "
-        "deletes; a path writes where it names, as before", _ROUTE_RUN_WITH),
+        "deletes; a path writes where it names, as before. Also " + _REVOCATION + "; an enrollment experiment "
+        "under way (validation runs) discards the faces it collected and writes nothing at the stop, and such a "
+        "run recognizes nobody for its remainder", _ROUTE_RUN_WITH),
+    "src/sentinel/identity/follow.py": (
+        "a new file: " + _REVOCATION + "; this file notices that the gallery file is no longer the one in effect "
+        "(one lstat at each loop step) and loads the one now on disk on its own thread, again every 15 s while it "
+        "cannot be read", _REVOCATION_RUN_WITH),
+    "src/sentinel/identity/gallery.py": (
+        _REVOCATION + "; this file gains the gallery file's fingerprint (its device, inode, size and times, read "
+        "without opening it). Sealing, enrollment, revoke, purge and the audit log are unchanged",
+        _REVOCATION_RUN_WITH),
     "src/sentinel/media/health.py": (
         _ZONE_TIMING + ": this file names the newest frame it was given, read by the runtime for that. Nothing else "
         "is changed", _ZONE_RUN_WITH),

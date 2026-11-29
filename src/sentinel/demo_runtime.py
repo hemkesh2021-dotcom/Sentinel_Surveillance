@@ -71,7 +71,9 @@ numbers only), ``--face-capture-raw`` (route B only) seals those faces for the m
 decision (schema 6's or 8's "shadow"); the original gallery alone votes and is never written.
 The gallery is sealed (sentinel.identity.vault) and opened at startup with a passphrase the
 operator types; startup refuses on a sealing error, and a missing or empty gallery leaves face recognition
-unavailable without loading the model. The face adapter needs its own admission record, which starts
+unavailable without loading the model. The run then follows the gallery file (beta.2 E1, identity.follow): after a
+revocation, a purge or another enrollment it shows nobody as recognized until it has loaded the gallery now on disk,
+and from then on decides against that gallery alone (``_follow_gallery``). The face adapter needs its own admission record, which starts
 PENDING_VALIDATION: only ``--face-validation`` runs may use it. Nothing here shows names, photos or embeddings.
 
 Live view (D69, ``--live-preview``; off by default): the loop puts each frame it takes into RecentFrames (a
@@ -136,6 +138,7 @@ from .identity.association import AssociationGeometry
 from .identity.comparison import ComparisonPolicy, FullScaleComparator
 from .identity.experiment import Capture as ExperimentCapture
 from .identity.experiment import ExperimentRefused, RawCapture, Shadow, open_shadow, same_directory
+from .identity.follow import UNREADABLE, Changed, Failed, GalleryFollower
 from .identity.landmarks import marker as landmark_marker
 from .identity.legacy_deepface import (
     DETECTION_DEEPFACE,
@@ -234,6 +237,10 @@ from .zone_overlay import render as render_zone_overlay
 
 SCENE_ADAPTER_ID = "llama-lfm2-vl-scene"
 DATABASE_NAME = "sentinel.db"
+# Beta.2 E1: why face recognition is unavailable after the gallery changed during a run (components.face.problem)
+GALLERY_CHANGED = "gallery_changed_loading"  # the gallery on disk is being loaded; nothing is shown meanwhile
+GALLERY_NOT_LOADED = "gallery_changed_not_loaded"  # ...and could not be read; followed by the reason's fixed label
+GALLERY_CHANGED_EXPERIMENT = "gallery_changed_experiment_run"  # an enrollment experiment was set up against the old one
 MAX_PENDING_SIGNALS = 256
 PENDING_DURABILITY = (
     f"rule observations waiting to be recorded are held in memory only (at most {MAX_PENDING_SIGNALS}); "
@@ -304,6 +311,8 @@ class FaceRuntime:
     # can replay both galleries with the runtime's own life boundaries; it decides nothing
     lives: bool = False
     retention: RetentionPolicy | None = None  # part 28: the track-retention rule (--identity-retention, validation runs)
+    # beta.2 E1: follows the sealed gallery while the run lasts (identity.follow.GalleryFollower); None: read once
+    gallery: GalleryFollower | None = None
 
     @property
     def experiment(self) -> str | None:
@@ -495,6 +504,9 @@ class DemoRuntime:
         self._occupants: dict[str, Any] | None = None
         # D99: what the operator turned off at runtime (Features); everything this run started starts on
         self._face_on = True
+        # Beta.2 E1: why identity output is suspended (the gallery on disk is not the one in effect, or cannot be used);
+        # None: the gallery in effect is the one on disk
+        self._gallery_problem: str | None = None
         self._snapshots_on = True
         self._controls = FeatureControls(clock, {
             "face": face is not None, "scene": scene is not None,
@@ -622,6 +634,8 @@ class DemoRuntime:
             "capture", lambda: self._capture.stop(capture.open_timeout_s + capture.read_timeout_s + 1.0), False)}
         face = self._face
         if face is not None:
+            if face.gallery is not None:  # E1: no further load starts; one under way ends by itself, unread
+                attempt("face_worker", face.gallery.close)
             stopped["face_worker"] = attempt("face_worker", lambda: face.worker.stop(FACE_STOP_TIMEOUT_S), False)
             experiment = face.capture
             if experiment is not None:  # D91: after the worker stops (a result in flight is not applied, as in every
@@ -665,6 +679,7 @@ class DemoRuntime:
 
     def step(self, timeout_s: float | None = None) -> None:
         self._apply_features()
+        self._follow_gallery()
         captured = self._slot.take(self._tick_s if timeout_s is None else timeout_s)
         connected = self._capture.connected
         evaluated = None  # the zone diagnostic: the frame its rules just decided on, offered once that is recorded
@@ -704,6 +719,53 @@ class DemoRuntime:
             for item in self._page_reads.drain():
                 self._keep_record(page_read_record(item, self._identity_schema))
 
+    # ------------------------------------------------------------ beta.2 E1: the gallery changed during the run
+
+    def _follow_gallery(self) -> None:
+        """Before anything else in a step: is the gallery on disk still the one in effect (one ``lstat``)?
+
+        **Changed** (a revocation, a purge, another enrollment): identity output stops in this step, before this
+        step's frame or any face result is applied. Every vote and every current and retained label is dropped, the
+        waiting face job is discarded, no further one is offered, a result still on its way is ignored, and what an
+        enrollment experiment collected is discarded. The follower loads the gallery now on disk on its own thread.
+        **Loaded:** recognition continues against that gallery alone, every track unresolved, and a result for a frame
+        from before this moment is rejected whenever it arrives; when the gallery holds nobody or does not fit the
+        loaded face pipeline, recognition stays unavailable and says which. **Failed** (it could not be read):
+        recognition stays unavailable, with the reason, until a load succeeds. In a run with an enrollment experiment
+        (validation runs) recognition stays unavailable for the rest of the run: the experiment was set up against the
+        gallery that changed.
+
+        Each event is published at once (a state without the earlier identities) and the status is rebuilt, so no
+        page request reads a name the gallery no longer backs. Capture, detection, tracking, zones and incidents never
+        wait for the load."""
+        face = self._face
+        if face is None or face.gallery is None:
+            return
+        event = face.gallery.poll()
+        if event is None:
+            return
+        if isinstance(event, Changed):
+            self._gallery_problem = GALLERY_CHANGED
+            face.worker.discard_pending()
+            if face.capture is not None:
+                face.capture.abandon()
+        elif isinstance(event, Failed):
+            self._gallery_problem = f"{GALLERY_NOT_LOADED}:{event.label}"
+        else:
+            self._core.set_enrollment(event.enrollment)
+            face.identities = event.identities
+            self._gallery_problem = GALLERY_CHANGED_EXPERIMENT if face.experiment is not None else event.problem
+        self._core.set_face_recognition(self._face_capability())
+        self._handle(self._core.tick(self._capture.connected))
+        self._refresh_status(force=True)
+
+    def _face_capability(self) -> Capability:
+        """What face recognition is now: off (the operator's, D99), unavailable (E1: no usable gallery in effect) or
+        available."""
+        if not self._face_on:
+            return Capability.DISABLED
+        return Capability.AVAILABLE if self._gallery_problem is None else Capability.UNAVAILABLE
+
     # ------------------------------------------------------------ D99: features turned on and off at runtime
 
     def _apply_features(self) -> None:
@@ -722,7 +784,7 @@ class DemoRuntime:
         name, on = change.feature, change.on
         if name == "face" and self._face is not None and on != self._face_on:
             self._face_on = on
-            self._core.set_face_recognition(Capability.AVAILABLE if on else Capability.DISABLED)
+            self._core.set_face_recognition(self._face_capability())  # E1: on is unavailable without a usable gallery
             if not on:
                 self._face.worker.discard_pending()
             return True
@@ -851,7 +913,8 @@ class DemoRuntime:
                 # part 28: references to this frame's pictures (its working copy and, on route B, the decoded picture)
                 # and the tracker's people on it, replacing the previous frame's: what a zoom or a scan may pin
                 self._pins.latest(frame, captured.image, captured.full, result.persons)
-            if self._face is not None and self._face_on:  # D99: not offered while turned off
+            # D99: not offered while turned off; E1: nor while no usable gallery is in effect
+            if self._face is not None and self._face_on and self._gallery_problem is None:
                 # route B: the decoded picture the working copy was made from (the worker copies its windows only)
                 picture = captured.image if captured.full is None else captured.full
                 tick = self._face.worker.consider(frame, result.persons, picture)  # copies it if offered
@@ -1254,9 +1317,10 @@ class DemoRuntime:
             state = Capability.DISABLED if self._face_problem is None else Capability.UNAVAILABLE
             return {"state": state.value, "problem": self._face_problem}
         retention = self._core.retention_numbers  # part 28: the rule this core applies; None without track retention
+        gallery = self._face.gallery
         return {
-            "state": (Capability.AVAILABLE if self._face_on else Capability.DISABLED).value,
-            "problem": None,
+            "state": self._face_capability().value,
+            "problem": self._gallery_problem,  # E1: why recognition is unavailable; None while it is not
             **({} if self._face_on else {"paused": True}),  # D99: turned off in Features; loaded, not analysing
             "validation_run": self._face.validation_run,
             **({"detection": self._face.detection} if self._face.detection != DETECTION_DEEPFACE else {}),
@@ -1280,6 +1344,11 @@ class DemoRuntime:
                         "dropped": self.counters["identity_records_dropped"], "limit": MAX_IDENTITY_RECORDS},
             # part 28, --identity-retention runs only: the page-read timing's counts (measurement only)
             **({"page_reads": self._page_reads.numbers()} if self._page_reads is not None else {}),
+            # beta.2 E1, only once the gallery changed during this run: which gallery is in effect (the startup's is
+            # 1), how often the one on disk was found changed, loads that failed, and whether one is under way
+            **({"gallery": {"generation": gallery.generation, "changes": gallery.changes,
+                            "load_failures": gallery.failures, "loading": gallery.loading}}
+               if gallery is not None and gallery.changes else {}),
         }
 
     def _notification_status(self) -> dict[str, Any]:
@@ -2071,7 +2140,16 @@ def assemble(
                                      policy=policy, weights_dir=face_weights, artifacts=artifacts)
         if problem is not None:
             raise StartupRefused(f"face_not_admitted: {problem}")
-        gallery, face_problem = open_gallery(devices.identity_store(options.face.identity_dir), options.face.secret)
+        gallery_store = devices.identity_store(options.face.identity_dir)
+        # Beta.2 E1: which gallery file is about to be read, taken first: a change between this and the read is then
+        # found by the run's first step, never missed. A stand-in store without a fingerprint is read once, as before.
+        gallery_fingerprint = getattr(gallery_store, "fingerprint", None)
+        if gallery_fingerprint is not None:
+            try:
+                gallery_in_effect = gallery_fingerprint()
+            except OSError:
+                gallery_in_effect = UNREADABLE
+        gallery, face_problem = open_gallery(gallery_store, options.face.secret)
         shadow, experiment_capture = _experiment(options.face, gallery, devices, config.identity.match_threshold)
     startup: dict[str, Any] = {"memory_policy": policy.labels()}
     if artifacts is not None:  # part 41: said in the run's own first line: files identified, nothing validated
@@ -2270,12 +2348,22 @@ def assemble(
                         pending_max_age_ns=config.identity.face_pending_max_age_ns,
                         prepare=lambda frame, persons, image: prepare_windows(frame, persons, image, resize=resize,
                                                                                settings=settings))
+                follower = None
+                if gallery_fingerprint is not None:  # E1: the run follows the gallery; its loads check what startup did
+                    def usable(document: GalleryDocument) -> str | None:
+                        difference = (static_difference(document.compatibility)
+                                      or backend.compatibility().first_difference(document.compatibility))
+                        return None if difference is None else f"gallery_incompatible:{difference}"
+
+                    follower = GalleryFollower(gallery_store, options.face.secret, gallery_in_effect, usable=usable,
+                                               monotonic_ns=clock.monotonic_ns)
                 face = FaceRuntime(worker, len(gallery.identities), options.face.validation_run,
                                    comparator is not None, options.face.detection, shadow, experiment_capture,
                                    config.identity.continuity_policy() if options.face.continuity else None,
                                    options.face.landmark_diagnostic, windows,
                                    lives=route_b and shadow is not None,
-                                   retention=config.identity.retention_policy() if options.face.retention else None)
+                                   retention=config.identity.retention_policy() if options.face.retention else None,
+                                   gallery=follower)
             startup["face_problem"] = face_problem
 
         slot = LatestFrame()

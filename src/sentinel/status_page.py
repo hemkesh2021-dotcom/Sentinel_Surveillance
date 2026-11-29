@@ -1564,6 +1564,19 @@ def _faces(status: Mapping[str, Any]) -> str:
                     "Core monitoring continues.")
         elif state == "disabled":
             title, text, glyph = "Face recognition is off.", "This run does not use face recognition.", "off"
+        elif str(face.get("problem") or "").startswith("gallery_changed"):  # beta.2 E1: revoked, purged or enrolled
+            title, glyph = "Face recognition is paused: the enrollment changed.", "clock"
+            problem = str(face.get("problem"))
+            cleared = ("The enrollment was changed while this run was going (a revocation, a purge or another "
+                       "enrollment). Earlier recognition is cleared, and nobody is shown as recognized ")
+            if problem == "gallery_changed_loading":
+                text = cleared + "until the current enrollment is loaded. Core monitoring continues."
+            elif problem == "gallery_changed_experiment_run":
+                text = cleared + ("for the rest of this run: its enrollment experiment was set up against the earlier "
+                                  "enrollment. Core monitoring continues.")
+            else:
+                text = cleared + (f"until it is: the current enrollment could not be loaded "
+                                  f"({problem.partition(':')[2] or 'no reason reported'}). Core monitoring continues.")
         else:
             title, glyph = "Face recognition is unavailable:", "crit"
             text = f"{face.get('problem') or 'not working'}."

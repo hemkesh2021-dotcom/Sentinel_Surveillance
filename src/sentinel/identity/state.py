@@ -256,6 +256,13 @@ class IdentityResolver:
         for table in (self._votes, self._last_note, self._broken):
             table.clear()  # the tracks' lives stay: they are the tracker's facts, not face evidence
 
+    def set_enrollment(self, enrollment: Enrollment | None) -> None:
+        """Beta.2 E1: the gallery changed while the runtime runs (a revocation, a purge, another enrollment). Every vote,
+        note and break goes with the gallery it was decided against, and from here every face is decided against
+        ``enrollment`` alone: an identity it does not hold can never be voted for, so never shown, again."""
+        self._enrollment = enrollment
+        self.forget_all()
+
     def diagnostic_similarity(self, embedding: Sequence[float]) -> float | None:
         """D87: the best cosine similarity of an embedding to the enrollment, exactly as a vote computes it
         (``best_match``), for a diagnostic comparison. Read only: no vote, note, counter or state changes. None when

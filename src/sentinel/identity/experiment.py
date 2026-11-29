@@ -216,6 +216,7 @@ class Capture:
     _embeddings: list[array] = field(default_factory=list, repr=False)  # never printed
     dropped_over_cap: int = 0
     finished: dict[str, Any] | None = None
+    abandoned: bool = False  # beta.2 E1: the original gallery changed during the run
 
     def __post_init__(self) -> None:
         check_consent_date(self.consent_date)  # ValueError unless YYYY-MM-DD, before anything is collected
@@ -228,9 +229,17 @@ class Capture:
     def kept(self) -> int:
         return len(self._times)
 
+    def abandon(self) -> None:
+        """Beta.2 E1: the original gallery changed during the run (a revocation, a purge). The faces collected so far
+        were of the person it enrolled: they are discarded at once and no further one is kept, so the end writes no
+        working gallery (``too_few_faces``, with none kept)."""
+        self.abandoned = True
+        self._times.clear()
+        self._embeddings.clear()
+
     def offer(self, frame_ns: int, embedding: Sequence[float], **_frame: Any) -> None:
         """One compared face of the only person (the frame's other numbers are a raw capture's, unused here)."""
-        if self.finished is not None:
+        if self.finished is not None or self.abandoned:
             return
         if len(self._times) >= CAPTURE_MAX:
             self.dropped_over_cap += 1
@@ -332,6 +341,7 @@ class RawCapture:
     dropped_over_cap: int = 0
     dropped_other_boot: int = 0
     finished: dict[str, Any] | None = None
+    abandoned: bool = False  # beta.2 E1: the original gallery changed during the run
 
     def __post_init__(self) -> None:
         check_consent_date(self.consent_date)
@@ -346,7 +356,7 @@ class RawCapture:
 
     def offer(self, frame_ns: int, embedding: Sequence[float], *, frame_seq: int | None = None,
               stream_epoch: int | None = None, track_id: int | None = None, boot_id: str | None = None) -> None:
-        if self.finished is not None:
+        if self.finished is not None or self.abandoned:
             return
         if self.boot_id is None:
             self.boot_id = boot_id
@@ -358,6 +368,12 @@ class RawCapture:
             return
         self._faces.append({"t": int(frame_ns), "seq": frame_seq, "epoch": stream_epoch, "track": track_id,
                             "e": array("d", embedding)})  # 600 faces of 512 doubles: about 2.5 MB, as Capture
+
+    def abandon(self) -> None:
+        """Beta.2 E1: the original gallery changed during the run (a revocation, a purge): the faces kept so far are
+        discarded at once and no further one is kept, so the end seals nothing (``no_faces``)."""
+        self.abandoned = True
+        self._faces.clear()
 
     def finish(self) -> dict[str, Any]:
         """Seal once and read back; the report is counts and fixed labels only. Never raises; the faces are discarded."""

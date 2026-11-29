@@ -252,8 +252,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-modcd1ad9d-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-modcd1ad9d-r10.tar.gz && cd sentinel-personal-beta-949da67-modcd1ad9d-r10
+sha256sum -c sentinel-personal-beta-949da67-modb02e6a8-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-modb02e6a8-r10.tar.gz && cd sentinel-personal-beta-949da67-modb02e6a8-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -466,7 +466,11 @@ No name is stored anywhere.
 At most 8 photos; at least 2 must pass (one clear face each, and they must agree with each other). The face model
 runs on the CPU for a few seconds per photo. To withdraw: `bash identity.sh list`, then
 `bash identity.sh revoke idn-…`; to delete everything: `bash identity.sh purge --yes` (it needs no
-python3-cryptography; `uninstall.sh --delete-data` deletes it too, section 11). The enrollment records the
+python3-cryptography; `uninstall.sh --delete-data` deletes it too, section 11). A launch that is running follows
+either within about a second: its Recognition panel shows "Face recognition is paused: the enrollment changed" and
+lists nobody until it has loaded the enrollment as it is now, and the withdrawn identity is not recognized again in
+that launch (shown on synthetic tests only; not yet tried with a camera). The cases already recorded are not changed.
+The enrollment records the
 versions of the face libraries: if the Python environment is ever rebuilt with other versions, enrol again.
 
 ## 7. Settings, zones and the optional features

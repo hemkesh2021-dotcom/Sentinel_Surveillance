@@ -58,6 +58,11 @@ from sentinel.media.frames import FrameStamper
 from sentinel.storage.database import Database
 from sentinel.tracking.tracker import PersonTracker, RawTrack
 
+try:  # beta.2 E1: the runtime follows the sealed gallery (identity.follow); a tree before it reads the gallery once
+    from sentinel.identity.follow import GalleryFollower
+except ImportError:
+    GalleryFollower = None  # type: ignore[assignment,misc]
+
 HERE = Path(__file__).resolve().parent
 A_ID = "synthetic-A"
 A_LABEL = "synthetic-A-label"
@@ -336,6 +341,8 @@ class Step:
     labels: dict[int, str | None]  # chat's occupants view: track -> the enrolment label it would say
     end_ns: int = 0  # the clock after this step: from here these rows hold, until the next step's end
     status_rows: list[dict[str, Any]] = field(default_factory=list)  # what a page request would read after this step
+    face: dict[str, Any] = field(default_factory=dict)  # the status's face component after this step: state, problem
+    tracked: int = 0  # people in the runtime's published state after this step (core monitoring's own output)
 
 
 @dataclass
@@ -360,7 +367,13 @@ class World:
 
     def __init__(self, name: str, mode: str, *, fps: int = 10, latency_s: float = 0.7, start_mono_ns: int = NS,
                  work: Path, clock_read_ns: int = 0, tracker_lag_ns: int = 0,
-                 status_refresh_s: float = 0.0, latency_for: Any = None) -> None:
+                 status_refresh_s: float = 0.0, latency_for: Any = None, gallery: Any = None,
+                 labels: dict[str, str] | None = None, config: dict[str, Any] | None = None,
+                 capture: Any = None, gallery_retry_s: float | None = None, feature_controls: bool = False) -> None:
+        """``gallery`` (beta.2 E1): (an IdentityStore, its Secret): the enrollment is read from that sealed gallery, as
+        ``sentinel run --face`` reads it, and the runtime follows the gallery file where the tree can (GalleryFollower).
+        ``labels``: identity.display_labels. ``config``: further configuration sections (zones). ``capture``: a D91
+        capture experiment (identity.experiment) for the run."""
         assert mode in ("retention", "plain")
         self.run = Run(name, mode, fps, latency_s)
         self.retention = mode == "retention"
@@ -371,8 +384,8 @@ class World:
         self.origin_ns = self.run.origin_ns = self.clock.monotonic_ns()
         self.config = parse_config({
             "config_version": 1, "camera": {"id": "synthetic-cam"},
-            "identity": {"display_labels": {A_ID: A_LABEL}},
-            **({"capture": {"stream_profile": "main_single"}} if self.retention else {})})
+            "identity": {"display_labels": {A_ID: A_LABEL} if labels is None else labels},
+            **({"capture": {"stream_profile": "main_single"}} if self.retention else {}), **(config or {})})
         self.slot = LatestFrame()
         self.capture = FakeCapture(self.clock)
         base = Path(work)
@@ -386,6 +399,17 @@ class World:
         self._current: int | None = None
         self._lock = threading.Lock()
         identity = self.config.identity
+        enrollment, enrolled, self.follower = ENROLLMENT, 1, None
+        if gallery is not None:
+            store, secret = gallery
+            fingerprint = store.fingerprint() if hasattr(store, "fingerprint") else None  # before it is read
+            document = store.load(secret)
+            enrollment, enrolled = document.enrollment(), len(document.identities)
+            if GalleryFollower is not None:
+                self.follower = GalleryFollower(
+                    store, secret, fingerprint, monotonic_ns=self.clock.monotonic_ns,
+                    **({} if gallery_retry_s is None else {"retry_ns": round(gallery_retry_s * NS)}))
+        followed = {} if self.follower is None else {"gallery": self.follower}
         if self.retention:
             settings = WindowSettings(head_fraction=identity.head_fraction)
             self.worker = FaceWorker(
@@ -393,21 +417,21 @@ class World:
                 interval_ns=identity.face_interval_ns, pending_max_age_ns=identity.face_pending_max_age_ns,
                 prepare=lambda frame, persons, image: prepare_windows(frame, persons, image, resize=fake_resize,
                                                                        settings=settings))
-            face = FaceRuntime(self.worker, 1, True, False, DETECTION_DEEPFACE, None, None, None, False, settings,
-                               lives=True, retention=identity.retention_policy())
+            face = FaceRuntime(self.worker, enrolled, True, False, DETECTION_DEEPFACE, None, capture, None, False,
+                               settings, lives=True, retention=identity.retention_policy(), **followed)
         else:
             self.worker = FaceWorker(
                 self._held(lambda frame, image: backend.faces(frame.key, frame.native_width, frame.native_height,
                                                                image)),
                 self.clock, interval_ns=identity.face_interval_ns,
                 pending_max_age_ns=identity.face_pending_max_age_ns)
-            face = FaceRuntime(self.worker, 1, False)
+            face = FaceRuntime(self.worker, enrolled, False, **followed)
         self.runtime = DemoRuntime(
             self.config, self.clock, capture=self.capture, slot=self.slot,
             incidents=IncidentService(self.db, self.clock, incidents=self.config.incidents,
                                       notifications=self.config.notifications),
-            tracker=PersonTracker(ScriptedTracker(self._tracker_work)), face=face, enrollment=ENROLLMENT,
-            status_refresh_s=status_refresh_s, chat=self.retention)
+            tracker=PersonTracker(ScriptedTracker(self._tracker_work)), face=face, enrollment=enrollment,
+            status_refresh_s=status_refresh_s, chat=self.retention, feature_controls=feature_controls)
         self.runtime.start()
         self.owner: dict[int, str] = {}
 
@@ -482,8 +506,17 @@ class World:
         rows = [{**row, "owner": self.owner.get(row["track_id"], "?")} for row in live_rows]
         occupants = self.runtime.occupants() if self.retention else None
         labels = {p["track_id"]: p["label"] for p in (occupants or {}).get("people", [])}
+        component = self.runtime.snapshot()["components"]["face"]
         self.run.steps.append(Step(self.t(ref.ingest_mono_ns), ref.ingest_mono_ns,
-                                   {d.track_id: d.owner for d in scene.dets}, rows, labels, end_ns, status_rows))
+                                   {d.track_id: d.owner for d in scene.dets}, rows, labels, end_ns, status_rows,
+                                   {"state": component.get("state"), "problem": component.get("problem")},
+                                   0 if state is None else len(state.people)))
+
+    def gallery_settled(self, timeout_s: float = 20.0) -> None:
+        """Beta.2 E1: wait for a gallery load under way to end (its own thread; the loop never waits for it), so that
+        the next frame's step finds its outcome. Without a follower, or with none under way, nothing happens."""
+        if self.follower is not None and not self.follower.wait(timeout_s):
+            raise RuntimeError("the gallery load did not end")
 
     def reconnect(self) -> None:
         """The camera's stream reconnects: a new stream epoch (media.frames.FrameStamper.connect)."""

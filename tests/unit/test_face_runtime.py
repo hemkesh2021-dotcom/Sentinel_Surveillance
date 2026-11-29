@@ -459,6 +459,65 @@ def test_startup_opens_a_gallery_sealed_with_the_real_helper(face_setup) -> None
                                                 load=lambda secret: wrong.load(Secret("another long passphrase"))))
 
 
+def test_a_run_started_by_assemble_follows_the_gallery_file(face_setup) -> None:
+    """Beta.2 E1 through ``assemble()`` (what ``sentinel run --face`` starts): the gallery file is identified before it is
+    read, the run follows it, and a gallery loaded later is checked as the startup's was (who is enrolled, and the
+    pipeline it was made with)."""
+    from plain_sealer import PlainSealer
+
+    store = IdentityStore(face_setup.tmp / "identity", PlainSealer())
+    store.ensure_directory()
+    other = GalleryIdentity(identity_id="idn-00000000000b", enrolled_utc=NOW, consent_date="2026-10-07",
+                            consent_scope=CONSENT_SCOPE, prototypes=GALLERY.identities[0].prototypes)
+    store.save(GALLERY.with_identity(other), SECRET)
+    assembly, _ = start(face_setup, store=store)
+    runtime = assembly.runtime
+    follower = runtime._face.gallery
+
+    def after_a_step(*, loaded: bool = False) -> dict[str, Any]:
+        if loaded:
+            assert follower.wait(10)
+        runtime.step(timeout_s=0)
+        return runtime.snapshot()["components"]["face"]
+
+    face = after_a_step()
+    assert (face["state"], face["problem"], face["identities_enrolled"]) == ("available", None, 2)
+    assert "gallery" not in face  # nothing changed: the status of a run is as it was
+
+    assert store.revoke("idn-00000000000b", SECRET) is True  # e.g. between the startup's read and the first frames
+    face = after_a_step()
+    assert (face["state"], face["problem"]) == ("unavailable", "gallery_changed_loading")
+    assert runtime.snapshot()["live"]["face_recognition"] == "unavailable"
+    face = after_a_step(loaded=True)
+    assert (face["state"], face["problem"], face["identities_enrolled"]) == ("available", None, 1)
+    assert face["gallery"] == {"generation": 2, "changes": 1, "load_failures": 0, "loading": False}
+
+    made_elsewhere = COMPAT.model_copy(update={"opencv_version": "4.12.0"})  # a gallery of another face pipeline
+    store.save(GalleryDocument(compatibility=made_elsewhere, identities=GALLERY.identities), SECRET)
+    assert after_a_step()["problem"] == "gallery_changed_loading"
+    face = after_a_step(loaded=True)
+    assert (face["state"], face["problem"]) == ("unavailable", "gallery_incompatible:opencv_version")
+    assert "face recognition unavailable (gallery_incompatible:opencv_version)" in runtime.snapshot()["degraded"]
+
+    store.save(GALLERY, SECRET)
+    after_a_step()
+    assert after_a_step(loaded=True)["state"] == "available"
+    assert store.revoke("idn-00000000000a", SECRET) is True  # the last identity
+    after_a_step()
+    face = after_a_step(loaded=True)
+    assert (face["state"], face["problem"], face["identities_enrolled"]) == ("unavailable", "no_identities_enrolled", 0)
+    runtime.shutdown()
+    assembly.database.close()
+
+
+def test_a_stand_in_store_without_a_fingerprint_is_read_once_as_before(face_setup) -> None:
+    assembly, _ = start(face_setup)
+    assert assembly.runtime._face.gallery is None
+    assembly.runtime.step(timeout_s=0)
+    assert "gallery" not in assembly.runtime.snapshot()["components"]["face"]
+    assembly.database.close()
+
+
 # ---------------------------------------------------------------- the CLI's secret
 
 

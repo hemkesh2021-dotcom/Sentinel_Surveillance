@@ -388,6 +388,7 @@ class EdgeCore:
         self._scene_on = True  # D99: scene analysis turned off at runtime (the lane paused, nothing held)
         self._queued_evidence: list[Evidence] = []  # D99: skipped by turning scene analysis off; routed next step
         self._face_on_since_ns = 0  # D99: face recognition last turned on at runtime (0: on since the start, if at all)
+        self._gallery_since_ns = 0  # beta.2 E1: the gallery in effect was put in effect then (0: the startup's)
         self._face_result_max_age_ns = identity.face_result_max_age_ns
         self.face_counters: Counter[str] = Counter()  # face results: applied or rejected, and why
         self._reported: dict[TrackKey, tuple[str, str | None, str | None]] = {}
@@ -455,6 +456,21 @@ class EdgeCore:
             self._retention.forget_all(self._clock.mono().ns)
         if capability is Capability.AVAILABLE:
             self._face_on_since_ns = self._clock.mono().ns
+
+    def set_enrollment(self, enrollment: Enrollment | None) -> None:
+        """Beta.2 E1: the gallery changed while the runtime runs (a revocation, a purge, another enrollment), and this is
+        the one now on disk (None: nobody is enrolled). Everything decided against the earlier gallery ends here: every
+        vote, note and break (IdentityResolver.set_enrollment), every established association and its remembered end
+        (track retention), and every face result still on its way, since a result for a frame from before this moment is
+        rejected whenever it arrives (``rejected_gallery_changed``): its faces were sampled while the earlier gallery
+        was the one in effect. Every track starts unresolved and is decided against ``enrollment`` alone, so an identity
+        it does not hold cannot be shown again. The caller keeps face recognition unavailable (set_face_recognition)
+        from the moment it finds the gallery changed until it calls this with the gallery it loaded."""
+        now_ns = self._clock.mono().ns
+        self._identities.set_enrollment(enrollment)
+        if self._retention is not None:
+            self._retention.forget_all(now_ns)
+        self._gallery_since_ns = now_ns
 
     def set_scene_analysis(self, on: bool) -> None:
         """D99: scene analysis turned off at runtime, or on again. Off: no new scene job (one in flight ends by its
@@ -535,8 +551,9 @@ class EdgeCore:
 
         Its faces are associated with those people only, and its votes carry that frame's time. It is
         rejected, and counted, when face recognition is not available, the analysis failed, the frame's
-        stream (camera, boot, run, epoch) is not the live one, the frame is from before face recognition
-        was last turned on (D99), or the frame is older than ``identity.face_result_max_age_s``. Votes for
+        stream (camera, boot, run, epoch) is not the live one, the frame is from before the gallery in effect
+        was loaded (beta.2 E1) or from before face recognition was last turned on (D99), or the frame is older
+        than ``identity.face_result_max_age_s``. Votes for
         tracks that are no longer current are dropped by the next ``_finish``; a person whose track has
         expired and come back since that frame gets no vote (identity.state.BEFORE_EXPIRY). With ``landmarks``
         (session 90, the landmark diagnostic) each person on an applied result also gets its landmark record from
@@ -557,6 +574,8 @@ class EdgeCore:
             outcome = "rejected_not_live"
         elif frame.boot_id != now.boot_id:
             outcome = "rejected_boot"
+        elif frame.ingest_mono_ns < self._gallery_since_ns:  # E1: sampled before the gallery in effect was loaded
+            outcome = "rejected_gallery_changed"
         elif frame.ingest_mono_ns < self._face_on_since_ns:  # D99: its frame is from before face was on again
             outcome = "ignored_face_unavailable"
         elif now.ns - frame.ingest_mono_ns > self._face_result_max_age_ns:
