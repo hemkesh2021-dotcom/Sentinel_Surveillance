@@ -1,7 +1,7 @@
 """The personal-beta package's launcher (start.sh, check.sh, stop.sh), driven as a tester would, with stand-ins.
 
-Nothing real is started: the runtime, the memory guard, sudo, systemctl, the process scan and llama-server are
-stand-ins made by this file; the camera address and the passphrase are invented strings. The launcher scripts
+Nothing real is started: the runtime, the memory guard, sudo, systemctl, loginctl and llama-server are stand-ins
+made by this file; the camera address and the passphrase are invented strings. The launcher scripts
 themselves are the package's own, with three substitutions that the shipped package does not have: the memory reading
 comes from a fixture file (one line of start.sh), whether the L4T driver library is there is asked of the synthetic
 device instead of the machine the tests run on (one condition of start.sh; only a Jetson has that file), and the
@@ -10,7 +10,9 @@ asset manifest lists small synthetic files. The package is then sealed again, so
 Covered: the offline check passes without credentials, sudo, the camera or a model, and each thing that is missing
 or refused stops it with what to do; nothing opens the camera unless START is typed; the address and the passphrase
 are asked for hidden, reach the runtime only through its environment, and are in no file and not on the terminal;
-a clean stop from the window and from stop.sh; the enrollment is checked before and after.
+a clean stop from the window and from stop.sh; the enrollment is checked before and after. With visual chat and a
+desktop running the launch names the desktop as its limit and changes nothing; the headless preparation is a step of
+its own (prepare-headless.sh), each privileged step on its own typed word, and its restore undoes only what it did.
 
 A pass here says the launcher's own logic behaves as written with stand-ins. It is not a launch.
 """
@@ -31,7 +33,7 @@ import time
 from pathlib import Path
 
 import pytest
-from beta_install_fixture import World, beta1_installation, said, stop_leftovers, tree
+from beta_install_fixture import REPO, World, beta1_installation, said, stop_leftovers, tree
 
 URL = "rtsp://tester:s3cret-pw@10.9.8.7:554/main-stream-XYZ"
 PASSPHRASE = "an-invented-Passphrase-987"
@@ -169,14 +171,21 @@ ROUTE_ADMITTED = "\n".join((
     "chat_validation_run_allowed=True", "resource_validation=pending", "admission_check=as_expected_for_device_artifacts")) + "\n"
 
 PYTHON3 = r'''#!/bin/bash
-# Stand-in for python3 on the PATH: the process scan never looks at, or closes, a real process here.
-for argument in "$@"; do
-  if [[ "$argument" == */lib/hostprep.py ]]; then
-    echo "stand-in scan: nothing real is listed or closed ($*)" | sed 's/ -I -B .*hostprep.py//'
-    case " $* " in *" scan "*) exit "$(cat "$FIXTURE/scan.rc")" ;; *" close "*) echo closed >> "$FIXTURE/calls.log"; exit 0 ;; *) exit 0 ;; esac
-  fi
-done
+# Stand-in for python3 on the PATH: the system interpreter, as the device has it.
 exec "$REAL_SYSTEM_PYTHON" "$@"
+'''
+# Stand-in for loginctl: the logged-in sessions of the synthetic device, from the fixture file "sessions" (one line per
+# session: its number, then its Name, Type and State); "loginctl.rc" other than 0 makes the listing fail.
+LOGINCTL = r'''#!/bin/bash
+echo "loginctl $*" >> "$FIXTURE/loginctl.log"
+[ "$(cat "$FIXTURE/loginctl.rc")" = 0 ] || exit 1
+case "$1" in
+  list-sessions) while read -r id name type state; do [ -n "$id" ] && echo "$id 1000 $name seat0 tty2"; done < "$FIXTURE/sessions" ;;
+  show-session) while read -r id name type state; do
+                  [ "$id" = "$2" ] && printf 'Name=%s\nType=%s\nState=%s\nClass=user\n' "$name" "$type" "$state"
+                done < "$FIXTURE/sessions" ;;
+esac
+exit 0
 '''
 
 
@@ -203,7 +212,7 @@ class Launch(World):
     def __init__(self, tmp: Path) -> None:
         super().__init__(tmp)
         self.terminals: list = []  # every launcher started on a terminal by this device's test
-        for script in ("start.sh", "build-engine.sh"):  # the memory reading of both comes from the fixture file
+        for script in ("start.sh", "build-engine.sh", "prepare-headless.sh"):  # the memory reading comes from the fixture file
             text = (self.package / script).read_text()
             assert text.count("MEMINFO=/proc/meminfo\n") == 1
             (self.package / script).write_text(text.replace("MEMINFO=/proc/meminfo\n", f'MEMINFO="{tmp}/meminfo"\n'))
@@ -268,10 +277,11 @@ class Launch(World):
         self.command("sudo", 'echo "sudo $*" >> "$FIXTURE/calls.log"; exit 0')
         self.command("systemctl", 'echo "systemctl $*" >> "$FIXTURE/calls.log"; [ "$1" = is-active ] && cat "$FIXTURE/desktop"; exit 0')
         self.command("pgrep", "exit 1")
+        self.script(self.bin / "loginctl", LOGINCTL)
         self.command("ss", "exit 0")
         self.command("sync", "exit 0")
         for name, text in (("meminfo", "MemTotal: 7802736 kB\nMemFree: 6300000 kB\nMemAvailable: 6600000 kB\n"),
-                           ("admission.out", ADMITTED), ("admission.rc", "0\n"), ("scan.rc", "0\n"), ("desktop", "inactive\n"),
+                           ("admission.out", ADMITTED), ("admission.rc", "0\n"), ("desktop", "inactive\n"), ("sessions", ""), ("loginctl.rc", "0\n"),
                            ("llama.commit", COMMIT[:9] + "\n"), ("calls.log", ""),
                            # the stand-in build steps and the environment's installed versions (the device-artifacts route)
                            ("environment.json", json.dumps(ENVIRONMENT)), ("export.rc", "0\n"), ("llama.head", COMMIT + "\n"),
@@ -361,7 +371,8 @@ class Launch(World):
 
 
 class Terminal:
-    """start.sh on a pseudo-terminal, as in an SSH shell: prompts are read, answers are typed.
+    """start.sh (or another of the package's interactive scripts) on a pseudo-terminal, as in an SSH shell: prompts are
+    read, answers are typed.
 
     The launcher starts with SIGHUP, SIGINT, SIGQUIT and SIGTERM as a login shell has them (at their default, not
     ignored), whatever the test runner inherited: under nohup SIGHUP is ignored, a background job of a script has
@@ -370,7 +381,7 @@ class Terminal:
     when its test ends (``end_terminals``), so a test that fails half-way leaves no process, and no process object,
     behind."""
 
-    def __init__(self, launch: Launch, *args: str, hangup_ignored: bool = False) -> None:
+    def __init__(self, launch: Launch, *args: str, hangup_ignored: bool = False, script: str = "start.sh") -> None:
         self.master, slave = pty.openpty()
         hangup = signal.SIG_IGN if hangup_ignored else signal.SIG_DFL
 
@@ -379,7 +390,7 @@ class Terminal:
                 signal.signal(number, signal.SIG_DFL)
             signal.signal(signal.SIGHUP, hangup)
 
-        self.process = subprocess.Popen(["bash", str(launch.installed / "start.sh"), *args], stdin=slave, stdout=slave,
+        self.process = subprocess.Popen(["bash", str(launch.installed / script), *args], stdin=slave, stdout=slave,
                                         stderr=slave, env=launch.env, cwd=launch.tmp, start_new_session=True,
                                         preexec_fn=as_a_login_shell_has_them)
         os.close(slave)
@@ -589,11 +600,8 @@ def test_whatever_is_missing_or_refused_stops_the_check_and_the_launch_with_what
 
 # ---------------------------------------------------------------- the launch
 
-def to_the_start_prompt(terminal: Terminal, prepare: bool = False) -> None:
+def to_the_start_prompt(terminal: Terminal) -> None:
     assert terminal.wait_for(r"What opens the camera : only typing START"), terminal.text()
-    if prepare:
-        assert terminal.wait_for(r"type PREPARE to do that now"), terminal.text()
-        terminal.type("PREPARE")
     assert terminal.wait_for(r"camera MAIN-stream URL \(hidden, never saved\): "), terminal.text()
     terminal.type(URL)
     assert terminal.wait_for(r"gallery passphrase \(hidden, never saved\): "), terminal.text()
@@ -615,10 +623,10 @@ def test_the_camera_is_not_opened_unless_start_is_typed(launch: Launch, answer: 
 
 
 def test_start_launches_once_and_the_secrets_reach_only_the_runtimes_environment(launch: Launch) -> None:
-    launch.fixture("desktop", "active\n")  # a device with a desktop: PREPARE is offered and typed
+    # a headless device (no desktop runs), as visual chat needs: the launch reads that, and prepares nothing
     before = hashlib.sha256((launch.data / "identity/gallery.sealed").read_bytes()).hexdigest()
     terminal = Terminal(launch)
-    to_the_start_prompt(terminal, prepare=True)
+    to_the_start_prompt(terminal)
     assert not (launch.tmp / "runtime.json").exists()  # still nothing started: START has not been typed
     terminal.type("START")
     assert terminal.wait_for(r"Start nothing else on this device until OBS_exit"), terminal.text()
@@ -645,12 +653,10 @@ def test_start_launches_once_and_the_secrets_reach_only_the_runtimes_environment
     assert "kind=live_observation_validates_nothing" in record and "package=sentinel-personal-beta-949da67" in record
     assert "ended_by=you" in record and "enrollment=unchanged" in record
     assert hashlib.sha256((launch.data / "identity/gallery.sealed").read_bytes()).hexdigest() == before
-    calls = launch.calls()
-    assert calls.index("sudo systemctl stop display-manager") < calls.index("sudo sysctl -w vm.drop_caches=1")
-    assert calls[-1] == "sudo systemctl start display-manager"  # the desktop comes back when the run has ended
-    assert not (observation / "guard.pid").exists()
-    desktop = (observation / "desktop.txt").read_text()
-    assert desktop.index("stopped_by_launcher") < desktop.index("restart=ok")  # recorded as it happened
+    calls = launch.calls()  # the desktop's state was read, before READY and again after START; nothing else was done
+    assert calls and set(calls) == {"systemctl is-active display-manager"} and len(calls) >= 2, calls
+    assert not (observation / "guard.pid").exists() and not (observation / "desktop.txt").exists()
+    assert "display_manager_stopped_by_launcher=0" in record
     assert (observation / "after-guard.txt").read_text() == "RESIDUE=none\n" and "runtime_after_guard=none" in text
     recorded = (observation / "processes.txt").read_text().split()  # what descended from this run's guard, by number
     assert recorded and recorded[0].isdigit() and recorded[1].isdigit()
@@ -673,46 +679,222 @@ def test_a_wrong_address_or_an_empty_passphrase_stops_before_the_start_prompt_an
     assert "s3cret-pw" not in text and launch.secrets_in_files() == [] and not (launch.tmp / "runtime.json").exists()
 
 
-def test_declining_close_or_prepare_stops_without_closing_preparing_or_opening_anything(launch: Launch) -> None:
-    launch.fixture("scan.rc", "3\n")  # optional processes run
-    terminal = Terminal(launch)
-    assert terminal.wait_for(r"type CLOSE to close the processes listed")
-    terminal.type("")
-    assert terminal.finish() == 1 and "nothing was closed: the run needs them closed" in terminal.text()
-    assert "closed" not in launch.calls()
-    launch.fixture("scan.rc", "0\n")
+@pytest.mark.parametrize("memory", ["enough", "short"])
+def test_with_visual_chat_an_active_desktop_is_named_as_the_limit_and_nothing_is_closed_stopped_or_waited_for(
+        launch: Launch, memory: str) -> None:
+    """Review O2: the launch no longer offers CLOSE or PREPARE. An active desktop is a blocker of its own: it is named
+    as what limits the launch, with the one step for it (the separate headless preparation); no wait is offered for
+    it, and nothing is closed, stopped, dropped or asked of sudo. Programs that the accepted launcher closed by name
+    (an editor's server, Codex) are not looked for at all."""
     launch.fixture("desktop", "active\n")
-    time.sleep(1.1)  # observation folders are named by the second: a second launch in the same one cannot make its own
-    terminal = Terminal(launch)
-    assert terminal.wait_for(r"type PREPARE to do that now")
-    terminal.type("")
-    assert terminal.finish() == 1
-    assert "not prepared; the desktop and the page cache were left as they were" in terminal.text()
-    assert not any(call.startswith("sudo") for call in launch.calls())
-    assert not (launch.tmp / "runtime.json").exists()
-
-
-def test_a_shell_inside_the_desktop_is_told_to_use_ssh_before_prepare_would_stop_it(launch: Launch) -> None:
-    launch.fixture("desktop", "active\n")
-    launch.env["XDG_SESSION_TYPE"] = "wayland"
-    # memory too short for the launch without visual chat too (the guard's start conditions): nothing to offer
-    launch.fixture("meminfo", "MemTotal: 7802736 kB\nMemFree: 2000000 kB\nMemAvailable: 6600000 kB\n")
+    if memory == "short":  # the memory is short too: the desktop is still the one step named, and no wait is offered
+        launch.fixture("meminfo", "MemTotal: 7802736 kB\nMemFree: 4000000 kB\nMemAvailable: 6600000 kB\n")
     terminal = Terminal(launch)
     assert terminal.finish() == 1
-    assert "this shell runs inside the desktop that PREPARE would stop" in terminal.text()
-    assert "LIGHTER" not in terminal.text()
-    assert not any(call.startswith("sudo") for call in launch.calls())
-    # the lighter launch fits: it is offered there, and Enter still stops with the same advice, nothing done
-    time.sleep(1.1)
+    text = terminal.text()
+    assert "NOT READY: visual chat needs a headless session, and the desktop (display-manager) is active" in text, text
+    assert re.search(r"desktop session \(display-manager\) +active +needs none running +LIMITING", text), text
+    if memory == "short":
+        assert "MemFree 4096000000 B is below the launch floor 5680693248 B" in text
+        assert re.search(r"MemFree +4096000000 B +needs at least 5680693248 B +LIMITING", text), text
+    else:
+        assert re.search(r"MemFree +6451200000 B +needs at least 5680693248 B +ok", text), text
+    assert f"The one step for the desktop: from a plain SSH shell (not inside the desktop), bash {launch.installed}/prepare-headless.sh." in text
+    assert "STOP: not ready: visual chat needs a headless session" in text and "The camera was not opened." in text
+    for never in ("type WAIT", "type CLOSE", "type PREPARE", "type LIGHTER", "camera MAIN-stream URL", "type START"):
+        assert never not in text, never
+    # no lighter profile is validated in the shipped package: none is offered, and the reason is given for each
+    assert "No lighter profile is offered:" in text
+    assert "face-without-chat (core,face): not validated on the target hardware (no supervised comparison" in text
+    assert set(launch.calls()) == {"systemctl is-active display-manager"}  # read, never changed
+    assert launch.observations() == [] and not (launch.tmp / "runtime.json").exists()
+
+
+def test_with_visual_chat_and_no_desktop_a_shortage_is_waited_for_and_never_prepared(launch: Launch) -> None:
+    """Without a desktop, a shortage of memory for visual chat is a passing one: the readings name the limiting one,
+    WAIT is offered, and READY returns control to the operator, who still types START."""
+    launch.fixture("meminfo", "MemTotal: 7802736 kB\nMemFree: 4000000 kB\nMemAvailable: 6600000 kB\n")
+    terminal = Terminal(launch)
+    assert terminal.wait_for(r"NOT READY: MemFree 4096000000 B is below the launch floor 5680693248 B"), terminal.text()
+    assert terminal.wait_for(r"desktop session \(display-manager\) +inactive +needs none running +ok"), terminal.text()
+    assert terminal.wait_for(r"type WAIT to wait for memory \(at most 300 s; a fresh reading every 5 s\), or press Enter to stop: ")
+    terminal.type("WAIT")
+    assert terminal.wait_for(r"Waiting for memory"), terminal.text()
     launch.fixture("meminfo", "MemTotal: 7802736 kB\nMemFree: 6300000 kB\nMemAvailable: 6600000 kB\n")
-    terminal = Terminal(launch)
-    assert terminal.wait_for(r"PREPARE cannot be done from here: this shell runs inside the desktop"), terminal.text()
-    assert terminal.wait_for(r"type LIGHTER to launch without visual chat this once, or press Enter to stop: ")
+    assert terminal.wait_for(r"READY: memory is sufficient for this launch on a fresh reading", 20), terminal.text()
+    assert terminal.wait_for(r"camera MAIN-stream URL \(hidden, never saved\): ")
     terminal.type("")
-    assert terminal.finish() == 1
-    assert "STOP: this shell runs inside the desktop that PREPARE would stop" in terminal.text()
-    assert not any(call.startswith("sudo") for call in launch.calls())
+    assert terminal.wait_for(r"gallery passphrase \(hidden, never saved\): ")
+    terminal.type(PASSPHRASE)
+    assert terminal.finish() == 1 and "that is not an rtsp:// URL" in terminal.text()
+    assert not any(call.startswith(("sudo", "closed")) for call in launch.calls()), launch.calls()
     assert not (launch.tmp / "runtime.json").exists()
+
+
+def test_the_launcher_holds_no_preparation_and_no_list_of_programs_to_close() -> None:
+    """Review O2: the named-process termination list and the refusal by a program's name are gone from the package,
+    and no launch step can stop a desktop, drop a cache or ask for sudo."""
+    package = REPO / "packaging/beta-install"
+    assert not (package / "lib/hostprep.py").exists()
+    start = (package / "start.sh").read_text()
+    code = "\n".join(line for line in start.splitlines() if not line.lstrip().startswith("#"))
+    for never in ("sudo ", "systemctl stop", "systemctl start", "drop_caches", "hostprep", "pkill", "killall"):
+        assert never not in code, never
+    for word in ("CLOSE", "PREPARE"):  # the accepted launcher's two typed words
+        assert not re.search(rf"\b{word}\b", code), word
+    assert "systemctl is-active display-manager" in code  # the desktop is only read
+    for name in ("claude", "codex", "vscode", "update-manager", "xfce4-session", "vncserver"):
+        assert name not in code.lower(), name
+
+
+# ---------------------------------------------------------------- the headless preparation: a step of its own
+
+
+def headless(launch: Launch, *args: str) -> Terminal:
+    return Terminal(launch, *args, script="prepare-headless.sh")
+
+
+def recorded_headless(launch: Launch) -> list[str]:
+    path = launch.data / "observe/headless-preparation.txt"
+    return [line.split(" utc=")[0] for line in path.read_text().splitlines()] if path.exists() else []
+
+
+def test_the_headless_preparation_previews_the_sessions_and_changes_nothing_unless_each_word_is_typed(
+        launch: Launch) -> None:
+    launch.fixture("desktop", "active\n")
+    launch.fixture("sessions", "2 tester x11 active\n5 tester tty online\n")  # one graphical session, one text login
+    terminal = headless(launch)
+    assert terminal.wait_for(r"HEADLESS PREPARATION"), terminal.text()
+    assert terminal.wait_for(r"Memory now: MemFree 6451200000 B, MemAvailable 6758400000 B\.")
+    assert terminal.wait_for(r"STOP-DESKTOP would end these logged-in graphical sessions:")
+    assert terminal.wait_for(r"- session 2 of tester: x11, active")
+    assert terminal.wait_for(r"unsaved work in them is lost")
+    assert terminal.wait_for(r"type STOP-DESKTOP to stop it now \(sudo may ask your password\), or press Enter to leave it running: ")
+    assert "session 5" not in terminal.text()  # a text login does not end with the desktop
+    terminal.type("stop-desktop")  # only the word itself
+    assert terminal.wait_for(r"The desktop was left running\."), terminal.text()
+    assert terminal.wait_for(r"type DROP-CACHE to do that now \(sudo may ask your password\), or press Enter to skip it: ")
+    terminal.type("")
+    assert terminal.finish() == 0
+    assert "Done: nothing was changed." in terminal.text()
+    assert not any(call.startswith("sudo") for call in launch.calls()) and recorded_headless(launch) == []
+    # the sessions cannot be listed: it says to assume that every graphical session ends
+    launch.fixture("loginctl.rc", "1\n")
+    terminal = headless(launch)
+    assert terminal.wait_for(r"the sessions could not be listed \(loginctl\): assume that every graphical session"), terminal.text()
+    assert terminal.wait_for(r"type STOP-DESKTOP")
+    terminal.type("")
+    assert terminal.wait_for(r"type DROP-CACHE")
+    terminal.type("")
+    assert terminal.finish() == 0 and not any(call.startswith("sudo") for call in launch.calls())
+
+
+def test_headless_preparation_then_a_launch_then_restore_undoes_only_what_it_did(launch: Launch) -> None:
+    launch.fixture("desktop", "active\n")
+    launch.fixture("sessions", "2 tester wayland active\n")
+    terminal = headless(launch)
+    assert terminal.wait_for(r"type STOP-DESKTOP"), terminal.text()
+    terminal.type("STOP-DESKTOP")
+    assert terminal.wait_for(r"type DROP-CACHE"), terminal.text()
+    launch.fixture("desktop", "inactive\n")  # what the stop did
+    terminal.type("DROP-CACHE")
+    assert terminal.finish() == 0, terminal.text()
+    text = terminal.text()
+    assert "Done: the desktop was stopped; the page cache was dropped." in text
+    assert f"bash {launch.installed}/prepare-headless.sh --restore" in text
+    assert launch.calls() == ["systemctl is-active display-manager", "sudo -v", "sudo systemctl stop display-manager",
+                              "sudo -v", "sudo sysctl -w vm.drop_caches=1"], launch.calls()
+    assert recorded_headless(launch) == ["desktop_stop_requested", "desktop_stopped_by_prepare_headless",
+                                         "page_cache_dropped"]
+    assert (launch.data / "observe/headless-preparation.txt").stat().st_mode & 0o777 == 0o600
+    # the launch with visual chat is READY now, prepares nothing, and reminds that the desktop is still stopped
+    launch.fixture("calls.log", "")
+    terminal = Terminal(launch)
+    to_the_start_prompt(terminal)
+    terminal.type("START")
+    assert terminal.wait_for(r"Features this run started with:", 30), terminal.text()
+    # the restore is refused while the run goes on: a desktop starting now could take the memory the run needs
+    launch.command("pgrep", 'case " $* " in *" -f "*) exit 0 ;; esac; exit 1')
+    refused = headless(launch, "--restore")
+    assert refused.finish() == 1
+    assert "STOP: a Sentinel run is still going: restore the desktop after its OBS_exit" in refused.text()
+    launch.command("pgrep", "exit 1")
+    terminal.interrupt()
+    assert terminal.finish() == 0, terminal.text()
+    assert (f"The desktop is still stopped by prepare-headless.sh. To bring it back once nothing of this run is left: "
+            f"bash {launch.installed}/prepare-headless.sh --restore") in terminal.text()
+    assert not any(call.startswith("sudo") for call in launch.calls()), launch.calls()  # the launch asked nothing of sudo
+    # the restore, on its word
+    restore = headless(launch, "--restore")
+    assert restore.wait_for(r"this step stopped it"), restore.text()
+    assert restore.wait_for(r"type RESTORE to start it again now")
+    restore.type("RESTORE")
+    assert restore.finish() == 0 and "The desktop was started again." in restore.text()
+    assert launch.calls()[-2:] == ["sudo -v", "sudo systemctl start display-manager"]
+    assert recorded_headless(launch)[-1] == "desktop_restored"
+    # done once: a second restore starts nothing
+    launch.fixture("calls.log", "")
+    again = headless(launch, "--restore")
+    assert again.finish() == 0 and "nothing to restore" in again.text() and launch.calls() == []
+
+
+def test_the_restore_never_starts_a_desktop_it_did_not_stop_and_says_how_to_recover_a_failed_start(
+        launch: Launch) -> None:
+    # nothing recorded: the desktop was stopped by someone else (or never), and it is left alone
+    launch.fixture("desktop", "inactive\n")
+    terminal = headless(launch, "--restore")
+    assert terminal.finish() == 0
+    assert "This step has not stopped the desktop" in terminal.text() and "never starts a desktop it did not stop" in terminal.text()
+    assert launch.calls() == []
+    # stopped by this step, then started again by the owner: noted, nothing done
+    (launch.data / "observe").mkdir(parents=True, exist_ok=True)
+    (launch.data / "observe/headless-preparation.txt").write_text("desktop_stopped_by_prepare_headless utc=2026-11-30T01:00:00Z\n")
+    launch.fixture("desktop", "active\n")
+    terminal = headless(launch, "--restore")
+    assert terminal.finish() == 0 and "The desktop is running again already; nothing to do." in terminal.text()
+    assert not any(call.startswith("sudo") for call in launch.calls()) and recorded_headless(launch)[-1] == "desktop_found_running"
+    # stopped by this step, and its start fails: a recovery action, and the stop stays recorded as not undone
+    (launch.data / "observe/headless-preparation.txt").write_text("desktop_stopped_by_prepare_headless utc=2026-11-30T01:00:00Z\n")
+    launch.fixture("desktop", "inactive\n")
+    launch.command("sudo", 'echo "sudo $*" >> "$FIXTURE/calls.log"; [ "$*" = "systemctl start display-manager" ] && exit 1; exit 0')
+    terminal = headless(launch, "--restore")
+    assert terminal.wait_for(r"type RESTORE"), terminal.text()
+    terminal.type("RESTORE")
+    assert terminal.finish() == 1
+    text = terminal.text()
+    assert "The desktop did NOT start. To recover it: sudo systemctl start display-manager (once more)" in text
+    assert "journalctl -b -u display-manager says why" in text and "a reboot also starts it" in text
+    assert recorded_headless(launch)[-1] == "desktop_restore_failed"
+    terminal = headless(launch, "--restore")  # it may be run again: the stop is still the last thing recorded
+    assert terminal.wait_for(r"type RESTORE"), terminal.text()
+    terminal.type("")
+    assert terminal.finish() == 0 and "the desktop stays stopped" in terminal.text()
+
+
+@pytest.mark.parametrize("session", ["x11", "wayland"])
+def test_the_desktop_is_never_stopped_from_a_shell_inside_it(launch: Launch, session: str) -> None:
+    launch.fixture("desktop", "active\n")
+    launch.fixture("sessions", "2 tester x11 active\n")
+    launch.env["XDG_SESSION_TYPE"] = session
+    terminal = headless(launch)
+    assert terminal.finish() == 1
+    text = terminal.text()
+    assert "- session 2 of tester: x11, active" in text  # the preview is still shown
+    assert "STOP: this shell runs inside a desktop session, which STOP-DESKTOP would end with this shell" in text
+    assert "type STOP-DESKTOP" not in text and not any(call.startswith("sudo") for call in launch.calls())
+    assert recorded_headless(launch) == []
+
+
+def test_the_headless_preparation_refuses_root_extra_arguments_and_a_shell_that_cannot_answer(launch: Launch) -> None:
+    usage = launch.run("prepare-headless.sh", "--now", package=launch.installed)
+    assert usage.returncode == 2 and "usage: bash prepare-headless.sh [--restore]" in usage.stdout
+    assert launch.run("prepare-headless.sh", "--restore", "--now", package=launch.installed).returncode == 2
+    piped = launch.run("prepare-headless.sh", package=launch.installed, stdin="STOP-DESKTOP\nDROP-CACHE\n")
+    assert piped.returncode == 1 and "run this in an interactive SSH shell" in piped.stdout
+    launch.command("id", '[ "$1" = -u ] && { echo 0; exit 0; }; exec /usr/bin/id "$@"')
+    root = launch.run("prepare-headless.sh", package=launch.installed)
+    assert root.returncode == 1 and "run as your own user, without sudo" in root.stdout
+    assert not any(call.startswith("sudo") for call in launch.calls())
 
 
 def test_the_runtime_stand_in_handles_ctrl_c_from_the_moment_its_record_exists(tmp_path: Path) -> None:
@@ -752,21 +934,14 @@ def test_stop_sh_signals_nothing_when_nothing_runs_and_stops_a_running_observati
     assert again.returncode == 0 and "No observation is running; nothing was signalled." in again.stdout
 
 
-def test_a_desktop_that_does_not_restart_is_recorded_and_stop_sh_still_says_what_to_do(launch: Launch) -> None:
-    """Review finding IR9: the failed restart was only printed; after a lost window nothing said the desktop was down."""
-    launch.fixture("desktop", "active\n")
-    launch.command("sudo", 'echo "sudo $*" >> "$FIXTURE/calls.log"; [ "$*" = "systemctl start display-manager" ] && exit 1; exit 0')
-    terminal = Terminal(launch)
-    to_the_start_prompt(terminal, prepare=True)
-    terminal.type("START")
-    assert terminal.wait_for(r"Features this run started with:", 30), terminal.text()
-    launch.fixture("desktop", "inactive\n")  # PREPARE stopped it
-    terminal.interrupt()
-    assert terminal.finish() == 0, terminal.text()
-    assert "The desktop did NOT restart. Run: sudo systemctl start display-manager" in terminal.text()
-    (observation,) = launch.observations()
-    assert "restart=FAILED" in (observation / "desktop.txt").read_text()
-    later = launch.run("stop.sh", package=launch.installed)  # from another shell, with nothing left running
+def test_stop_sh_still_says_what_an_earlier_revisions_run_recorded_about_the_desktop(launch: Launch) -> None:
+    """Review finding IR9, kept for runs of earlier revisions, whose launcher stopped the desktop itself: after a lost
+    window stop.sh says what that run recorded, and how to bring the desktop back."""
+    folder = launch.data / "observe/obs-20261120T090000Z"
+    folder.mkdir(parents=True)
+    (folder / "desktop.txt").write_text("stopped_by_launcher utc=2026-11-20T09:00:00Z\nrestart=FAILED utc=2026-11-20T10:00:00Z\n")
+    launch.fixture("desktop", "inactive\n")
+    later = launch.run("stop.sh", package=launch.installed)
     assert later.returncode == 0, said(later)
     assert "No observation is running; nothing was signalled." in later.stdout
     assert "its restart is not recorded as done (it failed)" in later.stdout

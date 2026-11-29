@@ -426,7 +426,9 @@ _CORE_RUN_WITH = ("offline only: the package's tests with temporary directories,
 PACKAGE_FILES_CHANGED = {
     "QUICKSTART.md": "revision 10, in development and not released: core monitoring is what a new installation "
                      "starts, with no enrollment, passphrase or optional model; the two optional features, each by "
-                     "itself; the read-only Ready state, the bounded wait and the lighter launch; a record that "
+                     "itself; the read-only Ready state with every reading and the one that limits, the bounded "
+                     "wait, the lighter profile offered only once validated, and the headless preparation as a step "
+                     "of its own (prepare-headless.sh, beta.2 O2); a record that "
                      "names its features; twenty-three application files differ from the accepted build; "
                      "this revision's name in the two lines that check and unpack the archive; after a stop and a "
                      "new launch, the dashboard lists the earlier runs' incidents and each incident's page names its "
@@ -437,7 +439,8 @@ PACKAGE_FILES_CHANGED = {
                      "application files. The reporting section links to the security policy included in the package. "
                      "Uninstall's two data choices: the data kept by default, or deleted with --delete-data after a "
                      "preview and DELETE typed, without python3-cryptography; purge needs no python3-cryptography",
-    "README.md": "what revisions 6 to 10 changed: revision 10 is in development, not released; a new installation "
+    "README.md": "what revisions 6 to 10 changed: revision 10 is in development, not released; a launch never "
+                 "prepares memory, and visual chat's headless session is a step of its own (prepare-headless.sh); a new installation "
                  "is core monitoring and needs no enrollment; which steps an optional feature adds; twenty-two "
                  "application files changed in revision 10 (twenty-three since the accepted build), checked with synthetic "
                  "tests only; a zone edit takes effect at the next launch, and the next launch's dashboard lists the "
@@ -454,10 +457,16 @@ PACKAGE_FILES_CHANGED = {
                 "operator to choose, and memory is read again immediately before the camera is opened; a reading "
                 "that cannot be understood (a figure missing or not a whole number of kB, a total of zero or below "
                 "what is free) is never a pass. An interrupt or a lost terminal before that ends the launch with "
-                "nothing started. With visual chat the accepted launcher's preparation (CLOSE, PREPARE) and its "
-                "three memory figures are unchanged; when the launch without visual chat fits on a reading taken "
-                "at the prompt, it is offered there, before anything is done, also in a terminal inside the "
-                "desktop that PREPARE would stop, and memory is read again for it once it is chosen. The launch "
+                "nothing started. Beta.2 O2: no launch prepares memory any more, with visual chat neither: the "
+                "accepted launcher's CLOSE (a list of programs closed by name) and PREPARE (the desktop stopped, the "
+                "page cache dropped, sudo) are gone. NOT READY lists every reading with what the launch needs and "
+                "marks the one that limits it; visual chat's three memory figures are unchanged, and it needs a "
+                "headless session: an active desktop is named as its own blocker, with no wait offered for it and "
+                "the separate step for it named (prepare-headless.sh). A lighter profile is offered only when "
+                "manifest/profiles.json records it as validated for the target hardware and a fresh reading fits "
+                "what it was validated with and the guard's own start conditions; it says what it starts and what "
+                "it leaves out, the operator types LIGHTER, and it is judged again when chosen and after START. No "
+                "lighter profile is validated in this revision, so none is offered. The launch "
                 "passes the folder of all launches' records (--earlier-runs), so that the dashboard lists the "
                 "incidents of earlier runs and each incident's page names its run; the closing records line says so. "
                 "The option --zone-overlay asks for the zone diagnostic for that launch only (check.sh takes it too): "
@@ -507,7 +516,23 @@ PACKAGE_FILES_CHANGED = {
                        "named first; for the full selection the summary is what it was. A launch with the zone "
                        "diagnostic says so",
     "lib/launch_gate.py": "a new file: whether the memory guard would start a run now, asked of the guard's own "
-                          "code with one reading; changes nothing and defines no limit of its own",
+                          "code with one reading; changes nothing and defines no limit of its own. Beta.2 O2: it "
+                          "also prints each of the three readings with its limit and whether it limits the launch, "
+                          "and, with --lighter-for, whether a lighter profile of manifest/profiles.json is offered on "
+                          "that reading (recorded as validated for the target hardware, the guard's start conditions met, every "
+                          "figure it was validated with met, no desktop where it was validated without one), and why "
+                          "each one is not",
+    "prepare-headless.sh": "a new file (beta.2 O2): the headless preparation, a separate step that no launch runs. "
+                           "From a plain SSH shell it shows the memory and the logged-in graphical sessions that "
+                           "would end with the desktop, then runs each privileged step only on its own typed word "
+                           "(STOP-DESKTOP, DROP-CACHE), recording what it did; --restore starts only a desktop it "
+                           "stopped, never while a run goes on, on RESTORE, and says how to recover a failed start. "
+                           "It closes no program and signals no process",
+    "manifest/profiles.json": "a new file (beta.2 O2): the lighter profiles start.sh may offer instead of a selection "
+                              "with visual chat, each with its validation on the target hardware. Both are pending: "
+                              "no supervised comparison has run on a compatible Jetson, so neither is offered",
+    "lib/hostprep.py": "removed (beta.2 O2): the accepted launcher's list of programs closed by name, and the refusal "
+                       "while one of them ran, are no longer part of any launch",
 }
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
@@ -629,14 +654,15 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
     for path in sorted(PACKAGE_FILES_CHANGED):
         was = before(PREVIOUS_PACKAGE_COMMIT, f"{PACKAGE_SOURCE}/{path}", {f"{PACKAGE_SOURCE}/{key}": value
                                                                          for key, value in previous.items()})
-        own += (f"package_file_changed={path} previous_sha256={was} "
-                f"packaged_sha256={hashlib.sha256(own_files[path]).hexdigest()}\n"
+        packaged = (hashlib.sha256(own_files[path]).hexdigest() if path in own_files
+                    else "absent (removed from the package)")
+        own += (f"package_file_changed={path} previous_sha256={was} packaged_sha256={packaged}\n"
                 f"package_file_changed_reason={path}: {PACKAGE_FILES_CHANGED[path]}\n")
     # computed, never declared: every file of the package that the revision with real-device evidence did not have
     # in this form. Whatever is named here has not run for real anywhere
     evidence = {path[len(PACKAGE_SOURCE) + 1:]: blob
                 for path, blob in blobs(REAL_EVIDENCE_PACKAGE_COMMIT, PACKAGE_SOURCE).items()}
-    unproven = differing(evidence, own_files)
+    unproven = [path for path in differing(evidence, own_files) if path in own_files]  # a removed file runs nowhere
     own += (f"package_files_without_real_device_evidence={len(unproven)} of the package's own files differ from "
             f"{REAL_EVIDENCE_PACKAGE_NAME} (package_commit {REAL_EVIDENCE_PACKAGE_COMMIT}), the only revision that "
             f"ran for real, or are new since: {' '.join(unproven)}; and {LICENSE_FILE}, which no earlier revision "

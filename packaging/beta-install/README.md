@@ -84,12 +84,15 @@ anybody comes with it.
 | *Optional, visual chat:* its files and build | `bash fetch-assets.sh --features chat`, `bash guarded-build.sh llama --jobs 2` | no | none |
 | *Optional, face recognition:* its files | `bash fetch-assets.sh --features face` | no | none (two face *model* files are downloaded; they describe nobody) |
 | *Optional, face recognition:* your enrollment | `bash identity.sh enroll me --consent-confirmed --consent-date YYYY-MM-DD` | no | **yes: reads your photos and writes your sealed enrollment** |
+| *Optional, visual chat:* a headless session (a separate step; never part of a launch) | `bash prepare-headless.sh`, later `bash prepare-headless.sh --restore` | no | none (it stops the desktop and drops the page cache only on your typed word for each) |
 | Stop | Ctrl-C once, or `bash stop.sh` | ends the run | none |
 | Remove | `bash uninstall.sh` | no | none (your data directory is kept) |
 | Remove and delete your data | `bash uninstall.sh --delete-data` (shows what it deletes; asks DELETE) | no | **deletes your enrollment and your run records**, by location |
 
 Memory preparation before the engine build (closing a desktop, releasing the page cache) is your own manual step;
-no script does it for you. The dashboard is reached through an SSH tunnel
+no script does it for you. A launch never prepares memory either: it closes no program, stops no desktop and never
+asks for sudo. Visual chat needs a headless session, which `prepare-headless.sh` prepares as a step of its own, on
+your typed word for each change. The dashboard is reached through an SSH tunnel
 (`ssh -N -o ExitOnForwardFailure=yes -L 18090:127.0.0.1:18090 <user>@<jetson>`) at
 `http://127.0.0.1:18090/dashboard`. Details, recovery after an interrupted step and the operating limits are in
 `QUICKSTART.md`.

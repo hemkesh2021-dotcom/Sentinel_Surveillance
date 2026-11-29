@@ -18,11 +18,15 @@
 # The two optional features are experimental validation-run features, exactly as in the build this package was made
 # from. It validates and admits nothing. Snapshots and external notifications stay off.
 #
-# Before START this launcher changes nothing for core monitoring or face recognition: it closes no program, stops no
-# desktop, drops no cache and never asks for sudo. If memory is short it says what is short and offers to wait, for a
-# bounded time, with a fresh reading; the wait can be cancelled, and a cancelled, interrupted or disconnected launch
-# opens no camera. Only visual chat keeps the accepted launcher's memory preparation (CLOSE, PREPARE), each on your
-# typed word, never by itself. Memory is read again immediately before the camera is opened.
+# Before START this launcher changes nothing, whatever the selection: it closes no program, stops no desktop, drops
+# no cache and never asks for sudo (beta.2 O2). It reads memory and says READY or NOT READY, with each reading and the
+# one that limits the launch. A passing shortage may be waited for, for a bounded time, with a fresh reading; the wait
+# can be cancelled, and a cancelled, interrupted or disconnected launch opens no camera. Visual chat needs a headless
+# session (its memory figures were measured with no desktop running): with a desktop running the launcher says so and
+# names the one step for it, prepare-headless.sh, which is a separate step of its own, never part of a launch. A
+# lighter profile is offered only when the package records it as validated on the target hardware and a fresh reading
+# fits what it was validated with (manifest/profiles.json); the operator chooses it by typing LIGHTER, and is told what
+# it leaves out. Memory is read again immediately before the camera is opened.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 . "$HERE/lib/common.sh"
@@ -32,7 +36,6 @@ beta_load_paths "$HERE"
 MEMINFO=/proc/meminfo
 RT=(env PYTHONDONTWRITEBYTECODE=1 "LD_PRELOAD=$L4T_LIBCUDA" PYTHONPATH=src "DEEPFACE_HOME=$DEEPFACE_HOME_DIR" "$RT_PY" -m sentinel.cli)
 G=(env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src "$RT_PY" benchmarks/runner/step5_guard.py --step4-headroom)
-HOSTPREP=(/usr/bin/env python3 -I -B "$PKG/lib/hostprep.py")
 # ---- end of site block ----
 
 PORTS='18090|18081'
@@ -49,31 +52,15 @@ IN_USE_LIMIT=$((1327566848 - HELD_PICTURES_BYTES))
 WAIT_MAX_S=300  # a wait for memory is bounded: after this long the launcher stops, with nothing started
 WAIT_STEP_S=5   # while waiting, a fresh reading this often
 
-CAMERA_STARTED=0; DM_STOPPED=0; KEEP_DESKTOP_DOWN=0; OBS=""; TMPCHECK=""
+CAMERA_STARTED=0; OBS=""; TMPCHECK=""
 stop_now() { printf '\a'; echo "STOP: $*"; [ "$CAMERA_STARTED" = 1 ] || echo "The camera was not opened."; exit 1; }
 # One figure of $MEMINFO in bytes, only from a line as the kernel writes it ("Key: <digits> kB"). Any other line gives
 # nothing, never a number awk would make of it (0 for "abc" or a missing figure, 6300000 for "6300000abc").
 meminfo() { awk -v k="$1:" '$1==k && NF==3 && $2 ~ /^[0-9]+$/ && $3=="kB" {print $2*1024}' "$MEMINFO"; }
-# What happens to the desktop is written to the observation's desktop.txt as it happens, so that stop.sh can still
-# say what to do after this window is lost.
-desktop_note() { [ -z "$OBS" ] || echo "$1 utc=$(date -u +%FT%TZ)" >> "$OBS/desktop.txt"; }
-restore_desktop() {
-  [ "$DM_STOPPED" = 1 ] || return 0
-  DM_STOPPED=0
-  if [ "$KEEP_DESKTOP_DOWN" = 1 ]; then
-    desktop_note "restart=left_stopped_something_still_running"
-    echo "The desktop was left stopped because something of this run is still running. When it has stopped: sudo systemctl start display-manager"
-    return 0
-  fi
-  echo "Restarting the desktop (sudo may ask your password)."
-  if sudo systemctl start display-manager; then desktop_note "restart=ok"
-  else desktop_note "restart=FAILED"; printf '\a'; echo "The desktop did NOT restart. Run: sudo systemctl start display-manager (bash $PKG/stop.sh repeats this advice)"; fi
-}
 on_exit() {
   local code=$?
   trap - EXIT INT HUP QUIT TSTP TERM
   unset SENTINEL_RTSP_URL SENTINEL_IDENTITY_PASSPHRASE
-  restore_desktop
   [ -z "$TMPCHECK" ] || rm -rf -- "$TMPCHECK"
   exit "$code"
 }
@@ -214,27 +201,77 @@ set_launch
 # 7.9872e+09, a file cut short, another unit), and a total that is zero or below what is said to be free or
 # available (the guard's own telemetry_invalid), are refusals, and so is any error on the way. The released launcher
 # stopped on such a reading; a reading that is not understood never passes here either.
+# READINGS is set with SHORT: each reading the decision used, its limit, and whether it limits the launch, one per
+# line ("what|reading B|limit|ok or LIMITING"); empty when the memory could not be read.
 gate() {
-  local k out code total
+  local k out code total short=()
+  READINGS=""
   SHORT="memory could not be read ($MEMINFO did not give MemTotal, MemFree and MemAvailable as whole numbers of kB, with MemFree and MemAvailable at most MemTotal)"
   total="$(meminfo MemTotal)"; FREE="$(meminfo MemFree)"; AVAIL="$(meminfo MemAvailable)"
   for k in "$total" "$FREE" "$AVAIL"; do [[ "$k" =~ ^[0-9]{1,15}$ ]] || return 0; done
   [ "$total" -gt 0 ] && [ "$FREE" -le "$total" ] && [ "$AVAIL" -le "$total" ] || return 0
   IN_USE=$(( total - AVAIL ))
   if [ "$1" = 1 ]; then
-    if [ "$FREE" -lt "$FLOOR" ]; then SHORT="MemFree $FREE B is below the launch floor $FLOOR B: rerun start.sh (it offers PREPARE) after closing what is running"
-    elif [ "$AVAIL" -lt 4000000000 ]; then SHORT="MemAvailable $AVAIL B is below 4,000,000,000 B: close what is running, then rerun start.sh"
-    elif [ "$IN_USE" -ge "$IN_USE_LIMIT" ]; then SHORT="memory in use $IN_USE B is at or above $IN_USE_LIMIT B: the rise measured on the reference device would reach the guard's 4.8 GB stop; close what is running, then rerun start.sh"
-    else SHORT=""
-    fi
+    # with visual chat: the accepted launcher's three figures, each judged, so that every one that limits is named
+    reading_line() { READINGS+="$1|$2 B|$3|$([ "$4" = 0 ] && echo ok || echo LIMITING)"$'\n'; }
+    [ "$FREE" -ge "$FLOOR" ]; k=$?; reading_line "MemFree" "$FREE" "at least $FLOOR B" "$k"
+    [ "$k" = 0 ] || short+=("MemFree $FREE B is below the launch floor $FLOOR B")
+    [ "$AVAIL" -ge 4000000000 ]; k=$?; reading_line "MemAvailable" "$AVAIL" "at least 4000000000 B" "$k"
+    [ "$k" = 0 ] || short+=("MemAvailable $AVAIL B is below 4,000,000,000 B")
+    [ "$IN_USE" -lt "$IN_USE_LIMIT" ]; k=$?; reading_line "memory in use (MemTotal - MemAvailable)" "$IN_USE" "below $IN_USE_LIMIT B" "$k"
+    [ "$k" = 0 ] || short+=("memory in use $IN_USE B is at or above $IN_USE_LIMIT B: the rise measured on the reference device would reach the guard's 4.8 GB stop")
+    SHORT="$(printf '%s\n' "${short[@]}" | sed '/^$/d' | paste -sd '|' - | sed 's/|/; /g')"
   else
     out="$(python3 -I -B "$PKG/lib/launch_gate.py" --app "$APP" --meminfo "$MEMINFO")"; code=$?
+    READINGS="$(sed -n 's/^guard_gate_reading=//p' <<<"$out" | sed 's/|\([0-9]*\)|/|\1 B|/; s/|\(at least\|below\) \([0-9]*\)|/|\1 \2 B|/; s/|limiting$/|LIMITING/')"
     case "$code" in
       0) SHORT="" ;;
       3) SHORT="$(sed -n 's/^guard_gate_short=//p' <<<"$out" | paste -sd '|' - | sed 's/|/; /g')"
          SHORT="${SHORT:-the memory guard would refuse to start} (the memory guard's own start conditions)" ;;
-      *) SHORT="the memory guard's start conditions could not be read" ;;
+      *) SHORT="the memory guard's start conditions could not be read"; READINGS="" ;;
     esac
+  fi
+}
+# The desktop, read only (systemctl is-active display-manager), and only for a launch with visual chat: it needs a
+# headless session. Sets DESKTOP and HEADLESS_SHORT (empty when no desktop session runs).
+desktop_gate() {
+  DESKTOP="$(systemctl is-active display-manager 2>/dev/null | head -n 1)"; DESKTOP="${DESKTOP:-unknown}"
+  case "$DESKTOP" in
+    inactive|failed) HEADLESS_SHORT="" ;;
+    *) HEADLESS_SHORT="visual chat needs a headless session, and the desktop (display-manager) is $DESKTOP" ;;
+  esac
+}
+# A lighter profile instead of the selection, on a fresh reading (lib/launch_gate.py --lighter-for: offered only when
+# the package's record validates it on the target hardware and the reading fits what it was validated with). Sets
+# LIGHTER_ID (empty when none is offered), LIGHTER_FEATURES, LIGHTER_LEFT_OUT, LIGHTER_UNAVAILABLE, LIGHTER_STARTED,
+# LIGHTER_VALIDATED and LIGHTER_WHY_NOT (why each profile considered is not offered, one per line).
+lighter_gate() {
+  local out
+  out="$(python3 -I -B "$PKG/lib/launch_gate.py" --app "$APP" --meminfo "$MEMINFO" --profiles "$PKG/manifest/profiles.json" \
+          --lighter-for "$FEATURES" --desktop "${DESKTOP:-unknown}")"
+  LIGHTER_ID="$(sed -n 's/^lighter_offer=//p' <<<"$out" | head -n 1)"; [ "$LIGHTER_ID" != none ] || LIGHTER_ID=""
+  LIGHTER_FEATURES="$(sed -n 's/^lighter_offer_features=//p' <<<"$out" | head -n 1)"
+  LIGHTER_LEFT_OUT="$(sed -n 's/^lighter_offer_left_out=//p' <<<"$out" | head -n 1)"
+  LIGHTER_UNAVAILABLE="$(sed -n 's/^lighter_offer_unavailable=//p' <<<"$out" | head -n 1)"
+  LIGHTER_STARTED="$(sed -n 's/^lighter_offer_started=//p' <<<"$out" | head -n 1)"
+  LIGHTER_VALIDATED="$(sed -n 's/^lighter_offer_validated=//p' <<<"$out" | head -n 1)"
+  LIGHTER_WHY_NOT="$(sed -n 's/^lighter_considered=\([^ ]*\) features=\([^ ]*\) eligible=no reason=/\1 (\2): /p; s/^lighter_considered=none reason=/the lighter profiles: /p' <<<"$out")"
+  # what this launch would start is the selection without visual chat, and nothing else (face recognition, when it
+  # is selected, keeps its main stream and its enrollment): a record naming anything else offers nothing
+  if [ -n "$LIGHTER_ID" ] && [ "$LIGHTER_FEATURES" != "${FEATURES%,chat}" ]; then
+    LIGHTER_WHY_NOT="${LIGHTER_WHY_NOT:+$LIGHTER_WHY_NOT$'\n'}$LIGHTER_ID ($LIGHTER_FEATURES): this launcher starts only the selection without visual chat (${FEATURES%,chat})"
+    LIGHTER_ID=""
+  fi
+}
+print_readings() {
+  local what value limit state
+  [ -n "$READINGS$HEADLESS_SHORT" ] || return 0
+  echo "Readings, and what this launch needs:"
+  while IFS='|' read -r what value limit state; do
+    [ -n "$what" ] && printf '  %-42s %-16s needs %-24s %s\n' "$what" "$value" "$limit" "$state"
+  done <<<"$READINGS"
+  if [ "$RUN_CHAT" = 1 ]; then
+    printf '  %-42s %-16s needs %-24s %s\n' "desktop session (display-manager)" "$DESKTOP" "none running" "$([ -z "$HEADLESS_SHORT" ] && echo ok || echo LIMITING)"
   fi
 }
 
@@ -252,6 +289,11 @@ if [ "$MODE" = check ]; then
   [ "$ZONE_OVERLAY" != 1 ] || echo "diagnostic=zone_overlay (the live view's pictures show the zones, each person's box, the point the zone rule tested and what it decided; nothing is saved)"
   if [ "$HAS_CHAT" = 1 ]; then
     echo "memfree_bytes=$(meminfo MemFree) launch_floor_bytes=$FLOOR display_manager=$(systemctl is-active display-manager 2>/dev/null || true)"
+    desktop_gate
+    echo "headless_session=$([ -z "$HEADLESS_SHORT" ] && echo yes || echo "no: $HEADLESS_SHORT; the separate step for it: bash $PKG/prepare-headless.sh")"
+    lighter_gate
+    echo "lighter_offer_now=${LIGHTER_ID:-none}$([ -z "$LIGHTER_ID" ] || echo " ($LIGHTER_FEATURES; validated: $LIGHTER_VALIDATED)")"
+    [ -z "$LIGHTER_WHY_NOT" ] || sed 's/^/lighter_not_offered=/' <<<"$LIGHTER_WHY_NOT"
   else
     gate 0
     echo "memfree_bytes=${FREE:-unread} memavailable_bytes=${AVAIL:-unread} launch_memory_now=$([ -z "$SHORT" ] && echo sufficient || echo "short: $SHORT")"
@@ -338,119 +380,87 @@ make_obs() {
   echo "observation folder: $OBS"
 }
 
-DONE=""  # what was done before START on the operator's typed word (only with visual chat): CLOSE, PREPARE
-if [ "$HAS_CHAT" = 1 ]; then
-  # ---- with visual chat: the accepted launcher's memory preparation, each step only on the operator's typed word ----
-  make_obs
-  # Would the same launch without visual chat fit as things are? Then it is offered at each preparation prompt,
-  # before anything is closed, stopped or dropped: a launch that does not need the preparation is not made to go
-  # through it first. It is offered, never chosen: only the typed word LIGHTER takes it, and only where it was offered.
-  # Each prompt decides on a reading taken there: what CLOSE frees, or what is used up while a prompt waits, changes
-  # what fits.
-  lighter_now() { gate 0; LIGHTER_NOW=0; [ -n "$SHORT" ] || LIGHTER_NOW=1; }
-  lighter_now
-  offer_lighter() {
-    [ "$LIGHTER_NOW" = 1 ] || return 0
-    echo "Or type LIGHTER: the same launch without visual chat fits in memory as things are, and needs none of this. Not available in it: scene analysis and chat.$([ "$RUN_FACE" != 1 ] || echo ' Face recognition would still start.') Nothing is chosen for you."
-  }
-  go_lighter() { RUN_CHAT=0; set_launch; echo "This launch: without visual chat (your configuration is unchanged; the next launch asks again)."; }
-  # optional processes: the memory limits were measured without them; closed only on your word
-  "${HOSTPREP[@]}" scan --out "$OBS/optional-processes.json"; SCAN=$?
-  case "$SCAN" in
-    0) ;;
-    3) echo "(Block names such as i-C, i-R or i-H printed above come from this helper's original package: here, rerun start.sh instead.)"
-       offer_lighter
-       read -rp 'type CLOSE to close the processes listed under "will be closed", or press Enter to stop without closing them: ' A
-       if [ "$A" = LIGHTER ] && [ "$LIGHTER_NOW" = 1 ]; then go_lighter
-       else
-         [ "$A" = CLOSE ] || stop_now "nothing was closed: the run needs them closed"
-         "${HOSTPREP[@]}" close --plan "$OBS/optional-processes.json" --record "$OBS/optional-processes-closed.txt" || stop_now "closing them failed (the reason is above)"
-         DONE=CLOSE
-       fi ;;
-    *) stop_now "the process scan stopped (the reason is above); use a plain SSH shell, then rerun start.sh" ;;
-  esac
-
-  # memory preparation: the operator's own step, typed
-  DM_STATE="$(systemctl is-active display-manager 2>/dev/null || true)"
-  # (an unreadable MemFree asks for no preparation: the gate below refuses that reading)
-  if [ "$RUN_CHAT" = 1 ] && { [ "$DM_STATE" = active ] || [ "$(meminfo MemFree)" -lt "$FLOOR" ] 2>/dev/null; }; then
-    echo "Memory needs preparing: the desktop is $DM_STATE, MemFree is $(meminfo MemFree) B, the launch floor is $FLOOR B."
-    echo "PREPARE stops the desktop (it restarts when this ends) and drops the page cache once: sync; sudo sysctl -w vm.drop_caches=1."
-    INSIDE=""
-    case "${XDG_SESSION_TYPE:-}" in x11|wayland)
-      [ "$DM_STATE" != active ] || INSIDE="this shell runs inside the desktop that PREPARE would stop. Use a plain SSH shell from another machine, then rerun start.sh" ;;
-    esac
-    lighter_now  # a fresh reading for this prompt
-    if [ -n "$INSIDE" ]; then
-      # PREPARE cannot be done from here. The launch without visual chat needs no preparation: offered when it fits.
-      [ "$LIGHTER_NOW" = 1 ] || stop_now "$INSIDE"
-      echo "PREPARE cannot be done from here: $INSIDE."
-      offer_lighter
-      read -rp 'type LIGHTER to launch without visual chat this once, or press Enter to stop: ' A || A=""
-      [ "$A" = LIGHTER ] || stop_now "$INSIDE"
-      go_lighter
-    else
-      offer_lighter
-      read -rp 'type PREPARE to do that now (sudo may ask your password), or press Enter to stop: ' A
-      if [ "$A" = LIGHTER ] && [ "$LIGHTER_NOW" = 1 ]; then go_lighter
-      else
-        [ "$A" = PREPARE ] || stop_now "not prepared; the desktop and the page cache were left as they were"
-        sudo -v || stop_now "sudo was not authenticated; the desktop and the page cache were left as they were"
-        if [ "$DM_STATE" = active ]; then
-          desktop_note "stopped_by_launcher"; DM_STOPPED=1
-          sudo systemctl stop display-manager || stop_now "the desktop did not stop"
-        fi
-        sync && sudo sysctl -w vm.drop_caches=1 >/dev/null || stop_now "the page cache was not dropped"
-        DONE="${DONE:+$DONE, }PREPARE"
-      fi
+# ---- Ready, or not yet: read only. Nothing is closed, stopped, dropped or chosen for the operator (beta.2 O2) ----
+# The launch as chosen now: the selection, or the lighter profile the operator typed LIGHTER for (LIGHTER_CHOSEN).
+LIGHTER_CHOSEN=""; DESKTOP=""; HEADLESS_SHORT=""; READINGS=""
+fits_now() {  # sets SHORT (empty when the launch as chosen fits on a fresh reading), READINGS and HEADLESS_SHORT
+  if [ -n "$LIGHTER_CHOSEN" ]; then
+    HEADLESS_SHORT=""; desktop_gate; HEADLESS_SHORT=""
+    lighter_gate
+    if [ "$LIGHTER_ID" != "$LIGHTER_CHOSEN" ]; then
+      SHORT="the lighter profile $LIGHTER_CHOSEN no longer fits: $(grep -m 1 "^$LIGHTER_CHOSEN " <<<"$LIGHTER_WHY_NOT" | sed 's/^[^:]*: //')"
+      [ "$SHORT" != "the lighter profile $LIGHTER_CHOSEN no longer fits: " ] || SHORT="the lighter profile $LIGHTER_CHOSEN is no longer offered"
+      READINGS=""; return 0
     fi
+    gate 0  # the same guard on every path, and the figures for the READY line and the record
+    return 0
   fi
+  gate "$RUN_CHAT"
+  HEADLESS_SHORT=""
   if [ "$RUN_CHAT" = 1 ]; then
-    "${HOSTPREP[@]}" check --record "$OBS/optional-processes-check.txt" \
-      || stop_now "not prepared: an optional process is still running or the desktop is not stopped (above); close it, then rerun start.sh"
+    desktop_gate
+    [ -z "$HEADLESS_SHORT" ] || SHORT="$HEADLESS_SHORT${SHORT:+; $SHORT}"
   fi
-fi
-
-# ---- Ready, or not yet: a fresh reading; nothing is closed, stopped, dropped or chosen for the operator ----
-# Not ready: the operator may wait (bounded; cancelled by Enter, Ctrl-C or a lost terminal), or, when the selection
-# has visual chat and only the launch without it fits, choose that launch for this once. Nothing is started here.
-wait_for_memory() {  # $1: the gate to wait for. 0 when a fresh reading fits; 1 when cancelled, lost or out of time
+}
+wait_for_memory() {  # 0 when a fresh reading fits; 1 when cancelled, lost or out of time
   local deadline=$((SECONDS + WAIT_MAX_S)) answer code
   echo "Waiting for memory, at most $WAIT_MAX_S s, with a fresh reading every $WAIT_STEP_S s. Nothing is closed or changed. Press Enter to stop waiting."
   while [ "$SECONDS" -lt "$deadline" ]; do
     read -r -t "$WAIT_STEP_S" answer; code=$?
     if [ "$code" = 0 ]; then echo "The wait was cancelled."; return 1; fi
     if [ "$code" -le 128 ]; then echo "The terminal was lost while waiting."; return 1; fi  # end of input, not a timeout
-    gate "$1"
+    fits_now
     if [ -z "$SHORT" ]; then return 0; fi
     echo "  still short: $SHORT"
+    # an active desktop is not a passing shortage: the wait ends at once and says the one step for it
+    if [ -n "$HEADLESS_SHORT" ]; then echo "A wait cannot end this: $HEADLESS_SHORT."; return 1; fi
   done
   echo "Memory did not recover within $WAIT_MAX_S s."
   return 1
 }
-gate "$RUN_CHAT"
+fits_now
 if [ -n "$SHORT" ]; then
   echo
   echo "NOT READY: $SHORT"
-  NEED="$SHORT"; LIGHTER_FITS=0
-  if [ "$RUN_CHAT" = 1 ]; then gate 0; [ -n "$SHORT" ] || LIGHTER_FITS=1; fi
-  if [ -z "$DONE" ]; then echo "Nothing was started, closed or changed. What you can do yourself, in another shell: close programs you do not need."
-  else echo "Nothing was started. (What you typed above was done: $DONE.) What you can do yourself, in another shell: close programs you do not need."; fi
-  if [ "$LIGHTER_FITS" = 1 ]; then
-    echo "A lighter launch fits now: the same without visual chat. Not available in it: scene analysis and chat."
-    [ "$RUN_FACE" != 1 ] || echo "Face recognition would still start."
-    echo "Its admission evidence on this device is pending, like the full selection's; nothing is chosen for you."
-    read -rp "type LIGHTER to launch without visual chat this once, WAIT to wait for memory (at most $WAIT_MAX_S s), or press Enter to stop: " A || A=""
+  print_readings
+  NEED="$SHORT"
+  echo "Nothing was started, closed or changed."
+  ACTIONS=""
+  if [ -n "$HEADLESS_SHORT" ]; then
+    # a blocker of its own: not a shortage that passes, so no wait is offered for it
+    echo "The one step for the desktop: from a plain SSH shell (not inside the desktop), bash $PKG/prepare-headless.sh."
+    echo "It is a separate step, never part of a launch: it shows which graphical sessions would end, and stops the desktop"
+    echo "and drops the page cache only on your typed word for each. Then run start.sh again."
   else
-    read -rp "type WAIT to wait for memory (at most $WAIT_MAX_S s; a fresh reading every $WAIT_STEP_S s), or press Enter to stop: " A || A=""
+    echo "What you can do yourself, in another shell: close programs you do not need. A passing shortage can be waited for."
+    ACTIONS="WAIT"
   fi
-  case "$A" in
-    LIGHTER) [ "$LIGHTER_FITS" = 1 ] || stop_now "not ready, and nothing lighter was offered: $NEED"
-             # read again for the launch chosen: the reading that offered it was taken before the prompt waited
-             gate 0; [ -z "$SHORT" ] || stop_now "not ready for the launch without visual chat either: $SHORT. Nothing was started"
-             RUN_CHAT=0; set_launch
-             echo "This launch: without visual chat (your configuration is unchanged; the next launch asks again)." ;;
-    WAIT) wait_for_memory "$RUN_CHAT" || stop_now "not ready: $NEED. Nothing was started" ;;
+  LIGHTER_ID=""; LIGHTER_WHY_NOT=""
+  if [ "$HAS_CHAT" = 1 ]; then
+    lighter_gate
+    if [ -n "$LIGHTER_ID" ]; then
+      echo "A validated lighter profile fits now: $LIGHTER_ID, which starts $LIGHTER_STARTED and leaves out $LIGHTER_LEFT_OUT."
+      echo "Not available in it: $LIGHTER_UNAVAILABLE. Validated: $LIGHTER_VALIDATED. Nothing is chosen for you; your configuration is not changed."
+      ACTIONS="LIGHTER${ACTIONS:+ $ACTIONS}"
+    else
+      echo "No lighter profile is offered:"
+      sed 's/^/  /' <<<"${LIGHTER_WHY_NOT:-no lighter profile is recorded for this selection}"
+    fi
+  fi
+  case "$ACTIONS" in
+    "LIGHTER WAIT") read -rp "type LIGHTER to launch $LIGHTER_ID this once, WAIT to wait for memory (at most $WAIT_MAX_S s), or press Enter to stop: " A || A="" ;;
+    LIGHTER) read -rp "type LIGHTER to launch $LIGHTER_ID this once, or press Enter to stop: " A || A="" ;;
+    WAIT) read -rp "type WAIT to wait for memory (at most $WAIT_MAX_S s; a fresh reading every $WAIT_STEP_S s), or press Enter to stop: " A || A="" ;;
+    *) stop_now "not ready: $NEED. Nothing was started" ;;
+  esac
+  case " $ACTIONS :$A" in
+    *" LIGHTER"*":LIGHTER")
+      # read again for the launch chosen: the reading that offered it was taken before the prompt waited
+      LIGHTER_CHOSEN="$LIGHTER_ID"; fits_now
+      [ -z "$SHORT" ] || stop_now "not ready for $LIGHTER_CHOSEN either: $SHORT. Nothing was started"
+      RUN_CHAT=0; set_launch
+      echo "This launch: $LIGHTER_CHOSEN, without $LIGHTER_LEFT_OUT (your configuration is unchanged; the next launch asks again)." ;;
+    *" WAIT"*":WAIT") wait_for_memory || stop_now "not ready: $NEED. Nothing was started" ;;
     *) stop_now "not ready: $NEED. Nothing was started" ;;
   esac
 fi
@@ -480,7 +490,7 @@ else
   [ "$RUN_CHAT" != 1 ] || echo "capped LFM3 scene analysis; chat, experimental (a validation run; not admitted)."
   [ "$RUN_FACE" = 1 ] || echo "No face recognition: nobody is enrolled, compared or named, and no gallery is opened."
 fi
-[ "$RUN_CHAT" = "$HAS_CHAT" ] || echo "LIGHTER LAUNCH, as you chose: visual chat is left out this once."
+[ -z "$LIGHTER_CHOSEN" ] || echo "LIGHTER LAUNCH, as you chose: $LIGHTER_CHOSEN; $LIGHTER_LEFT_OUT is left out this once."
 [ -z "$DEVICE_RECORD" ] || echo "DEVICE-ARTIFACTS ROUTE: this device's own files, as recorded; this device's resources are NOT validated (pending)."
 read -rp 'type START to open the camera now, or press Enter to stop without opening it: ' A || A=""
 [ "$A" = START ] || stop_now "you did not type START"
@@ -488,16 +498,17 @@ START_UTC="$(date -u +%FT%TZ)"
 
 # the memory again, on a fresh reading, immediately before the launch: a reading that no longer fits (a spike since
 # Ready) opens no camera, and leaves no record folder behind. Only this run's own records are written after it.
-gate "$RUN_CHAT"
+fits_now
 [ -z "$SHORT" ] || stop_now "$SHORT"
 make_obs
 if [ "$RUN_FACE" = 1 ]; then fingerprint > "$OBS/identity-before.txt" || stop_now "the enrollment could not be read"; fi
 { echo "kind=live_observation_validates_nothing"; echo "prepared_utc=$PREPARED_UTC"; echo "camera_start_typed_utc=$START_UTC"; echo "package=$(head -n 1 "$PKG/VERSION")"
-  echo "memfree_before_launch_bytes=$FREE"; echo "in_use_before_launch_bytes=$IN_USE"; echo "display_manager_stopped_by_launcher=$DM_STOPPED"; } > "$OBS/launch.txt"
+  echo "memfree_before_launch_bytes=$FREE"; echo "in_use_before_launch_bytes=$IN_USE"; echo "display_manager_stopped_by_launcher=0"; } > "$OBS/launch.txt"
 if [ "$RUN_FACE$RUN_CHAT" != 11 ] || [ "$RUN_CHAT" != "$HAS_CHAT" ]; then  # said only when it is not the full selection, as configured
   { echo "features_configured=$FEATURES"; echo "features_launched=core$([ "$RUN_FACE" != 1 ] || echo ,face)$([ "$RUN_CHAT" != 1 ] || echo ,chat)"
     echo "guard_readiness_required=${READY[1]}"; echo "on_device_admission_evidence=pending"; } >> "$OBS/launch.txt"
 fi
+[ -z "$LIGHTER_CHOSEN" ] || { echo "lighter_profile=$LIGHTER_CHOSEN"; echo "lighter_profile_validated=$LIGHTER_VALIDATED"; } >> "$OBS/launch.txt"
 [ "$ZONE_OVERLAY" != 1 ] || echo "diagnostic=zone_overlay" >> "$OBS/launch.txt"
 if [ -n "$DEVICE_RECORD" ]; then
   # The run reads its own copy of the record, kept with its records: exactly the bytes that were checked above.
@@ -565,8 +576,7 @@ case "$RESULT" in
   *)
     python3 -I -B "$PKG/lib/beta.py" after-guard --record "$OBS/processes.txt" --data-dir "$OBS/db" \
       --verdict "$OBS/after-guard.txt" --stop-script "$PKG/stop.sh" || echo "The check for leftover processes failed (above)."
-    RESIDUE="$(sed -n 's/^RESIDUE=//p' "$OBS/after-guard.txt" 2>/dev/null | head -n 1)"; RESIDUE="${RESIDUE:-unknown}"
-    [ "$RESIDUE" != still_running ] && [ "$RESIDUE" != unknown ] || KEEP_DESKTOP_DOWN=1 ;;
+    RESIDUE="$(sed -n 's/^RESIDUE=//p' "$OBS/after-guard.txt" 2>/dev/null | head -n 1)"; RESIDUE="${RESIDUE:-unknown}" ;;
 esac
 
 if [ "$RUN_FACE" = 1 ]; then
@@ -596,6 +606,10 @@ else
 fi
 { echo "$RESULT"; echo "ended_by=$ENDED_BY"; echo "runtime_after_guard=$RESIDUE"; echo "enrollment=$ENROLL"; echo "guard_exit=$GX"; } >> "$OBS/launch.txt"
 [ "$ENROLL" != CHANGED ] || CODE=1
+# what the separate headless step recorded: a desktop it stopped is brought back by the same step, not by this launcher
+if [ "$(grep -E '^desktop_(stopped_by_prepare_headless|restored|found_running) ' "$OBS_ROOT/headless-preparation.txt" 2>/dev/null | tail -n 1 | cut -d' ' -f1)" = desktop_stopped_by_prepare_headless ]; then
+  echo "The desktop is still stopped by prepare-headless.sh. To bring it back once nothing of this run is left: bash $PKG/prepare-headless.sh --restore"
+fi
 [ "$RESIDUE" = none ] || CODE=1
 echo "OBS_exit=$CODE"
 exit "$CODE"

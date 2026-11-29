@@ -37,7 +37,7 @@ import yaml
 from beta_install_fixture import BETA1_LIVE_YAML, RELEASED_BETA1, REPO, said, tree
 
 sys.path.insert(0, str(Path(__file__).parent))  # the launch tests' device and terminal, beside this file
-from test_beta_install_launch import NVCC, PASSPHRASE, Launch, Terminal, sha  # noqa: E402
+from test_beta_install_launch import NVCC, PASSPHRASE, Launch, Terminal, sealed_again, sha  # noqa: E402
 
 SUB_URL = "rtsp://tester:s3cret-pw@10.9.8.7:554/sub-stream-XYZ"
 MAIN_URL = "rtsp://tester:s3cret-pw@10.9.8.7:554/main-stream-XYZ"
@@ -655,13 +655,18 @@ def test_a_shortage_of_memory_is_said_and_nothing_is_closed_stopped_or_started(b
             "(the memory guard's own start conditions)") in check.stdout
     terminal = Terminal(launch, "--device-artifacts", str(record))
     assert terminal.wait_for(r"NOT READY: MemFree is 2048000000 B; the guard starts with it at least 3500000000 B"), terminal.text()
+    # every reading, with what the launch needs, and the one that limits it (review O2)
+    assert terminal.wait_for(r"Readings, and what this launch needs:"), terminal.text()
+    assert terminal.wait_for(r"memory in use \(MemTotal - MemAvailable\) +1231601664 B +needs below 2000000000 B +ok")
+    assert terminal.wait_for(r"MemFree +2048000000 B +needs at least 3500000000 B +LIMITING")
+    assert terminal.wait_for(r"MemAvailable +6758400000 B +needs at least 4000000000 B +ok")
     assert terminal.wait_for(r"type WAIT to wait for memory \(at most 6 s; a fresh reading every 1 s\), or press Enter to stop: ")
     terminal.type("")
     assert terminal.finish() == 1
     text = terminal.text()
     assert "STOP: not ready: MemFree is 2048000000 B" in text and "Nothing was started" in text
     assert "The camera was not opened." in text and "Nothing was started, closed or changed." in text
-    for never in ("PREPARE", "CLOSE", "LIGHTER", "camera SUB-stream URL", "type START", "sudo"):
+    for never in ("PREPARE", "CLOSE", "LIGHTER", "camera SUB-stream URL", "type START", "sudo", "desktop session"):
         assert never not in text, never
     assert launch.nothing_started() and launch.observations() == [] and launch.nothing_changed_on_the_device()
 
@@ -850,135 +855,212 @@ def test_with_visual_chat_an_unusable_reading_is_never_ready_either(full: Launch
     assert not any(call.startswith("sudo") for call in launch.calls())
 
 
-def test_the_lighter_launch_can_be_chosen_before_anything_is_closed_stopped_or_dropped(full: Launch) -> None:
-    """With visual chat the accepted launcher prepares memory on the operator's word. When the same launch without
-    visual chat fits as things are, the operator is offered it at those prompts, before any of that is done."""
-    launch = full
-    launch.fixture("desktop", "active\n")  # a desktop runs: with visual chat, PREPARE would stop it
+# ---------------------------------------------------------------- a lighter profile: only once validated (review O2)
+
+VALIDATED_WITH = {"memfree_bytes_at_least": 3_500_000_000, "memavailable_bytes_at_least": 4_000_000_000,
+                  "in_use_bytes_below": 2_000_000_000}
+
+
+def validated(launch: Launch, profile: str = "face-without-chat", **change) -> None:
+    """The installed package's profile record, as a later revision would carry it once a profile was validated on the
+    target hardware: synthetic here (a test fixture), then sealed again so that every check of the package still runs."""
+    path = launch.installed / "manifest/profiles.json"
+    record = json.loads(path.read_text())
+    (item,) = [item for item in record["lighter"] if item["id"] == profile]
+    item["validation"] = {"state": "validated", "hardware": "a synthetic Jetson (test fixture)",
+                          "evidence": "a synthetic comparison (test fixture)", "desktop_session": "allowed",
+                          "needs": dict(VALIDATED_WITH)}
+    for key, value in change.items():
+        if key in ("features", "instead_of"):
+            item[key] = value
+        elif value is None:
+            del item["validation"][key]
+        else:
+            item["validation"][key] = value
+    path.write_text(json.dumps(record, indent=1) + "\n")
+    sealed_again(launch.installed)
+
+
+def to_the_lighter_prompt(launch: Launch, prompt: str) -> Terminal:
     terminal = Terminal(launch)
-    assert terminal.wait_for(r"Or type LIGHTER: the same launch without visual chat fits in memory as things are"), terminal.text()
-    assert terminal.wait_for(r"type PREPARE to do that now \(sudo may ask your password\), or press Enter to stop: ")
+    assert terminal.wait_for(r"NOT READY: "), terminal.text()
+    assert terminal.wait_for(prompt), terminal.text()
+    return terminal
+
+
+def test_a_lighter_profile_that_is_not_validated_is_never_offered_even_when_it_would_fit(full: Launch) -> None:
+    """The shipped record validates no lighter profile: no supervised comparison has run on a compatible Jetson. The
+    launch without visual chat would fit the guard's start conditions here, and it is still not offered."""
+    launch = full
+    launch.fixture("meminfo", BELOW_THE_CHAT_FLOOR)
+    check = launch.check()
+    assert check.returncode == 0, said(check)
+    assert "headless_session=yes" in check.stdout and "lighter_offer_now=none" in check.stdout
+    assert ("lighter_not_offered=face-without-chat (core,face): not validated on the target hardware (no supervised "
+            "comparison of this profile has run on a compatible Jetson (hardware check 3)") in check.stdout
+    terminal = to_the_lighter_prompt(launch, r"type WAIT to wait for memory \(at most 300 s; a fresh reading every 5 s\), or press Enter to stop: ")
+    text = terminal.text()
+    assert re.search(r"MemFree +4096000000 B +needs at least 5680693248 B +LIMITING", text), text
+    assert "No lighter profile is offered:" in text and "face-without-chat (core,face): not validated on the target hardware" in text
+    assert "A validated lighter profile fits now" not in text and "type LIGHTER" not in text
+    terminal.type("LIGHTER")  # not offered: the word is not taken
+    assert terminal.finish() == 1
+    assert "STOP: not ready: MemFree 4096000000 B is below the launch floor 5680693248 B" in terminal.text()
+    assert "This launch:" not in terminal.text()
+    assert not (launch.tmp / "runtime.json").exists() and not (launch.tmp / "guard.json").exists()
+    assert not any(call.startswith("sudo") for call in launch.calls())
+
+
+def test_a_validated_lighter_profile_that_fits_is_offered_with_what_it_leaves_out_and_only_the_operator_chooses_it(
+        full: Launch) -> None:
+    launch = full
+    validated(launch)
+    launch.fixture("meminfo", BELOW_THE_CHAT_FLOOR)
+    prompt = r"type LIGHTER to launch face-without-chat this once, WAIT to wait for memory \(at most 300 s\), or press Enter to stop: "
+    terminal = to_the_lighter_prompt(launch, prompt)
+    text = terminal.text()
+    assert ("A validated lighter profile fits now: face-without-chat, which starts core monitoring, face recognition "
+            "and leaves out visual chat.") in text, text
+    assert ("Not available in it: scene analysis, chat. Validated: a synthetic Jetson (test fixture); a synthetic "
+            "comparison (test fixture); desktop session allowed. Nothing is chosen for you") in text
+    terminal.type("")  # not chosen: nothing is launched in its place
+    assert terminal.finish() == 1 and "STOP: not ready: MemFree 4096000000 B" in terminal.text()
+    assert not (launch.tmp / "runtime.json").exists() and not (launch.tmp / "guard.json").exists()
+    time.sleep(1.1)  # observation folders are named by the second
+    terminal = to_the_lighter_prompt(launch, prompt)
     terminal.type("LIGHTER")
-    assert terminal.wait_for(r"This launch: without visual chat \(your configuration is unchanged; the next launch asks again\)\."), terminal.text()
+    assert terminal.wait_for(r"This launch: face-without-chat, without visual chat \(your configuration is unchanged; the next launch asks again\)\."), terminal.text()
+    assert terminal.wait_for(r"READY: memory is sufficient for this launch on a fresh reading"), terminal.text()
     assert terminal.wait_for(r"camera MAIN-stream URL \(hidden, never saved\): "), terminal.text()
     terminal.type(MAIN_URL)
     assert terminal.wait_for(r"gallery passphrase \(hidden, never saved\): ")
     terminal.type(PASSPHRASE)
+    assert terminal.wait_for(r"LIGHTER LAUNCH, as you chose: face-without-chat; visual chat is left out this once\.")
     assert terminal.wait_for(r"type START to open the camera now")
-    assert launch.calls() == ["systemctl is-active display-manager"]  # read, nothing else: no sudo, no stop, no drop
+    assert not (launch.tmp / "runtime.json").exists()  # START is still the operator's
     terminal.type("START")
-    assert terminal.wait_for(r"Features this run started with:", 30), terminal.text()  # the runtime handles Ctrl-C
+    assert terminal.wait_for(r"Features this run started with:", 30), terminal.text()
     terminal.interrupt()
     assert terminal.finish() == 0, terminal.text()
-    assert not any(call.startswith("sudo") or "stop" in call or call == "closed" for call in launch.calls())
+    seen = json.loads((launch.tmp / "runtime.json").read_text())
+    for flag in ("--face", "--face-validation", "--identity-retention"):
+        assert flag in seen["argv"], flag
+    for flag in ("--scene", "--chat", "--chat-validation", "--llama-server"):
+        assert flag not in seen["argv"], flag
     guard = json.loads((launch.tmp / "guard.json").read_text())["guard_args"]
-    assert guard[guard.index("--require-ready") + 1] == "face_windows"
-    assert "--scene" not in json.loads((launch.tmp / "runtime.json").read_text())["argv"]
-    # the same at the CLOSE prompt: nothing is closed for a launch that does not need it
-    time.sleep(1.1)
-    (launch.tmp / "runtime.json").unlink()
-    launch.fixture("desktop", "inactive\n")
-    launch.fixture("scan.rc", "3\n")  # optional processes run
-    launch.fixture("calls.log", "")
-    terminal = Terminal(launch)
-    assert terminal.wait_for(r"Or type LIGHTER: the same launch without visual chat fits in memory as things are")
-    assert terminal.wait_for(r"type CLOSE to close the processes listed")
-    terminal.type("LIGHTER")
-    assert terminal.wait_for(r"camera MAIN-stream URL \(hidden, never saved\): "), terminal.text()
-    terminal.type("not-an-address")
-    assert terminal.wait_for(r"gallery passphrase \(hidden, never saved\): ")
-    terminal.type(PASSPHRASE)
-    assert terminal.finish() == 1 and "that is not an rtsp:// URL" in terminal.text()
-    assert "closed" not in launch.calls() and not any(call.startswith("sudo") for call in launch.calls())
-    # LIGHTER is taken only where it was offered: with memory short for the lighter launch too, the word stops
-    time.sleep(1.1)
-    launch.fixture("meminfo", SHORT)
-    terminal = Terminal(launch)
-    assert terminal.wait_for(r"type CLOSE to close the processes listed")
-    assert "Or type LIGHTER" not in terminal.text()
-    terminal.type("LIGHTER")
-    assert terminal.finish() == 1 and "nothing was closed: the run needs them closed" in terminal.text()
-    # and at the PREPARE prompt: not offered there, the word is not taken either
-    time.sleep(1.1)
-    launch.fixture("scan.rc", "0\n")
-    launch.fixture("desktop", "active\n")
-    launch.fixture("calls.log", "")
-    terminal = Terminal(launch)
-    assert terminal.wait_for(r"type PREPARE to do that now"), terminal.text()
-    assert "Or type LIGHTER" not in terminal.text()
-    terminal.type("LIGHTER")
-    assert terminal.finish(15.0) == 1, terminal.text()
-    assert "STOP: not prepared; the desktop and the page cache were left as they were" in terminal.text()
-    assert "This launch: without visual chat" not in terminal.text()
-    assert not any(call.startswith("sudo") for call in launch.calls()) and not (launch.tmp / "runtime.json").exists()
+    assert guard[guard.index("--require-ready") + 1] == "face_windows" and "--scene-layers" not in guard
+    launched = (launch.observations()[-1] / "launch.txt").read_text().splitlines()
+    assert "features_configured=core,face,chat" in launched and "features_launched=core,face" in launched
+    assert "lighter_profile=face-without-chat" in launched
+    assert ("lighter_profile_validated=a synthetic Jetson (test fixture); a synthetic comparison (test fixture); "
+            "desktop session allowed") in launched
+    assert (launch.data / "config/live.yaml").read_text() == BETA1_LIVE_YAML  # the configuration is the tester's
+    assert set(launch.calls()) == {"systemctl is-active display-manager"}, launch.calls()  # no sudo, nothing stopped
 
 
-def test_the_lighter_offer_after_close_is_made_on_a_reading_taken_at_that_prompt(full: Launch) -> None:
-    """What CLOSE frees, or what is used up while the CLOSE prompt waits, changes what fits. The offer at the next
-    prompt is made, or withheld, on a reading taken there, not on the one taken before the CLOSE prompt."""
+def test_with_a_desktop_running_a_validated_desktop_profile_is_offered_and_no_wait_is(full: Launch) -> None:
+    """The busy owner's case: the desktop runs, so visual chat cannot launch, and the validated lighter profile, which
+    allows a desktop session, fits. It is offered; a wait is not, because a running desktop does not pass by itself."""
     launch = full
-    launch.fixture("scan.rc", "3\n")  # optional processes run
+    validated(launch)
     launch.fixture("desktop", "active\n")
-    # (A) in a terminal inside the desktop: nothing fits before CLOSE; closing frees enough for the lighter launch
-    launch.env["XDG_SESSION_TYPE"] = "x11"
-    launch.fixture("meminfo", SHORT)
-    terminal = Terminal(launch)
-    assert terminal.wait_for(r"type CLOSE to close the processes listed"), terminal.text()
-    assert "Or type LIGHTER" not in terminal.text()
-    launch.fixture("meminfo", BELOW_THE_CHAT_FLOOR)  # what closing them frees
-    terminal.type("CLOSE")
-    assert terminal.wait_for(r"PREPARE cannot be done from here: this shell runs inside the desktop"), terminal.text()
-    assert terminal.wait_for(r"Or type LIGHTER: the same launch without visual chat fits in memory as things are")
-    assert terminal.wait_for(r"type LIGHTER to launch without visual chat this once, or press Enter to stop: ")
-    terminal.type("")
-    assert terminal.finish() == 1 and "closed" in launch.calls()
-    assert not any(call.startswith("sudo") for call in launch.calls())
-    # (B) from an SSH shell: the lighter launch fits before CLOSE; while the CLOSE prompt waits, memory is used up
+    terminal = to_the_lighter_prompt(launch, r"type LIGHTER to launch face-without-chat this once, or press Enter to stop: ")
+    text = terminal.text()
+    assert "NOT READY: visual chat needs a headless session, and the desktop (display-manager) is active" in text
+    assert "A validated lighter profile fits now: face-without-chat" in text and "type WAIT" not in text
+    terminal.type("WAIT")  # not offered: not taken
+    assert terminal.finish() == 1 and "STOP: not ready: visual chat needs a headless session" in terminal.text()
+    assert "Waiting for memory" not in terminal.text() and not (launch.tmp / "runtime.json").exists()
     time.sleep(1.1)
-    del launch.env["XDG_SESSION_TYPE"]
-    launch.fixture("meminfo", "MemTotal: 7802736 kB\nMemFree: 6300000 kB\nMemAvailable: 6600000 kB\n")
-    launch.fixture("calls.log", "")
-    terminal = Terminal(launch)
-    assert terminal.wait_for(r"Or type LIGHTER: the same launch without visual chat fits in memory as things are")
-    assert terminal.wait_for(r"type CLOSE to close the processes listed"), terminal.text()
-    offered_before = len(terminal.text())
-    launch.fixture("meminfo", SHORT)  # something else took the memory meanwhile
-    terminal.type("CLOSE")
-    assert terminal.wait_for(r"type PREPARE to do that now"), terminal.text()
-    assert "Or type LIGHTER" not in terminal.text()[offered_before:]  # not said: it no longer fits
-    terminal.type("")
-    assert terminal.finish() == 1 and "not prepared; the desktop and the page cache were left as they were" in terminal.text()
-    assert not any(call.startswith("sudo") for call in launch.calls())
-
-
-def test_in_a_terminal_inside_the_desktop_the_lighter_launch_is_offered_when_it_fits(full: Launch) -> None:
-    """PREPARE cannot be done from a shell inside the desktop it would stop. The launch without visual chat needs no
-    preparation: when it fits as things are, it is offered there instead of only being told to use SSH."""
-    launch = full
-    launch.fixture("desktop", "active\n")
-    launch.env["XDG_SESSION_TYPE"] = "x11"
-    terminal = Terminal(launch)
-    assert terminal.wait_for(r"PREPARE cannot be done from here: this shell runs inside the desktop"), terminal.text()
-    assert terminal.wait_for(r"Or type LIGHTER: the same launch without visual chat fits in memory as things are")
-    assert terminal.wait_for(r"type LIGHTER to launch without visual chat this once, or press Enter to stop: ")
+    terminal = to_the_lighter_prompt(launch, r"type LIGHTER to launch face-without-chat this once, or press Enter to stop: ")
     terminal.type("LIGHTER")
-    assert terminal.wait_for(r"This launch: without visual chat"), terminal.text()
-    assert terminal.wait_for(r"READY: memory is sufficient for this launch")
+    assert terminal.wait_for(r"READY: memory is sufficient for this launch"), terminal.text()
     assert terminal.wait_for(r"camera MAIN-stream URL \(hidden, never saved\): ")
     terminal.type(MAIN_URL)
     assert terminal.wait_for(r"gallery passphrase \(hidden, never saved\): ")
     terminal.type(PASSPHRASE)
-    assert terminal.wait_for(r"LIGHTER LAUNCH, as you chose: visual chat is left out this once\.")
     assert terminal.wait_for(r"type START to open the camera now")
     terminal.type("START")
-    assert terminal.wait_for(r"Features this run started with:", 30), terminal.text()  # the runtime handles Ctrl-C
+    assert terminal.wait_for(r"Features this run started with:", 30), terminal.text()
     terminal.interrupt()
     assert terminal.finish() == 0, terminal.text()
-    # the desktop was read, never stopped; no sudo; the run is the one without visual chat
-    assert launch.calls() == ["systemctl is-active display-manager"], launch.calls()
-    guard = json.loads((launch.tmp / "guard.json").read_text())["guard_args"]
-    assert guard[guard.index("--require-ready") + 1] == "face_windows"
     assert "--scene" not in json.loads((launch.tmp / "runtime.json").read_text())["argv"]
+    assert set(launch.calls()) == {"systemctl is-active display-manager"}, launch.calls()  # the desktop was left running
+
+
+@pytest.mark.parametrize("case", ["below_its_own_figure", "headless_only_with_a_desktop", "guard_refuses",
+                                  "incomplete_record", "another_selection"])
+def test_an_ineligible_lighter_profile_is_not_offered_and_the_reason_is_given(full: Launch, case: str) -> None:
+    launch = full
+    launch.fixture("meminfo", BELOW_THE_CHAT_FLOOR)
+    expected = {
+        "below_its_own_figure": "face-without-chat (core,face): MemAvailable is 6758400000 B; it was validated with it "
+                                "at least 7000000000 B",
+        "headless_only_with_a_desktop": "face-without-chat (core,face): it was validated only without a desktop session, "
+                                        "and the desktop is active",
+        "guard_refuses": "face-without-chat (core,face): the memory guard's own start conditions are not met: MemFree is "
+                         "2048000000 B; the guard starts with it at least 3500000000 B",
+        "incomplete_record": "face-without-chat (core,face): its validation record is incomplete, so it cannot be used",
+        "another_selection": "face-without-chat (core): this launcher starts only the selection without visual chat "
+                             "(core,face)",
+    }[case]
+    if case == "below_its_own_figure":
+        validated(launch, needs={**VALIDATED_WITH, "memavailable_bytes_at_least": 7_000_000_000})
+    elif case == "headless_only_with_a_desktop":
+        validated(launch, desktop_session="not_allowed")
+        launch.fixture("desktop", "active\n")
+    elif case == "guard_refuses":
+        validated(launch)
+        launch.fixture("meminfo", SHORT)
+    elif case == "incomplete_record":
+        validated(launch, needs=None)
+    else:  # a record that would leave face recognition out too: this launcher never starts less than it is told to
+        validated(launch, features="core")
+    terminal = Terminal(launch)
+    assert terminal.wait_for(r"No lighter profile is offered:"), terminal.text()
+    if case == "headless_only_with_a_desktop":
+        assert terminal.finish() == 1  # the desktop is the limit and no wait helps: it stops, with the one step named
+    else:
+        assert terminal.wait_for(r"type WAIT to wait for memory"), terminal.text()
+        terminal.type("LIGHTER")
+        assert terminal.finish() == 1
+    text = terminal.text()
+    assert expected in text, text
+    assert "A validated lighter profile fits now" not in text and "This launch:" not in text
+    assert not (launch.tmp / "runtime.json").exists() and not (launch.tmp / "guard.json").exists()
+
+
+def test_a_chosen_lighter_profile_is_read_again_when_chosen_and_after_start(full: Launch) -> None:
+    """READY says it was decided on a fresh reading: after LIGHTER is typed the profile is judged again, on a new
+    reading, and again immediately before the camera would open."""
+    launch = full
+    validated(launch)
+    launch.fixture("meminfo", BELOW_THE_CHAT_FLOOR)
+    terminal = to_the_lighter_prompt(launch, r"type LIGHTER to launch face-without-chat this once")
+    launch.fixture("meminfo", SHORT)  # something else took the memory while the operator read the choice
+    terminal.type("LIGHTER")
+    assert terminal.finish() == 1, terminal.text()
+    text = terminal.text()
+    assert ("STOP: not ready for face-without-chat either: the lighter profile face-without-chat no longer fits: the "
+            "memory guard's own start conditions are not met: MemFree is 2048000000 B") in text, text
+    assert "READY: memory is sufficient" not in text and "camera MAIN-stream URL" not in text
+    time.sleep(1.1)
+    launch.fixture("meminfo", BELOW_THE_CHAT_FLOOR)
+    terminal = to_the_lighter_prompt(launch, r"type LIGHTER to launch face-without-chat this once")
+    terminal.type("LIGHTER")
+    assert terminal.wait_for(r"camera MAIN-stream URL \(hidden, never saved\): "), terminal.text()
+    terminal.type(MAIN_URL)
+    assert terminal.wait_for(r"gallery passphrase \(hidden, never saved\): ")
+    terminal.type(PASSPHRASE)
+    assert terminal.wait_for(r"type START to open the camera now")
+    validated(launch, needs={**VALIDATED_WITH, "memavailable_bytes_at_least": 7_000_000_000})  # judged on what it records
+    terminal.type("START")
+    assert terminal.finish() == 1, terminal.text()
+    assert ("STOP: the lighter profile face-without-chat no longer fits: MemAvailable is 6758400000 B; it was "
+            "validated with it at least 7000000000 B") in terminal.text()
+    assert "The camera was not opened." in terminal.text()
+    assert not (launch.tmp / "runtime.json").exists() and not (launch.tmp / "guard.json").exists()
+    assert launch.observations() == []
 
 
 def test_fetch_assets_takes_one_selection_and_says_so(blank: Blank) -> None:
@@ -1120,92 +1202,6 @@ def test_an_existing_full_profile_record_is_still_verified_and_launched_as_the_f
     assert "features_launched" not in (observation / "launch.txt").read_text()  # the full selection: its record is as it was
 
 
-def test_the_full_profile_never_becomes_lighter_by_itself_and_the_operator_may_choose_it(full: Launch) -> None:
-    launch = full
-    launch.fixture("meminfo", BELOW_THE_CHAT_FLOOR)
-    terminal = Terminal(launch)
-    # MemFree is below the chat floor, which is why PREPARE is asked for, and the launch without visual chat fits
-    # as things are: it is offered before the preparation, never chosen
-    assert terminal.wait_for(r"Or type LIGHTER: the same launch without visual chat fits in memory as things are"), terminal.text()
-    assert terminal.wait_for(r"type PREPARE to do that now"), terminal.text()  # with visual chat: the accepted preparation
-    terminal.type("PREPARE")
-    assert terminal.wait_for(r"NOT READY: MemFree 4096000000 B is below the launch floor 5680693248 B"), terminal.text()
-    # the page cache was just dropped on the operator's word: the launcher does not then say that nothing was changed
-    assert terminal.wait_for(r"Nothing was started\. \(What you typed above was done: PREPARE\.\)"), terminal.text()
-    assert "Nothing was started, closed or changed." not in terminal.text()
-    assert terminal.wait_for(r"A lighter launch fits now: the same without visual chat\. Not available in it: scene analysis and chat\.")
-    assert terminal.wait_for(r"Face recognition would still start\.")
-    assert terminal.wait_for(r"nothing is chosen for you\.")
-    assert terminal.wait_for(r"type LIGHTER to launch without visual chat this once, WAIT to wait for memory \(at most 300 s\), or press Enter to stop: ")
-    assert not (launch.tmp / "runtime.json").exists()
-    terminal.type("")  # not chosen: nothing is launched in its place
-    assert terminal.finish() == 1
-    assert "STOP: not ready: MemFree 4096000000 B is below the launch floor" in terminal.text()
-    assert not (launch.tmp / "runtime.json").exists() and not (launch.tmp / "guard.json").exists()
-    time.sleep(1.1)  # observation folders are named by the second
-    terminal = Terminal(launch)
-    assert terminal.wait_for(r"type PREPARE to do that now")
-    terminal.type("PREPARE")
-    assert terminal.wait_for(r"type LIGHTER to launch without visual chat this once")
-    terminal.type("LIGHTER")
-    assert terminal.wait_for(r"This launch: without visual chat \(your configuration is unchanged; the next launch asks again\)\.")
-    assert terminal.wait_for(r"camera MAIN-stream URL \(hidden, never saved\): "), terminal.text()
-    terminal.type(MAIN_URL)
-    assert terminal.wait_for(r"gallery passphrase \(hidden, never saved\): ")
-    terminal.type(PASSPHRASE)
-    assert terminal.wait_for(r"LIGHTER LAUNCH, as you chose: visual chat is left out this once\.")
-    assert terminal.wait_for(r"type START to open the camera now")
-    terminal.type("START")
-    assert terminal.wait_for(r"Start nothing else on this device until OBS_exit"), terminal.text()
-    assert terminal.wait_for(r"Features this run started with:", 30), terminal.text()  # the runtime handles Ctrl-C
-    terminal.interrupt()
-    assert terminal.finish() == 0, terminal.text()
-    seen = json.loads((launch.tmp / "runtime.json").read_text())
-    for flag in ("--face", "--face-validation", "--identity-retention"):
-        assert flag in seen["argv"], flag
-    for flag in ("--scene", "--chat", "--chat-validation", "--llama-server"):
-        assert flag not in seen["argv"], flag
-    guard = json.loads((launch.tmp / "guard.json").read_text())["guard_args"]
-    assert guard[guard.index("--require-ready") + 1] == "face_windows" and "--scene-layers" not in guard
-    observation = launch.observations()[-1]
-    launched = (observation / "launch.txt").read_text().splitlines()
-    assert "features_configured=core,face,chat" in launched and "features_launched=core,face" in launched
-    assert (launch.data / "config/live.yaml").read_text() == BETA1_LIVE_YAML  # the configuration is the tester's
-    # chosen at the PREPARE prompt itself: nothing is dropped or asked of sudo for it
-    time.sleep(1.1)
-    launch.fixture("calls.log", "")
-    terminal = Terminal(launch)
-    assert terminal.wait_for(r"Or type LIGHTER: the same launch without visual chat fits in memory as things are")
-    assert terminal.wait_for(r"type PREPARE to do that now")
-    terminal.type("LIGHTER")
-    assert terminal.wait_for(r"This launch: without visual chat"), terminal.text()
-    assert terminal.wait_for(r"READY: memory is sufficient for this launch"), terminal.text()
-    assert terminal.wait_for(r"camera MAIN-stream URL \(hidden, never saved\): ")
-    terminal.type("")
-    assert terminal.wait_for(r"gallery passphrase \(hidden, never saved\): ")
-    terminal.type(PASSPHRASE)
-    assert terminal.finish() == 1 and "that is not an rtsp:// URL" in terminal.text()
-    assert not any(call.startswith("sudo") for call in launch.calls()), launch.calls()
-
-
-def test_lighter_chosen_when_not_ready_is_read_again_before_ready(full: Launch) -> None:
-    """READY says it was decided on a fresh reading. After LIGHTER is chosen at NOT READY, memory is read again for
-    that launch: what was used up while the prompt waited is not called sufficient."""
-    launch = full
-    launch.fixture("meminfo", BELOW_THE_CHAT_FLOOR)
-    terminal = Terminal(launch)
-    assert terminal.wait_for(r"type PREPARE to do that now"), terminal.text()
-    terminal.type("PREPARE")
-    assert terminal.wait_for(r"type LIGHTER to launch without visual chat this once"), terminal.text()
-    launch.fixture("meminfo", SHORT)  # something else took the memory while the operator read the choice
-    terminal.type("LIGHTER")
-    assert terminal.finish() == 1, terminal.text()
-    text = terminal.text()
-    assert "READY: memory is sufficient" not in text and "camera MAIN-stream URL" not in text
-    assert "STOP: not ready for the launch without visual chat either: MemFree is 2048000000 B" in text
-    assert not (launch.tmp / "runtime.json").exists() and not (launch.tmp / "guard.json").exists()
-
-
 # ---------------------------------------------------------------- each optional feature, by itself
 
 
@@ -1294,7 +1290,7 @@ def test_face_recognition_is_added_by_itself_with_its_own_enrollment_and_no_scen
     assert terminal.wait_for(r"gallery passphrase \(hidden, never saved\): ")
     terminal.type(PASSPHRASE)
     assert terminal.wait_for(r"type START to open the camera now")
-    assert "PREPARE" not in terminal.text() and "CLOSE" not in terminal.text()  # only visual chat has that preparation
+    assert "PREPARE" not in terminal.text() and "CLOSE" not in terminal.text()  # no launch has that preparation (review O2)
     terminal.type("START")
     assert terminal.wait_for(r"Features this run started with:", 30), terminal.text()  # the stand-ins handle Ctrl-C
     terminal.interrupt()
@@ -1333,10 +1329,16 @@ def test_the_guide_says_what_the_launcher_does_for_core_monitoring() -> None:
     for told in ("**A new installation starts core monitoring:**", "**Nobody is enrolled for it:**",
                  "**Core monitoring** is then two questions: the camera's **sub-stream URL** (hidden, never saved), and last **START**.",
                  "it closes no program, stops no desktop, drops no cache and never asks for sudo",
+                 "Before START the launcher changes nothing on your device, whatever you selected",
+                 "marking the one that limits it (`LIMITING`)",
+                 "offers no wait for it (it is not a shortage that passes)",
+                 "**In this revision no lighter profile is validated**",
+                 "**STOP-DESKTOP** (`sudo systemctl stop display-manager`; nothing is disabled)",
+                 "**DROP-CACHE** (`sync; sudo sysctl -w vm.drop_caches=1`, once)",
+                 "`--restore` starts only a desktop that this step stopped",
                  "Enter, Ctrl-C or a lost SSH session ends the wait; so does the time limit.",
                  "After START memory is read once more, immediately before the camera is opened.",
-                 "offers **LIGHTER** for this one launch. It never makes that choice for you",
-                 "(also in a terminal inside the desktop, where PREPARE cannot be done)",
+                 "offers **LIGHTER** for this one launch", "It never makes that choice for you, your configuration is not changed",
                  "A reading that cannot be understood (a figure missing or not a whole number of kB, or more memory free or available than the total) is NOT READY, never a pass.",
                  "**no figure has been measured for core monitoring alone**",
                  "MemFree ≥ 3,500,000,000 B, MemAvailable ≥ 4,000,000,000 B and memory in use below 2,000,000,000 B",
@@ -1346,13 +1348,11 @@ def test_the_guide_says_what_the_launcher_does_for_core_monitoring() -> None:
                  "Every check ends with `on_device_admission_evidence=pending`",
                  "**core monitoring on any device**: no launch, no memory measurement"):
         assert told in guide, told
-    for word in ("READY: memory is sufficient", "NOT READY: ", "type WAIT to wait for memory", "type LIGHTER to launch without visual chat",
+    for word in ("READY: memory is sufficient", "NOT READY: ", "type WAIT to wait for memory", "type LIGHTER to launch $LIGHTER_ID this once",
                  'echo "on_device_admission_evidence=pending', "BETA_CHECK_PROFILE="):
         assert word in script, word
-    # before START the core path has no command that changes the device: every sudo, desktop and process-closing
-    # line of the launcher is inside the block that runs only with visual chat
-    chat_block = script[script.index('if [ "$HAS_CHAT" = 1 ]; then\n  # ---- with visual chat'):script.index("# ---- Ready, or not yet")]
-    outside = script.replace(chat_block, "")
-    before_launch = outside[:outside.index("CAMERA_STARTED=1")]
-    for changing in ("sudo systemctl stop", "drop_caches", '"${HOSTPREP[@]}" close', "sudo -v"):
-        assert changing in chat_block and changing not in before_launch, changing
+    # no launch path has a command that changes the device (review O2): those are the separate headless step's only
+    headless = (package / "prepare-headless.sh").read_text()
+    for changing in ("sudo systemctl stop display-manager", "sudo sysctl -w vm.drop_caches=1", "sudo -v",
+                     "sudo systemctl start display-manager"):
+        assert changing in headless and changing not in script, changing

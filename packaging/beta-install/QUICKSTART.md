@@ -570,13 +570,14 @@ checks every file your launch uses against your record again, and says what it w
 
 **Core monitoring** is then two questions: the camera's **sub-stream URL** (hidden, never saved), and last
 **START**. **Only typing START opens the camera.** Pressing Enter at any prompt stops without opening it. Before
-START the launcher changes nothing on your device: it closes no program, stops no desktop, drops no cache and
-never asks for sudo. It reads memory and says **READY** or **NOT READY**:
+START the launcher changes nothing on your device, whatever you selected: it closes no program, stops no desktop,
+drops no cache and never asks for sudo. It reads memory and says **READY** or **NOT READY**:
 
-- **NOT READY** names what is short, with the reading. You may type **WAIT**: the launcher then reads memory again
-  every 5 s for at most 300 s and returns to READY as soon as a reading fits. Enter, Ctrl-C or a lost SSH session
-  ends the wait; so does the time limit. Nothing is started by a wait, and what you free is your own step, in
-  another shell (section 5, "Prepare memory yourself", describes the choices).
+- **NOT READY** names what is short and lists every reading with what the launch needs, marking the one that limits
+  it (`LIMITING`). For a passing shortage you may type **WAIT**: the launcher then reads memory again every 5 s for
+  at most 300 s and returns to READY as soon as a reading fits. Enter, Ctrl-C or a lost SSH session ends the wait;
+  so does the time limit. Nothing is started by a wait, and what you free is your own step, in another shell
+  (section 5, "Prepare memory yourself", describes the choices).
 - After START memory is read once more, immediately before the camera is opened. If it no longer fits, the launch
   stops there, with the camera closed.
 - A reading that cannot be understood (a figure missing or not a whole number of kB, or more memory free or available
@@ -589,14 +590,36 @@ figures are the memory guard's existing ones, and they are limits, not evidence.
 
 - *Face recognition:* the camera's **main-stream URL** instead of the sub stream's, and the **gallery passphrase**
   (hidden, never saved).
-- *Visual chat:* the accepted launcher's memory preparation, before the questions above: **CLOSE** (only if Claude
-  Code, Codex, VS Code server, update-manager or a VNC desktop run; each is listed first) and **PREPARE** (only if
-  needed: stops the desktop until the run ends and drops the page cache; sudo asks your password). Nothing is
-  closed, stopped or released unless you type the word that asks for it. If the same launch without visual chat
-  fits as things are, the launcher says so at these prompts, before anything is closed or stopped (also in a
-  terminal inside the desktop, where PREPARE cannot be done), and again if the launch still does not fit after
-  the preparation: it names what would be missing (scene analysis and chat) and offers **LIGHTER** for this one
-  launch. It never makes that choice for you, and your configuration is not changed.
+- *Visual chat:* it needs a **headless session**: its memory figures (section 10) were measured on the reference
+  device with no desktop running. With a desktop running the launcher says NOT READY, names the desktop as the
+  limit, offers no wait for it (it is not a shortage that passes) and names the one step for it: the separate
+  headless preparation below. It never stops the desktop itself, and it closes no program by name or otherwise.
+- *A lighter profile* (the same launch without visual chat) is offered at NOT READY **only** when the package records
+  that profile as validated for the target hardware (`manifest/profiles.json`: on which hardware, from which evidence,
+  with what memory, and whether a desktop may run) and a fresh reading fits what it was validated with, as well as
+  the memory guard's own start conditions. The launcher then says what it starts, what it leaves out (scene analysis
+  and chat) and how it was validated, and offers **LIGHTER** for this one launch; when none is offered it says why for
+  each. It never makes that choice for you, your configuration is not changed, and memory is read again for it once
+  chosen and again after START. **In this revision no lighter profile is validated** (no supervised comparison has
+  run on a compatible Jetson), so none is offered: to launch without visual chat, remove the scene adapter's line from
+  your configuration.
+
+**Headless preparation (visual chat only; a separate step, never part of a launch).** For a Jetson whose owner
+decides to run it without a desktop, from a plain SSH shell (not a terminal inside the desktop):
+
+```bash
+bash ~/sentinel-beta/package/prepare-headless.sh             # shows what would change, then asks before each step
+bash ~/sentinel-beta/package/prepare-headless.sh --restore   # afterwards: starts the desktop again, if this step stopped it
+```
+
+It first lists the logged-in graphical sessions that would end with the desktop (their unsaved work is lost) and
+the memory now, then asks for each privileged step by its own word: **STOP-DESKTOP** (`sudo systemctl stop
+display-manager`; nothing is disabled) and **DROP-CACHE** (`sync; sudo sysctl -w vm.drop_caches=1`, once). Enter
+skips a step. A remote desktop (VNC or similar) started another way is not ended by it. What it did is recorded in
+`~/sentinel-beta-data/observe/headless-preparation.txt`. `--restore` starts only a desktop that this step stopped,
+refuses while a run is still going (a desktop starting during a run can take the memory the run needs), asks
+**RESTORE**, and if the desktop does not start it says how to recover it. The launcher's closing lines remind you
+when the desktop is still stopped by this step.
 
 The models load first (1-2 minutes); a run lasts at most 60 minutes after that and stops by itself. The run counts
 as ready when the detector has loaded your recorded engine on the GPU and run its warm-up frames through detection
@@ -658,8 +681,10 @@ nothing else on the Jetson until `OBS_exit`.
 - **Clean stop:** Ctrl-C **once** in the Jetson window, then wait for `OBS_exit` (up to about 2 minutes; press no
   other key). Then close the tunnel with Ctrl-C.
 - **If the window was lost:** `bash ~/sentinel-beta/package/stop.sh`. It asks only that observation's own guard or
-  runtime to stop, and always ends with what is recorded about the desktop.
-- **If the desktop did not come back:** `sudo systemctl start display-manager`.
+  runtime to stop. For a run of an earlier revision whose launcher stopped the desktop, it also says what that run
+  recorded about it.
+- **If you stopped the desktop with the headless preparation:** `bash ~/sentinel-beta/package/prepare-headless.sh
+  --restore` once the run has ended; if that fails, `sudo systemctl start display-manager`.
 
 A Ctrl-C or the 60-minute stop that ends cleanly reads `clean=yes` and `OBS_exit=0`. A guard stop reads
 `status=guard_stop`, `ended_by=the guard`, `OBS_exit=1`: the memory guard ended the run safely. With the route, the

@@ -2,6 +2,8 @@
 """Would the memory guard start a run now? Read once, without changing anything.
 
 usage: python3 -I -B launch_gate.py --app APP_DIR [--meminfo FILE]
+       python3 -I -B launch_gate.py --app APP_DIR [--meminfo FILE] --profiles FILE --lighter-for FEATURES
+                                    --desktop STATE
 
 The launcher asks this before it lets the operator start, and again immediately before the camera is opened. The
 answer is the guard's own: this helper reads the memory once (/proc/meminfo, or FILE for the package's tests, and
@@ -14,13 +16,25 @@ The limits are the guard's existing ones, measured for the full stack on the ref
 not evidence about this device: no run of core monitoring alone has been measured, on any device, so a figure of
 its own for core monitoring does not exist yet.
 
-Prints fixed labels and numbers. Exit 0: the guard would start. Exit 3: it would refuse; each condition that is not
-met is named with its reading. Exit 1: the memory could not be read.
+Prints fixed labels and numbers, and each of the three headroom readings with its limit and whether it limits the
+launch (guard_gate_reading=). Exit 0: the guard would start. Exit 3: it would refuse; each condition that is not met
+is named with its reading. Exit 1: the memory could not be read.
+
+With --lighter-for (beta.2 O2): is a lighter profile offered instead of the selection FEATURES, on this one reading?
+The package's own profile record (manifest/profiles.json, checked with every other file of the package) lists each
+lighter profile and its validation. A profile is offered only when all of these hold on the reading: its record says
+it was validated on the target hardware, with the memory it was validated with; the memory guard's own start
+conditions are met (the same guard on every path); every figure it was validated with is met; and, when it was
+validated only without a desktop session, no desktop runs (--desktop: display-manager's state, as systemctl gives
+it). A record that cannot be read or used offers nothing. Each profile considered is printed with why it is or is not
+offered (lighter_considered=), then the first one offered (lighter_offer=, or none) with what it leaves out. Exit 0:
+one is offered; 4: none is; 1: the memory could not be read. Nothing is chosen here: the operator types the word.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -67,19 +81,130 @@ def unmet(guard, sample: dict) -> tuple[str | None, list[str]]:
     return label, said
 
 
+PROFILES_SCHEMA = "sentinel-beta-profiles/1"
+# What a validated lighter profile was validated with, in words: (what, the reading's key, the record's key, kept when).
+NEEDS = (
+    ("MemFree", "MemFree", "memfree_bytes_at_least", "at least"),
+    ("MemAvailable", "MemAvailable", "memavailable_bytes_at_least", "at least"),
+    ("memory in use (MemTotal - MemAvailable)", "in_use", "in_use_bytes_below", "below"),
+)
+HEADLESS = ("inactive", "failed")  # display-manager states in which no desktop session runs
+FEATURE_WORDS = {"core": "core monitoring", "face": "face recognition", "chat": "visual chat"}
+
+
+def headroom_readings(sample: dict) -> list[str]:
+    """Each of the guard's three start headroom figures: what, the reading, the limit, and whether it limits."""
+    values = {"in_use": sample["MemTotal"] - sample["MemAvailable"], "MemFree": sample["MemFree"],
+              "MemAvailable": sample["MemAvailable"]}
+    lines = []
+    for what, key, kept, limit in HEADROOM:
+        fits = values[key] < limit if kept == "below" else values[key] >= limit
+        lines.append(f"{what}|{values[key]}|{kept} {limit}|{'ok' if fits else 'limiting'}")
+    return lines
+
+
+def _whole(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def lighter_profiles(path: Path, selected: str) -> tuple[list[dict], str | None]:
+    """(the lighter profiles listed instead of ``selected``, in the record's order; why none can be used, or None)."""
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        return [], f"the profile record could not be read ({type(error).__name__})"
+    if not isinstance(record, dict) or record.get("schema") != PROFILES_SCHEMA or not isinstance(record.get("lighter"), list):
+        return [], "the profile record is not one this launcher reads"
+    return [item for item in record["lighter"] if isinstance(item, dict) and item.get("instead_of") == selected], None
+
+
+def judge(profile: dict, sample: dict, guard_label: str | None, guard_said: list[str], desktop: str) -> str | None:
+    """Why ``profile`` is not offered on this reading, or None when it is."""
+    validation = profile.get("validation")
+    if not isinstance(validation, dict) or validation.get("state") != "validated":
+        why = validation.get("why") if isinstance(validation, dict) else None
+        return f"not validated on the target hardware ({why or 'no validation is recorded'})"
+    needs = validation.get("needs")
+    if (not isinstance(needs, dict) or not all(_whole(needs.get(key)) for _, _, key, _ in NEEDS)
+            or validation.get("desktop_session") not in ("allowed", "not_allowed")
+            or not all(isinstance(validation.get(key), str) and validation.get(key) for key in ("hardware", "evidence"))):
+        return "its validation record is incomplete, so it cannot be used"
+    if validation["desktop_session"] == "not_allowed" and desktop not in HEADLESS:
+        return f"it was validated only without a desktop session, and the desktop is {desktop}"
+    if guard_label is not None:
+        return "the memory guard's own start conditions are not met: " + "; ".join(guard_said or [guard_label])
+    values = {"in_use": sample["MemTotal"] - sample["MemAvailable"], "MemFree": sample["MemFree"],
+              "MemAvailable": sample["MemAvailable"]}
+    short = []
+    for what, key, record_key, kept in NEEDS:
+        limit = needs[record_key]
+        if (values[key] >= limit) if kept == "below" else (values[key] < limit):
+            short.append(f"{what} is {values[key]} B; it was validated with it {kept} {limit} B")
+    return "; ".join(short) or None
+
+
+def lighter(args, guard, sample: dict) -> int:
+    profiles, problem = lighter_profiles(args.profiles, args.lighter_for)
+    if problem is not None:
+        print(f"lighter_considered=none reason={problem}")
+    label, said = unmet(guard, sample)
+    offer = None
+    for profile in profiles:
+        features = str(profile.get("features") or "")
+        why = judge(profile, sample, label, said, args.desktop)
+        if why is None and not (set(features.split(",")) < set(args.lighter_for.split(",")) and "core" in features.split(",")):
+            why = "its record does not name a lighter selection of this one"
+        print(f"lighter_considered={profile.get('id')} features={features} eligible={'no' if why else 'yes'}"
+              + (f" reason={why}" if why else ""))
+        if why is None and offer is None:
+            offer = profile
+    if offer is None:
+        print("lighter_offer=none")
+        return 4
+    features = offer["features"].split(",")
+    left_out = [name for name in args.lighter_for.split(",") if name not in features]
+    validation = offer["validation"]
+    print(f"lighter_offer={offer['id']}")
+    print(f"lighter_offer_features={offer['features']}")
+    print(f"lighter_offer_started={', '.join(FEATURE_WORDS.get(name, name) for name in features)}")
+    print(f"lighter_offer_left_out={', '.join(FEATURE_WORDS.get(name, name) for name in left_out)}")
+    unavailable = offer.get("unavailable")
+    if isinstance(unavailable, list) and unavailable and all(isinstance(item, str) for item in unavailable):
+        print(f"lighter_offer_unavailable={', '.join(unavailable)}")
+    else:
+        print(f"lighter_offer_unavailable={', '.join(FEATURE_WORDS.get(name, name) for name in left_out)}")
+    print(f"lighter_offer_validated={validation['hardware']}; {validation['evidence']}; desktop session "
+          f"{'allowed' if validation['desktop_session'] == 'allowed' else 'not allowed'}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--app", type=Path, required=True)
     parser.add_argument("--meminfo", type=Path, default=Path("/proc/meminfo"))
+    parser.add_argument("--profiles", type=Path)
+    parser.add_argument("--lighter-for")
+    parser.add_argument("--desktop", default="unknown")
     args = parser.parse_args(argv)
+    if (args.profiles is None) is not (args.lighter_for is None):
+        parser.error("--profiles and --lighter-for go together")
     try:
         guard, sample = reading(args.app, args.meminfo)
     except (OSError, ImportError) as error:
         print(f"guard_gate=unreadable ({type(error).__name__})")
         return 1
+    if args.lighter_for is not None:
+        if not all(isinstance(sample.get(key), int) for key in ("MemTotal", "MemFree", "MemAvailable")):
+            print("lighter_considered=none reason=memory could not be read")
+            print("lighter_offer=none")
+            return 1
+        return lighter(args, guard, sample)
     label, said = unmet(guard, sample)
     numbers = " ".join(f"{name}={sample.get(key)}" for name, key in (
         ("memfree_bytes", "MemFree"), ("memavailable_bytes", "MemAvailable"), ("memtotal_bytes", "MemTotal")))
+    if all(isinstance(sample.get(key), int) for key in ("MemTotal", "MemFree", "MemAvailable")):
+        for line in headroom_readings(sample):
+            print(f"guard_gate_reading={line}")
     if label is None:
         print(f"guard_gate=met {numbers}")
         return 0
