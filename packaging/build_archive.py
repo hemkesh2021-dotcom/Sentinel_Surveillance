@@ -152,6 +152,19 @@ _REVOCATION_RUN_WITH = (
     "synthetic tests on the reference device only: synthetic people, faces and embeddings through the real runtime "
     "loop on a fake clock, with real identity stores in temporary directories (one sealed by the real helper and "
     "revoked by `sentinel identity revoke`). No run with a camera or a model has used it")
+# Revision 10, beta.2 E16 (the released beta.1 code on its own store; killed processes; temporary databases).
+_UPGRADE_BACKUP = (
+    "a copy before an upgrade (revision 10, beta.2 E16): before a database of an earlier schema is migrated, the one "
+    "path every writer opens it by (`sentinel run`, `sentinel incident ack`) makes a private copy of it with SQLite's "
+    "online backup, under the writer lock, committed records still in the write-ahead log included, and verifies it "
+    "(integrity and foreign-key checks, its schema version, its content against the database's); it is kept beside "
+    "the database in upgrade-backups/ with a record of its checksums. Without a verified copy nothing is migrated and "
+    "the command says why. A verified copy is never overwritten: an interrupted migration leaves it, the next attempt "
+    "keeps it when the database is unchanged and makes a fresh one beside it when the database changed meanwhile")
+_UPGRADE_BACKUP_RUN_WITH = (
+    "synthetic tests on the reference device only: the store the released v2.0.0-beta.1 wrote, the released beta.1 "
+    "code (the tag's, in its own process) writing to it and reading the restored copy, this build's process killed at "
+    "chosen points of the upgrade, temporary directories. No real installation's database has been upgraded by it")
 CHANGED_SINCE_ACCEPTED = {
     "src/sentinel/config.py": (
         "notification request timeout (revision 10, beta.2 E10). The YAML loader checks the effective timeout "
@@ -202,7 +215,9 @@ CHANGED_SINCE_ACCEPTED = {
         "chat's occupants view are ordered known people first (sentinel/face_rows.py) before their bound of 8 full "
         "rows, and every other track is listed after them with only what its badge needs (live.faces_more). "
         "Revision 10 (beta.2 E1): " + _REVOCATION + "; this file asks the follower at the start of every loop step, "
-        "publishes the cleared state at once, and reports the gallery in effect in the status once it changed",
+        "publishes the cleared state at once, and reports the gallery in effect in the status once it changed. "
+        "Revision 10 (beta.2 E16): a run that upgraded an earlier build's database names the copy made first in its "
+        "starting record (database_upgrade), and does not start when no verified copy could be made",
         _ROUTE_RUN_AFTER_A_REAL_RECORD),
     "src/sentinel/face_rows.py": (
         "a new file (revision 10, beta.2 demo finding F2): the Recognition rows' order, decided as the dashboard "
@@ -221,7 +236,9 @@ CHANGED_SINCE_ACCEPTED = {
         "doorway) adds the option --zone-overlay, " + _ZONE_DIAGNOSTIC + "; without it the command decides as before. "
         "Revision 10 (beta.2 P1/E26): the track probe's signal handler (with --preview) asks for the stop once and "
         "returns at once on a second signal, which no longer waits forever on the stop event's lock. Revision 10 "
-        "(beta.2 E21): --face-capture-raw with a plain name writes the identity folder's raw-captures/NAME",
+        "(beta.2 E21): --face-capture-raw with a plain name writes the identity folder's raw-captures/NAME. Revision "
+        "10 (beta.2 E16): `sentinel incident ack` names the copy made before it upgraded an earlier build's database, "
+        "and refuses, changing nothing, when no verified copy could be made",
         _ROUTE_RUN_WITH),
     VERSION_FILE: (
         "the version string only (session 116, parts 48 and 49): 2.0.0b1, for the pre-release v2.0.0-beta.1, where "
@@ -277,7 +294,10 @@ CHANGED_SINCE_ACCEPTED = {
         "database for writing, as it refuses every newer schema, and the pages read it as before. Also "
         + _RECORDING_HEALTH + ": a write transaction rolls back only while one is still open, so a full or failing "
         "volume is reported as such and no longer hidden behind \"no transaction is active\", and it takes an "
-        "optional shorter wait for another writer (the idle check's)", _NOTIFY_RUN_WITH),
+        "optional shorter wait for another writer (the idle check's). Also " + _UPGRADE_BACKUP + "; this file asks "
+        "for the copy before it migrates and reports the upgrade to its caller", _NOTIFY_RUN_WITH),
+    "src/sentinel/storage/backup.py": (
+        "a new file: " + _UPGRADE_BACKUP, _UPGRADE_BACKUP_RUN_WITH),
     "src/sentinel/alerts/outbox.py": (
         "which observations may notify a channel (revision 10, S1/T2): a message states the severity that evidence "
         "which may notify supports, an \"opened-<severity>\" alert reads as an opening, and an operator's retry no "

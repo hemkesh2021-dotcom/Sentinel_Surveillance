@@ -13,6 +13,13 @@ cut, a busy timeout, and foreign keys on. Migrations are numbered SQL scripts
 applied in order; ``PRAGMA user_version`` records the schema version. A
 database written by a newer build is refused rather than guessed at.
 
+Before a database of an earlier schema is migrated, ``Database.open`` (the one
+path every writer takes: ``sentinel run`` and ``sentinel incident ack``) makes
+and verifies a private copy of it as it is, under the writer lock, beside it in
+``upgrade-backups/`` (beta.2 E16; ``storage.backup``). Without a verified copy
+it does not migrate (``UpgradeBackupFailed``). A new database, and one already
+at this build's schema, are opened as before. Pages never migrate.
+
 Standard library only. Keep the database on local storage, never on a NAS.
 """
 
@@ -23,7 +30,10 @@ import sqlite3
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
+
+from . import backup
 
 try:  # POSIX (Linux, macOS); the device and the development hosts
     import fcntl
@@ -225,6 +235,33 @@ class MissingDatabase(DatabaseError):
     """No database at the path, and the caller may not create one."""
 
 
+class UpgradeBackupFailed(DatabaseError):
+    """Beta.2 E16: the database holds an earlier schema and no verified copy of it could be made first, so it was not
+    migrated. ``cause`` is storage.backup's fixed label."""
+
+    def __init__(self, version: int, cause: str) -> None:
+        super().__init__(
+            f"the database (schema {version}) was not upgraded to schema {SCHEMA_VERSION}: a verified backup of it "
+            f"could not be made first ({cause}); the database was not changed")
+        self.version = version
+        self.cause = cause
+
+
+@dataclass(frozen=True)
+class Upgrade:
+    """Beta.2 E16: this open migrated the database, after ``backup`` (a verified copy of it as it was) was in place."""
+
+    from_version: int
+    to_version: int
+    backup: backup.Backup
+
+    def report(self) -> dict[str, object]:
+        """For a command's or a run's own record: schema numbers, the copy's place from the data directory, whether
+        an earlier copy of the same content was kept instead of a new one, and the copy's SHA-256."""
+        return {"from_schema": self.from_version, "to_schema": self.to_version, "backup": self.backup.relative,
+                "backup_kept_from_earlier_attempt": self.backup.reused, "backup_sha256": self.backup.sha256}
+
+
 def _configure(connection: sqlite3.Connection) -> None:
     connection.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
     connection.execute("PRAGMA foreign_keys = ON")
@@ -274,22 +311,26 @@ class Database:
     network I/O.
     """
 
-    def __init__(self, path: Path, connection: sqlite3.Connection, lock_fd: int | None) -> None:
+    def __init__(self, path: Path, connection: sqlite3.Connection, lock_fd: int | None,
+                 upgrade: Upgrade | None = None) -> None:
         self.path = path
         self.connection = connection
+        self.upgrade = upgrade  # beta.2 E16: set when this open migrated a database of an earlier schema
         self._lock_fd = lock_fd
         self._lock = threading.RLock()
 
     @classmethod
     def open(cls, path: str | os.PathLike[str], *, create: bool = True) -> Database:
         """Take the writer lock and open ``path``; with ``create=False`` (operator commands) an absent database is
-        refused, and neither it nor its directory is created."""
+        refused, and neither it nor its directory is created. A database of an earlier schema is copied and the copy
+        verified before it is migrated (beta.2 E16; ``UpgradeBackupFailed`` when that cannot be done)."""
         path = Path(path)
         if create:
             path.parent.mkdir(parents=True, exist_ok=True)
         elif not path.is_file():
             raise MissingDatabase(f"no incident database at {path}")
         lock_fd = _acquire_writer_lock(path)
+        connection = None
         try:
             if create:
                 connection = sqlite3.connect(path, isolation_level=None, check_same_thread=False)
@@ -301,12 +342,23 @@ class Database:
             if mode.lower() != "wal":
                 raise DatabaseError(f"cannot enable WAL mode (got {mode!r}); is the database on local storage?")
             connection.execute("PRAGMA synchronous = FULL")
+            upgrade = None
+            version = connection.execute("PRAGMA user_version").fetchone()[0]
+            if 0 < version < SCHEMA_VERSION:  # E16: a retained database of an earlier build, about to be migrated
+                try:
+                    kept = backup.before_upgrade(connection, path, to_version=SCHEMA_VERSION,
+                                                 application=f"sentinel schema {SCHEMA_VERSION}")
+                except backup.BackupFailed as exc:
+                    raise UpgradeBackupFailed(version, exc.cause) from None
+                upgrade = Upgrade(version, SCHEMA_VERSION, kept)
             migrate(connection)
         except BaseException:
+            if connection is not None:
+                connection.close()  # so nothing stays open on a database that was refused
             if lock_fd is not None:
                 os.close(lock_fd)
             raise
-        return cls(path, connection, lock_fd)
+        return cls(path, connection, lock_fd, upgrade)
 
     @contextmanager
     def write(self, *, busy_timeout_ms: int | None = None) -> Iterator[sqlite3.Connection]:

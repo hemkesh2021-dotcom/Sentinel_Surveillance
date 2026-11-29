@@ -2166,6 +2166,8 @@ def assemble(
         raise StartupRefused(f"database: {exc}") from None
     except write_health.STORAGE_ERRORS as exc:  # R6: a read-only or full volume, a folder it may not write; by cause
         raise StartupRefused(f"database_unusable:{write_health.cause_of(exc)}") from None
+    if database.upgrade is not None:  # beta.2 E16, only then: an earlier build's database, and where its copy is
+        startup["database_upgrade"] = database.upgrade.report()
     server = None
     store = None
     try:

@@ -169,7 +169,7 @@ def _incident_ack(args: argparse.Namespace, clock: Clock, out: TextIO) -> int:
     runtime owns it, and the runtime refuses to start while this holds it.
     """
     from .incidents.service import IncidentService, InvalidTransition, UnknownIncident
-    from .storage.database import Database, DatabaseError, MissingDatabase, WriterBusy
+    from .storage.database import Database, DatabaseError, MissingDatabase, UpgradeBackupFailed, WriterBusy
 
     def refuse(label: str) -> int:
         print(f"incident ack: {label}", file=sys.stderr)
@@ -185,8 +185,13 @@ def _incident_ack(args: argparse.Namespace, clock: Clock, out: TextIO) -> int:
     except WriterBusy:
         return refuse("database_busy (a Sentinel runtime or another command owns the database; stop monitoring "
                       "first, then acknowledge, then start it again)")
+    except UpgradeBackupFailed as exc:  # E16: an earlier build's database is never migrated without a verified copy
+        return refuse(f"upgrade_backup_failed:{exc.cause} (this database was written by an earlier Sentinel, schema "
+                      f"{exc.version}; it is upgraded only after a verified backup of it is in place, and none could "
+                      "be made; nothing was changed)")
     except (DatabaseError, sqlite3.Error) as exc:
         return refuse(f"database_unusable:{type(exc).__name__}")
+    upgrade = database.upgrade
     try:
         # Acknowledging reads no policy: the default sections only satisfy the constructor.
         service = IncidentService(database, clock, incidents=IncidentsConfig(), notifications=NotificationsConfig())
@@ -205,6 +210,8 @@ def _incident_ack(args: argparse.Namespace, clock: Clock, out: TextIO) -> int:
         "status": "acknowledged", "revision": result.revision,
         "acknowledged_utc": seen.at_utc if seen else None, "actor": seen.actor if seen else None,
         "note": seen.reason if seen else None,
+        # E16, only when this command upgraded an earlier build's database: where the verified copy of it as it was is
+        **({} if upgrade is None else {"database_upgrade": upgrade.report()}),
     }), file=out, flush=True)
     return 0
 
