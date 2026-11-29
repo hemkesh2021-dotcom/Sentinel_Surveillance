@@ -502,7 +502,10 @@ fits_now
 [ -z "$SHORT" ] || stop_now "$SHORT"
 make_obs
 if [ "$RUN_FACE" = 1 ]; then fingerprint > "$OBS/identity-before.txt" || stop_now "the enrollment could not be read"; fi
-{ echo "kind=live_observation_validates_nothing"; echo "prepared_utc=$PREPARED_UTC"; echo "camera_start_typed_utc=$START_UTC"; echo "package=$(head -n 1 "$PKG/VERSION")"
+# review R7: which history this run's cases belong to (the runtime lists the earlier runs of its own history only):
+# a run with face recognition or visual chat is a validation run, kept apart from core monitoring's history
+if [ "$RUN_FACE$RUN_CHAT" = 00 ]; then HISTORY=monitoring; else HISTORY=validation; fi
+{ echo "kind=live_observation_validates_nothing"; echo "history=$HISTORY"; echo "prepared_utc=$PREPARED_UTC"; echo "camera_start_typed_utc=$START_UTC"; echo "package=$(head -n 1 "$PKG/VERSION")"
   echo "memfree_before_launch_bytes=$FREE"; echo "in_use_before_launch_bytes=$IN_USE"; echo "display_manager_stopped_by_launcher=0"; } > "$OBS/launch.txt"
 if [ "$RUN_FACE$RUN_CHAT" != 11 ] || [ "$RUN_CHAT" != "$HAS_CHAT" ]; then  # said only when it is not the full selection, as configured
   { echo "features_configured=$FEATURES"; echo "features_launched=core$([ "$RUN_FACE" != 1 ] || echo ,face)$([ "$RUN_CHAT" != 1 ] || echo ,chat)"
@@ -600,9 +603,11 @@ echo "runtime_after_guard=$RESIDUE"
 echo "enrollment=$ENROLL"
 [ -z "$DEVICE_RECORD" ] || echo "route=device artifacts (experimental validation run on this device's own files; resource_validation=pending: this run measured and validated nothing)"
 if [ "$RUN_FACE" = 1 ]; then
-  echo "records: $OBS (per-face numbers from the run are in guard/run.jsonl; no pictures; delete the folder when you no longer need it)"
+  echo "records: $OBS (per-face numbers from the run are in guard/run.jsonl; a validation run: its incidents are listed only by a later launch with face recognition or visual chat, never in core monitoring's history; no pictures; delete the folder when you no longer need it)"
+elif [ "$HISTORY" = validation ]; then
+  echo "records: $OBS (the incidents of this run are in db/sentinel.db; a validation run: they are listed only by a later launch with face recognition or visual chat, never in core monitoring's history; no pictures; delete the folder when you no longer need it)"
 else
-  echo "records: $OBS (the incidents of this run are in db/sentinel.db, and the next launch's dashboard lists them under Earlier runs; no pictures; delete the folder when you no longer need it)"
+  echo "records: $OBS (the incidents of this run are in db/sentinel.db, and the next core monitoring launch's dashboard lists them under Earlier runs; no pictures; delete the folder when you no longer need it)"
 fi
 { echo "$RESULT"; echo "ended_by=$ENDED_BY"; echo "runtime_after_guard=$RESIDUE"; echo "enrollment=$ENROLL"; echo "guard_exit=$GX"; } >> "$OBS/launch.txt"
 [ "$ENROLL" != CHANGED ] || CODE=1

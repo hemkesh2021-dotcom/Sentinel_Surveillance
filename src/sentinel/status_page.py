@@ -135,6 +135,7 @@ project's pydantic models. No new dependency; portable.
 
 from __future__ import annotations
 
+import functools
 import base64
 import hashlib
 import hmac
@@ -193,7 +194,19 @@ EARLIER_COLUMNS = ("incident_id", "kind", "zone_id", "severity", "status", "titl
 EARLIER_READ = (*EARLIER_COLUMNS, "last_boot_id", "last_mono_ns")  # the last two for the cases' zone entries only
 EARLIER_NOTE = (f"Incidents that this installation's earlier runs recorded, each run in its own records folder: the "
                 f"latest {MAX_EARLIER_INCIDENTS} from the latest {MAX_EARLIER_RUNS} runs. They are read only; each opens "
-                "its page, which names the run that recorded it. A case of an older run still opens from its address.")
+                "its page, which names the run that recorded it. A case of an older run still opens from its address. "
+                "Runs with face recognition or visual chat are validation runs, kept apart: a monitoring run lists "
+                "only monitoring runs, and a validation run only validation runs.")
+# Review R7: which history a run's records belong to. A run with face recognition or visual chat (the guarded
+# --face-validation and --chat-validation runs) is a validation run; every other run is a monitoring run. Each run
+# lists, and opens, only the earlier runs of its own history. Which one a run was is read from the launcher's own
+# record beside its data directory (LAUNCH_RECORD): this revision's "history=" line; for a run of an earlier revision,
+# what that record already says ("features_launched=", written for every launch but the full selection; a record
+# without it, as beta.1's and the full selection's, is a validation run's). A folder without the launcher's record
+# (a plain file, never a link) is not the launcher's, and is read as before.
+HISTORY_MONITORING, HISTORY_VALIDATION = "monitoring", "validation"
+LAUNCH_RECORD = "launch.txt"
+LAUNCH_KIND = "kind=live_observation_validates_nothing"  # the first line every revision of the launcher writes
 STAMPED_ID = re.compile(r"inc-(\d{8}T\d{6}Z)-[0-9a-f]{12}")  # incidents.service: the second it was recorded, in UTC
 MAX_DELIVERIES = 30
 REFRESH_S = 2
@@ -500,20 +513,57 @@ def _unavailable(exc: Exception) -> dict[str, Any]:
 # ---------------------------------------------------------------- earlier runs (beta.2 phase 2)
 
 
+@functools.lru_cache(maxsize=1024)
+def _history_of(path: str, _device: int, _inode: int, _size: int, _mtime_ns: int) -> str:
+    """The history a launch record names (``run_history``), read once for each version of the file."""
+    try:
+        with open(path, "rb") as handle:
+            lines = handle.read(65536).decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return HISTORY_MONITORING  # cannot be read: kept, so that reading its database names what is wrong
+    values: dict[str, str] = {}
+    for line in lines:
+        key, sep, value = line.partition("=")
+        if sep and key not in values:
+            values[key] = value
+    if values.get("history") in (HISTORY_MONITORING, HISTORY_VALIDATION):
+        return values["history"]
+    if "features_launched" in values:  # an earlier revision's launch of less than the full selection
+        return HISTORY_MONITORING if values["features_launched"] == "core" else HISTORY_VALIDATION
+    if LAUNCH_KIND in lines:  # the full selection, face and chat validation (beta.1's only launch)
+        return HISTORY_VALIDATION
+    return HISTORY_MONITORING
+
+
+def run_history(folder: Path) -> str:
+    """Review R7: HISTORY_VALIDATION or HISTORY_MONITORING for the run whose records folder is ``folder``, from the
+    launcher's record in it (LAUNCH_RECORD, a plain file); a folder without one is a monitoring run's."""
+    path = folder / LAUNCH_RECORD
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return HISTORY_MONITORING
+    if not stat.S_ISREG(info.st_mode):
+        return HISTORY_MONITORING  # a link or anything else in its place is not the launcher's record
+    return _history_of(str(path), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+
+
 @dataclass(frozen=True)
 class RunRecords:
     """An installation that keeps one records folder per run, each holding that run's data directory (the package's
     launcher: ``root``/obs-<UTC>/db). This run's data directory is ``root``/``current``/``data``; an earlier run's is
-    ``root``/<its folder>/``data``; ``database`` names the database file in each."""
+    ``root``/<its folder>/``data``; ``database`` names the database file in each. ``history`` (review R7): this run's
+    own history; only earlier runs of the same history are listed or opened (``run_history``)."""
 
     root: Path
     current: str
     data: str
     database: str
+    history: str = HISTORY_MONITORING
 
     def folders(self) -> list[str]:
-        """Every earlier run's records folder, the latest first (by name): only the launcher's obs-<UTC> folders,
-        never this run's and never a link."""
+        """Every earlier run's records folder of this run's history, the latest first (by name): only the launcher's
+        obs-<UTC> folders, never this run's and never a link."""
         names: list[str] = []
         try:
             with os.scandir(self.root) as entries:
@@ -521,10 +571,12 @@ class RunRecords:
                     if entry.name == self.current or not RUN_NAME.fullmatch(entry.name):
                         continue
                     try:
-                        if entry.is_dir(follow_symlinks=False):
-                            names.append(entry.name)
+                        if not entry.is_dir(follow_symlinks=False):
+                            continue
                     except OSError:
                         continue
+                    if run_history(Path(entry.path)) == self.history:
+                        names.append(entry.name)
         except OSError:
             return []
         return sorted(names, reverse=True)

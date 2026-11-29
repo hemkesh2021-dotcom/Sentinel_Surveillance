@@ -264,8 +264,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod60f9bbb-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod60f9bbb-r10.tar.gz && cd sentinel-personal-beta-949da67-mod60f9bbb-r10
+sha256sum -c sentinel-personal-beta-949da67-mode541ae7-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mode541ae7-r10.tar.gz && cd sentinel-personal-beta-949da67-mode541ae7-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -633,7 +633,10 @@ nothing else on the Jetson until `OBS_exit`.
   a folder of its own (`~/sentinel-beta-data/observe/obs-<UTC>`, named when it starts). After a stop and a new
   launch, the earlier runs' incidents are listed under **Earlier runs** (the latest 20 from the latest 20 runs),
   read only, and each incident's page names the run, by that folder, that recorded it; a case of an older run still
-  opens from its address. Lost video shows as Degraded (`video stale`, then `video offline`) and OFFLINE in the
+  opens from its address. **Validation runs are kept apart:** a launch with face recognition or visual chat (both are
+  validation-run features; every beta.1 launch was one) lists and opens only earlier validation runs' cases, and a
+  core monitoring launch only monitoring runs'. Each run's `launch.txt` says which it was (`history=`). The copies
+  of a database made before an upgrade (`db/upgrade-backups/`) are never listed and never opened as a run. Lost video shows as Degraded (`video stale`, then `video offline`) and OFFLINE in the
   live view, until frames arrive again.
 - **What a zone's case says in the list.** Each case of a zone states its entries without being opened: how many
   qualifying entries it holds (an entry is one continuous presence of one tracked person that lasted the zone's

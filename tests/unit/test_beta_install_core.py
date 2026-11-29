@@ -408,7 +408,7 @@ def test_the_core_journey_install_check_start_ready_one_zone_entry_stop_uninstal
     launched = (observation / "launch.txt").read_text()
     for line in ("features_configured=core", "features_launched=core", "guard_readiness_required=core",
                  "on_device_admission_evidence=pending", "resource_validation=pending", "enrollment=not_used",
-                 "display_manager_stopped_by_launcher=0"):
+                 "display_manager_stopped_by_launcher=0", "history=monitoring"):  # review R7: core is monitoring
         assert line in launched.splitlines(), line
     assert not (observation / "identity-before.txt").exists() and not (observation / "desktop.txt").exists()
     # nowhere: the camera address; nothing of the desktop or of another process was touched
@@ -951,7 +951,7 @@ def test_a_validated_lighter_profile_that_fits_is_offered_with_what_it_leaves_ou
     assert guard[guard.index("--require-ready") + 1] == "face_windows" and "--scene-layers" not in guard
     launched = (launch.observations()[-1] / "launch.txt").read_text().splitlines()
     assert "features_configured=core,face,chat" in launched and "features_launched=core,face" in launched
-    assert "lighter_profile=face-without-chat" in launched
+    assert "lighter_profile=face-without-chat" in launched and "history=validation" in launched  # R7: face is validation
     assert ("lighter_profile_validated=a synthetic Jetson (test fixture); a synthetic comparison (test fixture); "
             "desktop session allowed") in launched
     assert (launch.data / "config/live.yaml").read_text() == BETA1_LIVE_YAML  # the configuration is the tester's

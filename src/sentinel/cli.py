@@ -266,6 +266,16 @@ def _json_stdout() -> Iterator[TextIO]:
         os.close(saved)
 
 
+def earlier_runs_records(data_dir: Path, *, validation: bool) -> Any:
+    """Beta.2 phase 2, review R7: the earlier runs a run's dashboard reads, ``data_dir`` being DIR/<run>/<folder>:
+    the runs of its own history, a validation run's (``validation``) or a monitoring run's."""
+    from .status_page import HISTORY_MONITORING, HISTORY_VALIDATION, RunRecords
+
+    data = Path(data_dir).resolve()
+    return RunRecords(root=data.parent.parent, current=data.parent.name, data=data.name, database=DATABASE_NAME,
+                      history=HISTORY_VALIDATION if validation else HISTORY_MONITORING)
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -1036,10 +1046,8 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
 
         runs = None
         if args.earlier_runs is not None:  # beta.2 phase 2: the layout was checked above
-            from .status_page import RunRecords
-
-            data = options.data_dir.resolve()
-            runs = RunRecords(root=data.parent.parent, current=data.parent.name, data=data.name, database=DATABASE_NAME)
+            # review R7: a run with face recognition or visual chat (their validation runs) lists validation runs only
+            runs = earlier_runs_records(options.data_dir, validation=bool(args.face_validation or args.chat_validation))
         try:
             page = StatusServer(args.status_port, snapshot, options.data_dir / DATABASE_NAME,
                                 preview=preview if args.live_preview else None, chat=chat if args.chat else None,

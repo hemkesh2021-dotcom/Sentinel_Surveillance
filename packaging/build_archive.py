@@ -239,7 +239,7 @@ CHANGED_SINCE_ACCEPTED = {
         "returns at once on a second signal, which no longer waits forever on the stop event's lock. Revision 10 "
         "(beta.2 E21): --face-capture-raw with a plain name writes the identity folder's raw-captures/NAME. Revision "
         "10 (beta.2 E16): `sentinel incident ack` names the copy made before it upgraded an earlier build's database, "
-        "and refuses, changing nothing, when no verified copy could be made",
+        "and refuses, changing nothing, when no verified copy could be made. Revision 10 (beta.2 R7): `sentinel run --earlier-runs` reads the earlier runs of its own history only: validation runs' for a run with --face-validation or --chat-validation, monitoring runs' for every other",
         _ROUTE_RUN_WITH),
     VERSION_FILE: (
         "the version string only (session 116, parts 48 and 49): 2.0.0b1, for the pre-release v2.0.0-beta.1, where "
@@ -330,7 +330,7 @@ CHANGED_SINCE_ACCEPTED = {
         "retained ones next, then everyone else, each by stream epoch and track number, by the badge each row is "
         "drawn with (sentinel/face_rows.py), and lists every track past the full rows briefly in the same order."
         " Also, when the enrollment changed during the run (revision 10, beta.2 E1), the Recognition panel says that "
-        "recognition is paused, why, and lists nobody. Nothing else of the page is changed",
+        "recognition is paused, why, and lists nobody. Nothing else of the page is changed; and (beta.2 R7) each run lists and opens only the earlier runs of its own history: a run with face recognition or visual chat (their validation runs) only validation runs, every other run only monitoring runs, as each run's launch record says (launch.txt, history=; for an earlier revision's run, what that record already says); a folder without one is read as before, and the copies made before an upgrade are never read as a run",
         _NOTIFY_RUN_WITH),
     "src/sentinel/chat_evidence.py": (
         "which observations may notify a channel (revision 10, S1/T2): chat's recorded-fact answer about alerts "
@@ -437,6 +437,8 @@ PACKAGE_FILES_CHANGED = {
                      "(--zone-overlay); the zone entries a case states on the dashboard, and what an ended presence "
                      "records; detector health; incident recording health; the notification timeout; revision 10 changes twenty-two "
                      "application files. The reporting section links to the security policy included in the package. "
+                     "Validation runs' cases are kept apart from core monitoring's history, and the copies made "
+                     "before an upgrade are never listed (beta.2 R7). "
                      "Uninstall's two data choices: the data kept by default, or deleted with --delete-data after a "
                      "preview and DELETE typed, without python3-cryptography; purge needs no python3-cryptography",
     "README.md": "what revisions 6 to 10 changed: revision 10 is in development, not released; a launch never "
@@ -469,6 +471,9 @@ PACKAGE_FILES_CHANGED = {
                 "lighter profile is validated in this revision, so none is offered. The launch "
                 "passes the folder of all launches' records (--earlier-runs), so that the dashboard lists the "
                 "incidents of earlier runs and each incident's page names its run; the closing records line says so. "
+                "Beta.2 R7: launch.txt says which history the run belongs to (history=monitoring for core monitoring "
+                "alone, history=validation with face recognition or visual chat), and the closing records line says "
+                "which later launches list its incidents. "
                 "The option --zone-overlay asks for the zone diagnostic for that launch only (check.sh takes it too): "
                 "the launch says so before START and launch.txt records it; without it nothing differs",
     "check.sh": "its description only: what the check covers for each feature (start.sh makes the checks), and "

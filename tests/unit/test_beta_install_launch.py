@@ -657,6 +657,8 @@ def test_start_launches_once_and_the_secrets_reach_only_the_runtimes_environment
     assert calls and set(calls) == {"systemctl is-active display-manager"} and len(calls) >= 2, calls
     assert not (observation / "guard.pid").exists() and not (observation / "desktop.txt").exists()
     assert "display_manager_stopped_by_launcher=0" in record
+    assert "history=validation" in record.splitlines()  # review R7: face recognition and visual chat: a validation run
+    assert "a validation run: its incidents are listed only by a later launch with face recognition or visual chat" in text
     assert (observation / "after-guard.txt").read_text() == "RESIDUE=none\n" and "runtime_after_guard=none" in text
     recorded = (observation / "processes.txt").read_text().split()  # what descended from this run's guard, by number
     assert recorded and recorded[0].isdigit() and recorded[1].isdigit()
