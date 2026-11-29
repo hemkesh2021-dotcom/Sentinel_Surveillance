@@ -34,6 +34,7 @@ PANEL = """(() => {
 })()"""
 A, B = 1, 2  # A (track 1) is revoked; B (track 2) stays enrolled
 BOTH_KNOWN = [["p-1-1", "known", "current"], ["p-1-2", "known", "current"]]
+CURRENT_MATCH = "Known · current match"  # the badge of a current match, in the panel's visible text
 
 
 @pytest.fixture(scope="module")
@@ -73,8 +74,10 @@ def through_a_revocation(engine: str, evaluate: Any, runtime: Runtime) -> list[t
         sequence = evaluate(PANEL)["sequence"]
         return until(lambda s: s["sequence"] > sequence, what)
 
-    first = until(lambda s: s["ready"] and s["rows"] == BOTH_KNOWN, "both recognized")
-    assert "Known" in first["text"]
+    # A current claim is shown only while the page is current (D71: for PAGE_CURRENT_S after the request that brought
+    # it; past that the badge reads "Was a current match" until the next update), so the claim itself is waited for: a
+    # first look that comes late, on a busy device, is not a failure of the page.
+    until(lambda s: s["ready"] and s["rows"] == BOTH_KNOWN and CURRENT_MATCH in s["text"], "both recognized")
 
     # the revocation takes effect in the runtime: recognition is unavailable, every track unresolved
     runtime.face_problem = "gallery_changed_loading"
@@ -95,7 +98,7 @@ def through_a_revocation(engine: str, evaluate: Any, runtime: Runtime) -> list[t
     runtime.faces = [face_row(A, "unknown", basis="fresh", vote_age_ms=600),
                      face_row(B, "known", basis="fresh", vote_age_ms=400)]
     after = [["p-1-2", "known", "current"], ["p-1-1", "unknown", "other"]]  # known people first (F2)
-    until(lambda s: s["rows"] == after, "B recognized again")
+    until(lambda s: s["rows"] == after and CURRENT_MATCH in s["text"], "B recognized again")
     for what in ("after, the next update", "after, one more"):
         assert next_update(what)["rows"] == after
     # at no update from the pause on did A's row carry a known badge
