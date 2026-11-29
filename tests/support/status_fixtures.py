@@ -57,6 +57,7 @@ class Runtime:
         self.lag_s = 0.0
         self.degraded = list(degraded or [])
         self.faces = faces
+        self.face_problem: str | None = None  # beta.2 E1: why recognition is unavailable (the enrollment changed)
         self.video = video
         self.unanswered = 0  # page requests that arrived while the runtime was not answering
         self.served = 0
@@ -80,10 +81,11 @@ class Runtime:
             from sentinel.demo_runtime import BRIEF_FACE_KEYS
 
             faces = sorted(self.faces, key=face_rows.order)  # as DemoRuntime._face_rows: known people first (F2)
-            snapshot["components"]["face"] = {"state": "available", "problem": None, "validation_run": True,
+            state = "available" if self.face_problem is None else "unavailable"
+            snapshot["components"]["face"] = {"state": state, "problem": self.face_problem, "validation_run": True,
                                               "identities_enrolled": 1,
                                               "policy": {"confirmations": 2, "vote_ttl_s": 30.0, "fresh_window_s": 3.0}}
-            snapshot["live"].update({"face_recognition": "available", "people": len(faces),
+            snapshot["live"].update({"face_recognition": state, "people": len(faces),
                                      "confirmed_people": sum(f["track_status"] == "confirmed" for f in faces),
                                      "published_utc": updated.isoformat(), "faces": faces[:8],
                                      "faces_more": [{k: f[k] for k in BRIEF_FACE_KEYS} for f in faces[8:]],

@@ -25,6 +25,7 @@ import sqlite3
 import stat
 import subprocess
 import sys
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -124,6 +125,28 @@ def upgraded(path: Path) -> database.Upgrade | None:
     opened = Database.open(path, create=False)
     try:
         return getattr(opened, "upgrade", None)
+    finally:
+        opened.close()
+
+
+def record_next(path: Path) -> str:
+    """This build records the next incident on the database (a confirmed zone entry); the incident's ID."""
+    from sentinel.config import IncidentsConfig, NotificationsConfig
+    from sentinel.incidents.service import IncidentService
+    from sentinel.incidents.signals import IncidentSignal, SignalPhase
+    from sentinel.rules.scene_hazard import Severity
+
+    clock = FakeClock(boot_id="boot-after-the-upgrade", utc=datetime(2026, 11, 29, 12, 0, tzinfo=timezone.utc))
+    opened = Database.open(path, create=False)
+    try:
+        service = IncidentService(opened, clock, incidents=IncidentsConfig(), notifications=NotificationsConfig())
+        return service.record(IncidentSignal(
+            observation_id="zone-gate-1.entered", episode_id="zone-gate-1", camera_id="cam-1",
+            kind="zone.restricted_entry", phase=SignalPhase.ENTERED, zone_id="gate", rule_revision="rev-a",
+            severity=Severity.WARNING, title="Person in restricted zone 'gate'", observed_utc=clock.utc_now(),
+            boot_id=clock.boot_id, observed_mono_ns=clock.monotonic_ns(),
+            reason="confirmed track 1 in restricted zone 'gate' for 1.0 s (threshold 1 s); identity not considered",
+            payload='{"synthetic": true}', notifiable=True)).incident_id
     finally:
         opened.close()
 
@@ -346,6 +369,8 @@ def test_the_verified_copy_is_kept_through_an_interrupted_migration(wal_store, b
 
     upgrade = upgraded(wal_store)  # the next attempt
     assert schema(wal_store) == SCHEMA_VERSION and incidents(wal_store) == [*STORE, IN_THE_WAL]
+    recorded = record_next(wal_store)  # every earlier record is there, and the next incident is recorded after them
+    assert incidents(wal_store) == [*STORE, IN_THE_WAL, recorded]
     assert backup.verify(record).sha256 == first.sha256 == sha(first.path)  # the verified original, as it was
     if left_at == 3:  # the database was still what the copy holds: that copy is kept, and no second one is made
         assert upgrade.backup.reused and upgrade.backup.path == first.path and kept(wal_store) == [record]
