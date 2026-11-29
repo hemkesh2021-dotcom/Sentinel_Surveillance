@@ -1,6 +1,6 @@
 # Sentinel v2 — implementation status
 
-## Beta.2 fix handoff — 2026-11-22 to 2026-11-29 (Claude Code)
+## Beta.2 fix handoff — 2026-11-22 to 2026-11-30 (Claude Code)
 
 Branch `codex/beta2-core`, base `2f99eec44b887b554a4cb4442c654d8e9c77bddf` (public `master`; its `src/` and
 `packaging/` equal the tag `v2.0.0-beta.1`, `59be406`). Source of the work: the beta.2 fix handoff and release plan
@@ -11,7 +11,7 @@ system was touched; nothing is pushed, tagged, built for release or published.**
 Selected packages, in the order committed: (1) S1/T2, a model-only smoke warning stays local; (2) E22 with S3, a
 zone edit opens a linked successor incident; (3) P1/E26/O2/O1, enrollment-free core monitoring; (4) the
 follow-ups from two independent reviews of those three commits, one commit per area; (5) the release plan's phase
-2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
+2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29); (12) stage 2: O2, a launch that fits around the operator's work, and R7, validation runs kept out of monitoring history (2026-11-30). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
 be wrong is marked *Corrected*, and entry 4 says what changed. Hardware checks and the next task are at the end.
 
 ### 1. S1/T2: a scene-model-only smoke warning stays on the device
@@ -1635,6 +1635,175 @@ deferred by the owner. The product batch is not started.
 - Test environment: `test_terms_reach_the_counter_on_stdin_only` fails when the temporary folder's path has a space
   (a quoting slip in the test, not in the product's script; not changed here).
 
+### 12. Stage 2: O2, a launch that fits around the operator's work; R7, validation runs kept out of monitoring history (three commits)
+
+**Request (the maintainer, 2026-11-30).** Stage 2 in the same checkout, after stage 1 (`daf92ac`), with the proposed
+release deferrals left for the maintainer's decision. O2: CLOSE and PREPARE removed from ordinary visual-chat
+startup; headless preparation a separate operator action; when memory is tight, the limiting reading shown, with a
+time-limited, cancellable wait for transient pressure; LIGHTER offered only when a fresh check shows a validated
+lighter profile fits, with the features it disables shown and the operator choosing; memory rechecked immediately
+before launch, with an explicit START; an eligible and an ineligible fallback tested with synthetic readings. R7:
+validation cases and E16's backup files kept out of normal dashboard history; disposable fixtures proving that a
+genuine case from an older monitoring run still opens with its original run ID and case ID. Separate local commits,
+focused tests, camera and models off.
+
+**O2 (`b4c6374`).** *Before:* with visual chat configured, `start.sh` scanned for a named list of programs
+(`lib/hostprep.py`: Claude Code, Codex, VS Code's server, update-manager, a VNC session), offered **CLOSE** for them and
+stopped the launch when they stayed open, then offered **PREPARE** (the desktop stopped, the page cache dropped, sudo)
+inside the ordinary launch; LIGHTER (the launch without visual chat) was offered whenever the memory guard's start
+conditions held, with no validation of that profile. *Now:*
+
+- *No launch changes the device,* whatever the selection: `start.sh` holds no sudo, no `systemctl stop|start`, no
+  cache drop and no list of programs (`lib/hostprep.py` is removed from the package; the builder now states a removed
+  package file in VERSION). It reads the desktop's state (`systemctl is-active display-manager`) only for visual chat.
+- *NOT READY names the limit.* Every reading the decision used is listed with what the launch needs and `ok` or
+  `LIMITING` (the guard's three start figures, from `lib/launch_gate.py`, for a launch without visual chat; the
+  accepted launcher's three, unchanged, with it), and every short reading is named, not only the first.
+- *Two kinds of blocker.* Visual chat needs a headless session (its figures were measured with no desktop). An active
+  desktop is named as its own blocker, with the one action for it (the separate step below) and **no wait**, since it
+  does not pass by itself; a shortage of memory without a desktop is a passing one, and **WAIT** is offered (300 s,
+  a fresh reading every 5 s, cancelled by Enter, Ctrl-C or a lost session, unchanged).
+- *A lighter profile only once validated* (`manifest/profiles.json`, new, checked with the package's other files):
+  each lighter profile names the selection it replaces, what it starts and leaves out, and its validation (the
+  hardware, the evidence, the memory it was validated with, whether a desktop may run). `launch_gate.py
+  --lighter-for` offers one only when it is validated, the guard's start conditions are met (the same guard on every
+  path), every figure it was validated with is met, and no desktop runs where it was validated without one; the
+  launcher also requires it to be exactly the selection without visual chat. The offer says what it starts, what it
+  leaves out (scene analysis and chat) and how it was validated; the operator types **LIGHTER**; it is judged again
+  when chosen and again after START, immediately before the camera would open; `launch.txt` records the profile and
+  its validation. **Both profiles in the package are pending** (no supervised comparison on a compatible Jetson), so
+  no lighter launch is offered in this revision; the guide says to remove the scene adapter's line to launch without
+  visual chat.
+- *Headless preparation, a separate step* (`prepare-headless.sh`, new): from a plain SSH shell it shows the memory and
+  the logged-in graphical sessions that would end with the desktop (`loginctl`; when they cannot be listed, it says to
+  assume all end), refuses from a shell inside a desktop session, and runs each privileged step only on its own word:
+  **STOP-DESKTOP** (`sudo systemctl stop display-manager`) and **DROP-CACHE** (`sync; sudo sysctl -w
+  vm.drop_caches=1`); Enter skips. What it did is recorded as it happens (`<data dir>/observe/headless-preparation.txt`,
+  0600). `--restore` starts only a desktop that this step stopped (it never starts one it did not stop), refuses while
+  a Sentinel run or a llama-server is going, asks **RESTORE**, and when the start fails names the recovery (start it
+  once more; `journalctl -b -u display-manager`; a reboot also starts it) and keeps the stop recorded as not undone.
+  The launcher's closing lines say when the desktop is still stopped by it. It closes no program and signals no
+  process.
+
+*What is not changed:* the memory figures (visual chat's three, the guard's three), the wait's bounds, the guard and
+its stop conditions, the admission checks, the START prompt, the hidden questions, stop.sh (it still reports what a
+run of an earlier revision recorded about a desktop its launcher stopped), and the engine build's own preparation
+(section 5 of the guide, by hand).
+
+*Tests.* `tests/unit/test_beta_install_launch.py`: an active desktop with visual chat, with enough and with short
+memory (named as the limit, the readings marked, the one step named, no WAIT, no CLOSE, PREPARE or LIGHTER, nothing
+read but the desktop's state, no records folder); a shortage without a desktop, waited for to READY and still needing
+START; the launcher holds no preparation and no program names; the headless step's preview (a graphical session
+listed, a text login not; a failing `loginctl`), its words (a lower-case word is not taken), STOP-DESKTOP and
+DROP-CACHE in order with their record, a launch with visual chat after it, the restore refused during the run,
+RESTORE, a second restore doing nothing; a restore of a desktop it did not stop, of one already running again, and a
+failed start with its recovery action; a shell inside an x11 or a wayland session refused before any sudo; root, extra
+arguments and a shell that cannot answer refused; stop.sh's advice for an earlier revision's record kept.
+`tests/unit/test_beta_install_core.py`: the readings table for core monitoring; with the shipped record an
+unvalidated profile never offered, even where it would fit, and `check.sh` saying so (`lighter_offer_now=none`, the
+reason per profile); a validated profile (a synthetic record, sealed into the installed package) offered with what it
+starts and leaves out, declined (nothing launched), then chosen, READY, START, launched without visual chat
+(`face_windows`, no scene flags), recorded in `launch.txt`; a desktop-compatible validated profile with a desktop
+running (offered, no WAIT); five ineligible profiles, each with its reason (below its own MemAvailable figure, headless
+only with a desktop running, the guard refusing, an incomplete record, a record naming less than the selection
+without visual chat); a chosen profile judged again when chosen and after START (a spike opens no camera, no records
+folder). The CLOSE/PREPARE tests and the old LIGHTER tests are replaced.
+
+**R7 (`1f81f33`).** *Before:* every launch writes its own records folder and is given the folder of all of them
+(`--earlier-runs`), so a core monitoring run's dashboard listed and opened the cases of every earlier run: the guarded
+face- and chat-validation runs', and all of beta.1's, whose launches were full-profile validation runs. E16's copies
+were already never read as runs (entry 11): they lie in `db/upgrade-backups/`, and only `obs-<UTC>/db/sentinel.db` is
+read. *Now* each run belongs to one history: a run with face recognition or visual chat (their `--face-validation` and
+`--chat-validation` runs) is a validation run, every other a monitoring run; a run lists and opens only earlier runs
+of its own history (`status_page.RunRecords.history`, `run_history`; `cli.earlier_runs_records`). Which one an
+earlier run was is read from its own launch record: this revision's `history=` line (`start.sh` writes it); for an
+earlier revision's run, what its record already says (`features_launched=core` is monitoring, any other value
+validation; a record without that line is a full-profile launch, beta.1's included, so validation); a folder without
+the launcher's record (or with a link in its place) is read as before, as a monitoring run's. A validation case is
+neither listed nor opened from a monitoring dashboard (404); a case's page still names its run and its ID; nothing is
+imported or written. The dashboard's note, the closing records line and the guide say so.
+
+*Tests* (`tests/unit/test_history_kept_apart.py`, 6), disposable fixtures only (databases written by the product's
+own incident service, the launch records as each launcher wrote them, E16's copies made by its own code): one
+installation's folder holding a core monitoring run of an earlier revision, this revision's face validation run, a
+beta.1 full-profile run, an earlier revision's chat launch and its lighter launch, this revision's monitoring run
+whose beta.1 database was upgraded (its verified copy and an unfinished one beside it), a copy and a folder of copies
+left at the top, and a folder without a launch record. On a monitoring dashboard: exactly the three monitoring runs'
+cases are listed; **the older monitoring run's case opens with its original run ID (`obs-20261120T090000Z`) and case
+ID**, acknowledged as recorded, with its snapshot; its record is the same row it was; no validation case is listed or
+opens; no copy is read, and the upgraded run's cases are named by its own run; the records folder is byte for byte as
+it was. On a validation dashboard: only the four validation runs. Each launch record is classified as its launcher
+wrote it, the `history=` line decides, and a link is not followed. The launcher tests check `history=monitoring` for
+core monitoring and `history=validation` with face recognition or visual chat.
+
+**Verification.** Each item's tests failing first on the commit before it (a clean clone, the new tests copied in),
+then the focused checks, then on the last commit `1f81f33` the focused set on Python 3.12 and the package check as
+CI on both interpreters (a clean clone detached there; one run at a time under the shared lock; logs
+`~/sentinel-validation/beta2-core-claude/fix6/logs/`, private):
+
+| Check | Code | Result | Log |
+|---|---|---|---|
+| O2's new and changed launcher tests (31 selected), Python 3.10.14 | `daf92ac` with the new tests (the fixture made to skip the missing `prepare-headless.sh`, privately) | **29 failed, 2 passed** (the two are kept behaviour: stop.sh's advice for an earlier revision's record, and LIGHTER not taken at the START prompt) | `10-o2-new-tests-on-daf92ac-py310.txt` |
+| The same, before that fixture change | `daf92ac` with the new tests | 2 failed, 29 setup errors (the fixture's missing script) | `09-o2-new-tests-on-daf92ac-py310.txt` |
+| The six package modules (`test_beta_install_launch.py`, `_core.py`, `_review.py`, `_release.py`, `test_device_artifacts.py`, `test_beta_install.py`), Python 3.10.14 | O2 uncommitted on `daf92ac` | **1 failed, 396 passed** (0:17:50): the declared reasons said "validated on", which the version text may not hold | `07-o2-package-modules-py310.txt` |
+| The review and release modules, whole | after the rewording, then `b4c6374` | **84 passed** | `08-o2-review-release-py310.txt` |
+| R7's tests (`test_history_kept_apart.py`, 6), Python 3.10.14 | `b4c6374` with the new tests (a private variant without the two new names) | **5 failed, 1 passed** (the older case's record read unchanged: kept behaviour) | `12-r7-tests-on-b4c6374-py310.txt` |
+| R7's tests, the earlier-runs, upgrade-copy and browser-journey modules and the six package modules, Python 3.10.14 | R7 uncommitted on `b4c6374` | **1 failed, 441 passed** (0:19:06): my test's unchanged-records check included this run's own database, whose reader adds its -wal and -shm files; narrowed to the earlier runs' records | `13-r7-focused-py310.txt` |
+| R7's tests and the earlier-runs module, Python 3.10.14 and 3.12.3 | the narrowed test, then `1f81f33` | **22 passed, 1 skipped** on each (the browser test, run here without the browser pin; it passed in the run above and below) | `14-r7-own-tests-py310.txt`, `15-r7-own-tests-py312.txt` |
+| The focused set of row 6, Python 3.12.3, clean clone | `1f81f33` | **442 passed** (0:19:23), Chromium 157 pinned | `16-focused-py312-1f81f33.txt` |
+| As CI, package check, Python 3.10.14 | `1f81f33` | **264 passed, 49 skipped** (0:10:48) | `17-ci-check-py310-1f81f33.txt` |
+| As CI, package check, Python 3.12.3 | `1f81f33` | **264 passed, 49 skipped** (0:10:54) | `18-ci-check-py312-1f81f33.txt` |
+
+The package check's 49 skips are the CUDA 12.6 compiler's hidden path, as in every earlier run; it runs 12 more tests
+than at `f73e7f2` (264 against 252), the new and replaced launcher tests in its four files. **Not run:** the full
+suites (the request asked for focused tests; the last full suites are entry 11's, on `f73e7f2`); the focused set as a
+whole on Python 3.10 at `1f81f33` (it ran on 3.10 before the commit, with the one test-only correction rerun on both
+interpreters); anything on a device; the hosted CI (nothing is pushed). The base runs used the real `hostprep.py` of
+`daf92ac` where the old launcher still called it: its scan is read-only, and no test typed CLOSE, so nothing was
+closed. **Disk:** every run had its own temporary folder (`/tmp/sct-claude/<label>`), its log elsewhere, passing
+tests' scratch removed, free space sampled every 5 s with a stop 32 MiB above the snapshot store's reserve (never
+reached); free space was lowest at 12,618,317,824 bytes (the 3.12 package check), 229.5 MB above the reserve
+(12,388,792,320), and a run used at most 35.3 MB below its start.
+
+**Limits, as they are.** O2: no device has run the new flow (a launch with visual chat after `prepare-headless.sh`, its
+restore, a real failed restart), and the supervised comparison that would validate a lighter profile has not run, so
+none is offered; no memory figure of core monitoring alone exists. A remote desktop started another way (VNC) is not
+ended by the headless step and not detected by the launch: only `display-manager`'s state is read, and the memory
+readings remain the protection. stop.sh does not name a desktop stopped by the headless step (start.sh's closing lines
+and the step's own `--restore` do). R7: "without resetting its expiry" still cannot be shown (R5's case retention
+does not exist), the earlier runs' records still have no storage budget, and after the upgrade beta.1's cases are
+listed only by a later launch with face recognition or visual chat.
+
+**Package bookkeeping.** Revision 10, in development, not released. O2 changes only the package's own files:
+`start.sh`, `lib/launch_gate.py`, `QUICKSTART.md`, `README.md`; new `prepare-headless.sh` and `manifest/profiles.json`;
+`lib/hostprep.py` removed (each declared in `PACKAGE_FILES_CHANGED`, the removed one stated as removed in VERSION); the
+application files are unchanged, so the mark stays `mod60f9bbb`. R7 extends the reasons of `status_page.py` and
+`cli.py` (thirty-one changed application files, as before) and of `start.sh` and `QUICKSTART.md`; the mark in
+`QUICKSTART.md` becomes `mode541ae7`. The declared reasons hold none of the words the version text must not hold
+("validated on" was caught by the full release module and reworded before the commit).
+
+**Counts after this entry** (the register rebuilt): unchanged: of the 105 IDs, 11 verified, 25 partial, 41 open, 13
+awaiting measurement, 6 owner skips, 3 owner deferrals, 2 deferred to a delegated review, 1 scope decision and 3
+dropped proposals. O2 and R7 stay partial, with their evidence, remaining acceptance and notes rewritten: O2 needs the
+supervised comparison on a compatible Jetson (no lighter profile is validated) and a device run of the new flow; R7
+needs R5's case retention ("without resetting its expiry") and a storage budget for the earlier runs' records. Of the
+24 fixes selected for beta.2: 10 verified, 9 partial, 1 awaiting measurement, 4 open (O3, R8, S9, E9). **The release
+condition of the product batch is not met:** 14 of the 24 are neither verified nor deferred by the owner. The product
+batch is not started.
+
+**Owner decisions from this entry** (recorded, not taken):
+
+- O2: who may record a lighter profile as validated, and with what evidence (the record holds the hardware, the
+  evidence, the memory it was validated with and whether a desktop may run; both profiles are pending).
+- O2: whether the launch should also detect a remote desktop started another way (VNC), which the headless step does
+  not end; and whether stop.sh should name a desktop stopped by `prepare-headless.sh`.
+- R7: beta.1's launches were all full-profile validation runs: after the upgrade their cases are listed only by a later
+  launch with face recognition or visual chat, never by core monitoring. Whether that is wanted, or they should be
+  listed apart in monitoring history.
+- R7: whether a validation run should also list the monitoring runs' cases (today each history lists only its own);
+  a folder without a launch record is read as a monitoring run's.
+- The release deferral asked about after entry 10 is still undecided.
+
 **Decisions left open (maintainer's), from all entries.**
 
 - *Core's memory figure* (entry 3). No run of core monitoring alone has been measured. The launcher uses the guard's
@@ -1680,6 +1849,9 @@ deferred by the owner. The product batch is not started.
   kept for the run, experiment runs left unavailable; E16: pruning and a budget for the copies, a restore command,
   replaying later operations into a copy, the launcher never reopening an earlier database; the release deferral,
   still undecided).
+- *Entry 12's:* listed at the end of entry 12 (O2: who may validate a lighter profile, a VNC desktop, stop.sh and the
+  headless step; R7: beta.1's cases listed only by validation runs, whether validation runs should list monitoring
+  runs).
 - *The doorway investigation's* (entry 6): a decoded picture larger than the sub stream under the `sub` profile
   (accepted silently, its size not recorded); track expiry by frame time (not changed); showing the detections the
   tracker did not publish; the bottom-edge decision now has a concrete case.
@@ -1717,17 +1889,25 @@ deferred by the owner. The product batch is not started.
     name the revoked person again; the time from the command to the pause; the others recognized again. And an
     upgrade of a real installation's retained database: `sentinel incident ack` on an earlier run's folder written
     by beta.1, the copy in `upgrade-backups/`, and that copy opened by the released beta.1.
+12. Entry 12's on a device: a launch with visual chat and a desktop running (NOT READY, the desktop named, nothing
+    changed); `prepare-headless.sh` from a plain SSH shell (its preview of the graphical sessions, STOP-DESKTOP,
+    DROP-CACHE), then the launch with visual chat, then `--restore` after OBS_exit; the supervised comparison that could
+    validate a lighter profile (with check 3); after a core monitoring launch, an earlier face or chat run's case not
+    listed and an earlier core run's case opening (with check 7).
 
 **Next concrete task.** Offline, and the maintainer's first: which of the review's implementation steps 2 and 3 the
 release condition requires (they set the denominator of 24 in-scope fixes; asked after entry 10, still undecided), and
-the owner questions of entries 8 to 11 and of the register (`register/owner-questions.txt`, private). Then the in-scope
-fixes not yet verified, one commit each with a test that fails first, and both full suites on the last commit: partial
-S3 (the visual zone editor), O2, R7, E2 and E16 (entry 11 lists what E16 does not build: a restore command, replaying
-later operations, pruning; with O3/E2's staged versions and lifecycle lock); open O3, R8, S9 and E9. E1 is verified
-offline (entry 11; its device check is 11). P1 and E26 lack only device evidence (entries 9 and 10), X1 only the
-maintainer's pointer on the public release entry, T3 only the push that lets its hosted job run, and O1 its measurement.
-Outside the 105 IDs, the demo finding F1 waits for its live two-person retest (check 10). The product batch (a shift
-summary, incident lookup, a picture-quality advisory) starts only when that condition is met; it is not started.
+the owner questions of entries 8 to 12 and of the register (`register/owner-questions.txt`, private). Then the in-scope
+fixes not yet verified, one commit each with a test that fails first, and both full suites on the last commit (the last
+full suites are entry 11's, on `f73e7f2`; entry 12 ran focused checks only): partial S3 (the visual zone editor), E2 and
+E16 (entry 11 lists what E16 does not build: a restore command, replaying later operations, pruning; with O3/E2's staged
+versions and lifecycle lock); open O3, R8, S9 and E9. O2's remaining parts are a device run of the new flow and the
+supervised comparison that could validate a lighter profile (checks 3 and 12); R7's are R5's case retention and a
+storage budget. E1 is verified offline (entry 11; its device check is 11). P1 and E26 lack only device evidence (entries
+9 and 10), X1 only the maintainer's pointer on the public release entry, T3 only the push that lets its hosted job run,
+and O1 its measurement. Outside the 105 IDs, the demo finding F1 waits for its live two-person retest (check 10). The
+product batch (a shift summary, incident lookup, a picture-quality advisory) starts only when that condition is met; it
+is not started.
 
 *Deferred at the maintainer's word, unchanged:* the operator's retest on the package built from
 `765cb83` (SHA-256 `cdb3f7bd…ef867d2d`): a fresh installation in its private folder, then one launch with
