@@ -1,8 +1,8 @@
 # Repository traffic — hemkesh2021-dotcom/Sentinel_Surveillance
 
-Last successful collection: **2026-11-29T03:55:17.760573Z**. Daily dates are UTC.
+Last successful collection: **2026-11-30T04:29:50.114051Z**. Daily dates are UTC.
 
-Observed daily coverage: **2026-10-05 → 2026-11-27**. Missing dates are unknown, not zero.
+Observed daily coverage: **2026-10-05 → 2026-11-28**. Missing dates are unknown, not zero.
 
 This report measures repository interest, not product usage or validated adoption. Clones may include automation and development activity. The collector uses API calls only, with no git clone/fetch/checkout.
 
@@ -12,8 +12,8 @@ GitHub supplies approximately the last 14 days. These window-level unique counts
 
 | Metric | Events | Unique visitors/cloners in API window | Latest daily bucket |
 | --- | ---: | ---: | --- |
-| Views | 165 | 31 | 2026-11-27 |
-| Clones | 298 | 126 | 2026-11-27 |
+| Views | 171 | 31 | 2026-11-28 |
+| Clones | 295 | 126 | 2026-11-28 |
 
 ## Totals across recorded days
 
@@ -21,8 +21,8 @@ These cover only observed dates, not the repository's lifetime. Daily unique cou
 
 | Metric | Recorded events | Sum of daily uniques | Observed dates |
 | --- | ---: | ---: | ---: |
-| Views | 333 | 75 | 54 |
-| Clones | 805 | 400 | 54 |
+| Views | 339 | 76 | 55 |
+| Clones | 808 | 402 | 55 |
 
 ## Monthly summary
 
@@ -30,7 +30,7 @@ Months may be partial. Separate coverage counts expose gaps in either metric.
 
 | Month | View dates | Views | Visitor-days | Clone dates | Clones | Cloner-days |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 2026-11 | 27 | 217 | 52 | 27 | 425 | 211 |
+| 2026-11 | 28 | 223 | 53 | 28 | 428 | 213 |
 | 2026-10 | 27 | 116 | 23 | 27 | 380 | 189 |
 
 ## Referrers in latest response
@@ -39,10 +39,11 @@ Absence from the top 10 does not establish zero traffic.
 
 | Referrer | Rolling-window views | Rolling-window uniques |
 | --- | ---: | ---: |
-| github.com | 31 | 3 |
+| github.com | 34 | 3 |
 | hemkesh2021-dotcom.github.io | 5 | 3 |
 | com.reddit.frontpage | 3 | 3 |
 | reddit.com | 3 | 3 |
+| linkedin.com | 1 | 1 |
 
 ## Historically observed referrer peaks
 
@@ -51,19 +52,20 @@ Peaks refer to overlapping rolling windows; they are not cumulative totals or cu
 | Referrer | Peak window views | Peak window uniques | Last observed UTC |
 | --- | ---: | ---: | --- |
 | Google | 3 | 2 | 2026-10-30T02:56:06.645220Z |
-| com.reddit.frontpage | 3 | 3 | 2026-11-29T03:55:17.760573Z |
+| com.reddit.frontpage | 3 | 3 | 2026-11-30T04:29:50.114051Z |
 | forums.developer.nvidia.com | 1 | 1 | 2026-11-24T07:05:27.112750Z |
-| github.com | 33 | 3 | 2026-11-29T03:55:17.760573Z |
-| hemkesh2021-dotcom.github.io | 5 | 3 | 2026-11-29T03:55:17.760573Z |
-| reddit.com | 3 | 3 | 2026-11-29T03:55:17.760573Z |
+| github.com | 34 | 3 | 2026-11-30T04:29:50.114051Z |
+| hemkesh2021-dotcom.github.io | 5 | 3 | 2026-11-30T04:29:50.114051Z |
+| linkedin.com | 1 | 1 | 2026-11-30T04:29:50.114051Z |
+| reddit.com | 3 | 3 | 2026-11-30T04:29:50.114051Z |
 
 ## Popular paths in latest response
 
 | Path | Views | Uniques |
 | --- | ---: | ---: |
-| /hemkesh2021-dotcom/Sentinel_Surveillance | 72 | 19 |
-| /hemkesh2021-dotcom/Sentinel_Surveillance/graphs/traffic | 15 | 1 |
-| /hemkesh2021-dotcom/Sentinel_Surveillance/pulse | 8 | 1 |
+| /hemkesh2021-dotcom/Sentinel_Surveillance | 76 | 19 |
+| /hemkesh2021-dotcom/Sentinel_Surveillance/graphs/traffic | 16 | 1 |
+| /hemkesh2021-dotcom/Sentinel_Surveillance/pulse | 9 | 1 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/forks | 6 | 1 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/releases/tag/v2.0.0-beta.1 | 5 | 2 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/blob/v2.0.0-beta.1/packaging/beta-install/QUICKSTART.md | 4 | 4 |
@@ -78,6 +80,7 @@ Recent dates may be partial or revised by GitHub. A later response replaces the 
 
 | UTC date | Views | Daily unique visitors | Clones | Daily unique cloners |
 | --- | ---: | ---: | ---: | ---: |
+| 2026-11-28 | 6 | 1 | 3 | 2 |
 | 2026-11-27 | 6 | 4 | 16 | 11 |
 | 2026-11-26 | 5 | 4 | 4 | 3 |
 | 2026-11-25 | 5 | 2 | 5 | 5 |
