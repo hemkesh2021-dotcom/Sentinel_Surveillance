@@ -11,7 +11,7 @@ system was touched; nothing is pushed, tagged, built for release or published.**
 Selected packages, in the order committed: (1) S1/T2, a model-only smoke warning stays local; (2) E22 with S3, a
 zone edit opens a linked successor incident; (3) P1/E26/O2/O1, enrollment-free core monitoring; (4) the
 follow-ups from two independent reviews of those three commits, one commit per area; (5) the release plan's phase
-2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29); (12) stage 2: O2, a launch that fits around the operator's work, and R7, validation runs kept out of monitoring history (2026-11-30); (13) stage 3: S3, the zones shown where the rule uses them and an optional zone editor on the dashboard (2026-12-02). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
+2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29); (12) stage 2: O2, a launch that fits around the operator's work, and R7, validation runs kept out of monitoring history (2026-11-30); (13) stage 3: S3, the zones shown where the rule uses them and an optional zone editor on the dashboard (2026-12-02); (14) stage 4: S3's two drawing details (a held frame, a zone moved whole), one independent review of E1, E16, O2, R7 and S3 together with its repairs, and the full suites (2026-12-02). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
 be wrong is marked *Corrected*, and entry 4 says what changed. Hardware checks and the next task are at the end.
 
 ### 1. S1/T2: a scene-model-only smoke warning stays on the device
@@ -1952,6 +1952,231 @@ partial, 1 awaiting measurement, 4 open (O3, R8, S9, E9). **The release conditio
 - The bottom-edge decision (entry 6) now shows on the page and in the editor; it is still open.
 - The release deferral asked about after entry 10 is still undecided.
 
+### 14. Stage 4: S3's two drawing details; one review of E1, E16, O2, R7 and S3 together; the full suites
+
+**Request (the maintainer, 2026-12-02).** Stage 4 in the same checkout, after entry 13 (`2bb1827`). First S3's two
+drawing details: the operator can hold a frame in memory while drawing (labelled as held, its marks aligned to that
+frame, a return to the live view), and can drag a whole zone within the picture with its shape kept while its corners
+stay adjustable; disabling a zone, the operator key for saving and next-launch activation kept; verified with a
+changing synthetic picture, the packaged save-and-relaunch journey and a focused WebKit check; committed locally. Then
+one independent review of E1, E16, O2, R7 and S3 together by fresh reviewers (one following live revocation and backup
+failure, interruption and retry through the real entry points; another the startup choices, history filters and
+editor through their operator-facing paths), concrete findings reproduced with focused synthetic regressions and
+repaired. Then, on the final code commit, the full suites and the CI-style package checks on Python 3.10 and 3.12, one
+heavy run at a time, camera and models off, with the disk monitor and the snapshot reserve in effect. The live doorway
+retest, the independent installation, hosted CI and publication stay pending; the four-position doorway diagnostic
+stays deferred. (The drawing details were written before a usage limit; after it, the review, its repairs and its
+reviewers ran on Opus 5.5.)
+
+**The two drawing details (`d60bc64`).** *Before* (entry 13's limits): the editor drew on the live picture, so on a
+busy scene the picture moved under the pointer, and a zone was moved one corner at a time. *Now:*
+
+- *Hold this picture* (in the editor, beside Draw a zone) keeps the frame now shown still, in the page's memory only:
+  the live view asks for no picture meanwhile (monitoring goes on; nothing is saved), the player says
+  "HELD frame <epoch-sequence>, received at <time>" and the picture is shown at full strength, not dimmed as an old
+  frame. Its marks are that frame's: the boxes the device gave with it are kept by the page and, at each change of the
+  draft, sent back with it to `POST /zones/preview`, which makes the marks with the rule's own functions
+  (`zone_overlay.marks_of_held`: the tested point, the containment, the schedule judged at the held frame's own time);
+  the device keeps a frame's people only for a few seconds, so this is how a verdict for a held frame stays the
+  device's. The route needs this page (origin, token, a JSON body of at most 24 KiB), not the operator's key, keeps
+  nothing and echoes nothing; a draft the validator refuses gets its words and no verdict. When the held picture's
+  marks were an earlier frame's (the picture asked for before its own frame was processed), they stay named as that
+  earlier frame's. **Return to live view** asks for pictures again; closing the editor, or the live view being turned
+  off in Features, lets the held picture go (the editor says so). A picture request already on its way when the frame
+  was held changes nothing of it.
+- *Moving a zone whole:* the selected zone's own shape takes the pointer: dragging it moves every corner by the same
+  amount, no further than the picture's edges, so its shape is kept; with focus on it, the arrow keys move it
+  (Shift: ten times the step); Escape during a drag puts it back. The corner handles lie over it and still move one
+  corner at a time. While a zone is being drawn neither is there.
+- *What is not changed:* disabling a zone, the operator's key for saving, the saved file and activation at the next
+  launch, the zone rule, the marks of a live picture.
+
+*Tests.* `test_zone_editor.py` (1 more: the preview route against a live picture's marks for the same boxes and
+draft, the schedule judged at the held frame's time, a refused draft, nine malformed bodies, a wrong token, another
+origin, a body over the limit, nothing saved); `test_zone_editor_browser.py` (3 more), on a synthetic 640x480 picture
+of two greys in turn and a person who moves on every frame: held, the frame, its grey and its marks stay one frame's
+while the camera makes a dozen more, at full strength, labelled, placed on the picture through a resize, with the
+device's verdict for each new draft made for that frame's person; a zone drawn on the held frame, dragged whole (one
+offset for every corner), stopped at the picture's edge, moved by the arrow keys, a corner moved alone; Return to live
+view brings changing pictures and current marks back; closing the editor lets a held picture go; marks of an earlier
+frame stay named so after the device has answered for a draft; a picture request that fails after the hold, and an
+answer that the live view was turned off. `test_zone_editor_webkit.py` (new, WebKitGTK 2.52.6 in a private headless
+Weston, events sent by script: the runner has no input device): the layer and the tested points on the picture's own
+box with bars beside it, Yard's box where it is saved, the hold, a box drawn on the held frame, the device's verdict
+for it, the zone dragged whole and moved by the arrow keys, the return to live view and a save with the operator's key
+that the next launch's reader returns. The packaged journey (`test_zone_editor_journey_browser.py`, three launches)
+now holds a frame of a changing picture, draws the zone beside the doorway (the person in the doorway is OUT), drags
+it whole onto the doorway (IN, on the held frame), returns to the live view, saves; the second launch runs it (an
+outside pass records nothing, an entry is recorded once), the third with it disabled records nothing. The stand-in
+camera of the packaged tests takes a second picture (`picture-640x480-b.jpg`) and shows the two in turn.
+
+**One review of E1, E16, O2, R7 and S3 together.** Three fresh, read-only reviewers (Opus 5.5; none had seen the
+code, none ran anything): one followed live revocation and the copy before an upgrade (its failure, an interruption
+and the retry) through the real entry points (`sentinel identity …`, `identity.sh`, the running loop, `sentinel run`,
+`sentinel incident ack`); one followed the startup choices, the history filters and the editor through what the
+operator types, sees and presses (`start.sh`, `check.sh`, `prepare-headless.sh`, Earlier runs, the dashboard); one
+looked at the seams between the five. Each finding was then given to a second reader told to refute it from the code.
+(A first attempt ended on a usage limit before any reviewer had read anything; it was run again whole.) Ten findings
+were reported; one was refuted (an in-run gallery reload's sealing helper as a memory risk under the guard: the
+operator's own enrol command uses more, and the 15 s retry is the stated design; the retry of a load that cannot
+succeed, while face recognition is switched off too, is noted below). Nine were confirmed, none of them in the
+revocation itself or in the history filters (the reviewers found no path on which a revoked name reappears, a
+migration happens without a verified copy, or a case crosses histories). Each was reproduced by a synthetic test that
+fails on `d60bc64`, then repaired (all in `5b1fedc`; `9468f24` puts back a sentence of the guide that it had split):
+
+- *E16, what the operator is told after an upgrade.* (1) `sentinel incident ack` opens the database, and so upgrades
+  an earlier build's, before it looks the incident up: refused for its incident (an ID not in it, an incident that is
+  not open), it said "nothing changed", and no later command could say where the copy is (the next open finds nothing
+  to upgrade). It now says that the database was upgraded first and names the copy and its SHA-256. (2) The same for
+  `sentinel run` refused or interrupted during its start after the upgrade (a snapshot folder it cannot use, Ctrl-C
+  while a model loads, a control key it cannot write): the refusal now carries the report and the command prints it.
+  (3) After an upgrade interrupted once migration 4 had committed, the next attempt's report named only the copy it
+  made then, of schema 4, which no released build opens; the schema-3 copy, the way back to beta.1, was kept but not
+  named. The report now names the earlier copies of an older schema too (`earlier_backups`), and the guide says which
+  one beta.1 opens.
+- *O2, the headless step.* (4) STOP-DESKTOP interrupted while `systemctl` waits (Ctrl-C, a lost SSH session): systemd
+  goes on with the stop, but the record ended at "stop requested", and `--restore` said this step had not stopped the
+  desktop and offered nothing, nor did the launcher remind. The interruption is now recorded with the state it left,
+  and `--restore` and the launcher's closing count a stop this step asked for (done, interrupted, or reported as
+  failed) while the desktop is not running; a stop `systemctl` reports as failed while the desktop went down is said
+  so ("the desktop did not stop … Its state now: deactivating" before). The closing reminder is no longer said while
+  the desktop runs (after a reboot it ran again, whatever the record said). (5) `start.sh` counts every state but
+  `inactive` and `failed` as a running desktop and names the headless step for it; that step offered the stop for
+  `active` only and said "nothing to stop" for `activating`, `deactivating`, `reloading` or an unreadable state, so
+  the two sent the operator back and forth. It now offers the stop for the same states. (6) `uninstall.sh
+  --delete-data` listed the step's record (`observe/headless-preparation.txt`) as "not made by Sentinel", kept it, and
+  so left the data directory behind, which a later install into it then refused; it is now listed and deleted with
+  the run records.
+- *E1 with O2.* (7) Since E1 the guide supports `identity.sh revoke` (or purge, or enrol) while a launch runs, and the
+  run follows it; the launcher still compared the identity folder before and after and turned a clean run into
+  `enrollment=CHANGED`, `OBS_exit=1`. A change made by the identity commands alone (the audit log still begins with
+  exactly its bytes at START and grew only by their own lines) now reads `enrollment=changed_by_identity_commands
+  (revoke 1)` and leaves the exit at 0 (`lib/beta.py enrollment-change`; nothing of a line but its action is read
+  out); any other change is still `CHANGED` and fails the run.
+- *S3.* (8) Hold, Return to live view and Hold again while a preview request was on its way: when it was answered,
+  the loop saw the first frame released and stopped, though the new hold had asked for its own, and the held picture
+  read "Checking the draft…" until the draft changed again. (9) An arrow key that moves nothing (a zone already on the
+  picture's edge, or a corner on it) still rounded a hand-written zone's corners to four decimals (0.12345 to 0.1235):
+  the zone read "changed, not saved", and a save gave it a new rule revision, which changes how its cases are
+  attributed. A coordinate that does not move is now kept exactly, and a move that changes nothing changes nothing.
+  (10) A lead the seam reviewer left unexamined, reproduced: the held frame's preview wrote the draft again with spaces
+  before the draft's length limit (9,000 characters), so a large draft that a live picture took (the page writes it
+  without spaces) was answered on a held frame with "the draft could not be read" and no verdict; it is now
+  written as the page writes it.
+
+*Noted, not changed:* a gallery load that fails for a reason that cannot change (a gallery resealed under another
+passphrase) is retried every 15 s for the rest of the run, also while face recognition is switched off in Features
+(each retry runs the sealing helper, about 0.6 s and 128 MiB); E1's design, not shown to harm a run here.
+
+*The repairs reviewed again* (three more fresh readers, one per area, each finding given to a second reader to refute).
+Four findings held, each with a test that fails on the first repairs, then repaired:
+
+- (11) A failed or interrupted stop that left the desktop *running* still counted as the step's: stopped later another
+  way (by its owner, or a crash), the launcher reminded and `--restore` offered to start it. The state a failed stop
+  left is now recorded with it too, a stop that left the desktop running is not the step's, and one rule decides it
+  for both scripts (`headless_stop_ours`, `lib/common.sh`). `--restore` starts nothing while the desktop is neither
+  running nor stopped (`activating`, `deactivating`, `reloading`, unreadable), and the step's own closing reminds of
+  an interrupted stop as the launcher does.
+- (12) The enrollment check accepted any other change of the identity folder once one identity command had run in
+  the same launch (a permission widened, for one). The folder's permissions must now be as they were too (those
+  commands keep them private). *Not told apart, as before:* a gallery file replaced by other means in the same run as
+  an identity command (its content after a revoke cannot be predicted).
+- (13) After repair (8), closing the editor while a held frame's preview was on its way, with the next one due, read
+  the discarded draft (an unhandled TypeError in the page; nothing shown went wrong). The loop now stops there.
+- (14) A record in `upgrade-backups/` that is JSON but not an object (or nested too deeply to read) ended every open
+  of the database with an unlabelled AttributeError (or RecursionError), so the database could never be upgraded;
+  `verify` let the same escape. Such a record is now passed over, and `verify` says `record_not_recognised`. (This was
+  in E16's own reader of kept copies before stage 4; repair (3) added a second reader.) And repair (3) named every
+  older copy as the way back; after beta.1 had written again between two attempts, the stale first copy was named
+  first. Only the newest copy of each older schema is named now.
+
+Also from that pass: a test of (9)'s corner step pressed a key on a corner with one-decimal coordinates, which the old
+code left as it was; it now uses the five-decimal corner, and fails with the old corner code (a mutation run below).
+The two command-line paths of (2) not covered by a test before (an interrupted start, a control key that cannot be
+written) are tested through `sentinel run` itself. Refuted: an exception other than a refusal or an interruption
+during a run's start (none was found that the start does not turn into a refusal), and a second Ctrl-C during the
+start's cleanup.
+
+**Verification.** Each regression failing first, then the focused checks on the working tree, then the final code
+commit from a clean clone (one run at a time under the shared lock; Chromium 157 pinned; logs in
+`~/sentinel-validation/beta2-core-claude/fix7/logs/`, private). The runner: `PYTHONPATH=src python -m pytest -q -rs -p
+no:cacheprovider -o tmp_path_retention_policy=failed --basetemp=/tmp/sct-claude/<label> [files]`, its scratch on the
+root volume and removed after each run, free space sampled every 5 s with a stop 32 MiB above the snapshot store's
+reserve; the CI-style check as the hosted job runs it (`env -i`, an empty home, a namespace without the Jetson-only
+folders, `test_beta_install_core.py`, `_launch.py`, `test_beta_install.py`, `test_device_artifacts.py`).
+
+| Check | Code | Result | Log |
+|---|---|---|---|
+| The drawing details' new tests (preview route, hold and move in Chromium, WebKit, the packaged journey) | `4fdc250` with the new tests | **6 failed, 49 passed** | `s4-base-fails.txt` |
+| The two hold regressions found while testing, before their repair | the working tree | **1 failed** for the defect (marks of an earlier frame called the held frame's) and 1 on a helper name of my own test (corrected); then **1 failed** (a late answer relabelled the held picture) | `s4-hold-fails.txt`, `s4-hold-fails2.txt` |
+| Page, live-view, zone and package-review modules with every dashboard browser test (24 files), Python 3.10.14 | `d60bc64`'s tree | **503 passed, 4 skipped** (0:19:25) | `s4-focus-page.txt` |
+| The focused package set (review, release, data removal, required list, core, launch, both journeys) | `d60bc64` | **308 passed** (0:20:25) | `s4-package-a.txt` |
+| The review's regressions, before the repairs | `d60bc64` with the new tests | E16 **6 failed**; editor **3 failed**; launcher **8 failed, 1 passed** (an unexplained enrollment change, kept behaviour); uninstall **5 failed** | `s4-e16-fails.txt`, `s4-rev-fails-{a,b,c}.txt` |
+| After the repairs | the working tree | **43**, **58**, **19** and **95 passed**; the package set with the upgrade, acknowledgement and revocation modules **383 passed** (0:21:21) | `s4-e16-fixed.txt`, `s4-rev-fixed-{a,b,c}.txt`, `s4-package-b.txt` |
+| (10)'s regression on a clean `d60bc64`, the final test copied in (its first run, above, had failed on its own precondition: the sample draft was too small; resized, it was repaired in the same step, so it was run here again) | `d60bc64` | **1 failed**: the held frame's answer `the draft could not be read` | `s4-preview-size-fails.txt` |
+| The repair review's regressions, before their repairs | the repaired tree with the new tests | E16 **2 failed, 2 passed** (the two passing ones cover printing that was right); editor **1 failed, 1 passed**; launcher **7 failed, 7 passed** | `s4-r2-fails-{a,b,c}.txt` |
+| After them | the working tree | **47** and **59 passed**; launcher, uninstall, review and upgrade modules **1 failed, 224 passed** (a test listing the headless step's exact calls: the closing now reads the desktop's state once more, read only; the list updated), then the headless and desktop tests **62 passed** | `s4-r2-fixed-{a,b,c,d}.txt` |
+| Mutation: the corner repair of (9) reverted | `5b1fedc`'s tree | the corner step **fails** (0.12345 becomes 0.1235) | `s4-mutation-corner.txt` |
+| Full suite, Python 3.10.14, clean clone | `5b1fedc` | **1 failed, 4,931 passed, 10 skipped** (1:13:41): `test_beta_install_core.py::test_the_guide_says_what_the_launcher_does_for_core_monitoring`, the guide's sentence "`--restore` starts only a desktop that this step stopped", which the second repairs had split with a new clause (after them I had rerun the launcher, uninstall, review and upgrade modules, not the core module) | `s4-full-py310-5b1fedc.txt` |
+| As CI, package check, Python 3.10.14 | `5b1fedc` | **1 failed, 279 passed, 49 skipped** (0:12:05): the same test | `s4-ci-py310-5b1fedc.txt` |
+| Full suite, Python 3.12.3, clean clone | `5b1fedc` | **1 failed, 4,931 passed, 10 skipped** (1:11:13): the same test | `s4-full-py312-5b1fedc.txt` |
+| As CI, package check, Python 3.12.3 | `5b1fedc` | **1 failed, 279 passed, 49 skipped** (0:12:15): the same test | `s4-ci-py312-5b1fedc.txt` |
+| The sentence whole again (`9468f24`, the guide only): the core, review and release modules | `9468f24`'s tree | **141 passed** | `s4-guide-fixed.txt` |
+| Full suite, Python 3.10.14, clean clone | `9468f24` | **4,932 passed, 10 skipped** (1:12:54) | `s4-full-py310-9468f24.txt` |
+| As CI, package check, Python 3.10.14 | `9468f24` | **280 passed, 49 skipped** (0:12:04) | `s4-ci-py310-9468f24.txt` |
+| Full suite, Python 3.12.3, clean clone | `9468f24` | **4,932 passed, 10 skipped** (1:10:34) | `s4-full-py312-9468f24.txt` |
+| As CI, package check, Python 3.12.3 | `9468f24` | **280 passed, 49 skipped** (0:12:14) | `s4-ci-py312-9468f24.txt` |
+
+*Skips.* The full suites: 10, each an optional library the portable environments do not install: `torch` (1), `numpy` (5), `cv2` (4). The CI-style checks: 49, `build-llama.sh` stops where the CUDA 12.6 compiler's path does not exist (the namespace hides it, as a CI runner lacks it). **Not run:** anything on a device; any browser but headless Chromium 157 and WebKitGTK 2.52.6
+(in WebKit the events are sent by script: the runner has no input device; no touch screen anywhere); the hosted CI
+(nothing is pushed). **Disk:** every run as before (its own temporary folder on the root volume, removed after it; its log elsewhere; a stop 32 MiB above the snapshot store's reserve of 12,388,792,320 B, never reached). Free space began stage 4 239 MB above the reserve and was lowest at 12,516,278,272 B, 127 MB above it, during the 3.10 full suite on `9468f24`; a run used at most 66 MB of the root volume.
+
+**Limits, as they are.** No device has shown any of this (hardware checks 13 and 14). A held frame's verdicts are the
+device's, made from the boxes the page sends back with the draft (the device keeps a frame's people for a few seconds
+only): only this page can ask, and nothing is kept, but the boxes are as the page holds them. A moved zone is saved
+with corners of four decimals, as every corner the page sets (a hand-written corner of more decimals is rounded when
+the zone is moved; untouched, it is kept). The launcher does not tell apart a gallery file replaced by other means in
+the same run as an identity command. The headless step's `--restore` starts nothing while the desktop's state cannot
+be read; under a sudo that runs commands in its own terminal, a Ctrl-C during the stop may reach only `systemctl`, and
+is then recorded as a failed stop with the state it left (not as an interruption).
+
+**Package bookkeeping.** Revision 10, in development, not released. Still thirty-two changed application files
+declared; the reasons of `status_page.py`, `zone_overlay.py`, `web/dashboard.js`, `web/dashboard.css` and of the copy
+before an upgrade (`storage/backup.py`, `storage/database.py`, `cli.py`, `demo_runtime.py`) are extended; the
+package's own `start.sh`, `prepare-headless.sh`, `lib/common.sh`, `lib/beta.py` and `QUICKSTART.md` too. The mark in
+`QUICKSTART.md` becomes `mod5ac00d5`.
+
+**Recording a live doorway entry (for the next supervised core check).** If an entry through the doorway is seen in
+a core monitoring launch, note before the run is stopped: *the build*, the `package=` line of the run's `launch.txt`
+(and the `application=` line of the package's `VERSION`; from a checkout, `git rev-parse --short HEAD`); *the run
+ID*, the name of the run's records folder, `obs-<UTC>` (start.sh prints it as `observation folder: …`, and every
+case's page names it); *the case ID*, the incident ID of the case's page (`/incidents/<id>`, listed on the dashboard),
+with its zone, its first time and its rule revision; and the time of the entry by the clock, with launch.txt's
+`zones_source=` and `zones_enabled=` lines. If no case opens, the same build, run ID and time, and that no case
+opened. After a restart the case opens from Earlier runs by the same run ID and case ID (R7). No picture is needed.
+The four-position doorway diagnostic stays deferred.
+
+**Counts after this entry** (the register rebuilt): of the 105 IDs, 12 verified, 24 partial, 41 open, 13 awaiting
+measurement, 6 owner skips, 3 owner deferrals, 2 deferred to a delegated review, 1 scope decision and 3 dropped
+proposals: no status changed. The rows of S3, E1, E16, O2 and R7 record this entry's evidence: S3 and E1 stay
+verified; E16 (a restore command, replaying later operations, pruning), O2 (the supervised comparison, a device run of
+the new flow, now with the headless step's repairs) and R7 (R5's case retention and storage budget) stay partial.
+Of the 24 fixes selected for beta.2: 11 verified, 8 partial, 1 awaiting measurement, 4 open (O3, R8, S9, E9). **The
+release condition of the product batch is not met:** 13 of the 24 are neither verified nor deferred by the owner. The
+product batch is not started.
+
+**Owner decisions from this entry** (recorded, not taken):
+
+- S3: entry 13's first two decisions are now built (a zone moved as a whole; a held frame in place of the live
+  picture). Whether the held frame's preview, made from the boxes the page sends back and needing no operator key
+  (only this page), is acceptable.
+- E1 with O2: an enrollment changed during a face launch by the identity commands no longer fails the run's exit; the
+  closing and `launch.txt` say it (`enrollment=changed_by_identity_commands`). Whether such a run should still be
+  marked for review.
+- O2: the headless step's restore never acts while the desktop is changing or unreadable, and counts a failed stop as
+  its own only when the desktop was not left running.
+- The release deferral asked about after entry 10 is still undecided; the entries 8 to 13 owner questions stand.
+
 **Decisions left open (maintainer's), from all entries.**
 
 - *Core's memory figure* (entry 3). No run of core monitoring alone has been measured. The launcher uses the guard's
@@ -2000,9 +2225,12 @@ partial, 1 awaiting measurement, 4 open (O3, R8, S9, E9). **The release conditio
 - *Entry 12's:* listed at the end of entry 12 (O2: who may validate a lighter profile, a VNC desktop, stop.sh and the
   headless step; R7: beta.1's cases listed only by validation runs, whether validation runs should list monitoring
   runs).
-- *Entry 13's:* listed at the end of entry 13 (S3: a zone not moved as a whole, the live picture in place of a held
-  still, no removal from the page, the saved file in place of `live.yaml`'s list, the operator's key for a save, the
-  packaged editor journey as a required hosted test).
+- *Entry 13's:* listed at the end of entry 13 (S3: no removal from the page, the saved file in place of `live.yaml`'s
+  list, the operator's key for a save, the packaged editor journey as a required hosted test; its first two, a zone
+  moved as a whole and a held still, are built in entry 14).
+- *Entry 14's:* listed at the end of entry 14 (the held frame's preview from the boxes the page sends back; an
+  enrollment changed by the identity commands during a face launch no longer failing its exit; the headless step's
+  restore never acting on a changing or unreadable desktop).
 - *The doorway investigation's* (entry 6): a decoded picture larger than the sub stream under the `sub` profile
   (accepted silently, its size not recorded); track expiry by frame time (not changed); showing the detections the
   tracker did not publish; the bottom-edge decision now has a concrete case.
@@ -2050,18 +2278,22 @@ partial, 1 awaiting measurement, 4 open (O3, R8, S9, E9). **The release conditio
     person's feet, and, in a launch with `--zone-overlay`, lying on the diagnostic's marks in the same picture; **Edit
     zones**: a doorway drawn on the picture, its verdict for a person standing in it, saved with the run's control
     key; after stop.sh and a new launch, the zone active, an outside pass with no case and an entry with one (with
-    check 7 and the deferred doorway retest); a touch screen, if one is used.
+    check 7 and the deferred doorway retest); a touch screen, if one is used. Since entry 14: **Hold this picture** on
+    a busy scene (the picture and its marks stay one frame's; Return to live view), and a zone dragged whole and moved
+    by the arrow keys on the camera's own picture.
+14. Entry 14's on a device: STOP-DESKTOP interrupted on the real systemd (a Ctrl-C, an SSH session dropped), then
+    `--restore`; `identity.sh revoke` during a launch with face recognition, then the closing's `enrollment=` line
+    and `OBS_exit`; `sentinel incident ack` on a beta.1 run's folder refused for its incident (the copy named).
 
 **Next concrete task.** Offline, and the maintainer's first: which of the review's implementation steps 2 and 3 the
 release condition requires (they set the denominator of 24 in-scope fixes; asked after entry 10, still undecided), and
 the owner questions of entries 8 to 13 and of the register (`register/owner-questions.txt`, private). Then the in-scope
 fixes not yet verified, one commit each with a test that fails first, and both full suites on the last commit (the last
-full suites are entry 11's, on `f73e7f2`; entries 12 and 13 ran focused checks only, and the full suites are scheduled
-for stage 4): E2 and
+full suites are entry 14's, on `9468f24`): E2 and
 E16 (entry 11 lists what E16 does not build: a restore command, replaying later operations, pruning; with O3/E2's staged
 versions and lifecycle lock); open O3, R8, S9 and E9. O2's remaining parts are a device run of the new flow and the
 supervised comparison that could validate a lighter profile (checks 3 and 12); R7's are R5's case retention and a
-storage budget. S3 is verified offline (entry 13; its device check is 13). E1 is verified offline (entry 11; its device check is 11). P1 and E26 lack only device evidence (entries
+storage budget. S3 is verified offline (entries 13 and 14; its device check is 13). E1 is verified offline (entry 11, and entry 14's review found no path on which a revoked name reappears; its device check is 11). P1 and E26 lack only device evidence (entries
 9 and 10), X1 only the maintainer's pointer on the public release entry, T3 only the push that lets its hosted job run,
 and O1 its measurement. Outside the 105 IDs, the demo finding F1 waits for its live two-person retest (check 10). The
 product batch (a shift summary, incident lookup, a picture-quality advisory) starts only when that condition is met; it
