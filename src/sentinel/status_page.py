@@ -216,6 +216,25 @@ INCIDENT_PATH = re.compile(r"/incidents/(?P<id>[A-Za-z0-9][A-Za-z0-9_-]{0,127})(
 DETAIL_REFRESH_S = 10
 PREVIEW_PATH = re.compile(r"/preview/(?P<token>[0-9]{1,9}-[0-9]{1,12})\.jpg")
 LIVE_FRAME_PATH = "/live/frame"  # D75: the player's pictures, one per request (needs this server's token)
+# Beta.2 S3: the zones as they are saved and the points their rules test, shown by the page itself. The page's
+# documents carry the configured zones (``zones``; never the plain /status.json), and a picture asked for with
+# ``zones=1`` carries its marks in this header (zone_overlay.ZoneView.marks, as JSON): the published person boxes of
+# its frame and, for each, the point each enabled zone's rule tests and whether it is in the zone. Bounded.
+ZONE_MARKS_HEADER = "X-Zone-Marks"
+ZONE_MARKS_MAX = 8000  # characters; people beyond it are left out and counted ("more")
+ZONE_MARKS_WAIT_S = 0.15  # the longest a picture waits for its own frame's tracking result (zone_overlay.MARKS_WAIT_S)
+ZONES_NONE = "Person tracking is active. No alert zones are configured."  # the decision's sentence, as the page reads
+TRACKING_ACTIVE, NO_ZONES = "Person tracking is active.", "No alert zones are configured."
+TRACKING_WAS = "Person tracking was active at the last report."  # once the page is not current (D71)
+ZONE_POINTS = {"bottom_center": "the bottom centre of a person's box (the foot point)",
+               "center": "the centre of a person's box"}
+ZONES_NOTE = ("These are the zones this run started with, as they are saved: corners in fractions of the picture, x to "
+              "the right, y downwards. A zone's rule counts a person while the point it tests is inside the polygon, "
+              "on frames the person was detected on, once the track is confirmed, and during the zone's schedule if "
+              "it has one. A box that reaches the bottom edge of the picture has its bottom centre on that edge, "
+              "which is outside every zone that tests that point, the whole view included.")
+ZONES_SHOW = ("Zones, above the picture, draws them over the live picture with each tracked person's box and the "
+              "point tested, placed by the same fractions at whatever size the picture is shown.")
 MAX_STREAM_REQUESTS = 4  # live picture requests at once, for every viewer together (each holds one connection)
 PAGE_CURRENT_S = 5  # current claims are shown only this long after the browser shows the page (D71; CSS only)
 PREVIEW_OFF = {"enabled": False, "state": "off",
@@ -2000,6 +2019,62 @@ def _live_frame(view: Mapping[str, Any] | None) -> str:
             f"{icon('clock')}<span></span></figcaption></figure>")
 
 
+def _zone_row(zone: Mapping[str, Any]) -> str:
+    """One configured zone as it is saved; its polygon and tested point are also data, for the page's own drawing."""
+    polygon = zone.get("polygon") or []
+    corners = " ".join(f"({x!r}, {y!r})" for x, y in polygon)
+    # D71: green only while the page is current; once it is not, the zone "was active" (the run may have ended)
+    state = (_claim(_badge("ok", "Active in this run"), _badge("off", "Was active in this run", glyph="clock"))
+             if zone.get("enabled") else _badge("off", "Disabled"))
+    least = zone.get("min_duration_s")
+    facts = [ZONE_RULE_NAMES.get(zone.get("rule"), zone.get("rule")),
+             f"an entry after {least:g} s in it" if isinstance(least, (int, float)) else None,
+             f"tests {ZONE_POINTS.get(zone.get('anchor'), zone.get('anchor'))}",
+             "only during its schedule" if zone.get("scheduled") else None,
+             f"revision {zone.get('revision')}"]
+    return (f'<li class=zone data-key="zone-{_e(zone.get("zone_id"))}" data-zone="{_e(zone.get("zone_id"))}" '
+            f'data-enabled="{1 if zone.get("enabled") else 0}" data-anchor="{_e(zone.get("anchor"))}" '
+            f'data-polygon="{_e(json.dumps(polygon))}"><span class=zone-name><strong>{_e(zone.get("zone_id"))}</strong>'
+            f"{state}</span><span class=muted>{_e(' · '.join(str(fact) for fact in facts if fact))}</span>"
+            f"<span class='mono zone-corners'>corners (x, y): {_e(corners)}</span></li>")
+
+
+def _zones(view: Mapping[str, Any] | None, live: Mapping[str, Any], preview: Mapping[str, Any] | None) -> str:
+    """Beta.2 S3: the configured zones as they are saved, enabled or not, or that there is none while people are still
+    tracked. Empty without a zone source: the page then holds an empty region and a hidden line for the marks' words,
+    shows nothing of zones and has no Zones button."""
+    if view is None:
+        return ""
+    head = f"<h3>{icon('scan')}Alert zones</h3>"
+    if view.get("state") != "running":
+        why = ("The zones are listed once the runtime is running." if view.get("state") == "starting"
+               else "The zones cannot be read from the runtime now.")
+        return f"{head}<p class=note>{_e(why)}</p>"
+    zones = view.get("zones") or []
+    enabled = sum(1 for zone in zones if zone.get("enabled"))
+    # People are tracked while the core itself can say who is there: fresh video and a detector that processed a
+    # recent frame (occupancy is otherwise unknown, with its reason). A claim about now: D71's pair.
+    if live.get("occupancy") in ("occupied", "empty"):
+        tracking = _claim(_e(TRACKING_ACTIVE), _e(TRACKING_WAS))
+    else:
+        why = live.get("occupancy_reason")
+        tracking = _e("Person tracking is not running now" + (f" ({why})." if why else ": see System health."))
+    if not zones:
+        lead = f"{tracking} {_e(NO_ZONES)}"
+    elif not enabled:
+        lead = (f"{tracking} " + _e(f"No alert zone is enabled: the {len(zones)} configured "
+                                    f"{'is' if len(zones) == 1 else 'are'} disabled."))
+    else:
+        lead = (_e(f"{enabled} alert zone{'' if enabled == 1 else 's'} active in this run"
+                   + (f"; {len(zones) - enabled} disabled." if len(zones) > enabled else "."))
+                + ("" if live.get("occupancy") in ("occupied", "empty") else f" {tracking}"))
+    rows = "".join(_zone_row(zone) for zone in zones)
+    show = f" <span class=js-only>{_e(ZONES_SHOW)}</span>" if (preview or {}).get("enabled") else ""
+    return (f"{head}<p class=zone-lead data-zones={len(zones)} data-enabled={enabled}>{lead}</p>"
+            + (f"<ul class=zone-list>{rows}</ul>" if rows else "")
+            + f"<p class=note>{_e(ZONES_NOTE)}{show}</p>")
+
+
 def _picture_size(shown: Mapping[str, Any], picture: Mapping[str, Any] | None) -> str:
     """Route B: when the preview was given a copy smaller than the camera's picture, which size is which: the picture shown
     (the JPEG's), the copy it was made from, and the camera's own. Nothing under the substream profile."""
@@ -2435,6 +2510,7 @@ def status_regions(status: Mapping[str, Any], *, theme: Look | str | None = None
         "live-head": _live_head(view),
         "live-facts": _live_facts(view),
         "caps": _capabilities(live, components, running),
+        "zones": _zones(status.get("zones"), live, view),  # beta.2 S3
         "incidents-meta": (f"<span class=muted data-loaded={len(recent)}>{_e(incidents.get('unresolved'))} unresolved "
                            f"in {'the' if earlier is None else 'this run' + chr(39) + 's'} database; the latest "
                            f"{len(recent)} of at most {MAX_INCIDENTS} are loaded here</span>"),
@@ -2560,13 +2636,15 @@ def render_html(status: Mapping[str, Any], *, theme: Look | str | None = None,
 {NOSCRIPT}
 <main class=board id=board>
 <section id=live class="panel live" aria-labelledby=h-live>
-<div class=phead><h2 id=h-live>{icon("video")}Live view</h2><div class=tools><div class="segs view-size js-only" role=group aria-label="Picture size in this browser"><button type=button class=seg data-view=fit aria-pressed=true>{icon("fit")}Fit</button><button type=button class=seg data-view=actual aria-pressed=false>{icon("actual")}Actual size</button></div><button type=button class="ghost js-only" id=focus-toggle aria-pressed=false>{icon("expand")}<span>Focus</span></button></div></div>
+<div class=phead><h2 id=h-live>{icon("video")}Live view</h2><div class=tools><div class="segs view-size js-only" role=group aria-label="Picture size in this browser"><button type=button class=seg data-view=fit aria-pressed=true>{icon("fit")}Fit</button><button type=button class=seg data-view=actual aria-pressed=false>{icon("actual")}Actual size</button></div>{f'<button type=button class="ghost js-only" id=zones-toggle aria-pressed=false aria-controls=zone-readout>{icon("scan")}<span>Zones</span></button>' if status.get("zones") is not None and (view or {}).get("enabled") else ""}<button type=button class="ghost js-only" id=focus-toggle aria-pressed=false>{icon("expand")}<span>Focus</span></button></div></div>
 <div id=player-state class=player-state role=status></div>
 <div class="report live-report" data-region=live-head>{regions["live-head"]}</div>
 <div id=frame data-live={"on" if (view or {}).get("enabled") else "off"} data-token="{_e(chat_token)}" data-stale-after-ms="{_e(((view or {}).get("bounds") or {}).get("stale_after_ms") or 2000)}">{_live_frame(view)}</div>
 <details class="tech js-only" id=d-delivery><summary>{icon("chevron", "ic chev")}Picture delivery in this browser</summary><div class=body><dl id=player-facts class="facts player-facts" hidden></dl><p class=note>Measured here, from the pictures this page has shown; never sent anywhere.</p></div></details>
+<p id=zone-readout class="zone-readout js-only" hidden></p>
 <div class="report live-report" data-region=live-facts>{regions["live-facts"]}</div>
 <div class=report data-region=caps>{regions["caps"]}</div>
+<div class="report zones" data-region=zones>{regions["zones"]}</div>
 </section>
 <section id=faces class="panel faces" aria-labelledby=h-faces>
 <div class=phead><h2 id=h-faces>{icon("scan")}Recognition</h2></div>
@@ -2974,6 +3052,7 @@ class StatusServer:
         page_snapshot: Callable[[], Mapping[str, Any]] | None = None,
         evidence: Callable[[], Any] | None = None,
         runs: RunRecords | None = None,
+        zones: Callable[[], Any] | None = None,
     ) -> None:
         if host != LOOPBACK_HOST:
             raise ValueError(f"the status page binds {LOOPBACK_HOST} only")
@@ -2994,6 +3073,10 @@ class StatusServer:
         self._recorded_lock = threading.Lock()
         self._db_path = Path(db_path)
         self._runs = runs
+        # beta.2 S3: returns the runtime's zone_overlay.ZoneView (the zones as saved, the points their rules test), or
+        # None while it is starting. None here: the page shows nothing of zones (its region stays empty, and it has
+        # no Zones button), and a picture never carries marks.
+        self._zones = zones
         self._earlier_lock = threading.Lock()
         self._earlier: tuple[tuple[tuple[Any, ...], ...], dict[str, Any]] | None = None  # (signature, view)
         self._now = now
@@ -3032,7 +3115,40 @@ class StatusServer:
         if not for_page:
             return status
         earlier = {} if self._runs is None else {"earlier_runs": self.earlier_view()}
-        return {**status, "chat": self.chat_view(), "controls": self.controls_view(), **earlier}
+        zones = {} if self._zones is None else {"zones": self.zones_view()}
+        return {**status, "chat": self.chat_view(), "controls": self.controls_view(), **earlier, **zones}
+
+    def zones_view(self) -> dict[str, Any] | None:
+        """Beta.2 S3: the configured zones as they are saved (zone_overlay.saved), for the page's documents; None
+        without a zone source."""
+        if self._zones is None:
+            return None
+        try:
+            view = self._zones()
+            return {"state": "starting", "zones": []} if view is None else {"state": "running", "zones": view.saved()}
+        except Exception:  # noqa: BLE001 - never show exception text
+            return {"state": "unavailable", "zones": []}
+
+    def zone_marks(self, frame: Any) -> str | None:
+        """Beta.2 S3: the marks of a picture of ``frame`` as the ZONE_MARKS_HEADER's value (JSON, ASCII, at most
+        ZONE_MARKS_MAX characters: people that do not fit are left out and counted), or None when there are none."""
+        if self._zones is None:
+            return None
+        try:
+            view = self._zones()
+            # the live view takes a frame before the tracker has processed it: wait a moment for its own result
+            marks = None if view is None else view.marks(frame, wait_s=ZONE_MARKS_WAIT_S)
+            if marks is None:
+                return None
+            people = list(marks["people"])
+            while True:
+                text = json.dumps({**marks, "people": people, "more": marks["more"] + len(marks["people"]) - len(people)},
+                                  separators=(",", ":"), ensure_ascii=True, allow_nan=False)
+                if len(text) <= ZONE_MARKS_MAX or not people:
+                    return text if len(text) <= ZONE_MARKS_MAX else None
+                people.pop()
+        except Exception:  # noqa: BLE001 - whatever the source gives, a picture is still sent, without marks
+            return None
 
     def earlier_view(self) -> dict[str, Any] | None:
         """Beta.2 phase 2: the earlier runs' latest incidents (``read_earlier``), read again only when their records
@@ -3331,6 +3447,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(403, {"state": "refused", "reason": "this page was served by an earlier runtime: reload it"})
             return
         after = None
+        with_zones = False  # beta.2 S3: "zones=1" asks for the picture's marks (ZONE_MARKS_HEADER); exact, never echoed
         for part in query.split("&")[:8]:
             key, _, value = part.partition("=")
             if key == "after":
@@ -3338,6 +3455,8 @@ class _Handler(BaseHTTPRequestHandler):
                 if after is None:
                     self._json(400, {"state": "invalid", "reason": "after must be <stream epoch>-<frame sequence>"})
                     return
+            elif part == "zones=1":
+                with_zones = True
         if not self.page._stream_slots.acquire(blocking=False):
             self.server.count("stream_busy")  # type: ignore[attr-defined]
             self._json(503, {"state": "busy", "reason": "too many live picture requests at once"})
@@ -3358,11 +3477,13 @@ class _Handler(BaseHTTPRequestHandler):
                                  "stale_after_ms": stale_after_ms})
             else:
                 picture = answer.picture
+                marks = self.page.zone_marks(picture.frame) if with_zones else None
                 self._send(200, "image/jpeg", picture.jpeg, extra={
                     "X-Frame": picture.token, "X-Frame-Ingest": frame_facts(picture.frame)["ingest_utc"],
                     "X-Frame-Age-Ms": str(answer.age_ms), "X-Frame-Size": f"{picture.width}x{picture.height}",
                     "X-Time-Quality": picture.frame.source_time_quality.value,
-                    "X-Stale-After-Ms": str(stale_after_ms)})
+                    "X-Stale-After-Ms": str(stale_after_ms),
+                    **({} if marks is None else {ZONE_MARKS_HEADER: marks})})
         finally:
             self.page._stream_slots.release()
 

@@ -87,9 +87,11 @@ def test_the_page_document_carries_the_same_regions_the_page_embeds_and_is_order
                                              "features", "hidden",  # D99, D100
                                              # part 28: the page's state line, again inside the Settings dialog
                                              "settings-status",
-                                             "chat-about"}  # part 35: chat's own reason, in the Ask panel's card
+                                             "chat-about",  # part 35: chat's own reason, in the Ask panel's card
+                                             "zones"}  # beta.2 S3: the configured zones (empty without a zone source)
     embedded = regions_in(page)
     assert set(embedded) == set(first["page"]["regions"])
+    assert first["page"]["regions"]["zones"] == embedded["zones"] == "" and "zones" not in first  # no zone source here
     for name in ("live-head", "caps", "incidents", "delivery"):  # the parts that do not carry a time or a sequence
         assert embedded[name] == first["page"]["regions"][name], name
     assert first["page"]["regions"]["settings-status"] == first["page"]["regions"]["pills"]  # one line, two places

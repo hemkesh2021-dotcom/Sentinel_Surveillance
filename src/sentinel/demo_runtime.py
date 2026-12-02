@@ -232,7 +232,7 @@ from .tracking.diagnostic import (
     summary_record,
 )
 from .tracking.tracker import FrameOutcome, PersonTracker, TrackerError, TrackingResult, frame_counted_settings
-from .zone_overlay import Renderer, ZoneOverlay
+from .zone_overlay import Renderer, ZoneOverlay, ZoneView
 from .zone_overlay import render as render_zone_overlay
 
 SCENE_ADAPTER_ID = "llama-lfm2-vl-scene"
@@ -440,6 +440,10 @@ class DemoRuntime:
         if zone_overlay and not live_preview:
             raise ValueError("the zone diagnostic draws into the live view: it needs the live view")
         self._overlay = ZoneOverlay(config.zones, draw=zone_render) if zone_overlay else None
+        # Beta.2 S3: the zones as saved, and each processed frame's published people with the point each zone's rule
+        # tests, for the dashboard's own drawing (zone_overlay.ZoneView: numbers in memory, bounded; no decision, no
+        # picture and no record changes)
+        self._zone_view = ZoneView(config.zones)
         self._core = EdgeCore(
             config,
             clock,
@@ -907,6 +911,8 @@ class DemoRuntime:
             self._note_health(self._health.reported(frame))
             self._core.set_detector(Capability.AVAILABLE)
             output = self._core.on_frame(frame, result.persons, connected)
+            # beta.2 S3: what the rules were given on this frame, and which of those tracks were detected on it
+            self._zone_view.record(frame, output.state.people, frozenset(p.track_id for p in result.persons))
             if self._tracking is not None:
                 self._keep_tracking(frame, result, output)
             if self._pins is not None and self._chat is not None and not self._chat.operator_off:
@@ -1129,6 +1135,11 @@ class DemoRuntime:
     def zone_overlay(self) -> ZoneOverlay | None:
         """The zone diagnostic (--zone-overlay), or None (the default)."""
         return self._overlay
+
+    @property
+    def zone_view(self) -> ZoneView:
+        """Beta.2 S3: the zones as saved and the tested points per frame, for the status page. Thread-safe to read."""
+        return self._zone_view
 
     @property
     def history(self) -> RecentHistory | None:

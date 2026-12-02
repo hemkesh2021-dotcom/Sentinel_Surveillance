@@ -406,6 +406,40 @@ def test_the_live_view_takes_a_frame_only_once_its_zone_decisions_are_recorded(t
     assert plain.runtime.preview._frames is plain.runtime._recent
 
 
+@pytest.mark.parametrize("diagnostic", [False, True])
+def test_the_zone_view_holds_each_processed_frame_s_people_with_the_point_the_rule_tested(tmp_path, diagnostic) -> None:
+    """Beta.2 S3: for the dashboard's own drawing, the runtime keeps, per frame the tracker processed, the people it
+    published and, for each, the point each zone's rule tests and whether it is in the zone: the rule's own numbers
+    (with the diagnostic on, its drawing of the same frame has the same point and the same verdict). A frame that was
+    not processed has none of its own. Nothing else of the run changes: the same incidents with or without a reader."""
+    h, drawn = diagnosed(tmp_path, on=diagnostic)
+    view = h.runtime.zone_view
+    assert [zone["zone_id"] for zone in view.saved()] == ["Doorway"] and view.marks() is None
+    seen = []
+    for index in range(22):  # 1.26 s on the doorway's tiles (an entry after 1.0 s), then the feet below it
+        feet = (0.45, 0.935) if index < 18 else (0.45, 0.98)
+        frame = h.frame(standing(*feet), dt=0.07)
+        marks = view.marks(frame)
+        assert marks["own"] is True and marks["frame"] == f"{frame.stream_epoch}-{frame.frame_seq}"
+        [person] = marks["people"]
+        [tested] = person["zones"]
+        assert tested["zone_id"] == "Doorway" and tested["point"] == person["foot"]
+        assert tested["point"][0] == pytest.approx(0.45) and tested["point"][1] == pytest.approx(feet[1])
+        assert tested["inside"] is (index < 18) and person["counted"] is (index > 0)  # tentative on its first frame
+        seen.append(tested["inside"])
+        if diagnostic:  # the diagnostic's picture of the same frame: the same point, in the picture's pixels
+            plan = picture_plan(h, drawn, frame)
+            assert plan.points[0][0] == (int(tested["point"][0] * 640), int(tested["point"][1] * 480))
+            assert ("OUT of Doorway" in line_of(plan.lines, "#1 ")) is (index >= 18)
+    assert seen == [True] * 18 + [False] * 4
+    assert h.rows("SELECT kind, zone_id, status FROM incidents") == [("zone.restricted_entry", "Doorway", "open")]
+    # a frame the tracker failed on is not a frame with people: a picture of it gets the last result, named as earlier
+    failed = h.frame(RuntimeError("inference failed"), dt=0.07)
+    marks = view.marks(failed)
+    assert marks["own"] is False and marks["frame"] == f"{frame.stream_epoch}-{frame.frame_seq}" and marks["lag_ms"] == 70
+    assert "zone_view" not in json.dumps(h.runtime.snapshot())  # the status document is as it was
+
+
 def test_a_person_in_a_zone_opens_one_incident_and_one_alert_is_delivered(tmp_path) -> None:
     h = Harness(tmp_path)
     h.until_incident()

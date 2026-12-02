@@ -14,7 +14,9 @@
 
    Camera pictures and saved evidence are never filtered, blended, recoloured, animated or interpolated: the live
    picture is only dimmed as a whole when it is not current (D71, D75), and nothing else touches it: no glow, edge,
-   outline or overlay is drawn on it; its recessed frame stays outside it.
+   outline or overlay is drawn on it; its recessed frame stays outside it. The one exception is asked for by the
+   viewer (beta.2 S3, the Zones button; off by default): the saved zones and the points their rules test, in a separate
+   layer above the picture, whose pixels stay untouched.
 
    Two animation kinds never share an element: the watchdog timers (.cur, .old, .pcur, .pold, .report, the picture)
    and the panels' one entrance (.panel, while html.enter). The controls' motion runs on their own decorations (.edge,
@@ -245,6 +247,43 @@ html[data-focus=live] .live .frame img, html[data-focus=live] .live .frame canva
   border: 1px solid var(--deep-clear, var(--line)); box-shadow: var(--deep-well, var(--recess)); }
 .frame img, .frame canvas { display: block; width: 100%; height: auto; max-height: 74vh; object-fit: contain;
   border-radius: 9px; background: #000; }
+/* Beta.2 S3: the zones over the picture, only while Zones is pressed. The script lays this layer over the picture's
+   own box (not its element's: a 4:3 picture in a wide panel has bars beside it), directly after the picture and so
+   under its captions, and draws in that box's pixels. The marks' colours are fixed, as the camera picture under them
+   is, and each stroked mark lies on a dark casing, so that it shows on a bright floor as on a dark one. Each state
+   also has its own shape and its words in the lines under the picture: a zone is an outline (dashed when disabled),
+   a person a thin box (dashed when not counted), the tested point a ring with a cross: a filled disc when it is in
+   a zone, a dashed ring when the detection is not counted. The layer and its words dim with the picture, on the
+   picture's own timer: marks of a picture that is no longer current never look current. */
+.zone-marks { position: absolute; pointer-events: none; overflow: visible; }
+.zone-case { fill: none; stroke: #000; stroke-opacity: .7; stroke-width: 4.5; stroke-linejoin: round; stroke-linecap: round; }
+.zone-shape { fill: rgb(255 230 0 / .12); stroke: #ffe600; stroke-width: 2; stroke-linejoin: round; }
+.zone-shape[data-enabled="0"] { fill: none; stroke-dasharray: 7 6; }
+.zone-label { font: 700 12px/1 system-ui, sans-serif; fill: #ffe600; stroke: #000; stroke-width: 3px; paint-order: stroke; }
+.zone-person { fill: none; stroke: #fff; stroke-width: 1.5; }
+.zone-person[data-counted="0"] { stroke-dasharray: 4 4; }
+.zone-ring { fill: none; stroke: #fff; stroke-width: 2.5; }
+.zone-cross { fill: none; stroke: #fff; stroke-width: 1.5; stroke-linecap: round; }
+.zone-foot[data-state=in] .zone-ring { fill: #00dc6e; stroke: #fff; }
+.zone-foot[data-state=out] .zone-ring { stroke: #ff5a4f; }
+.zone-foot[data-state=uncounted] .zone-ring { stroke-dasharray: 3 3; }
+.live .frame .zone-marks { opacity: .3; animation: pic var(--pic-window, CURRENTs) linear var(--pic-delay, 0s); }
+#live[data-pic="1"] .frame .zone-marks { animation-name: pic1; }
+.live .frame[data-state=failed] .zone-marks, .live .frame[data-state=retained] .zone-marks { animation: none !important;
+  opacity: .3; }
+.zone-readout { margin: 8px 2px 0; font-size: .86rem; line-height: 1.5; min-height: 3em; color: var(--ink);
+  overflow-wrap: anywhere; opacity: .55; animation: pic var(--pic-window, CURRENTs) linear var(--pic-delay, 0s); }
+#live[data-pic="1"] .zone-readout { animation-name: pic1; }
+.zone-readout[hidden] { display: none; }
+.zone-readout span { display: block; }
+.zone-source { color: var(--muted); }
+.zones h3 { display: flex; align-items: center; gap: 8px; margin: 14px 0 6px; font-size: 1rem; }
+.zone-lead { margin: 0 0 8px; font-weight: 650; }
+.zone-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 8px; }
+.zone { display: grid; gap: 3px; padding: 9px 12px; border-radius: var(--radius-s); border: 1px solid var(--line);
+  background: var(--sunken); }
+.zone-name { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.zone-corners { font-size: .8rem; overflow-wrap: anywhere; }
 .frame figcaption { position: absolute; left: 8px; right: 8px; top: 8px; display: flex; align-items: center; gap: 8px;
   padding: 9px 12px; border-radius: 9px 9px 0 0; background: var(--stale-bg); color: var(--stale-ink); font-weight: 700;
   font-size: .9rem; }

@@ -33,6 +33,20 @@ entry or stop of the last few seconds, and the last two **holds**.
   are the only output it alters, and each comes once the rule has decided on its frame. Incidents, snapshots and chat
   read frames as before.
 
+**The zones as the dashboard shows them (beta.2 S3; ``ZoneView``).** Without the diagnostic, the same geometry as
+numbers, for the page to draw itself: each configured zone as it is saved (``saved``: its polygon, the box point its
+rule tests, its times, whether it is enabled), and, for a frame, each person box the runtime published with the point
+each enabled zone's rule tests in it and whether that point is in the polygon (``ZoneView.marks``). Both are made by
+the rule's own functions (``rules.geometry.anchor_point`` and ``contains``), from the box the rule was given, so the
+page shows the rule's numbers and derives none. With them goes what else the rule requires before it counts a
+detection, so that "in the polygon" is never read as "counted": whether the person was detected on that very frame
+(a track the detector missed stays current, with the box of its last detection, until it expires; the rule counts
+each detection once), whether the track is confirmed and not a prediction, and whether the zone's schedule is active
+at the frame's time. Every number is a fraction of the whole picture, as above; the page maps (x, y) to
+(x * width, y * height) of the picture as it is displayed, the mapping of ``pixel`` without its rounding to a pixel.
+Memory only, bounded (of the last ``frames_kept`` processed frames, at most MAX_PEOPLE people each: a track number,
+a box and three flags; no identity); it changes no decision, draws nothing into a picture and writes nothing.
+
 Portable: the plan (``plan``) is arithmetic and text; only ``render``, the device's drawer, imports cv2, when called.
 """
 
@@ -40,16 +54,18 @@ from __future__ import annotations
 
 import statistics
 import threading
+import time
 from collections import Counter, OrderedDict, deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
 from .config import ZoneConfig
-from .contracts import FrameKey, FrameRef, TrackKey
+from .contracts import FrameKey, FrameRef, NormalizedBox, TrackKey, TrackStatus
 from .media.jpeg import EncodeError
 from .media.recent import RecentFrames
+from .rules.geometry import Anchor, anchor_point, contains
 from .rules.zones import (
     COUNTING,
     DECISIONS,
@@ -81,6 +97,9 @@ HOLD_END_S = 1.0  # a hold also ends when its person is not detected for this lo
 HOLDS_KEPT = 8
 HOLDS_SHOWN = 2
 HOLD_FEET_KEPT = 600  # per-frame foot points of a hold in progress (about 30 s at 20 fps); its tallies go on beyond
+MAX_PEOPLE = MAX_DECISIONS  # people of one frame the dashboard's marks carry (ZoneView)
+MARKS_MAX_LAG_MS = 1000  # marks of an earlier frame are given for a picture at most this much newer (frame time)
+MARKS_WAIT_S = 0.15  # the longest a picture's request waits for its own frame's result (ZoneView.marks)
 MAX_LINES = 9  # text lines at the top of a picture
 CHAR_PX = 6  # the drawer's font (FONT_HERSHEY_SIMPLEX at 0.36) is about 6 to 6.5 pixels a character: a first bound;
 # the drawer measures each line and cuts what does not fit
@@ -533,3 +552,157 @@ class ZoneOverlay:
                     "pictures_without_decisions": self._missing,
                     "decisions": {label: self._counts[label] for label in DECISIONS if self._counts[label]},
                     "holds": [hold.summary() for hold in self._holds.done]}
+
+
+# ---------------------------------------------------------------- the zones as the dashboard shows them (beta.2 S3)
+
+
+def saved(zones: Sequence[ZoneConfig]) -> list[dict[str, Any]]:
+    """Each configured zone as it is saved, enabled or not, in the configuration's order: numbers and fixed labels,
+    and the zone's own name. ``polygon`` is the saved one, point for point; ``anchor`` names the box point its rule
+    tests (rules.geometry.Anchor)."""
+    return [{"zone_id": zone.zone_id, "rule": zone.rule, "enabled": zone.enabled, "anchor": zone.anchor,
+             "polygon": [[x, y] for x, y in zone.points], "min_duration_s": zone.min_duration_s,
+             "gap_tolerance_s": zone.gap_tolerance_s, "severity": zone.severity,
+             "scheduled": zone.schedule is not None, "revision": zone.revision} for zone in zones]
+
+
+def tested(box: NormalizedBox, zones: Sequence[ZoneConfig], active: Sequence[bool] | None = None) -> list[dict[str, Any]]:
+    """For a person box, what each enabled zone's rule tests: the point (``anchor_point``, the rule's own call),
+    whether it is in the zone's polygon (``contains``, the rule's own test), and whether the zone's schedule is
+    active (``active``, one per zone of ``zones``; None: every zone is, as one without a schedule always is). A
+    disabled zone has no rule."""
+    out = []
+    for index, zone in enumerate(zones):
+        if zone.enabled:
+            point = anchor_point(box, zone.anchor_kind)
+            out.append({"zone_id": zone.zone_id, "point": [point[0], point[1]], "inside": contains(zone.points, point),
+                        "active": True if active is None else bool(active[index])})
+    return out
+
+
+def frame_token(frame: FrameRef) -> str:
+    """A frame as the live view names its picture: <stream epoch>-<frame sequence>."""
+    return f"{frame.stream_epoch}-{frame.frame_seq}"
+
+
+@dataclass(frozen=True)
+class _Seen:
+    """One published person of one frame, reduced to what the marks need (no identity is kept)."""
+
+    track_id: int
+    box: NormalizedBox
+    confirmed: bool
+    predicted: bool
+    detected: bool  # on this very frame; otherwise the box is its last detection's
+
+
+@dataclass(frozen=True)
+class _Kept:
+    """One processed frame's people (at most MAX_PEOPLE; ``total`` says how many there were)."""
+
+    key: FrameKey
+    stream: Any
+    token: str
+    ingest_mono_ns: int
+    ingest_utc: datetime
+    people: tuple[_Seen, ...]
+    total: int
+
+
+class ZoneView:
+    """The configured zones and, per processed frame, the people the runtime published on it, for the dashboard's own
+    drawing (see the module's notes). The runtime loop calls ``record``; the status page's threads call ``saved`` and
+    ``marks``. Thread-safe; the loop's part is a few assignments under the lock."""
+
+    def __init__(self, zones: Sequence[ZoneConfig], *, frames_kept: int = FRAMES_KEPT) -> None:
+        if frames_kept < 1:
+            raise ValueError("frames_kept must be at least 1")
+        self.zones = tuple(zones)
+        # each scheduled zone's schedule, built once, as its rule builds it (rules.zones.ZoneRule)
+        self._schedules = tuple(zone.schedule.build() if zone.schedule is not None else None for zone in self.zones)
+        self._frames_kept = frames_kept
+        self._changed = threading.Condition()
+        self._kept: OrderedDict[FrameKey, _Kept] = OrderedDict()
+
+    def saved(self) -> list[dict[str, Any]]:
+        return saved(self.zones)
+
+    def record(self, frame: FrameRef, people: Sequence[Any], detected: Collection[int] | None = None) -> None:
+        """The people (live_state.PersonState) published for ``frame``, a frame the tracker processed. ``detected``:
+        the track numbers the tracker reported on this very frame (None: every published one). A current track that
+        is not among them was missed on this frame: its box is its last detection's, and the rule does not count it
+        again."""
+        seen = tuple(_Seen(person.track_id, person.box, person.status is TrackStatus.CONFIRMED, bool(person.predicted),
+                           detected is None or person.track_id in detected) for person in people[:MAX_PEOPLE])
+        kept = _Kept(frame.key, frame.stream, frame_token(frame), frame.ingest_mono_ns, frame.ingest_utc, seen,
+                     len(people))
+        with self._changed:
+            self._kept[kept.key] = kept
+            self._kept.move_to_end(kept.key)
+            while len(self._kept) > self._frames_kept:
+                self._kept.popitem(last=False)
+            self._changed.notify_all()
+
+    def _find(self, key: FrameKey, stream: Any, ingest_mono_ns: int) -> tuple[_Kept | None, bool]:
+        """(the result to give for a picture of that frame, whether a later result could still be its own): its own
+        frame's; else the newest one of the same stream that is not newer than the picture and at most
+        MARKS_MAX_LAG_MS older. Its own can still come only while no frame of its stream at or after it has one."""
+        own = self._kept.get(key)
+        if own is not None:
+            return own, False
+        earlier, pending = None, True
+        for kept in reversed(self._kept.values()):
+            if kept.stream != stream:
+                continue
+            if kept.ingest_mono_ns >= ingest_mono_ns:
+                pending = False  # a later frame was processed: this one was skipped, or failed
+            elif earlier is None and ingest_mono_ns - kept.ingest_mono_ns <= MARKS_MAX_LAG_MS * 1_000_000:
+                earlier = kept
+        return earlier, pending
+
+    def marks(self, picture: FrameRef | None = None, *, wait_s: float = 0.0) -> dict[str, Any] | None:
+        """The marks for a picture of ``picture``: its own frame's people when that frame was processed and is still
+        kept (``own``); otherwise those of the newest processed frame of the same stream that is not newer than the
+        picture and at most MARKS_MAX_LAG_MS older (``lag_ms``, frame time), named by its own frame so that the page
+        can say which; None when there is none (never another stream's, never a later frame's). The live view takes a
+        frame before the tracker has processed it, so a picture can be asked about before its own result exists:
+        ``wait_s`` (at most MARKS_WAIT_S) waits that long for it, and only while it can still come. Without
+        ``picture``: the newest processed frame's."""
+        if picture is None:
+            with self._changed:
+                found = next(reversed(self._kept.values()), None)
+        else:
+            key, stream, at = picture.key, picture.stream, picture.ingest_mono_ns  # built outside the lock
+            deadline = time.monotonic() + min(max(wait_s, 0.0), MARKS_WAIT_S)
+            with self._changed:
+                while True:
+                    found, pending = self._find(key, stream, at)
+                    left = deadline - time.monotonic()
+                    if not pending or left <= 0:
+                        break
+                    self._changed.wait(left)
+        if found is None:
+            return None
+        own = picture is None or found.key == picture.key
+        lag_ms = 0 if picture is None else max(0, picture.ingest_mono_ns - found.ingest_mono_ns) // 1_000_000
+        active = [schedule is None or schedule.active_at(found.ingest_utc) for schedule in self._schedules]
+        return {"frame": found.token, "own": own, "lag_ms": lag_ms,
+                "people": [person_marks(person, self.zones, active) for person in found.people],
+                "more": max(0, found.total - len(found.people))}
+
+
+def person_marks(person: Any, zones: Sequence[ZoneConfig], active: Sequence[bool] | None = None) -> dict[str, Any]:
+    """One published person for the page: the box the rule was given, its bottom centre (the foot point, the rule's
+    default), what each enabled zone's rule tests in it, and whether the rule counts this detection at all
+    (``counted``): only a confirmed track's real detection on this very frame, not a tracker prediction and not a
+    track the detector missed on it. A zone counts it only while its schedule is active too (``zones[].active``).
+    ``person``: what ``ZoneView.record`` kept, or a live_state.PersonState (then taken as detected on its frame)."""
+    box = person.box
+    foot = anchor_point(box, Anchor.BOTTOM_CENTER)
+    confirmed = person.confirmed if isinstance(person, _Seen) else person.status is TrackStatus.CONFIRMED
+    detected = person.detected if isinstance(person, _Seen) else True
+    predicted = bool(person.predicted)
+    return {"track_id": person.track_id, "confirmed": confirmed, "predicted": predicted, "detected": detected,
+            "counted": confirmed and detected and not predicted, "box": [box.x1, box.y1, box.x2, box.y2],
+            "foot": [foot[0], foot[1]], "zones": tested(box, zones, active)}

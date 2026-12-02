@@ -32,7 +32,13 @@
      density apply in place and are saved in this browser. None of these restarts a timer, reloads the page or touches
      the conversation, the draft, the selected incident or an expanded section.
    - The controls' states (session 114): each control gets its edge and pulse ring when first used (decorations that
-     updates keep); a control is marked pending (aria-busy) only while its own request is in flight. */
+     updates keep); a control is marked pending (aria-busy) only while its own request is in flight.
+   - The zones over the live picture (beta.2 S3; off until Zones is pressed): each configured zone as it is saved,
+     each person box of the picture's frame and the point each zone's rule tests, with the rule's own verdict. The
+     numbers are the server's (the zone list's data and the picture's X-Zone-Marks); this script derives none and
+     only places them: a point (x, y), fractions of the whole picture, at (x * width, y * height) of the picture as
+     it is displayed, in a layer laid over the picture's own box and measured again when anything changes size. The
+     picture's pixels are not touched, and no timer is restarted. */
 (() => {
   "use strict";
   const root = document.documentElement;
@@ -60,6 +66,7 @@
   let refreshAsk = () => {};  // the chat's Ask button follows chat's availability, which updates with the page
   let refreshControls = () => {};  // D99: the feature switches follow the page's currency and the runtime's state
   let player = null;  // the live player, on the status page with the live view on
+  let zoneLayer = null;  // beta.2 S3: the zones over the live picture, once Zones is pressed
 
   // ------------------------------------------------------------------ the watchdog timers
 
@@ -320,6 +327,7 @@
     root.dataset.sequence = String(doc.page.sequence);
     refreshAsk();
     refreshControls();
+    if (zoneLayer) zoneLayer.layout();  // the zone list may have been placed anew
     restart("fresh", sent);
   }
 
@@ -492,6 +500,7 @@
       if (slot.querySelector("figure.frame")) slot.replaceChildren();
       delete state.last["frame-empty"];
       if (p.empty) place("frame-empty", p.empty);
+      if (zoneLayer) zoneLayer.shown(null);
     }
 
     function setState(name, reason) {
@@ -529,6 +538,7 @@
         + `frame ${seq || "?"}).`;
       const span = figure.querySelector(".kept span");
       if (span && span.textContent !== text) span.textContent = text;
+      if (zoneLayer) zoneLayer.layout();  // beta.2 S3: its words say that the frame shown is an old one
     }
 
     // ------------------------------------------------ the picture
@@ -584,6 +594,7 @@
       shown.dataset.frameShown = meta.id;
       shown.dataset.ingest = meta.ingest;
       p.shown = meta;
+      if (zoneLayer) zoneLayer.shown(meta);  // beta.2 S3: this picture's own marks, or none
       const old = shown.querySelector(".pic-old span");
       const text = `NOT CURRENT: no newer picture has arrived in time; this one was received at ${clock(meta.ingest)}.`;
       if (old && old.textContent !== text) old.textContent = text;
@@ -633,7 +644,8 @@
       const height = Number(size[2]);
       if (width < 1 || height < 1 || width > 4096 || height > 4096) return null;
       const [epoch, seq] = id.split("-").map(Number);
-      return {id, epoch, seq, age, width, height, ingest, sent, received: 0, decoded: 0, drawn: 0, presented: 0};
+      const marks = zoneLayer ? zoneLayer.read(headers.get("X-Zone-Marks")) : null;  // beta.2 S3
+      return {id, epoch, seq, age, width, height, ingest, sent, marks, received: 0, decoded: 0, drawn: 0, presented: 0};
     }
 
     // ------------------------------------------------ asking
@@ -666,7 +678,9 @@
       const timeout = setTimeout(() => controller.abort(), ASK_TIMEOUT);
       const token = state.token && state.token !== p.token && p.failures ? state.token : p.token;
       try {
-        const response = await fetch(p.after ? `${LIVE}?after=${p.after}` : LIVE, {
+        const asked = Boolean(zoneLayer && zoneLayer.wanted());  // beta.2 S3: this picture's marks, only while shown
+        const query = [p.after ? `after=${p.after}` : "", asked ? "zones=1" : ""].filter(Boolean).join("&");
+        const response = await fetch(query ? `${LIVE}?${query}` : LIVE, {
           cache: "no-store", credentials: "same-origin", redirect: "error", signal: controller.signal,
           headers: {"X-Sentinel-Token": token},
         });
@@ -675,6 +689,7 @@
           const meta = readMeta(response.headers, sent);
           const blob = await response.blob();
           if (!meta || blob.size < 4 || blob.size > 1048576) throw new Error("the picture was not valid");
+          meta.asked = asked;
           meta.received = performance.now();
           p.token = token;
           p.after = meta.id;
@@ -816,6 +831,261 @@
           clearPicture();
         }
         if (!p.shown && !slot.querySelector("figure.frame")) place("frame-empty", doc.page.frame_empty);
+      },
+    };
+  }
+
+  // ------------------------------------------------------------------ the zones over the live picture (beta.2 S3)
+
+  // The picture's own box inside its element, in viewport coordinates. The element can be wider or taller than the
+  // picture it shows (a 4:3 picture in a wide panel, capped in height: object-fit shows it centred, with bars); the
+  // zones' fractions are of the picture, never of the element.
+  function pictureBox(pic) {
+    const rect = pic.getBoundingClientRect();
+    const width = pic.tagName === "CANVAS" ? pic.width : pic.naturalWidth || Number(pic.getAttribute("width"));
+    const height = pic.tagName === "CANVAS" ? pic.height : pic.naturalHeight || Number(pic.getAttribute("height"));
+    if (!(width > 0) || !(height > 0) || !(rect.width > 0) || !(rect.height > 0)) return null;
+    if (getComputedStyle(pic).objectFit !== "contain") {
+      return {left: rect.left, top: rect.top, width: rect.width, height: rect.height};
+    }
+    const scale = Math.min(rect.width / width, rect.height / height);
+    const shown = {width: width * scale, height: height * scale};
+    return {left: rect.left + (rect.width - shown.width) / 2, top: rect.top + (rect.height - shown.height) / 2, ...shown};
+  }
+
+  function fraction(value) {
+    return typeof value === "number" && value >= 0 && value <= 1;
+  }
+
+  function point(value) {
+    return Array.isArray(value) && value.length === 2 && fraction(value[0]) && fraction(value[1]);
+  }
+
+  function makeZoneLayer() {
+    const toggle = document.getElementById("zones-toggle");
+    const slot = document.getElementById("frame");
+    const readout = document.getElementById("zone-readout");
+    if (!toggle || !slot || !readout) return null;
+    const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
+    const z = {on: false, meta: null, layer: null, watched: [], observer: null, text: ""};
+
+    function svg(tag, attributes) {
+      const node = document.createElementNS(SVG, tag);
+      for (const [name, value] of Object.entries(attributes || {})) node.setAttribute(name, String(value));
+      return node;
+    }
+
+    // The picture's marks as the server sent them, or null: only a document of the expected shape is drawn.
+    function read(text) {
+      if (typeof text !== "string" || !text || text.length > 9000) return null;
+      let doc = null;
+      try {
+        doc = JSON.parse(text);
+      } catch (error) {
+        return null;
+      }
+      if (!doc || typeof doc !== "object" || !Array.isArray(doc.people) || doc.people.length > 32
+          || typeof doc.frame !== "string" || !/^[0-9]{1,9}-[0-9]{1,12}$/.test(doc.frame)) return null;
+      const people = [];
+      for (const person of doc.people) {
+        if (!person || typeof person !== "object" || !Array.isArray(person.box) || person.box.length !== 4
+            || !person.box.every(fraction) || !point(person.foot) || !Array.isArray(person.zones)
+            || person.zones.length > 16 || !Number.isSafeInteger(person.track_id)) return null;
+        const zones = [];
+        for (const tested of person.zones) {
+          if (!tested || typeof tested.zone_id !== "string" || !NAME.test(tested.zone_id) || !point(tested.point)
+              || typeof tested.inside !== "boolean") return null;
+          zones.push({zone: tested.zone_id, point: tested.point, inside: tested.inside, active: tested.active !== false});
+        }
+        people.push({track: person.track_id, box: person.box, foot: person.foot, zones,
+                     confirmed: person.confirmed === true, predicted: person.predicted === true,
+                     detected: person.detected !== false, counted: person.counted === true});
+      }
+      return {frame: doc.frame, own: doc.own === true, lag: Number.isSafeInteger(doc.lag_ms) ? doc.lag_ms : 0,
+              more: Number.isSafeInteger(doc.more) && doc.more > 0 ? doc.more : 0, people};
+    }
+
+    // The configured zones, from the server's list: each as it is saved.
+    function saved() {
+      const zones = [];
+      for (const item of document.querySelectorAll('[data-region="zones"] li.zone[data-polygon]')) {
+        let polygon = null;
+        try {
+          polygon = JSON.parse(item.dataset.polygon);
+        } catch (error) {
+          polygon = null;
+        }
+        if (!NAME.test(item.dataset.zone || "") || !Array.isArray(polygon) || polygon.length < 3 || polygon.length > 32
+            || !polygon.every(point)) continue;
+        zones.push({zone: item.dataset.zone, enabled: item.dataset.enabled === "1", polygon});
+      }
+      return zones;
+    }
+
+    function number(value) {
+      return value.toFixed(3);
+    }
+
+    // What the rule did with each person, in words, and where that comes from: two lines, both always present, so
+    // that the line count (and everything under it) does not change from picture to picture.
+    function describe(meta, old) {
+      const marks = meta ? meta.marks : null;
+      let said = "The zones are drawn as they are saved.";
+      if (marks && !marks.people.length) said = "No person box on this frame.";
+      if (marks && marks.people.length) {
+        const lines = marks.people.slice(0, 3).map((person) => {
+          const at = `#${person.track} foot (${number(person.foot[0])}, ${number(person.foot[1])})`;
+          if (!person.counted) {
+            return `${at}: not counted, ${person.predicted ? "a tracker prediction"
+              : !person.detected ? "not detected on this frame (the box of its last detection)"
+                : "the track is not confirmed"}`;
+          }
+          if (!person.zones.length) return `${at}: no zone is enabled`;
+          return `${at}: ` + person.zones.map((tested) => (!tested.inside ? `OUT of ${tested.zone}`
+            : tested.active ? `IN ${tested.zone}` : `in ${tested.zone} outside its schedule (not counted)`)).join(", ");
+        });
+        const rest = marks.people.length - lines.length + marks.more;
+        said = lines.join("; ") + (rest > 0 ? `; and ${rest} more` : "") + ".";
+      }
+      let source = "";
+      if (old) source = "OLD FRAME: these are the marks of the old picture shown, not of now.";
+      else if (!meta || !meta.asked) source = "Person boxes and the points tested come with the next picture.";
+      else if (!marks) source = "No tracking result came with this picture.";
+      else if (marks.own) source = "Tracking result of this picture's own frame.";
+      else source = `Tracking result of an earlier frame, about ${Math.max(50, Math.round(marks.lag / 50) * 50)} ms `
+        + "before this picture.";
+      return [said, source];
+    }
+
+    // Every stroked mark is drawn twice: a dark casing under it (class zone-case, the same geometry), so that it shows
+    // on a bright part of the picture as on a dark one.
+    function cased(tag, attributes) {
+      const {class: name, ...geometry} = attributes;
+      const casing = svg(tag, {...geometry, class: "zone-case"});
+      for (const data of Object.keys(geometry)) if (data.startsWith("data-")) casing.removeAttribute(data);
+      return [casing, svg(tag, attributes)];
+    }
+
+    function paint(layer, width, height) {
+      const nodes = [];
+      const labels = [];
+      for (const zone of saved()) {
+        const corners = zone.polygon.map(([x, y]) => `${x * width},${y * height}`).join(" ");
+        nodes.push(...cased("polygon", {class: "zone-shape", "data-zone": zone.zone,
+                                        "data-enabled": zone.enabled ? "1" : "0", points: corners}));
+        const [x, y] = zone.polygon.reduce((best, next) => (next[1] < best[1] || (next[1] === best[1] && next[0] < best[0])
+          ? next : best));
+        const label = svg("text", {class: "zone-label", x: x * width + 5, y: Math.max(13, y * height + 15)});
+        label.textContent = zone.enabled ? zone.zone : `${zone.zone} (disabled)`;
+        labels.push(label);
+      }
+      const marks = layer.dataset.marks && z.meta ? z.meta.marks : null;
+      for (const person of marks ? marks.people : []) {
+        const [x1, y1, x2, y2] = person.box;
+        nodes.push(...cased("rect", {class: "zone-person", "data-track": person.track,
+                                     "data-counted": person.counted ? "1" : "0", x: x1 * width, y: y1 * height,
+                                     width: Math.max(0, x2 - x1) * width, height: Math.max(0, y2 - y1) * height}));
+        // one mark for each point tested (zones that test the same point share it); with no enabled zone, the foot.
+        // A zone outside its schedule tests nothing now: its polygon may hold the point, and it is not counted (idle)
+        const tested = new Map();
+        for (const zone of person.zones) {
+          const name = `${zone.point[0]},${zone.point[1]}`;
+          const entry = tested.get(name) || {point: zone.point, inside: [], outside: [], idle: []};
+          (!zone.inside ? entry.outside : zone.active ? entry.inside : entry.idle).push(zone.zone);
+          tested.set(name, entry);
+        }
+        if (!tested.size) tested.set("foot", {point: person.foot, inside: [], outside: [], idle: []});
+        for (const entry of tested.values()) {
+          const [x, y] = [entry.point[0] * width, entry.point[1] * height];
+          const state = !person.counted ? "uncounted" : entry.inside.length ? "in" : entry.outside.length ? "out"
+            : entry.idle.length ? "uncounted" : "none";
+          const mark = svg("g", {class: "zone-foot", "data-track": person.track, "data-state": state,
+                                 "data-x": entry.point[0], "data-y": entry.point[1], "data-in": entry.inside.join(" "),
+                                 "data-out": entry.outside.join(" "), "data-idle": entry.idle.join(" ")});
+          const cross = `M${x - 11} ${y}H${x + 11}M${x} ${y - 11}V${y + 11}`;
+          mark.append(svg("circle", {class: "zone-case", cx: x, cy: y, r: 7}), svg("path", {class: "zone-case", d: cross}),
+                      svg("circle", {class: "zone-ring", cx: x, cy: y, r: 7}), svg("path", {class: "zone-cross", d: cross}));
+          nodes.push(mark);
+        }
+      }
+      layer.replaceChildren(...nodes, ...labels);  // the names last: above every mark
+      // a name stays inside the picture, and names that would start at the same place stand under one another
+      const taken = new Map();
+      for (const label of labels) {
+        const over = Number(label.getAttribute("x")) + label.getComputedTextLength() - (width - 3);
+        if (over > 0) label.setAttribute("x", Math.max(3, Number(label.getAttribute("x")) - over));
+        const place = `${Math.round(Number(label.getAttribute("x")))},${Math.round(Number(label.getAttribute("y")))}`;
+        const before = taken.get(place) || 0;
+        if (before) label.setAttribute("y", Number(label.getAttribute("y")) + 14 * before);
+        taken.set(place, before + 1);
+      }
+    }
+
+    function watch(nodes) {
+      if (typeof ResizeObserver !== "function") return;
+      if (!z.observer) z.observer = new ResizeObserver(() => layout());
+      if (nodes.length === z.watched.length && nodes.every((node, index) => node === z.watched[index])) return;
+      z.observer.disconnect();
+      for (const node of nodes) z.observer.observe(node);
+      z.watched = nodes;
+    }
+
+    function say(said, source) {
+      const text = `${said}\n${source || ""}`;
+      if (z.text === text) return;
+      z.text = text;
+      if (readout.children.length !== 2) {
+        readout.replaceChildren(el("span", {class: "zone-said"}), el("span", {class: "zone-source"}));
+      }
+      readout.children[0].textContent = said;
+      readout.children[1].textContent = source || "";
+    }
+
+    // Lays the layer over the picture's own box and draws the marks in that box's pixels: called when the layer is
+    // switched on, for every picture, and whenever the picture, its frame or the window changes size.
+    function layout() {
+      const pic = slot.querySelector("figure.frame .pic");
+      const frame = pic ? pic.closest("figure") : null;
+      const box = z.on && pic ? pictureBox(pic) : null;
+      if (!box) {
+        if (z.layer) z.layer.remove();
+        watch([]);
+        if (z.on) say("The zones are drawn on the live picture once there is one.", "");
+        return;
+      }
+      if (!z.layer) z.layer = svg("svg", {class: "zone-marks", "aria-hidden": "true", focusable: "false"});
+      // directly after the picture, before its captions: an old picture's caption stays readable above the marks
+      if (z.layer.parentNode !== frame || z.layer.previousElementSibling !== pic) pic.after(z.layer);
+      const outer = frame.getBoundingClientRect();
+      Object.assign(z.layer.style, {
+        left: `${box.left - outer.left - frame.clientLeft + frame.scrollLeft}px`,
+        top: `${box.top - outer.top - frame.clientTop + frame.scrollTop}px`,
+        width: `${box.width}px`, height: `${box.height}px`,
+      });
+      z.layer.setAttribute("viewBox", `0 0 ${box.width} ${box.height}`);
+      const marks = pic.tagName === "CANVAS" && z.meta ? z.meta.marks : null;
+      z.layer.dataset.marks = marks ? marks.frame : "";  // the frame whose tracking result is drawn ("": none)
+      paint(z.layer, box.width, box.height);
+      watch([pic, frame]);
+      const old = frame.dataset.state === "retained" || frame.dataset.state === "failed";
+      say(...describe(pic.tagName === "CANVAS" ? z.meta : null, old));
+    }
+
+    function set(on) {
+      z.on = on;
+      toggle.setAttribute("aria-pressed", on ? "true" : "false");
+      readout.hidden = !on;
+      if (!on) z.text = "";
+      layout();
+    }
+
+    toggle.addEventListener("click", () => set(!z.on));
+    window.addEventListener("resize", () => layout());
+    return {
+      read, layout, wanted: () => z.on,
+      shown(meta) {  // the picture now shown (null: none): its marks are its own, an earlier picture's are dropped
+        z.meta = meta;
+        if (z.on) layout();
       },
     };
   }
@@ -2548,6 +2818,7 @@
 
   setTimeout(() => root.classList.remove("enter"), 700);  // the entrance plays once, never on an update (D96)
   if (KIND === "status") {
+    zoneLayer = makeZoneLayer();  // before the player: it reads each picture's marks
     player = makePlayer();
     if (player) player.run();
     const wanted = /^#incident-([A-Za-z0-9][A-Za-z0-9_-]{0,127})$/.exec(location.hash);

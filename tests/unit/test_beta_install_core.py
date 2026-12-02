@@ -455,11 +455,40 @@ def test_tracking_with_no_zone_runs_ready_and_records_no_incident(blank: Blank) 
     status = wait_until(tracked)
     assert status is not None, terminal.text()
     assert status["live"]["people"] == 1 and status["incidents"] == {"unresolved": 0, "recent": []}  # one tracked person
+    # beta.2 S3: the packaged dashboard says so itself, and gives the page the tracked person's box with the point a
+    # zone's rule would test (through `sentinel run` as the launcher starts it: the status page reads the runtime's zones)
+    assert "zones" not in status
+    page, zones = zone_documents(port)
+    assert zones == {"state": "running", "zones": []}
+    assert "Person tracking is active.</span>" in page and "</span> No alert zones are configured.</p>" in page
+    assert "id=zones-toggle" in page and "<li class=zone " not in page
+    marks = zone_marks(port, page)
+    [person] = marks["people"]
+    assert marks["frame"].startswith("1-") and marks["lag_ms"] < 1000 and person["zones"] == []
+    assert (person["track_id"], person["counted"], person["detected"]) == (1, True, True)
+    assert person["foot"] == [pytest.approx(460 / 640), pytest.approx(430 / 480)]  # the stand-in's person, bottom centre
     terminal.interrupt()
     assert terminal.finish() == 0, terminal.text()
     assert incidents(observation / "db/sentinel.db") == []
     result = json.loads((observation / "guard/result.json").read_text())
     assert result["readiness"]["met"] is True and "OBS_exit=0" in terminal.text()
+
+
+def zone_documents(port: int) -> tuple[str, dict]:
+    """The packaged dashboard as served, and the zones its own documents carry (beta.2 S3)."""
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/dashboard", timeout=5) as response:
+        page = response.read().decode()
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/status.json?page=1", timeout=5) as response:
+        return page, json.loads(response.read())["zones"]
+
+
+def zone_marks(port: int, page: str) -> dict:
+    """A live picture asked for as the page asks (its token, zones=1): the marks that come with it."""
+    token = re.search(r'id=frame data-live=on data-token="([0-9a-f]{32})"', page)[1]
+    request = urllib.request.Request(f"http://127.0.0.1:{port}/live/frame?zones=1", headers={"X-Sentinel-Token": token})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        assert response.headers["Content-Type"] == "image/jpeg"
+        return json.loads(response.headers["X-Zone-Marks"])
 
 
 # The beta.2 rehearsal's doorway (r10, Run B, 2026-11-23), as zone-line.py wrote it into live.yaml.
@@ -517,6 +546,19 @@ def test_the_zone_diagnostic_is_one_launch_s_option_and_draws_the_rule_s_own_dec
     assert drawn[0].startswith("ZONE CHECK (diagnostic; nothing saved)  frame 1-") and drawn[0].endswith("640x480")
     assert drawn[1] == "zone Doorway: (0.427,0.913) (0.480,0.900) (0.479,0.955) (0.410,0.967) min 1s gap 1s"
     assert any(line.startswith("#1 C 0.90 foot (0.450,0.935) IN Doorway (entered;") for line in drawn), drawn
+    # beta.2 S3: the same zone and the same point as numbers, for the page's own drawing (the diagnostic draws them
+    # into the picture as well; both come from the rule)
+    page, zones = zone_documents(port)
+    [zone] = zones["zones"]
+    assert zones["state"] == "running" and (zone["zone_id"], zone["enabled"], zone["anchor"]) == ("Doorway", True, "bottom_center")
+    assert zone["polygon"] == [[0.427, 0.913], [0.48, 0.9], [0.479, 0.955], [0.41, 0.967]]
+    assert ('data-zone="Doorway" data-enabled="1" data-anchor="bottom_center" '
+            'data-polygon="[[0.427, 0.913], [0.48, 0.9], [0.479, 0.955], [0.41, 0.967]]"') in page
+    marks = zone_marks(port, page)
+    [person] = marks["people"]
+    assert marks["own"] is True  # with the diagnostic, a picture is made only of a frame the rules have decided on
+    assert person["zones"] == [{"zone_id": "Doorway", "point": [pytest.approx(0.45), pytest.approx(0.935)],
+                                "inside": True, "active": True}] and person["counted"] is True
     terminal.interrupt()
     assert terminal.finish() == 0, terminal.text()
     text = terminal.text()

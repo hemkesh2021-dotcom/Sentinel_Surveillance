@@ -45,7 +45,10 @@ package itself that changed since revision 9. Everything else under `app/` equal
   itself is no longer taken for your own scrolling. Before, while a window was being resized in a browser that does
   not keep the view in place itself, the newest question could be left above the view. In revision 10, an
   incident's preview also shows the observation that opened the incident (the last item below), and the incident
-  filters count this run's list only. Nothing else of the page is changed.
+  filters count this run's list only; and (beta.2 S3) while **Zones** is pressed it draws the zones and the point each
+  rule tests over the live picture, with the rules of that layer and of the zones list in the stylesheet
+  (`app/src/sentinel/web/dashboard.css`), which differs from the accepted build for the first time (section 7).
+  Nothing else of the page's script or stylesheet is changed.
 - Which observations may notify a channel (revision 10; six files): `app/src/sentinel/incidents/signals.py`,
   `app/src/sentinel/incidents/service.py`, `app/src/sentinel/storage/database.py`,
   `app/src/sentinel/alerts/outbox.py`, `app/src/sentinel/status_page.py` and `app/src/sentinel/chat_evidence.py`.
@@ -264,8 +267,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mode541ae7-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mode541ae7-r10.tar.gz && cd sentinel-personal-beta-949da67-mode541ae7-r10
+sha256sum -c sentinel-personal-beta-949da67-mod7d40906-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod7d40906-r10.tar.gz && cd sentinel-personal-beta-949da67-mod7d40906-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -498,9 +501,17 @@ channels, or with face recognition whose thresholds or display labels, differ fr
 the camera's id.
 
 **Zones are optional.** With none, people are still detected and tracked and the dashboard shows them; no zone
-alert can occur. A zone is a polygon in fractions of the picture; a person is in it while the bottom centre of
+alert can occur, and the dashboard says so under the live picture: "Person tracking is active. No alert zones are
+configured." A zone is a polygon in fractions of the picture; a person is in it while the bottom centre of
 their box is. The file's own comments give an example. The whole view is a zone like any other, and only if you
-write it. Editing a zone changes its rule revision. The edit takes effect at the next launch, and every launch
+write it. **The dashboard shows the zones this run started with**, under the live picture, each as it is saved (its
+corners, the point of a person's box its rule tests, whether it is enabled). **Zones**, above the picture, draws
+them over the live picture with each tracked person's box and the point tested, and says under the picture whether
+that point is in each zone: the rule's own numbers, placed on the picture itself at whatever size it is shown (a 4:3
+picture in a wide window has black bars beside it, which are not part of it). A box that reaches the bottom edge of
+the picture has its bottom centre on that edge, which is outside every zone that tests that point, the whole view
+included. Editing a zone
+changes its rule revision. The edit takes effect at the next launch, and every launch
 keeps its own incidents: the latest earlier ones are listed under **Earlier runs** on the dashboard, and each one's
 page names the rule revision it was seen under.
 

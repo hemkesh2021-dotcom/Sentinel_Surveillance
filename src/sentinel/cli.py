@@ -1044,6 +1044,10 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
         def evidence() -> Any:  # part 28: what chat's recorded-fact answers read (the runtime's history and tracks)
             return holder.get("runtime")
 
+        def zones() -> Any:  # beta.2 S3: the zones as saved and the points their rules test (None while starting)
+            runtime = holder.get("runtime")
+            return None if runtime is None else runtime.zone_view
+
         runs = None
         if args.earlier_runs is not None:  # beta.2 phase 2: the layout was checked above
             # review R7: a run with face recognition or visual chat (their validation runs) lists validation runs only
@@ -1051,7 +1055,8 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
         try:
             page = StatusServer(args.status_port, snapshot, options.data_dir / DATABASE_NAME,
                                 preview=preview if args.live_preview else None, chat=chat if args.chat else None,
-                                page_snapshot=page_snapshot, evidence=evidence if args.chat else None, runs=runs)
+                                page_snapshot=page_snapshot, evidence=evidence if args.chat else None, runs=runs,
+                                zones=zones)
         except OSError as exc:
             print(f"run: status_port_unavailable:{type(exc).__name__}", file=sys.stderr)
             return 1

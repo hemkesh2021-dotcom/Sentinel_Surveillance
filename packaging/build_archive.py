@@ -93,6 +93,21 @@ _DIAGNOSTIC_RUN_WITH = (
     "synthetic tests on the reference device only: synthetic frames and tracks, temporary databases, stand-ins for "
     "the camera, the detector and the memory guard; the drawer and the encoder with this device's OpenCV on synthetic "
     "pictures. No run with a camera or a model has used it")
+# Revision 10, beta.2 S3, first part: the zones as the dashboard shows them (synthetic frames and boxes; a real browser).
+_ZONE_VIEW = (
+    "the zones as the dashboard shows them (revision 10, beta.2 S3, first part): the dashboard lists each configured "
+    "zone as it is saved (its corners, the box point its rule tests, its times, enabled or disabled) and says "
+    "\"Person tracking is active. No alert zones are configured.\" when there is none; once Zones is pressed above "
+    "the live picture, it draws each zone, each tracked person's box and the point each zone's rule tests over the "
+    "picture, with the rule's verdict in words under it. The numbers are made by the rule's own functions from the "
+    "box the rule was given, and are placed by the same fractions on the picture as it is displayed (the picture's "
+    "own box inside its element: a 4:3 picture in a wide window has bars beside it). Memory only and bounded; no "
+    "decision, record or picture changes, and the plain /status.json is unchanged")
+_ZONE_VIEW_RUN_WITH = (
+    "The zones as the dashboard shows them (beta.2 S3): synthetic tests on the reference device only: synthetic "
+    "frames and person boxes given to the real core, with the rule's own trace as the oracle, and headless Chromium "
+    "showing a synthetic 640x480 picture in 16:9 windows of several sizes, in the focus view and at Actual size. No "
+    "run with a camera or a model has used it")
 # Revision 10, beta.2 incident analytics, increment 1 (synthetic observations and labelled replays; temporary databases).
 _ZONE_ENTRIES = (
     "zone entries on the dashboard (revision 10, beta.2 incident analytics, increment 1): a zone rule's case states, "
@@ -218,8 +233,10 @@ CHANGED_SINCE_ACCEPTED = {
         "Revision 10 (beta.2 E1): " + _REVOCATION + "; this file asks the follower at the start of every loop step, "
         "publishes the cleared state at once, and reports the gallery in effect in the status once it changed. "
         "Revision 10 (beta.2 E16): a run that upgraded an earlier build's database names the copy made first in its "
-        "starting record (database_upgrade), and does not start when no verified copy could be made",
-        _ROUTE_RUN_AFTER_A_REAL_RECORD),
+        "starting record (database_upgrade), and does not start when no verified copy could be made. Revision 10 "
+        "(beta.2 S3): " + _ZONE_VIEW + "; this file keeps, for each frame the tracker processed, the people it "
+        "published (the last 64 frames, at most 12 people each), for the status page to read",
+        _ROUTE_RUN_AFTER_A_REAL_RECORD + ". " + _ZONE_VIEW_RUN_WITH),
     "src/sentinel/face_rows.py": (
         "a new file (revision 10, beta.2 demo finding F2): the Recognition rows' order, decided as the dashboard "
         "decides a row's badge: a current known match, then a retained one, then everyone else, each by stream epoch "
@@ -239,14 +256,20 @@ CHANGED_SINCE_ACCEPTED = {
         "returns at once on a second signal, which no longer waits forever on the stop event's lock. Revision 10 "
         "(beta.2 E21): --face-capture-raw with a plain name writes the identity folder's raw-captures/NAME. Revision "
         "10 (beta.2 E16): `sentinel incident ack` names the copy made before it upgraded an earlier build's database, "
-        "and refuses, changing nothing, when no verified copy could be made. Revision 10 (beta.2 R7): `sentinel run --earlier-runs` reads the earlier runs of its own history only: validation runs' for a run with --face-validation or --chat-validation, monitoring runs' for every other",
-        _ROUTE_RUN_WITH),
+        "and refuses, changing nothing, when no verified copy could be made. Revision 10 (beta.2 R7): `sentinel run --earlier-runs` reads the earlier runs of its own history only: validation runs' for a run with --face-validation or --chat-validation, monitoring runs' for every other. "
+        "Revision 10 (beta.2 S3): `sentinel run` gives the status page the runtime's zones (" + _ZONE_VIEW + ")",
+        _ROUTE_RUN_WITH + ". " + _ZONE_VIEW_RUN_WITH),
     VERSION_FILE: (
         "the version string only (session 116, parts 48 and 49): 2.0.0b1, for the pre-release v2.0.0-beta.1, where "
         "the accepted commit has 2.0.0a2. The beta name is a release designation, not a validation result. "
         "`sentinel --version` prints it and nothing else reads it; no behaviour, threshold, guard or admission rule "
         "is changed",
         "the package's tests only; no run on any device with a camera or a model has used it"),
+    "src/sentinel/web/dashboard.css": (
+        "the dashboard's stylesheet, for " + _ZONE_VIEW + ". This file adds the rules of that list and of the layer "
+        "drawn over the live picture (shown only while Zones is pressed; the picture's own pixels are never changed), "
+        "and nothing else: every other rule is the accepted commit's",
+        _ZONE_VIEW_RUN_WITH),
     "src/sentinel/web/dashboard.js": (
         "the Ask panel's conversation on the dashboard (session 116, part 52): the scroll event of a scroll that "
         "the page made itself is no longer taken for the reader's own scrolling. Before, when the conversation's "
@@ -255,8 +278,11 @@ CHANGED_SINCE_ACCEPTED = {
         "view, or the view stayed behind. Revision 10: an incident's preview shows the observation that opened the "
         "incident (the server's), not the first entry among the latest rows shown, which for a case with more rows "
         "than shown was a later entry, and the incident filters count this run's list only, not the earlier runs' "
-        "incidents listed below it. Nothing else of the page is changed: its texts, style, controls, updates "
-        "and every other rule of the conversation's scrolling are the accepted commit's",
+        "incidents listed below it. Revision 10 (beta.2 S3): " + _ZONE_VIEW + "; this file lays a layer over the "
+        "picture's own box, measured again whenever the picture, its frame or the window changes size, and places "
+        "the server's numbers in it; it derives none, and it asks for a picture's marks only while Zones is pressed. "
+        "Nothing else of the page is changed: its other texts, style, controls, updates and every other rule of the "
+        "conversation's scrolling are the accepted commit's",
         "browser tests on the reference device only (headless Chromium with its own scroll anchoring switched off "
         "for the list, synthetic data; for the preview, a synthetic case joined more times than its page shows); "
         "not run in a browser that has no scroll anchoring, and no run with a camera or a model has used it. "
@@ -264,7 +290,7 @@ CHANGED_SINCE_ACCEPTED = {
         "focused, or a draft in it while in view), an update never moves the question box in the window: what grows "
         "above it is followed by the page's own scroll in the same task, what would shrink above it keeps its height "
         "while the question is being written; tested in headless Chromium and in WebKitGTK 2.52 (headless Weston) at a "
-        "desktop and a phone width, with synthetic status rows"),
+        "desktop and a phone width, with synthetic status rows. " + _ZONE_VIEW_RUN_WITH),
     "src/sentinel/incidents/signals.py": (
         "which observations may notify a channel (revision 10, S1/T2): every incident signal now says so itself "
         "(notifiable, with no default). A confirmed track's zone observation may; the scene model's own unconfirmed "
@@ -330,8 +356,11 @@ CHANGED_SINCE_ACCEPTED = {
         "retained ones next, then everyone else, each by stream epoch and track number, by the badge each row is "
         "drawn with (sentinel/face_rows.py), and lists every track past the full rows briefly in the same order."
         " Also, when the enrollment changed during the run (revision 10, beta.2 E1), the Recognition panel says that "
-        "recognition is paused, why, and lists nobody. Nothing else of the page is changed; and (beta.2 R7) each run lists and opens only the earlier runs of its own history: a run with face recognition or visual chat (their validation runs) only validation runs, every other run only monitoring runs, as each run's launch record says (launch.txt, history=; for an earlier revision's run, what that record already says); a folder without one is read as before, and the copies made before an upgrade are never read as a run",
-        _NOTIFY_RUN_WITH),
+        "recognition is paused, why, and lists nobody. Nothing else of the page is changed; and (beta.2 R7) each run lists and opens only the earlier runs of its own history: a run with face recognition or visual chat (their validation runs) only validation runs, every other run only monitoring runs, as each run's launch record says (launch.txt, history=; for an earlier revision's run, what that record already says); a folder without one is read as before, and the copies made before an upgrade are never read as a run. "
+        "Revision 10 (beta.2 S3): " + _ZONE_VIEW + "; this file words the list, carries the configured zones in the "
+        "page's own documents (zones; never the plain /status.json), and gives a live picture its marks in a header "
+        "(X-Zone-Marks, at most 8000 characters) only when the page asks for them (zones=1)",
+        _NOTIFY_RUN_WITH + ". " + _ZONE_VIEW_RUN_WITH),
     "src/sentinel/chat_evidence.py": (
         "which observations may notify a channel (revision 10, S1/T2): chat's recorded-fact answer about alerts "
         "names a withdrawn alert as withdrawn, not failed. It still reads a database of an earlier schema. With "
@@ -386,8 +415,11 @@ CHANGED_SINCE_ACCEPTED = {
         "a new file: " + _ZONE_DIAGNOSTIC + ". It keeps the decisions of the last 64 frames, the foot points of "
         "each hold in progress (at most 600) and the last 8 holds (numbers and fixed labels), plans the marks and "
         "text of a picture, and draws them with OpenCV only when a picture is made. It words the zone rule's reason "
-        "for a dwell that a video stall reset (revision 10, beta.2 incident analytics)",
-        _DIAGNOSTIC_RUN_WITH),
+        "for a dwell that a video stall reset (revision 10, beta.2 incident analytics). Revision 10 (beta.2 S3): "
+        + _ZONE_VIEW + "; this file makes those numbers (the zones as saved; per frame, each published box with the "
+        "point each enabled zone's rule tests and whether it is in the zone), without the diagnostic and without "
+        "OpenCV",
+        _DIAGNOSTIC_RUN_WITH + ". " + _ZONE_VIEW_RUN_WITH),
     "src/sentinel/incidents/entries.py": (
         "a new file: " + _ZONE_ENTRIES + ". This file derives those facts from the incident database, read only, "
         "and from what the running zone rules hold", _ENTRIES_RUN_WITH),
@@ -438,7 +470,9 @@ PACKAGE_FILES_CHANGED = {
                      "records; detector health; incident recording health; the notification timeout; revision 10 changes twenty-two "
                      "application files. The reporting section links to the security policy included in the package. "
                      "Validation runs' cases are kept apart from core monitoring's history, and the copies made "
-                     "before an upgrade are never listed (beta.2 R7). "
+                     "before an upgrade are never listed (beta.2 R7). The dashboard lists the zones a run started "
+                     "with, says so when there is none, and Zones draws them and the point tested over the live "
+                     "picture (beta.2 S3). "
                      "Uninstall's two data choices: the data kept by default, or deleted with --delete-data after a "
                      "preview and DELETE typed, without python3-cryptography; purge needs no python3-cryptography",
     "README.md": "what revisions 6 to 10 changed: revision 10 is in development, not released; a launch never "

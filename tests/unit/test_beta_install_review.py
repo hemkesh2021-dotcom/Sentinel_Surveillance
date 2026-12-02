@@ -624,6 +624,9 @@ ROW_ORDER = ("src/sentinel/face_rows.py",)  # beta.2 F2: the Recognition rows' o
 # beta.2 E1: a revocation takes effect during the run (the follower is a new file; the gallery gains its fingerprint)
 REVOCATION = ("src/sentinel/identity/follow.py", "src/sentinel/identity/gallery.py")
 UPGRADE_BACKUP = ("src/sentinel/storage/backup.py",)  # beta.2 E16: a verified copy before a migration (a new file)
+# beta.2 S3: the zones as the dashboard shows them (made in zone_overlay.py, kept in demo_runtime.py, served by
+# status_page.py and drawn by dashboard.js, named above); the stylesheet differs from the accepted one for the first time
+ZONE_VIEW = ("src/sentinel/web/dashboard.css",)
 NEW_PACKAGE_FILES: tuple = ("lib/launch_gate.py",  # since revision 9: the read-only reading of the guard's start conditions
                             "manifest/profiles.json", "prepare-headless.sh")  # beta.2 O2: lighter profiles; headless step
 REMOVED_PACKAGE_FILES: tuple = ("lib/hostprep.py",)  # beta.2 O2: the list of programs closed by name
@@ -666,8 +669,8 @@ def test_the_package_ships_the_corrected_guard_and_names_it_as_changed() -> None
     version = members["VERSION"].decode().splitlines()
     changed = sorted([GUARD, *ROUTE, VERSION_FILE, PAGE_SCRIPT, *NOTIFY, *ZONE_TIMING, *ZONE_DIAGNOSTIC, *ZONE_ENTRIES,
                       *DETECTOR_HEALTH, *RECORDING_HEALTH, *OVERLAP, *RAW_CAPTURES, *ROW_ORDER, *REVOCATION,
-                      *UPGRADE_BACKUP, "src/sentinel/config.py"])
-    assert sorted(build.CHANGED_SINCE_ACCEPTED) == changed and len(changed) == 31
+                      *UPGRADE_BACKUP, *ZONE_VIEW, "src/sentinel/config.py"])
+    assert sorted(build.CHANGED_SINCE_ACCEPTED) == changed and len(changed) == 32
     mark = build.modification_mark({path: sha256(members[f"app/{path}"]) for path in changed})
     assert name == f"sentinel-personal-beta-949da67-mod{mark[:7]}-r0-worktree" and version[0] == name
     assert f"accepted_code_commit={build.ACCEPTED}" in version and f"modification_mark={mark}" in version
@@ -852,10 +855,13 @@ def test_the_version_names_every_file_of_the_route_and_every_package_file_that_c
             assert "no camera, no model loaded, no launch" in run_with and "Never on another device" in run_with
             reason = next(line for line in version if line.startswith(f"changed_file_reason=app/{path}: "))
             assert "Revision 10:" in reason and "the record does not name" in reason, path
-        else:
-            assert (f"changed_file_run_with=app/{path}: synthetic tests on the reference device only (temporary "
-                    "directories, synthetic files, stand-ins); never on another device, and no run with a camera or "
-                    "a model has used it") in version, path
+        else:  # the route's statement, whole; beta.2 S3 adds its own after it, which ends by saying the same
+            stated = (f"changed_file_run_with=app/{path}: synthetic tests on the reference device only (temporary "
+                      "directories, synthetic files, stand-ins); never on another device, and no run with a camera "
+                      "or a model has used it")
+            run_with = next(line for line in version if line.startswith(f"changed_file_run_with=app/{path}: "))
+            assert run_with == stated or run_with.startswith(stated + ". The zones as the dashboard shows them"), path
+            assert run_with.endswith("o run with a camera or a model has used it"), path
     # the package's own files against revision 9's (the previous one, the archive of v2.0.0-beta.1: built from this
     # commit, and the tag's packaged paths are the same), and against revision 5's (which ran for real)
     assert build.PREVIOUS_PACKAGE_NAME == "sentinel-personal-beta-949da67-mod960fcc3-r9"
