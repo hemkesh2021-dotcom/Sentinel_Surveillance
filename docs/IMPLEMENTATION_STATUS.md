@@ -1,6 +1,6 @@
 # Sentinel v2 — implementation status
 
-## Beta.2 fix handoff — 2026-11-22 to 2026-11-30 (Claude Code)
+## Beta.2 fix handoff — 2026-11-22 to 2026-12-02 (Claude Code)
 
 Branch `codex/beta2-core`, base `2f99eec44b887b554a4cb4442c654d8e9c77bddf` (public `master`; its `src/` and
 `packaging/` equal the tag `v2.0.0-beta.1`, `59be406`). Source of the work: the beta.2 fix handoff and release plan
@@ -11,7 +11,7 @@ system was touched; nothing is pushed, tagged, built for release or published.**
 Selected packages, in the order committed: (1) S1/T2, a model-only smoke warning stays local; (2) E22 with S3, a
 zone edit opens a linked successor incident; (3) P1/E26/O2/O1, enrollment-free core monitoring; (4) the
 follow-ups from two independent reviews of those three commits, one commit per area; (5) the release plan's phase
-2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29); (12) stage 2: O2, a launch that fits around the operator's work, and R7, validation runs kept out of monitoring history (2026-11-30). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
+2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29); (12) stage 2: O2, a launch that fits around the operator's work, and R7, validation runs kept out of monitoring history (2026-11-30); (13) stage 3: S3, the zones shown where the rule uses them and an optional zone editor on the dashboard (2026-12-02). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
 be wrong is marked *Corrected*, and entry 4 says what changed. Hardware checks and the next task are at the end.
 
 ### 1. S1/T2: a scene-model-only smoke warning stays on the device
@@ -1804,6 +1804,154 @@ batch is not started.
   a folder without a launch record is read as a monitoring run's.
 - The release deferral asked about after entry 10 is still undecided.
 
+### 13. Stage 3: S3, the zones shown where the rule uses them, and an optional zone editor (two commits)
+
+**Request (the maintainer, 2026-12-01 and 2026-12-02).** Stage 3 in the same checkout, after stage 2 (`e0960de`): S3,
+the optional visual doorway-zone editor, in two local commits. First expose the saved polygon and the exact foot point
+the zone rule uses, reusing the existing diagnostic geometry, with a synthetic 4:3 camera frame in a 16:9 viewport and a
+check that the displayed polygon and foot point line up with the rule after resizing. Then let the tester draw a zone
+on a frame, adjust its corners, name it, preview it, save it, edit it and disable it; the whole view an explicit
+choice; show which zone is active now and that saved edits take effect at the next launch; verify in the packaged
+dashboard that the saved zone is active after relaunch, that an outside pass produces zero zone cases and that a
+qualifying entry is recorded; skipping zone setup still permits tracking. Fixtures only, camera and models off, heavy
+checks one at a time; the full suites are scheduled for stage 4. The investigation, a design critique and an
+adversarial review of each commit were run as independent read-only agents; the edits to the shared files were made
+in one place.
+
+**The zones shown (`9f2163c`).** *Before:* the dashboard listed no zone and drew none; the only drawing was the opt-in
+diagnostic (`--zone-overlay`), into the picture's pixels on the device. *Now:*
+
+- *The numbers are the rule's own.* `zone_overlay.ZoneView` keeps, for each frame the tracker processed, the people the
+  runtime published (the last 64 frames, at most 12 people each: a track number, a box and three flags; no identity),
+  and gives for a picture's frame each person's box, its bottom centre, and for each enabled zone the point that zone's
+  rule tests and whether it is in the polygon: `rules.geometry.anchor_point` and `contains`, the rule's own calls, on
+  the box the rule was given. With them, what else the rule requires before it counts a detection: detected on that
+  very frame (a track the detector missed stays current with its last box until it expires, and the rule counts each
+  detection once), confirmed, not a prediction, and the zone's schedule active at the frame's time. A picture is asked
+  about before the tracker has processed its frame (the live view takes a frame before inference), so a request waits
+  at most 0.15 s for its own frame's result and otherwise gets an earlier frame's, named as such.
+- *The page.* Under the live picture, the zones this run started with, each as it was loaded (corners, the point its
+  rule tests, enabled or not), or "Person tracking is active. No alert zones are configured." (the decision's
+  sentence; "tracking is active" is claimed only while the core can say who is there, and as a claim about now, D71).
+  **Zones**, above the picture (off by default), draws each zone, each person's box and each tested point over the
+  picture, with the rule's verdict in words under it. The page derives no geometry: it places (x, y) at
+  (x * width, y * height) of *the picture's own box*, which is not its element's when a 4:3 picture is shown in a wide
+  window (`object-fit: contain`: bars beside it), measured again whenever the picture, its frame or the window
+  changes size. The marks are a separate layer under the picture's captions; they dim with the picture and are named
+  as an old frame's when it is one. The plain `/status.json`, a picture asked for without `zones=1` and the run's
+  records are as they were.
+
+**The editor (`4fdc250`).** *Before:* a zone was a line typed into `live.yaml`. *Now,* optional, on the dashboard:
+
+- *Edit zones* (above the picture) edits the zones **for the next launch** on the live picture itself: **Draw a
+  zone** and drag across the area (or **Add a box**, which needs no pointer), move its corners (drag a handle; or
+  focus one and use the arrow keys, Shift for larger steps; or type the numbers), name it, switch **Enabled from the
+  next launch**; **Add a whole-view zone** is the only way the editor makes the whole view a zone. A new zone can be
+  removed again before it is saved; a saved one can be disabled, not removed, from the page.
+- *The preview is the device's.* While the editor is open the picture shows the draft, and every picture's request
+  carries it (`X-Zone-Draft`, numbered); the device composes and validates it with the zone validator and makes the
+  marks for it with the rule's functions, so "would be IN Doorway" is the rule's answer for the draft, and a shape
+  the rule cannot use is said in the validator's words (corners counted as the page labels them). Marks are shown only
+  if made for the draft as it is now. Nothing of a draft is kept.
+- *Saved zones* are a file beside the configuration (`live.yaml` -> `live.zones.json`, 0600), written by
+  `config.save_zones`: one writer at a time (a lock and a folder lock), composed from the list in force as it is on
+  disk then (a list changed underneath is refused), an untouched zone the very same zone with its rule revision (a
+  changed one keeps every setting the page does not show; corners the page sets are kept to four decimals), read back
+  by the launch's own reader before it replaces the old file, in a folder that is the user's own. **`live.yaml` is
+  never written.** While the saved file exists its list is the zones of a launch, whole, in place of `live.yaml`'s
+  `zones:` list; `sentinel config validate`, `check.sh` and `start.sh` say so and how many are enabled, and
+  `launch.txt` records it. A saved file this build cannot use stops the check and the launch, naming that file and the
+  way back (delete it); the probes and the identity commands do not read it. `uninstall.sh --delete-data` lists and
+  deletes it with the configuration.
+- *Saving* (`POST /zones`) needs what a feature change needs: this page and the operator's control key (the same key,
+  count of wrong keys and lock); without the feature controls there is no such route. Refusals are counted under the
+  existing names, and nothing of a request is echoed.
+- *Active now, and next.* **A run never changes the zones it started with.** The dashboard lists "Alert zones: active
+  now (this run)" and, apart from them, "Alert zones: for the next launch (not active now)", with whether they differ,
+  where they are read from, and that they take effect when Sentinel is stopped and started again.
+
+*What is not changed:* the zone rule (the tested point, the containment test and its bottom edge, the times), the
+incident logic and E22's attribution by rule revision, the launcher's memory checks, the notification settings.
+
+**Verification.** Each commit's new tests failing first on the commit before it (a clean clone, the new tests copied
+in), then the focused checks on the working tree, then from a clean clone of each commit (one run at a time under the
+shared lock, Chromium 157 pinned; logs `~/sentinel-validation/beta2-core-claude/fix7/logs/`, private):
+
+| Check | Code | Result | Log |
+|---|---|---|---|
+| The first commit's new tests (`test_zone_view.py`, `test_zone_view_browser.py`), Python 3.10.14 | `e0960de` with the new tests | **2 errors at import** (`ZoneView` does not exist there) | `c1-base-a.txt` |
+| Its extended tests: the runtime's (`test_demo_runtime.py`, 2) and the packaged dashboard's (`test_beta_install_core.py`, 2) | `e0960de` with the new tests | **2 failed** (no `zone_view`) and **2 failed** (no `zones` in the page's document) | `c1-base-c.txt`, `c1-base-b.txt` |
+| Mutation: the layer placed by the picture's element box | the first commit's tree | the alignment tests **fail** at the first window with bars | `c1-mutation-element-box2.txt` |
+| Mutation: no resize listener and no size observer | the first commit's tree | the held-pictures resize test **fails** | `c1-mutation-no-resize.txt` |
+| The page, live-view, zone and runtime modules (14 files) | the first commit's tree | **447 passed, 5 skipped** (OpenCV and numpy absent: 4; one browser test run here without the pin) | `c1-final-a.txt` |
+| The package review, release, core, launch and journey modules | the first commit's tree | **227 passed** (0:17:59) | `c1-package-a.txt` |
+| The new and the existing dashboard browser tests (13 files) | the first commit's tree | **1 failed, 138 passed**: my own test sampled a pixel on the ring around the point at some sub-pixel alignments; the sample moved, the commit amended | `c1-final-browser.txt` |
+| The first commit by itself, clean clone | `9f2163c` | **188 passed** | `c1-verify-9f2163c.txt` |
+| The second commit's new tests (`test_zone_editor.py`, `test_zone_editor_browser.py`, `test_zone_editor_journey_browser.py`) | `9f2163c` with the new tests | **3 errors at import** (the saved-zones names do not exist there) | `c2-base-a.txt` |
+| Its extended tests: data removal and the packaged check of a saved file | `9f2163c` with the new tests | **3 failed, 2 passed** (the saved file kept as "not made by Sentinel"; the check does not read it) | `c2-base-b.txt` |
+| The packaged editor journey (three launches) | the second commit's tree | **1 passed** (0:00:57) | `c2-journey-b.txt`, `c2-journey-c.txt` |
+| The focused package set: review, release, data removal, required list, core, launch, both journeys | the second commit's tree | **308 passed** (0:20:08) | `c2-final-package.txt` |
+| The page, zone, configuration and runtime modules with the new and existing dashboard browser tests (31 files) | the second commit's tree | **1 failed, 613 passed, 4 skipped**: my own test read the handles and the picture's box at two moments while the page scrolled; read in one snapshot, the commit amended; the eight zone browser tests then passed three times in a row | `c2-final-pages.txt`, `c2-browser-rep1..3.txt` |
+| The new tests, both journeys, data removal, review, release, required list, Python 3.12.3, clean clone | `4fdc250` | **269 passed** (0:05:30) | `c2-verify-py312.txt` |
+| As CI, package check, Python 3.10.14 | `4fdc250` | **265 passed, 49 skipped** (0:11:11) | `c2-ci-check-py310.txt` |
+| As CI, package check, Python 3.12.3 | `4fdc250` | **265 passed, 49 skipped** (0:11:20) | `c2-ci-check-py312.txt` |
+
+Two independent reviews (four readers each, every finding checked again by a second reader) ran on the uncommitted
+diffs; their confirmed findings were fixed before each commit, each with a test: among them a person the detector
+missed shown as counted, a zone outside its schedule shown as "in", marks painted over an old picture's caption, a
+draft's marks not redrawn while Zones was not pressed, a box started by any mouse button, refusals that counted corners
+from 0, and a store that did not follow a linked configuration file. **Not run:** the full suites (scheduled for stage
+4; the last are entry 11's, on `f73e7f2`); the whole focused set on Python 3.12 (the new tests and the package modules
+above only); anything on a device; any browser but Chromium; the hosted CI (nothing is pushed). **Disk:** runs as
+before (own temporary folder, log elsewhere, a stop 32 MiB above the snapshot store's reserve, never reached). Free
+space began this stage 139 MB *below* the reserve (a tool update on the device had taken 397 MB): before any run I
+removed twelve of my own clean, reproducible verification clones of earlier entries (their logs are kept), which put
+it 317 MB above; it was lowest at 12,459,864,064 bytes, 71 MB above the reserve, during the first browser run.
+The package check's 49 skips are the CUDA 12.6 compiler's hidden path, as in every earlier run; it runs one more
+test than at `1f81f33` (265 against 264), the packaged check of a saved zones file.
+
+**Limits, as they are.** No device has shown any of this: no camera picture, no person, no real 4:3 sub stream in a
+real window (hardware check 13). The browser is headless Chromium 157 only; a touch screen was not driven (the
+handles are 44 px and take touch by pointer events; untested), and no other browser was run. The editor draws on the
+live picture, not on a held still: on a busy scene the picture moves under the pointer, and the verdict for the draft
+is shown only while the picture is in view (the corner fields are below it). A zone is drawn as a box and its corners
+are moved one at a time: the box is not moved as a whole. A new zone is a restricted zone with the default second;
+the rule, times, severity and schedule of a zone are not editable on the page (a hand-written zone keeps them). A
+saved zone cannot be removed from the page, and at most 16 are kept. An earlier revision of the package does not read
+`live.zones.json`. The bottom-edge behaviour is unchanged and said on the page: a person whose box is cut off by the
+picture's bottom edge is in no zone that tests the bottom centre, the whole view included.
+
+**Package bookkeeping.** Revision 10, in development, not released. Thirty-two changed application files are declared
+(`src/sentinel/web/dashboard.css` differs from the accepted build for the first time; `config.py`, `cli.py`,
+`demo_runtime.py`, `status_page.py`, `zone_overlay.py` and `web/dashboard.js` have their reasons extended); the
+package's own changed files are as before, with the reasons of `start.sh`, `lib/beta.py`, `lib/common.sh`,
+`templates/live.yaml`, `uninstall.sh` and `QUICKSTART.md` extended. The mark in `QUICKSTART.md` becomes `modcf72594`.
+`tests/support/required_browser_tests.txt` gains the packaged editor journey: the hosted browser job will require it
+once the branch is pushed. `.gitignore` gains `*.zones.json`.
+
+**Counts after this entry** (the register rebuilt): of the 105 IDs, 12 verified, 24 partial, 41 open, 13 awaiting measurement, 6 owner skips, 3 owner deferrals, 2
+deferred to a delegated review, 1 scope decision and 3 dropped proposals. S3 is verified: every check the review
+states for it (the feet/anchor preview, persistence across restart, compatibility with the tester configuration) and
+the stage's packaged checks are offline and demonstrated; outside them, a tester-drawn zone recording an entry on a
+device (hardware check 13) and the owner decisions below. Of the 24 fixes selected for beta.2: 11 verified, 8
+partial, 1 awaiting measurement, 4 open (O3, R8, S9, E9). **The release condition of the product batch is not met:**
+13 of the 24 are neither verified nor deferred by the owner. The product batch is not started.
+
+**Owner decisions from this entry** (recorded, not taken):
+
+- S3: the decision says "start with a draggable box"; the editor's box is drawn by dragging and its corners are
+  adjustable, but a zone is not moved as a whole. Whether that is wanted.
+- S3: the decision says "on a camera snapshot"; the editor draws on the live picture. Whether a held still is wanted.
+- S3: from the page a saved zone can be disabled, not removed (the decision lists "edit or disable"); a list that
+  has grown to 16 is cleared only by deleting the saved file. Whether removal is wanted.
+- S3: once `live.zones.json` exists, `live.yaml`'s `zones:` list is not used (said at every check and launch).
+  Whether another precedence is wanted.
+- S3: saving needs the operator's control key, which is new for each run and is read from the run's `control-key`
+  file. Whether a tester should be able to save without it.
+- S3: the packaged editor journey is now a required test of the hosted browser job.
+- The bottom-edge decision (entry 6) now shows on the page and in the editor; it is still open.
+- The release deferral asked about after entry 10 is still undecided.
+
 **Decisions left open (maintainer's), from all entries.**
 
 - *Core's memory figure* (entry 3). No run of core monitoring alone has been measured. The launcher uses the guard's
@@ -1852,6 +2000,9 @@ batch is not started.
 - *Entry 12's:* listed at the end of entry 12 (O2: who may validate a lighter profile, a VNC desktop, stop.sh and the
   headless step; R7: beta.1's cases listed only by validation runs, whether validation runs should list monitoring
   runs).
+- *Entry 13's:* listed at the end of entry 13 (S3: a zone not moved as a whole, the live picture in place of a held
+  still, no removal from the page, the saved file in place of `live.yaml`'s list, the operator's key for a save, the
+  packaged editor journey as a required hosted test).
 - *The doorway investigation's* (entry 6): a decoded picture larger than the sub stream under the `sub` profile
   (accepted silently, its size not recorded); track expiry by frame time (not changed); showing the detections the
   tracker did not publish; the bottom-edge decision now has a concrete case.
@@ -1894,16 +2045,23 @@ batch is not started.
     DROP-CACHE), then the launch with visual chat, then `--restore` after OBS_exit; the supervised comparison that could
     validate a lighter profile (with check 3); after a core monitoring launch, an earlier face or chat run's case not
     listed and an earlier core run's case opening (with check 7).
+13. Entry 13's on a device, in the operator's own browser: with a person in view, **Zones** on the camera's own
+    picture (the 4:3 sub stream in a wide window, Fit, Focus and Actual size): the zone and the foot point on the
+    person's feet, and, in a launch with `--zone-overlay`, lying on the diagnostic's marks in the same picture; **Edit
+    zones**: a doorway drawn on the picture, its verdict for a person standing in it, saved with the run's control
+    key; after stop.sh and a new launch, the zone active, an outside pass with no case and an entry with one (with
+    check 7 and the deferred doorway retest); a touch screen, if one is used.
 
 **Next concrete task.** Offline, and the maintainer's first: which of the review's implementation steps 2 and 3 the
 release condition requires (they set the denominator of 24 in-scope fixes; asked after entry 10, still undecided), and
-the owner questions of entries 8 to 12 and of the register (`register/owner-questions.txt`, private). Then the in-scope
+the owner questions of entries 8 to 13 and of the register (`register/owner-questions.txt`, private). Then the in-scope
 fixes not yet verified, one commit each with a test that fails first, and both full suites on the last commit (the last
-full suites are entry 11's, on `f73e7f2`; entry 12 ran focused checks only): partial S3 (the visual zone editor), E2 and
+full suites are entry 11's, on `f73e7f2`; entries 12 and 13 ran focused checks only, and the full suites are scheduled
+for stage 4): E2 and
 E16 (entry 11 lists what E16 does not build: a restore command, replaying later operations, pruning; with O3/E2's staged
 versions and lifecycle lock); open O3, R8, S9 and E9. O2's remaining parts are a device run of the new flow and the
 supervised comparison that could validate a lighter profile (checks 3 and 12); R7's are R5's case retention and a
-storage budget. E1 is verified offline (entry 11; its device check is 11). P1 and E26 lack only device evidence (entries
+storage budget. S3 is verified offline (entry 13; its device check is 13). E1 is verified offline (entry 11; its device check is 11). P1 and E26 lack only device evidence (entries
 9 and 10), X1 only the maintainer's pointer on the public release entry, T3 only the push that lets its hosted job run,
 and O1 its measurement. Outside the 105 IDs, the demo finding F1 waits for its live two-person retest (check 10). The
 product batch (a shift summary, incident lookup, a picture-quality advisory) starts only when that condition is met; it
