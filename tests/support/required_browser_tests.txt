@@ -11,3 +11,7 @@
 
 # The packaged dashboard journey: the package's own launcher and runtime with synthetic devices, driven in a browser.
 tests/unit/test_core_journey_browser.py::test_the_tester_finds_a_doorway_case_again_after_a_restart_in_a_real_browser
+
+# Beta.2 S3: a zone drawn in the packaged dashboard's editor is the zone the next launch runs (an outside pass records
+# nothing, an entry is recorded once), through the package's own launcher and runtime with synthetic devices.
+tests/unit/test_zone_editor_journey_browser.py::test_a_zone_drawn_on_the_packaged_dashboard_is_the_zone_the_next_launch_runs

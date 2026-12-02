@@ -574,7 +574,7 @@ def test_the_zones_are_drawn_on_the_page_s_first_picture_before_any_live_picture
             for (x, y), (sx, sy) in zip(zone["polygon"], shown["zones"][zone["zone_id"]]["corners"]):
                 assert near(sx, left + x * width) and near(sy, top + y * height), zone["zone_id"]
         assert shown["feet"] == [] and shown["boxes"] == [] and shown["marksFrame"] == ""
-        assert shown["said"] == "The zones are drawn as they are saved."
+        assert shown["said"] == "The zones are drawn as this run loaded them."
         assert shown["source"] == "Person boxes and the points tested come with the next picture."
         assert shown["order"][:2] == ["img.pic", "svg.zone-marks"]
         page.call("Fetch.disable", {})

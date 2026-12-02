@@ -661,14 +661,16 @@ class ZoneView:
                 earlier = kept
         return earlier, pending
 
-    def marks(self, picture: FrameRef | None = None, *, wait_s: float = 0.0) -> dict[str, Any] | None:
+    def marks(self, picture: FrameRef | None = None, *, wait_s: float = 0.0,
+              zones: Sequence[ZoneConfig] | None = None) -> dict[str, Any] | None:
         """The marks for a picture of ``picture``: its own frame's people when that frame was processed and is still
         kept (``own``); otherwise those of the newest processed frame of the same stream that is not newer than the
         picture and at most MARKS_MAX_LAG_MS older (``lag_ms``, frame time), named by its own frame so that the page
         can say which; None when there is none (never another stream's, never a later frame's). The live view takes a
         frame before the tracker has processed it, so a picture can be asked about before its own result exists:
         ``wait_s`` (at most MARKS_WAIT_S) waits that long for it, and only while it can still come. Without
-        ``picture``: the newest processed frame's."""
+        ``picture``: the newest processed frame's. ``zones`` (the dashboard's editor, beta.2 S3): the same people
+        tested against another list of zones, a draft that no rule of this run holds, by the same functions."""
         if picture is None:
             with self._changed:
                 found = next(reversed(self._kept.values()), None)
@@ -686,9 +688,13 @@ class ZoneView:
             return None
         own = picture is None or found.key == picture.key
         lag_ms = 0 if picture is None else max(0, picture.ingest_mono_ns - found.ingest_mono_ns) // 1_000_000
-        active = [schedule is None or schedule.active_at(found.ingest_utc) for schedule in self._schedules]
+        if zones is None:
+            zones, schedules = self.zones, self._schedules
+        else:
+            schedules = tuple(zone.schedule.build() if zone.schedule is not None else None for zone in zones)
+        active = [schedule is None or schedule.active_at(found.ingest_utc) for schedule in schedules]
         return {"frame": found.token, "own": own, "lag_ms": lag_ms,
-                "people": [person_marks(person, self.zones, active) for person in found.people],
+                "people": [person_marks(person, zones, active) for person in found.people],
                 "more": max(0, found.total - len(found.people))}
 
 

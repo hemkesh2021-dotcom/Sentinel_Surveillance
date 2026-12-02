@@ -67,6 +67,8 @@
   let refreshControls = () => {};  // D99: the feature switches follow the page's currency and the runtime's state
   let player = null;  // the live player, on the status page with the live view on
   let zoneLayer = null;  // beta.2 S3: the zones over the live picture, once Zones is pressed
+  let zoneEditor = null;  // beta.2 S3: the editor of the zones for the next launch
+  let operator = null;  // D99: the unlocked controls' key and their POST, for the zone editor's save too
 
   // ------------------------------------------------------------------ the watchdog timers
 
@@ -328,6 +330,7 @@
     refreshAsk();
     refreshControls();
     if (zoneLayer) zoneLayer.layout();  // the zone list may have been placed anew
+    if (zoneEditor) zoneEditor.refresh();
     restart("fresh", sent);
   }
 
@@ -680,9 +683,10 @@
       try {
         const asked = Boolean(zoneLayer && zoneLayer.wanted());  // beta.2 S3: this picture's marks, only while shown
         const query = [p.after ? `after=${p.after}` : "", asked ? "zones=1" : ""].filter(Boolean).join("&");
+        const draft = asked ? zoneLayer.draftHeader() : null;  // the editor's draft: this picture's marks are made for it
         const response = await fetch(query ? `${LIVE}?${query}` : LIVE, {
           cache: "no-store", credentials: "same-origin", redirect: "error", signal: controller.signal,
-          headers: {"X-Sentinel-Token": token},
+          headers: draft ? {"X-Sentinel-Token": token, "X-Zone-Draft": draft} : {"X-Sentinel-Token": token},
         });
         const type = response.headers.get("Content-Type") || "";
         if (response.status === 200 && type === "image/jpeg") {
@@ -867,7 +871,7 @@
     const readout = document.getElementById("zone-readout");
     if (!toggle || !slot || !readout) return null;
     const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
-    const z = {on: false, meta: null, layer: null, watched: [], observer: null, text: ""};
+    const z = {on: false, meta: null, layer: null, watched: [], observer: null, text: "", draft: null};
 
     function svg(tag, attributes) {
       const node = document.createElementNS(SVG, tag);
@@ -901,8 +905,11 @@
                      confirmed: person.confirmed === true, predicted: person.predicted === true,
                      detected: person.detected !== false, counted: person.counted === true});
       }
+      const draft = doc.draft && typeof doc.draft === "object" && Number.isSafeInteger(doc.draft.n)
+        ? {n: doc.draft.n, problem: typeof doc.draft.problem === "string" ? doc.draft.problem.slice(0, 400) : ""} : null;
       return {frame: doc.frame, own: doc.own === true, lag: Number.isSafeInteger(doc.lag_ms) ? doc.lag_ms : 0,
-              more: Number.isSafeInteger(doc.more) && doc.more > 0 ? doc.more : 0, people};
+              more: Number.isSafeInteger(doc.more) && doc.more > 0 ? doc.more : 0, people, draft,
+              none: doc.none === true};
     }
 
     // The configured zones, from the server's list: each as it is saved.
@@ -928,11 +935,23 @@
 
     // What the rule did with each person, in words, and where that comes from: two lines, both always present, so
     // that the line count (and everything under it) does not change from picture to picture.
+    // The editor's draft: whether these marks were made for the draft as it is now, and what the validator said.
+    function drafted(marks) {
+      if (!z.draft) return {on: false, names: null, problem: "", current: true};
+      const current = Boolean(marks && marks.draft && marks.draft.n === z.draft.n());
+      return {on: true, current, problem: current ? marks.draft.problem : "",
+              names: new Map(z.draft.zones().map((zone) => [zone.zone, zone.name]))};
+    }
+
     function describe(meta, old) {
-      const marks = meta ? meta.marks : null;
-      let said = "The zones are drawn as they are saved.";
-      if (marks && !marks.people.length) said = "No person box on this frame.";
-      if (marks && marks.people.length) {
+      let marks = meta ? meta.marks : null;
+      const draft = drafted(marks);
+      if (marks && marks.none) marks = null;
+      let said = draft.on ? "The draft is drawn, not the zones that are active now." : "The zones are drawn as this run loaded them.";
+      if (draft.on && draft.problem) said = `The draft cannot be used as it is: ${draft.problem}.`;
+      else if (draft.on && !draft.current) said = "Checking the draft…";
+      else if (marks && !marks.people.length) said = "No person box on this frame.";
+      else if (marks && marks.people.length) {
         const lines = marks.people.slice(0, 3).map((person) => {
           const at = `#${person.track} foot (${number(person.foot[0])}, ${number(person.foot[1])})`;
           if (!person.counted) {
@@ -941,11 +960,18 @@
                 : "the track is not confirmed"}`;
           }
           if (!person.zones.length) return `${at}: no zone is enabled`;
-          return `${at}: ` + person.zones.map((tested) => (!tested.inside ? `OUT of ${tested.zone}`
-            : tested.active ? `IN ${tested.zone}` : `in ${tested.zone} outside its schedule (not counted)`)).join(", ");
+          const name = (tested) => (draft.on ? draft.names.get(tested.zone) || tested.zone : tested.zone);
+          const would = draft.on ? "would be " : "";
+          return `${at}: ` + person.zones.map((tested) => (!tested.inside ? `${would}OUT of ${name(tested)}`
+            : tested.active ? `${would}IN ${name(tested)}`
+              : `in ${name(tested)} outside its schedule (not counted)`)).join(", ");
         });
         const rest = marks.people.length - lines.length + marks.more;
-        said = lines.join("; ") + (rest > 0 ? `; and ${rest} more` : "") + ".";
+        const preview = !draft.on ? "" : z.draft.dirty()
+          ? "PREVIEW of the draft (not saved, not active; this run's own zones still decide alerts): "
+          : "PREVIEW of the zones saved for the next launch (not active; this run's own zones still decide alerts): ";
+        said = preview
+          + lines.join("; ") + (rest > 0 ? `; and ${rest} more` : "") + ".";
       }
       let source = "";
       if (old) source = "OLD FRAME: these are the marks of the old picture shown, not of now.";
@@ -969,18 +995,30 @@
     function paint(layer, width, height) {
       const nodes = [];
       const labels = [];
-      for (const zone of saved()) {
+      // the editor's draft, while it is open (told apart by its dashes and by "(draft)"), or this run's zones
+      const shown = z.draft ? z.draft.zones() : saved();
+      for (const zone of shown) {
+        if (zone.polygon.length < 3) continue;  // a box being drawn has no area yet
         const corners = zone.polygon.map(([x, y]) => `${x * width},${y * height}`).join(" ");
-        nodes.push(...cased("polygon", {class: "zone-shape", "data-zone": zone.zone,
+        const kind = z.draft ? `zone-shape zone-draft${zone.selected ? " selected" : ""}` : "zone-shape";
+        nodes.push(...cased("polygon", {class: kind, "data-zone": z.draft ? zone.name : zone.zone,
                                         "data-enabled": zone.enabled ? "1" : "0", points: corners}));
         const [x, y] = zone.polygon.reduce((best, next) => (next[1] < best[1] || (next[1] === best[1] && next[0] < best[0])
           ? next : best));
         const label = svg("text", {class: "zone-label", x: x * width + 5, y: Math.max(13, y * height + 15)});
-        label.textContent = zone.enabled ? zone.zone : `${zone.zone} (disabled)`;
+        const name = z.draft ? `${zone.name} (draft)` : zone.zone;
+        label.textContent = zone.enabled ? name : `${name} (disabled)`;
         labels.push(label);
       }
       const marks = layer.dataset.marks && z.meta ? z.meta.marks : null;
+      const draft = drafted(marks);
       for (const person of marks ? marks.people : []) {
+        if (draft.on) {  // verdicts only of the draft as it is now, under the names the tester gave
+          person.shown = draft.current && !draft.problem
+            ? person.zones.map((tested) => ({...tested, zone: draft.names.get(tested.zone) || tested.zone})) : [];
+        } else {
+          person.shown = person.zones;
+        }
         const [x1, y1, x2, y2] = person.box;
         nodes.push(...cased("rect", {class: "zone-person", "data-track": person.track,
                                      "data-counted": person.counted ? "1" : "0", x: x1 * width, y: y1 * height,
@@ -988,7 +1026,7 @@
         // one mark for each point tested (zones that test the same point share it); with no enabled zone, the foot.
         // A zone outside its schedule tests nothing now: its polygon may hold the point, and it is not counted (idle)
         const tested = new Map();
-        for (const zone of person.zones) {
+        for (const zone of person.shown) {
           const name = `${zone.point[0]},${zone.point[1]}`;
           const entry = tested.get(name) || {point: zone.point, inside: [], outside: [], idle: []};
           (!zone.inside ? entry.outside : zone.active ? entry.inside : entry.idle).push(zone.zone);
@@ -1046,11 +1084,12 @@
     function layout() {
       const pic = slot.querySelector("figure.frame .pic");
       const frame = pic ? pic.closest("figure") : null;
-      const box = z.on && pic ? pictureBox(pic) : null;
+      const box = (z.on || z.draft) && pic ? pictureBox(pic) : null;
       if (!box) {
         if (z.layer) z.layer.remove();
         watch([]);
-        if (z.on) say("The zones are drawn on the live picture once there is one.", "");
+        if (z.draft) z.draft.placed(null, null);
+        if (z.on || z.draft) say("The zones are drawn on the live picture once there is one.", "");
         return;
       }
       if (!z.layer) z.layer = svg("svg", {class: "zone-marks", "aria-hidden": "true", focusable: "false"});
@@ -1063,29 +1102,555 @@
         width: `${box.width}px`, height: `${box.height}px`,
       });
       z.layer.setAttribute("viewBox", `0 0 ${box.width} ${box.height}`);
-      const marks = pic.tagName === "CANVAS" && z.meta ? z.meta.marks : null;
+      // A picture's marks are shown only for what they were made for: this run's zones, or the editor's draft. When
+      // the editor has just been opened or closed, the picture on screen has the other kind: none are shown for it.
+      const meta = pic.tagName === "CANVAS" ? z.meta : null;
+      const fits = Boolean(meta && meta.marks && Boolean(meta.marks.draft) === Boolean(z.draft));
+      const marks = fits && !meta.marks.none ? meta.marks : null;
       z.layer.dataset.marks = marks ? marks.frame : "";  // the frame whose tracking result is drawn ("": none)
+      z.layer.dataset.draft = z.draft ? String(z.draft.n()) : "";
       paint(z.layer, box.width, box.height);
+      if (z.draft) z.draft.placed(box, frame);  // the editor's corner handles, on the same box
       watch([pic, frame]);
       const old = frame.dataset.state === "retained" || frame.dataset.state === "failed";
-      say(...describe(pic.tagName === "CANVAS" ? z.meta : null, old));
+      say(...describe(fits ? meta : null, old));
     }
 
     function set(on) {
       z.on = on;
-      toggle.setAttribute("aria-pressed", on ? "true" : "false");
-      readout.hidden = !on;
-      if (!on) z.text = "";
+      toggle.setAttribute("aria-pressed", on || z.draft ? "true" : "false");
+      readout.hidden = !(on || z.draft);
+      if (!on && !z.draft) z.text = "";
       layout();
     }
 
     toggle.addEventListener("click", () => set(!z.on));
     window.addEventListener("resize", () => layout());
     return {
-      read, layout, wanted: () => z.on,
+      read, layout, wanted: () => z.on || Boolean(z.draft),
+      draftHeader: () => (z.draft ? z.draft.header() : null),
+      // The editor's draft (null: none): while one is set the layer is shown, with the draft in place of the run's
+      // zones, and Zones cannot be switched off; afterwards the layer is as it was.
+      setDraft(draft) {
+        z.draft = draft;
+        toggle.disabled = Boolean(draft);
+        set(z.on);
+      },
       shown(meta) {  // the picture now shown (null: none): its marks are its own, an earlier picture's are dropped
         z.meta = meta;
-        if (z.on) layout();
+        if (z.on || z.draft) layout();
+      },
+    };
+  }
+
+  // ------------------------------------------------------------------ the zone editor (beta.2 S3)
+
+  // The zones for the next launch, edited on the live picture: draw a box, move its corners (pointer or arrow keys,
+  // or type them), name it, enable or disable it, save. The draft is this page's only (taken once from the server's
+  // list when the editor is opened; an update never replaces it), and nothing is saved until Save, which needs the
+  // operator's key as a feature switch does. While the editor is open the zone layer shows the draft, and every
+  // verdict shown for it is the device's, made for this very draft by the zone rule's own functions (the draft goes
+  // with each picture's request, numbered; marks are shown only if they carry the draft's present number). This
+  // script derives no geometry: it places corners at (x * width, y * height) of the picture's own box and reads a
+  // pointer's place the same way. This run's zones never change: a save takes effect at the next launch.
+  function makeZoneEditor() {
+    const opener = document.getElementById("zones-edit");
+    const panel = document.getElementById("zone-editor");
+    if (!opener || !panel || !zoneLayer) return null;
+    const $ = (id) => document.getElementById(id);
+    const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
+    const MOST = 16;
+    const STEP = 0.005;
+    const e = {open: false, base: "", zones: [], selected: -1, n: 0, drawing: false, handles: null, box: null,
+               drag: null, sending: false, corners: -1, picked: null, last: null, named: null};
+    const source = () => $("zone-draft-source");
+    const fraction4 = (value) => Math.round(Math.min(1, Math.max(0, value)) * 10000) / 10000;
+    const same = (a, b) => a.length === b.length && a.every((corner, i) => corner[0] === b[i][0] && corner[1] === b[i][1]);
+    const copy = (polygon) => polygon.map((corner) => [corner[0], corner[1]]);
+    const changed = (zone) => !zone.from || zone.name !== zone.was.name || zone.enabled !== zone.was.enabled
+      || !same(zone.polygon, zone.was.polygon);
+    const dirty = () => e.zones.some(changed);
+    const current = () => (e.selected >= 0 ? e.zones[e.selected] : null);
+
+    function tell(text) {
+      const note = $("zone-editor-note");
+      if (note.textContent !== text) note.textContent = text;
+    }
+
+    // The list as the server gave it (the page's own region, or a save's answer): the draft starts from it.
+    function taken(base, zones) {
+      if (typeof base !== "string" || !Array.isArray(zones) || zones.length > MOST) return false;
+      const list = [];
+      for (const zone of zones) {
+        if (!zone || !NAME.test(zone.zone_id || "") || !Array.isArray(zone.polygon) || zone.polygon.length < 3
+            || zone.polygon.length > 32 || !zone.polygon.every(point)) return false;
+        list.push({from: zone.zone_id, name: zone.zone_id, enabled: zone.enabled === true, polygon: copy(zone.polygon),
+                   was: {name: zone.zone_id, enabled: zone.enabled === true, polygon: copy(zone.polygon)}});
+      }
+      e.base = base;
+      e.zones = list;
+      // the zone that was being edited stays selected (a save keeps the list's order); otherwise the first
+      e.selected = e.selected >= 0 && e.selected < list.length ? e.selected : (list.length ? 0 : -1);
+      $("zone-corner-list").dataset.for = "";
+      return true;
+    }
+
+    function fromPage() {
+      const data = source();
+      if (!data || data.dataset.editor !== "on") return false;
+      // the page's list is still the one from before this editor's own save: what that save's answer gave is newer
+      if (e.last && data.dataset.base === e.last.before) return taken(e.last.base, e.last.zones);
+      e.last = null;
+      try {
+        return taken(data.dataset.base, JSON.parse(data.dataset.zones));
+      } catch (error) {
+        return false;
+      }
+    }
+
+    // The draft as the device takes it: every zone names the saved zone it comes from, and gives only what was
+    // changed (an untouched zone stays exactly as it is saved). For a preview the names are places in the list: a
+    // name being typed never travels in a header.
+    function entries(named) {
+      return e.zones.map((zone, index) => ({
+        zone_id: named ? zone.name : `z${index}`, from: zone.from,
+        ...(!zone.from || !same(zone.polygon, zone.was.polygon) ? {polygon: zone.polygon} : {}),
+        ...(!zone.from || zone.enabled !== zone.was.enabled ? {enabled: zone.enabled} : {}),
+      }));
+    }
+
+    function nameProblem(zone) {
+      if (!NAME.test(zone.name)) {
+        return "A zone's name is 1 to 32 letters, digits, dots, hyphens or underscores, beginning with a letter or digit.";
+      }
+      return e.zones.some((other) => other !== zone && other.name === zone.name) ? "Another zone already has this name." : "";
+    }
+
+    function freeName(stem) {
+      for (let number = 1; number <= 99; number += 1) {
+        const name = number === 1 && stem !== "zone" ? stem : `${stem}-${number}`;
+        if (!e.zones.some((zone) => zone.name === name)) return name;
+      }
+      return stem;
+    }
+
+    // ------------------------------------------------ what the panel shows
+
+    function render() {
+      const zone = current();
+      $("zone-count").textContent = `${e.zones.length} of ${MOST} zones`;
+      for (const id of ["zone-add-box", "zone-add-whole", "zone-draw"]) $(id).disabled = e.zones.length >= MOST;
+      $("zone-draw").setAttribute("aria-pressed", e.drawing ? "true" : "false");
+      $("zone-pick-empty").hidden = e.zones.length > 0;
+      const list = $("zone-pick-list");
+      const held = document.activeElement && document.activeElement.name === "zone-pick";
+      list.replaceChildren(...e.zones.map((item, index) => {
+        const radio = el("input", {type: "radio", name: "zone-pick", value: String(index), id: `zone-pick-${index}`});
+        radio.checked = index === e.selected;
+        const state = [!item.from ? "new, not saved" : changed(item) ? "changed, not saved" : "as saved",
+                       item.enabled ? "enabled" : "disabled"].join(", ");
+        return el("label", {class: "zone-pick-row", for: `zone-pick-${index}`}, [radio, el("strong", {}, [item.name || "(no name)"]),
+                                                                              el("span", {class: "muted"}, [state])]);
+      }));
+      if (held && e.selected >= 0) $(`zone-pick-${e.selected}`).focus();
+      $("zone-fields").hidden = !zone;
+      if (!zone) return;
+      const name = $("zone-name");
+      // another zone's name replaces what the field shows; the same zone's is never rewritten under the typist
+      if ((e.named !== zone || document.activeElement !== name) && name.value !== zone.name) name.value = zone.name;
+      e.named = zone;
+      const problem = nameProblem(zone);
+      if (problem) name.setAttribute("aria-invalid", "true");
+      else name.removeAttribute("aria-invalid");
+      $("zone-enabled").checked = zone.enabled;
+      $("zone-undo").hidden = !zone.from;
+      $("zone-undo").disabled = !changed(zone);
+      $("zone-remove").hidden = Boolean(zone.from);
+      const corners = $("zone-corner-list");
+      const key = `${e.selected}:${zone.polygon.length}`;
+      if (corners.dataset.for !== key) {  // rebuilt only for another zone, never under the typist
+        corners.dataset.for = key;
+        corners.replaceChildren(...zone.polygon.map((corner, index) => el("div", {class: "zone-corner-row"}, [
+          el("span", {}, [`Corner ${index + 1}`]),
+          ...["x", "y"].map((axis, at) => el("label", {}, [axis, el("input", {
+            type: "number", min: "0", max: "1", step: "0.0001", inputmode: "decimal", "data-corner": String(index),
+            "data-axis": String(at), "aria-label": `Corner ${index + 1} ${axis}`})])),
+        ])));
+      }
+      for (const input of corners.querySelectorAll("input")) {
+        const value = String(zone.polygon[Number(input.dataset.corner)][Number(input.dataset.axis)]);
+        if (document.activeElement !== input && (input.value !== value || input.hasAttribute("aria-invalid"))) {
+          input.value = value;
+          input.removeAttribute("aria-invalid");
+        }
+      }
+    }
+
+    // A change of the draft: a new number (the device's verdicts for the old one are no longer shown), the panel
+    // and the picture's layer drawn again.
+    function bump() {
+      e.n = (e.n + 1) % 2000000000;
+      render();
+      zoneLayer.layout();
+    }
+
+    // ------------------------------------------------ on the picture: the selected zone's corners, and drawing
+
+    function released(event) {  // a mouse that moves with its primary button up: the drag is over
+      return event.pointerType === "mouse" && !(event.buttons & 1);
+    }
+
+    function at(event) {  // the pointer's place as fractions of the picture's own box
+      const rect = e.handles.getBoundingClientRect();
+      return [fraction4((event.clientX - rect.left) / rect.width), fraction4((event.clientY - rect.top) / rect.height)];
+    }
+
+    function moveCorner(index, x, y) {
+      const zone = current();
+      if (!zone || !zone.polygon[index]) return;
+      zone.polygon[index] = [fraction4(x), fraction4(y)];
+      bump();
+    }
+
+    function handle(index) {
+      const button = el("button", {type: "button", class: "zone-handle", "data-corner": String(index)});
+      button.addEventListener("pointerdown", (event) => {
+        if ((event.button !== 0 && event.pointerType === "mouse") || e.drag) return;
+        event.preventDefault();
+        button.focus();
+        button.setPointerCapture(event.pointerId);
+        e.drag = {index, start: copy(current().polygon), pointer: event.pointerId};
+      });
+      const end = (event, keep) => {
+        if (!e.drag || e.drag.box || e.drag.pointer !== event.pointerId) return;
+        if (!keep) current().polygon = e.drag.start;
+        e.drag = null;
+        bump();
+      };
+      button.addEventListener("pointermove", (event) => {
+        if (!e.drag || e.drag.box || e.drag.pointer !== event.pointerId) return;
+        if (released(event)) end(event, true);  // the button was let go where the page did not see it
+        else moveCorner(index, ...at(event));
+      });
+      button.addEventListener("pointerup", (event) => end(event, true));
+      button.addEventListener("pointercancel", (event) => end(event, false));
+      button.addEventListener("lostpointercapture", (event) => end(event, true));
+      button.addEventListener("keydown", (event) => {
+        const by = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}[event.key];
+        if (event.key === "Escape" && e.drag) {  // a drag is undone; the editor stays open, nothing else hears it
+          event.stopPropagation();
+          current().polygon = e.drag.start;
+          e.drag = null;
+          bump();
+          return;
+        }
+        if (!by) return;
+        event.preventDefault();
+        const size = event.shiftKey ? 10 * STEP : STEP;
+        const [x, y] = current().polygon[index];
+        moveCorner(index, x + by[0] * size, y + by[1] * size);
+      });
+      return button;
+    }
+
+    // Called by the zone layer whenever it has laid itself on the picture's box (null: no picture): the handles'
+    // layer lies on the same box, last in the figure (above an old picture's caption).
+    function placed(box, frame) {
+      if (!box || !frame || !e.open) {
+        if (e.handles) e.handles.remove();
+        return;
+      }
+      if (!e.handles) {
+        e.handles = el("div", {class: "zone-handles"});
+        e.handles.addEventListener("pointerdown", startBox);
+        e.handles.addEventListener("pointermove", growBox);
+        e.handles.addEventListener("pointerup", (event) => endBox(event, true));
+        e.handles.addEventListener("pointercancel", (event) => endBox(event, false));
+        e.handles.addEventListener("lostpointercapture", (event) => endBox(event, true));
+      }
+      if (e.handles.parentNode !== frame || e.handles.nextElementSibling) frame.append(e.handles);
+      const outer = frame.getBoundingClientRect();
+      Object.assign(e.handles.style, {
+        left: `${box.left - outer.left - frame.clientLeft + frame.scrollLeft}px`,
+        top: `${box.top - outer.top - frame.clientTop + frame.scrollTop}px`,
+        width: `${box.width}px`, height: `${box.height}px`,
+      });
+      e.handles.classList.toggle("drawing", e.drawing);
+      const zone = current();
+      const count = zone && !e.drawing ? zone.polygon.length : 0;
+      const key = `${e.selected}:${count}`;
+      if (e.handles.dataset.for !== key) {  // never rebuilt during a drag: the pointer's capture and focus stay
+        e.handles.dataset.for = key;
+        e.handles.replaceChildren(...Array.from({length: count}, (_, index) => handle(index)));
+      }
+      for (const button of e.handles.children) {
+        const [x, y] = zone.polygon[Number(button.dataset.corner)];
+        button.style.left = `${x * 100}%`;
+        button.style.top = `${y * 100}%`;
+        const label = `${zone.name || "zone"} corner ${Number(button.dataset.corner) + 1} of ${count}, x ${x}, y ${y}`;
+        if (button.getAttribute("aria-label") !== label) button.setAttribute("aria-label", label);
+      }
+    }
+
+    function startBox(event) {
+      if (!e.drawing || event.target !== e.handles || e.zones.length >= MOST || e.drag) return;
+      if (event.pointerType === "mouse" && event.button !== 0) return;  // only the primary button draws
+      event.preventDefault();
+      e.handles.setPointerCapture(event.pointerId);
+      const [x, y] = at(event);
+      e.zones.push({from: null, name: freeName("zone"), enabled: true, polygon: [[x, y], [x, y], [x, y], [x, y]], was: null});
+      e.selected = e.zones.length - 1;
+      e.drag = {box: [x, y], pointer: event.pointerId};
+      bump();
+    }
+
+    function growBox(event) {
+      if (!e.drag || !e.drag.box || e.drag.pointer !== event.pointerId) return;
+      if (released(event)) {  // the button was let go where the page did not see it
+        endBox(event, true);
+        return;
+      }
+      const [x0, y0] = e.drag.box;
+      const [x, y] = at(event);
+      const [left, right, top, bottom] = [Math.min(x0, x), Math.max(x0, x), Math.min(y0, y), Math.max(y0, y)];
+      current().polygon = [[left, top], [right, top], [right, bottom], [left, bottom]];
+      bump();
+    }
+
+    function endBox(event, keep) {
+      if (!e.drag || !e.drag.box || e.drag.pointer !== event.pointerId) return;
+      const [[left, top], , [right, bottom]] = current().polygon;
+      e.drag = null;
+      e.drawing = false;
+      if (!keep || right - left < 0.02 || bottom - top < 0.02) {  // too small to be meant: nothing is added
+        e.zones.pop();
+        e.selected = e.zones.length - 1;
+        tell("No zone was drawn: drag across the area the zone should cover.");
+        bump();
+        return;
+      }
+      tell("A zone was drawn. Give it a name, adjust its corners, then Save for the next launch.");
+      bump();
+      const name = $("zone-name");
+      name.focus();
+      name.select();
+    }
+
+    function add(polygon, stem, said) {
+      if (e.zones.length >= MOST) return;
+      e.zones.push({from: null, name: freeName(stem), enabled: true, polygon, was: null});
+      e.selected = e.zones.length - 1;
+      e.drawing = false;
+      tell(said);
+      bump();
+      $("zone-name").focus();
+      $("zone-name").select();
+    }
+
+    // ------------------------------------------------ opening, saving, closing
+
+    function show() {
+      if (e.open) return;
+      if (!fromPage()) {
+        tell("");
+        return;
+      }
+      e.open = true;
+      e.drawing = false;
+      panel.hidden = false;
+      opener.setAttribute("aria-expanded", "true");
+      for (const id of ["zone-reload", "zone-unlock", "zone-discard"]) $(id).hidden = true;
+      tell(e.zones.length ? "" : "No zone yet: press Draw a zone and drag on the picture, or press Add a box.");
+      zoneLayer.setDraft({n: () => e.n, placed, dirty,
+                          zones: () => e.zones.map((zone, index) => ({zone: `z${index}`, name: zone.name || "(no name)",
+                                                                       enabled: zone.enabled, polygon: zone.polygon,
+                                                                       selected: index === e.selected})),
+                          header: () => {
+                            const text = JSON.stringify({n: e.n, zones: entries(false)});
+                            return text.length <= 9000 ? text : null;
+                          }});
+      bump();
+      $("h-zone-editor").focus();
+    }
+
+    function hide() {
+      e.open = false;
+      e.drawing = false;
+      e.drag = null;
+      panel.hidden = true;
+      opener.setAttribute("aria-expanded", "false");
+      if (e.handles) e.handles.remove();
+      zoneLayer.setDraft(null);
+      opener.focus();
+    }
+
+    async function save() {
+      if (e.sending) return;
+      for (const [index, zone] of e.zones.entries()) {
+        const problem = nameProblem(zone);
+        if (problem) {
+          e.selected = index;
+          bump();
+          tell(`Not saved: ${problem}`);
+          $("zone-name").focus();
+          return;
+        }
+      }
+      if (!dirty()) {
+        tell("Nothing to save: the draft is the list that is saved for the next launch.");
+        return;
+      }
+      const key = operator ? operator.key() : null;
+      if (!key) {
+        tell("Not saved: saving needs the operator's control key. Unlock the controls under Features (the key is in "
+             + "this run's control-key file, and is new for each run), then press Save again. The draft is kept.");
+        $("zone-unlock").hidden = false;
+        return;
+      }
+      e.sending = true;
+      const button = $("zone-save");
+      busy(button, true);
+      const {status, doc} = await operator.post("/zones", {base: e.base, zones: entries(true)}, key, 60000);
+      busy(button, false);
+      e.sending = false;
+      const next = doc && doc.next;
+      const why = typeof doc.reason === "string" ? doc.reason.slice(0, 400) : "";
+      const sent = {base: e.base, zones: e.zones.map((zone) => ({name: zone.name, enabled: zone.enabled, polygon: copy(zone.polygon)}))};
+      // the list the device now holds is this draft: its own save (also one whose answer was lost on the way)
+      const mine = (list) => Array.isArray(list) && list.length === sent.zones.length && list.every((zone, index) => zone
+        && zone.zone_id === sent.zones[index].name && zone.enabled === sent.zones[index].enabled
+        && Array.isArray(zone.polygon) && zone.polygon.every(point) && same(zone.polygon, sent.zones[index].polygon));
+      const done = () => {
+        const on = e.zones.filter((zone) => zone.enabled).map((zone) => zone.name);
+        e.last = {before: sent.base, base: next.base, zones: next.zones};  // until the page's own list has it too
+        $("zone-unlock").hidden = true;
+        $("zone-reload").hidden = true;
+        tell(`Saved for the next launch at ${clock(next.saved_utc)}: ${e.zones.length} zone${e.zones.length === 1 ? "" : "s"}, `
+             + `${on.length} enabled${on.length ? ` (${on.join(", ")})` : ""}. Not active in this run: stop Sentinel and `
+             + "start it again to use them.");
+        bump();
+        schedule(250);  // the page's own lists follow at once
+      };
+      if (status === 200 && next && next.state === "ok" && taken(next.base, next.zones)) {
+        done();
+      } else if (status === 409 && next && next.state === "ok" && mine(next.zones) && taken(next.base, next.zones)) {
+        done();
+      } else if (status === 409 && next && next.state === "ok") {
+        e.picked = next;
+        $("zone-reload").hidden = false;
+        tell("Not saved: the zones for the next launch were changed after this draft was opened. The draft is kept; "
+             + "Load the saved zones discards it.");
+      } else if (status === 0) {
+        tell(`No answer from the device (${why || "the connection failed"}): it is not known whether the zones were `
+             + "saved. The draft is kept; the list for the next launch, under the picture, shows what is saved. Press "
+             + "Save again to make sure.");
+        schedule(250);
+      } else if (doc.state === "locked" || (status === 403 && doc.state === "refused" && /key/.test(why))) {
+        $("zone-unlock").hidden = false;
+        tell(`Not saved: ${why || "the control key was not accepted"}. Unlock the controls under Features with this `
+             + "run's key, then press Save again. The draft is kept.");
+      } else {
+        tell(`Not saved: ${why || "the device did not answer"}. The draft is kept.`);
+      }
+    }
+
+    opener.addEventListener("click", () => {
+      if (e.open) $("zone-close").click();
+      else show();
+    });
+    $("zone-draw").addEventListener("click", () => {
+      e.drawing = !e.drawing;
+      tell(e.drawing ? "Drag on the live picture, from one corner of the area to the opposite one." : "");
+      bump();
+    });
+    $("zone-add-box").addEventListener("click", () => add([[0.3, 0.3], [0.7, 0.3], [0.7, 0.7], [0.3, 0.7]], "zone",
+      "A box was added in the middle of the picture. Move its corners, give it a name, then Save for the next launch."));
+    $("zone-add-whole").addEventListener("click", () => add([[0, 0], [1, 0], [1, 1], [0, 1]], "whole-view",
+      "A zone over the whole view was added. A person whose box is cut off by the picture's bottom edge is still in "
+      + "no zone."));
+    $("zone-pick-list").addEventListener("change", (event) => {
+      if (event.target.name !== "zone-pick") return;
+      e.selected = Number(event.target.value);
+      e.drawing = false;
+      bump();
+    });
+    $("zone-name").addEventListener("input", () => {
+      const zone = current();
+      if (!zone) return;
+      zone.name = $("zone-name").value;
+      tell(nameProblem(zone));
+      bump();
+    });
+    $("zone-enabled").addEventListener("change", () => {
+      const zone = current();
+      if (!zone) return;
+      zone.enabled = $("zone-enabled").checked;
+      tell(zone.enabled ? "" : "Disabled from the next launch: the zone is kept, and its rule does not run.");
+      bump();
+    });
+    $("zone-corner-list").addEventListener("change", (event) => {
+      const input = event.target;
+      const zone = current();
+      if (!zone || !input.dataset || input.dataset.corner === undefined) return;
+      const value = Number(input.value);
+      if (input.value.trim() === "" || !(value >= 0 && value <= 1)) {
+        input.setAttribute("aria-invalid", "true");
+        tell("A corner is a fraction of the picture, from 0 to 1.");
+        return;
+      }
+      input.removeAttribute("aria-invalid");
+      const corner = [...zone.polygon[Number(input.dataset.corner)]];
+      corner[Number(input.dataset.axis)] = value;
+      moveCorner(Number(input.dataset.corner), corner[0], corner[1]);
+      // committed: the field shows what the draft holds (kept to four decimals)
+      input.value = String(zone.polygon[Number(input.dataset.corner)][Number(input.dataset.axis)]);
+    });
+    $("zone-undo").addEventListener("click", () => {
+      const zone = current();
+      if (!zone || !zone.from) return;
+      Object.assign(zone, {name: zone.was.name, enabled: zone.was.enabled, polygon: copy(zone.was.polygon)});
+      $("zone-corner-list").dataset.for = "";
+      tell("This zone is again as it is saved.");
+      bump();
+    });
+    $("zone-remove").addEventListener("click", () => {
+      const zone = current();
+      if (!zone || zone.from) return;
+      e.zones.splice(e.selected, 1);
+      e.selected = Math.min(e.selected, e.zones.length - 1);
+      tell("The new zone was removed from the draft.");
+      bump();
+      (e.selected >= 0 ? $(`zone-pick-${e.selected}`) : $("zone-draw")).focus();
+    });
+    $("zone-save").addEventListener("click", save);
+    $("zone-reload").addEventListener("click", () => {
+      if ((e.picked && taken(e.picked.base, e.picked.zones)) || fromPage()) {
+        e.picked = null;
+        $("zone-reload").hidden = true;
+        tell("The saved zones were loaded: the draft's changes were discarded.");
+        bump();
+        $("h-zone-editor").focus();
+      }
+    });
+    $("zone-close").addEventListener("click", () => {
+      if (dirty()) {
+        $("zone-discard").hidden = false;
+        tell("The draft has changes that are not saved: Save for the next launch, or Discard changes and close.");
+        return;
+      }
+      hide();
+    });
+    $("zone-discard").addEventListener("click", hide);
+    window.addEventListener("beforeunload", (event) => {
+      if (e.open && dirty()) {
+        event.preventDefault();
+        event.returnValue = "";
+      }
+    });
+    return {
+      refresh() {  // after every update: Edit zones is offered only while the device would take a save
+        const data = source();
+        opener.disabled = !e.open && !(data && data.dataset.editor === "on");
       },
     };
   }
@@ -2262,7 +2827,7 @@
       note.dataset.stale = ctl.key && enabled && (!live || !accepting) ? "1" : "0";
     };
 
-    const post = async (url, body, key) => {
+    const post = async (url, body, key, most) => {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 8000);
       try {
@@ -2271,7 +2836,7 @@
           headers: {"Content-Type": "application/json", "X-Sentinel-Token": pageToken(), "X-Sentinel-Control": key}});
         const type = response.headers.get("Content-Type") || "";
         const text = type.startsWith("application/json") ? await response.text() : "";
-        const parsed = text && text.length < 4000 ? JSON.parse(text) : null;
+        const parsed = text && text.length < (most || 4000) ? JSON.parse(text) : null;
         return {status: response.status, doc: parsed && typeof parsed === "object" ? parsed : {}};
       } catch (error) {
         return {status: 0, doc: {reason: error && error.name === "AbortError" ? "no answer in time"
@@ -2281,6 +2846,8 @@
       }
     };
     const reason = (doc) => (typeof doc.reason === "string" ? doc.reason.slice(0, 200) : "");
+    // the key, only while it is this runtime's, and the same POST (beta.2 S3: the zone editor's save)
+    operator = {key: () => (ctl.key && ctl.servedBy === state.instance ? ctl.key : null), post};
 
     unlockForm.addEventListener("submit", async (event) => {
       event.preventDefault();
@@ -2819,6 +3386,8 @@
   setTimeout(() => root.classList.remove("enter"), 700);  // the entrance plays once, never on an update (D96)
   if (KIND === "status") {
     zoneLayer = makeZoneLayer();  // before the player: it reads each picture's marks
+    zoneEditor = makeZoneEditor();
+    if (zoneEditor) zoneEditor.refresh();
     player = makePlayer();
     if (player) player.run();
     const wanted = /^#incident-([A-Za-z0-9][A-Za-z0-9_-]{0,127})$/.exec(location.hash);

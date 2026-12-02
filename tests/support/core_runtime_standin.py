@@ -142,9 +142,14 @@ class Detector:
 
 def encode(image: object, pixel_format: object, *, max_width: int, max_height: int, quality: int,
            annotate: object = None) -> EncodedJpeg:
-    """One small grey picture; with the zone diagnostic, the frame's drawing is made first, on the frame's stand-in."""
+    """One small grey picture; with the zone diagnostic, the frame's drawing is made first, on the frame's stand-in.
+    With $FIXTURE/picture-640x480.jpg (a test's real 640x480 JPEG), that picture instead: the dashboard then shows
+    the frame's own 4:3 shape, as a camera's picture has."""
     if annotate is not None:
         annotate(PICTURE)  # type: ignore[operator]
+    real = FIXTURE / "picture-640x480.jpg"
+    if real.exists():
+        return EncodedJpeg(real.read_bytes(), 640, 480)
     return EncodedJpeg(GREY, 8, 8)
 
 

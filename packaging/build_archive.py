@@ -103,6 +103,25 @@ _ZONE_VIEW = (
     "box the rule was given, and are placed by the same fractions on the picture as it is displayed (the picture's "
     "own box inside its element: a 4:3 picture in a wide window has bars beside it). Memory only and bounded; no "
     "decision, record or picture changes, and the plain /status.json is unchanged")
+# Revision 10, beta.2 S3, second part: the zone editor (temporary folders; a real browser; the installed package with
+# stand-ins).
+_ZONE_EDITOR = (
+    "the zone editor (revision 10, beta.2 S3, second part; optional): Edit zones, above the live picture, edits the "
+    "zones for the next launch on the picture itself (draw a box, move its corners by pointer, arrow keys or typed "
+    "numbers, name it, enable or disable it; the whole view only by its own button). The draft's verdict for each "
+    "tracked person is made on the device, by the zone rule's own functions, and shown under the picture. Saving "
+    "needs the operator's control key, as a feature switch does. What is saved is kept in a file beside the "
+    "configuration file (live.zones.json), which no program rewrites; while that file exists its zones are the ones "
+    "a launch starts with, in place of the configuration file's own list, and the check and the launch say so. A "
+    "zone that was not touched keeps every setting and its rule revision; from the page a zone can be disabled, not "
+    "removed. A run never changes the zones it started with: the dashboard lists the zones active now and, apart "
+    "from them, the zones for the next launch")
+_ZONE_EDITOR_RUN_WITH = (
+    "The zone editor (beta.2 S3): synthetic tests on the reference device only: temporary configuration folders; "
+    "headless Chromium with a real pointer and keyboard on a synthetic 640x480 picture; and the installed package "
+    "with stand-ins for the camera, the detector and the memory guard, launched three times (a zone drawn and saved "
+    "in the first launch runs in the second: an outside pass records nothing, an entry is recorded once; disabled, "
+    "it records nothing in the third). No run with a camera or a model has used it")
 _ZONE_VIEW_RUN_WITH = (
     "The zones as the dashboard shows them (beta.2 S3): synthetic tests on the reference device only: synthetic "
     "frames and person boxes given to the real core, with the rule's own trace as the oracle, and headless Chromium "
@@ -185,9 +204,13 @@ CHANGED_SINCE_ACCEPTED = {
     "src/sentinel/config.py": (
         "notification request timeout (revision 10, beta.2 E10). The YAML loader checks the effective timeout "
         "against half the worker lease, including the default of 10 seconds. It accepts equality and reports "
-        "an excessive timeout at notifications.request_timeout_s",
+        "an excessive timeout at notifications.request_timeout_s. Revision 10 (beta.2 S3): " + _ZONE_EDITOR + "; "
+        "this file names that file, reads it for a run and for the check of what a run would start (a file this "
+        "build cannot use stops both, naming it; the probes and the identity commands do not read it), composes a "
+        "list from the editor's request and writes it: one writer at a time, only what the next launch's own reader "
+        "reads back, atomically, mode 0600, in a folder that is the user's own",
         "offline YAML loader tests on Python 3.10 and 3.12 with temporary files, plus delivery tests with a fake "
-        "provider",
+        "provider. " + _ZONE_EDITOR_RUN_WITH,
     ),
     "benchmarks/runner/step5_guard.py": (
         "process ownership in the memory guard (session 116, part 40): after a run it signals only processes that "
@@ -257,8 +280,10 @@ CHANGED_SINCE_ACCEPTED = {
         "(beta.2 E21): --face-capture-raw with a plain name writes the identity folder's raw-captures/NAME. Revision "
         "10 (beta.2 E16): `sentinel incident ack` names the copy made before it upgraded an earlier build's database, "
         "and refuses, changing nothing, when no verified copy could be made. Revision 10 (beta.2 R7): `sentinel run --earlier-runs` reads the earlier runs of its own history only: validation runs' for a run with --face-validation or --chat-validation, monitoring runs' for every other. "
-        "Revision 10 (beta.2 S3): `sentinel run` gives the status page the runtime's zones (" + _ZONE_VIEW + ")",
-        _ROUTE_RUN_WITH + ". " + _ZONE_VIEW_RUN_WITH),
+        "Revision 10 (beta.2 S3): `sentinel run` gives the status page the runtime's zones (" + _ZONE_VIEW + "). "
+        "Also " + _ZONE_EDITOR + "; `sentinel run` and `sentinel config validate` read the saved zones, and the "
+        "latter says in a line of its own when the zones come from that file",
+        _ROUTE_RUN_WITH + ". " + _ZONE_VIEW_RUN_WITH + ". " + _ZONE_EDITOR_RUN_WITH),
     VERSION_FILE: (
         "the version string only (session 116, parts 48 and 49): 2.0.0b1, for the pre-release v2.0.0-beta.1, where "
         "the accepted commit has 2.0.0a2. The beta name is a release designation, not a validation result. "
@@ -267,9 +292,10 @@ CHANGED_SINCE_ACCEPTED = {
         "the package's tests only; no run on any device with a camera or a model has used it"),
     "src/sentinel/web/dashboard.css": (
         "the dashboard's stylesheet, for " + _ZONE_VIEW + ". This file adds the rules of that list and of the layer "
-        "drawn over the live picture (shown only while Zones is pressed; the picture's own pixels are never changed), "
-        "and nothing else: every other rule is the accepted commit's",
-        _ZONE_VIEW_RUN_WITH),
+        "drawn over the live picture (shown only while Zones is pressed or the editor is open; the picture's own "
+        "pixels are never changed). Also " + _ZONE_EDITOR + "; this file adds the editor's rules (its panel, the "
+        "draft's own line, the corner handles). Nothing else: every other rule is the accepted commit's",
+        _ZONE_VIEW_RUN_WITH + ". " + _ZONE_EDITOR_RUN_WITH),
     "src/sentinel/web/dashboard.js": (
         "the Ask panel's conversation on the dashboard (session 116, part 52): the scroll event of a scroll that "
         "the page made itself is no longer taken for the reader's own scrolling. Before, when the conversation's "
@@ -280,7 +306,10 @@ CHANGED_SINCE_ACCEPTED = {
         "than shown was a later entry, and the incident filters count this run's list only, not the earlier runs' "
         "incidents listed below it. Revision 10 (beta.2 S3): " + _ZONE_VIEW + "; this file lays a layer over the "
         "picture's own box, measured again whenever the picture, its frame or the window changes size, and places "
-        "the server's numbers in it; it derives none, and it asks for a picture's marks only while Zones is pressed. "
+        "the server's numbers in it; it derives none, and it asks for a picture's marks only while Zones is pressed "
+        "or the editor is open. Also " + _ZONE_EDITOR + "; this file is the editor: it keeps the draft, sends it with "
+        "each picture's request, shows only the verdicts the device made for the draft as it is now, and sends the "
+        "save with the unlocked operator's key. "
         "Nothing else of the page is changed: its other texts, style, controls, updates and every other rule of the "
         "conversation's scrolling are the accepted commit's",
         "browser tests on the reference device only (headless Chromium with its own scroll anchoring switched off "
@@ -290,7 +319,7 @@ CHANGED_SINCE_ACCEPTED = {
         "focused, or a draft in it while in view), an update never moves the question box in the window: what grows "
         "above it is followed by the page's own scroll in the same task, what would shrink above it keeps its height "
         "while the question is being written; tested in headless Chromium and in WebKitGTK 2.52 (headless Weston) at a "
-        "desktop and a phone width, with synthetic status rows. " + _ZONE_VIEW_RUN_WITH),
+        "desktop and a phone width, with synthetic status rows. " + _ZONE_VIEW_RUN_WITH + ". " + _ZONE_EDITOR_RUN_WITH),
     "src/sentinel/incidents/signals.py": (
         "which observations may notify a channel (revision 10, S1/T2): every incident signal now says so itself "
         "(notifiable, with no default). A confirmed track's zone observation may; the scene model's own unconfirmed "
@@ -359,8 +388,11 @@ CHANGED_SINCE_ACCEPTED = {
         "recognition is paused, why, and lists nobody. Nothing else of the page is changed; and (beta.2 R7) each run lists and opens only the earlier runs of its own history: a run with face recognition or visual chat (their validation runs) only validation runs, every other run only monitoring runs, as each run's launch record says (launch.txt, history=; for an earlier revision's run, what that record already says); a folder without one is read as before, and the copies made before an upgrade are never read as a run. "
         "Revision 10 (beta.2 S3): " + _ZONE_VIEW + "; this file words the list, carries the configured zones in the "
         "page's own documents (zones; never the plain /status.json), and gives a live picture its marks in a header "
-        "(X-Zone-Marks, at most 8000 characters) only when the page asks for them (zones=1)",
-        _NOTIFY_RUN_WITH + ". " + _ZONE_VIEW_RUN_WITH),
+        "(X-Zone-Marks, at most 8000 characters) only when the page asks for them (zones=1). Also " + _ZONE_EDITOR + "; "
+        "this file serves the editor, reads what the next launch would start with, makes a picture's marks for the "
+        "draft its request carries, and takes the save (POST /zones: this page and the operator's key, as a feature "
+        "change; nothing of a request is echoed)",
+        _NOTIFY_RUN_WITH + ". " + _ZONE_VIEW_RUN_WITH + ". " + _ZONE_EDITOR_RUN_WITH),
     "src/sentinel/chat_evidence.py": (
         "which observations may notify a channel (revision 10, S1/T2): chat's recorded-fact answer about alerts "
         "names a withdrawn alert as withdrawn, not failed. It still reads a database of an earlier schema. With "
@@ -418,8 +450,9 @@ CHANGED_SINCE_ACCEPTED = {
         "for a dwell that a video stall reset (revision 10, beta.2 incident analytics). Revision 10 (beta.2 S3): "
         + _ZONE_VIEW + "; this file makes those numbers (the zones as saved; per frame, each published box with the "
         "point each enabled zone's rule tests and whether it is in the zone), without the diagnostic and without "
-        "OpenCV",
-        _DIAGNOSTIC_RUN_WITH + ". " + _ZONE_VIEW_RUN_WITH),
+        "OpenCV; for the zone editor it makes the same numbers for a draft list of zones, which no rule of the run "
+        "holds",
+        _DIAGNOSTIC_RUN_WITH + ". " + _ZONE_VIEW_RUN_WITH + ". " + _ZONE_EDITOR_RUN_WITH),
     "src/sentinel/incidents/entries.py": (
         "a new file: " + _ZONE_ENTRIES + ". This file derives those facts from the incident database, read only, "
         "and from what the running zone rules hold", _ENTRIES_RUN_WITH),
@@ -472,7 +505,8 @@ PACKAGE_FILES_CHANGED = {
                      "Validation runs' cases are kept apart from core monitoring's history, and the copies made "
                      "before an upgrade are never listed (beta.2 R7). The dashboard lists the zones a run started "
                      "with, says so when there is none, and Zones draws them and the point tested over the live "
-                     "picture (beta.2 S3). "
+                     "picture (beta.2 S3); Edit zones draws and saves zones for the next launch, kept in "
+                     "live.zones.json beside live.yaml (beta.2 S3). "
                      "Uninstall's two data choices: the data kept by default, or deleted with --delete-data after a "
                      "preview and DELETE typed, without python3-cryptography; purge needs no python3-cryptography",
     "README.md": "what revisions 6 to 10 changed: revision 10 is in development, not released; a launch never "
@@ -509,7 +543,10 @@ PACKAGE_FILES_CHANGED = {
                 "alone, history=validation with face recognition or visual chat), and the closing records line says "
                 "which later launches list its incidents. "
                 "The option --zone-overlay asks for the zone diagnostic for that launch only (check.sh takes it too): "
-                "the launch says so before START and launch.txt records it; without it nothing differs",
+                "the launch says so before START and launch.txt records it; without it nothing differs. "
+                "Beta.2 S3: the check and the launch say how many zones are enabled, say when no zone can alert "
+                "because none is enabled, and say when the zones are read from the dashboard's saved file "
+                "(live.zones.json); launch.txt records the counts and the source",
     "check.sh": "its description only: what the check covers for each feature (start.sh makes the checks), and "
                 "the option --zone-overlay",
     "configure.sh": "its description only: paths are shown by the feature that needs them (lib/beta.py)",
@@ -523,7 +560,9 @@ PACKAGE_FILES_CHANGED = {
     "templates/live.yaml": "the configuration written into a new data directory is core monitoring: no adapter, "
                            "the substream, zones explained (an edit takes effect at the next launch, and earlier "
                            "runs' incidents stay listed); the two optional features' lines are there as comments. "
-                           "An existing configuration is never overwritten and keeps what it enables",
+                           "An existing configuration is never overwritten and keeps what it enables. Beta.2 S3: "
+                           "its comments say that zones can also be drawn on the dashboard, where they are kept "
+                           "(live.zones.json, beside it) and that they then take the place of its own list",
     "lib/beta.py": "assets by feature: verify-assets and fetch-assets take --features and leave the files of a "
                    "feature that is not selected alone; configure shows each path under the feature that needs it "
                    "and no longer tells a core user to enroll. Uninstall's two data choices (beta.2 P3, E14): by "
@@ -535,9 +574,12 @@ PACKAGE_FILES_CHANGED = {
                    "interrupted deletion, and install refuses until it is finished or declined; --preview changes "
                    "nothing. Revision 10 (beta.2 E21): it also lists and deletes the diagnostic raw embedding captures "
                    "in the identity folder's raw-captures/ (the sealed capture and its interrupted write's temporary "
-                   "file in each capture's folder), keeps anything else there, and follows no link",
+                   "file in each capture's folder), keeps anything else there, and follows no link. Beta.2 S3: the "
+                   "zones saved from the dashboard (config/live.zones.json, and an interrupted save's temporary "
+                   "file) are listed and deleted with the configuration",
     "uninstall.sh": "its description and options only: the two data choices (--delete-data) and --preview; what it "
-                    "removes of the installation is unchanged (lib/beta.py)",
+                    "removes of the installation is unchanged (lib/beta.py); its description names the zones saved from the "
+                    "dashboard among the data (beta.2 S3)",
     "identity.sh": "purge no longer needs python3-cryptography (it deletes the gallery, its copies and the inbox's "
                    "photos by location and decrypts nothing); enroll, list and revoke still stop without it and now "
                    "name purge as the way to delete; its usage text names uninstall's --delete-data",
@@ -549,7 +591,8 @@ PACKAGE_FILES_CHANGED = {
                               "notification channels, the detector engine), face recognition's and visual chat's "
                               "only when the launch starts them; a record that does not name a feature refuses it. "
                               "For the full selection every line is what it was",
-    "lib/common.sh": "beta_features: what the configuration enables, read by the runtime's own `config validate`",
+    "lib/common.sh": "beta_features: what the configuration enables, read by the runtime's own `config validate`; "
+                     "its stop line also names the zones saved beside the configuration (beta.2 S3)",
     "lib/features.py": "the summary a launch prints of what it started is given what the launch asked for: a feature "
                        "that was not selected is said to be not selected, not unavailable, and core monitoring is "
                        "named first; for the full selection the summary is what it was. A launch with the zone "

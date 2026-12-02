@@ -63,6 +63,10 @@ def sentinel_data(world: World) -> tuple[list[Path], list[Path]]:
         builds / ".state.json.4242.tmp": "an interrupted state write",
         config / "device-artifacts.json": '{"schema": "sentinel-device-artifacts/2"}\n',
         config / ".live.yaml.4343.tmp": "an interrupted configuration write",
+        # beta.2 S3: the zones saved from the dashboard's editor (they describe the tester's home), and an
+        # interrupted save of them
+        config / "live.zones.json": '{"schema": "sentinel-zones/1", "saved_utc": "2026-12-02T00:00:00Z", "zones": []}\n',
+        config / ".live.zones.json.4343.tmp": "an interrupted save of the zones",
     }
     own = {
         data / "my notes.txt": "the tester's own notes",
@@ -82,7 +86,7 @@ def sentinel_data(world: World) -> tuple[list[Path], list[Path]]:
                builds / "engine-20261120T090000Z", builds / "refused-llama-20261121T090000Z.txt",
                builds / "state.json", builds / "lock", builds / ".state.json.4242.tmp",
                config / "live.yaml", config / "site.conf", config / "device-artifacts.json",
-               config / ".live.yaml.4343.tmp"]
+               config / ".live.yaml.4343.tmp", config / "live.zones.json", config / ".live.zones.json.4343.tmp"]
     return listed, list(own)
 
 
@@ -493,6 +497,20 @@ def test_an_interrupted_raw_capture_cleanup_needs_delete_typed_afresh_and_then_f
     assert finish.returncode == 0, said(finish)
     assert all(gone(path) for path in listed) and all(path.read_bytes() == data for path, data in own.items())
     assert not world.prefix.exists()
+
+
+def test_the_deletion_names_the_runtime_s_own_saved_zones_file() -> None:
+    """Beta.2 S3: the zones saved from the dashboard are the tester's data like the configuration beside them: the
+    standard-library helper names the file, and the temporary file of an interrupted save, as the runtime writes them
+    (sentinel.config.saved_zones_path, save_zones)."""
+    import inspect
+
+    from sentinel import config
+
+    name = config.saved_zones_path("live.yaml").name
+    text = (REPO / "packaging/beta-install/lib/beta.py").read_text()
+    assert name == "live.zones.json" and f'CONFIG_FILES = ("live.yaml", "{name}", "site.conf", "device-artifacts.json")' in text
+    assert 'f".{file.name}.{os.getpid()}.tmp"' in inspect.getsource(config.save_zones)  # the form _temporary() matches
 
 
 def test_the_deletion_names_the_runtimes_own_raw_capture_files() -> None:

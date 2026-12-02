@@ -11,6 +11,8 @@ models/
 known_faces/
 
 # ── Runtime artifacts / snapshots ──
+# zones saved from the dashboard's editor, beside a configuration file (beta.2 S3): never part of the repository
+*.zones.json
 alert_*.jpg
 intruder_*.jpg
 surv_*.jpg

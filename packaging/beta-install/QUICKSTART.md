@@ -267,8 +267,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod7d40906-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod7d40906-r10.tar.gz && cd sentinel-personal-beta-949da67-mod7d40906-r10
+sha256sum -c sentinel-personal-beta-949da67-modcf72594-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-modcf72594-r10.tar.gz && cd sentinel-personal-beta-949da67-modcf72594-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -288,7 +288,7 @@ against its own checksums before it does anything; never edit its files.
 | `<prefix>/assets/` | the model files, the llama.cpp build, the detector engine, the build notes | `fetch-assets.sh`, the builds |
 | `<prefix>/cache/` | the libraries' own caches and settings: pip's downloads, Ultralytics' settings, Matplotlib's font list, Keras' configuration, CUDA, torch and Hugging Face caches | every script that needs one |
 | `<prefix>/tmp/` | temporary files of the scripts and of what they start | every script that needs one |
-| `<data dir>/config/` | your settings and your device-artifacts record | `install.sh`, you |
+| `<data dir>/config/` | your settings, the zones you saved from the dashboard (`live.zones.json`) and your device-artifacts record | `install.sh`, you, the dashboard's zone editor |
 | `<data dir>/identity/` | your enrollment | you (section 6) |
 | `<data dir>/observe/` | one folder of records per run | `start.sh` |
 | `<data dir>/builds/` | one folder of records per guarded build | `guarded-build.sh` |
@@ -493,7 +493,9 @@ versions of the face libraries: if the Python environment is ever rebuilt with o
 `bash configure.sh` shows every path in use, under the feature that needs it, and whether it is there. Your settings
 are in `~/sentinel-beta-data/config/` and are never overwritten: `live.yaml` (your configuration) and `site.conf`
 (`bash configure.sh --set ENGINE=/abs/path` and the like, if an asset is somewhere else). Neither holds the camera
-address or a passphrase, and nothing in them is executed.
+address or a passphrase, and nothing in them is executed. The one file Sentinel itself writes there while it runs is
+`live.zones.json`, the zones you save from the dashboard's editor (below); a copy of your configuration is then both
+files.
 
 **`live.yaml` decides what a launch starts.** As the installer writes it, that is core monitoring, on the camera's
 **sub stream**. `check.sh` says what your file starts (`BETA_CHECK_PROFILE=`) and refuses a file whose notification
@@ -504,13 +506,31 @@ the camera's id.
 alert can occur, and the dashboard says so under the live picture: "Person tracking is active. No alert zones are
 configured." A zone is a polygon in fractions of the picture; a person is in it while the bottom centre of
 their box is. The file's own comments give an example. The whole view is a zone like any other, and only if you
-write it. **The dashboard shows the zones this run started with**, under the live picture, each as it is saved (its
+write it or add it in the editor (below). **The dashboard shows the zones this run started with**, under the live
+picture, each as this run loaded it (its
 corners, the point of a person's box its rule tests, whether it is enabled). **Zones**, above the picture, draws
 them over the live picture with each tracked person's box and the point tested, and says under the picture whether
 that point is in each zone: the rule's own numbers, placed on the picture itself at whatever size it is shown (a 4:3
 picture in a wide window has black bars beside it, which are not part of it). A box that reaches the bottom edge of
 the picture has its bottom centre on that edge, which is outside every zone that tests that point, the whole view
-included. Editing a zone
+included.
+
+**Drawing a zone on the dashboard (optional).** **Edit zones**, above the live picture, edits the zones *for the
+next launch* on the picture itself: **Draw a zone** and drag across the area (or **Add a box**, which needs no
+pointer), move its corners (drag them, or focus one and use the arrow keys, Shift for larger steps, or type the
+numbers), name it, and switch **Enabled from the next launch** on or off. **Add a whole-view zone** makes the whole
+view a zone: it is never assumed. While the editor is open the picture shows the draft, and the
+lines under the picture say what the zone rule *would* decide for each tracked person: the device's own answer for
+the draft, not an estimate of the page. **Save for the next launch** needs the operator's control key, as a feature
+switch does (unlock under Features; the key is in the run's `control-key` file and is new for each run). Saving
+never changes the run that is going: the dashboard lists **the zones active now (this run)** and, apart from them,
+**the zones for the next launch**, and says that they take effect when Sentinel is stopped and started again. What
+you save is kept in `live.zones.json` beside `live.yaml`, which is never rewritten. While that file exists its zones
+are the ones a launch starts with, whole, and the `zones:` list of `live.yaml` is not used: `check.sh` and `start.sh`
+say so, and how many are enabled. Delete the file (while Sentinel is stopped) to return to `live.yaml`'s list. From
+the page a saved zone can be disabled, not removed. A zone you did not touch keeps every setting and its rule
+revision; a zone you move or rename gets a new revision. An earlier revision of this package does not read
+`live.zones.json`: after going back to one, only `live.yaml`'s zones apply. Editing a zone
 changes its rule revision. The edit takes effect at the next launch, and every launch
 keeps its own incidents: the latest earlier ones are listed under **Earlier runs** on the dashboard, and each one's
 page names the rule revision it was seen under.
@@ -744,7 +764,7 @@ bash ~/sentinel-beta/package/uninstall.sh --delete-data --preview   # only show 
 |---|---|---|
 | `uninstall.sh` | the package, the Python environment, the assets, `cache/`, `tmp/`, the installer's two record files; then the prefix itself if nothing else is in it | your data directory, and anything in the prefix that the installer did not make |
 | `uninstall.sh --keep-assets` | the same, without the assets | the assets (the downloads and both builds), and a small `uninstall.sh` in the prefix to remove them later |
-| `uninstall.sh --delete-data` | the same, and in your data directory: the enrollment (sealed gallery, its copies, the inbox's photos, the audit log), any diagnostic raw embedding capture (`identity/raw-captures/`, made only by a validation run with `--face-capture-raw`; the launcher never makes one), every run's records (incidents, their pictures, launch and guard records), the build records, the configuration and settings, the device-artifacts record | anything in the data directory that Sentinel did not make (listed by name), and copies, exports, backups or delivered notifications outside it |
+| `uninstall.sh --delete-data` | the same, and in your data directory: the enrollment (sealed gallery, its copies, the inbox's photos, the audit log), any diagnostic raw embedding capture (`identity/raw-captures/`, made only by a validation run with `--face-capture-raw`; the launcher never makes one), every run's records (incidents, their pictures, launch and guard records), the build records, the configuration and settings, the zones saved from the dashboard, the device-artifacts record | anything in the data directory that Sentinel did not make (listed by name), and copies, exports, backups or delivered notifications outside it |
 
 It removes only what the installer's own record names, and refuses while anything from the installation runs.
 **By default your data directory is kept**, unchanged, and its place is shown: for an upgrade or a reinstall. With

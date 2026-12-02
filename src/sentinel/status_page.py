@@ -170,6 +170,18 @@ from .incidents.snapshots import SNAPSHOT_DIR, SnapshotPolicy, file_name as snap
 from .live_preview import STREAM_WAIT_S, LivePreview, PreviewPicture, frame_facts, parse_token, time_label
 from .rules.scene_hazard import FIRE_SMOKE_CANDIDATE, HazardCandidate
 from .rules.zones import ZONE_KINDS, ZoneObservation
+from .config import (
+    ConfigError,
+    ZonesProblem,
+    compose_zones,
+    load_with_zones,
+    saved_zones_path,
+    zones_digest,
+    zones_folder_problem,
+)
+from .config import save_zones
+from .zone_overlay import frame_token
+from .zone_overlay import saved as saved_zones
 from .chat_evidence import guide_answer, recorded_answer
 from .scene.chat import ADVISORY, CHAT_MAX_BODY, CHAT_MAX_QUESTION, ChatRequestError, parse_chat_request
 from .scene.chat_routing import GUIDES, HISTORY, VISUAL, Route, route
@@ -223,18 +235,36 @@ LIVE_FRAME_PATH = "/live/frame"  # D75: the player's pictures, one per request (
 ZONE_MARKS_HEADER = "X-Zone-Marks"
 ZONE_MARKS_MAX = 8000  # characters; people beyond it are left out and counted ("more")
 ZONE_MARKS_WAIT_S = 0.15  # the longest a picture waits for its own frame's tracking result (zone_overlay.MARKS_WAIT_S)
+# Beta.2 S3, the editor: POST /zones saves the editor's list as the zones of the next launch (config.save_zones: a
+# file beside the configuration file, which is never written). It needs what the feature controls need (this page,
+# the operator's key) and exists only with them. A run never changes the zones it started with. While the editor is
+# open, a picture's request can carry its draft (ZONE_DRAFT_HEADER: JSON {"n": the draft's number, "zones": the list
+# as POST /zones takes it}); the marks are then made for the draft, by the same functions, and carry that number and
+# what the zone validator says of the draft. Nothing of a draft is kept.
+ZONES_PATH = "/zones"
+ZONES_MAX_BODY = 32768
+ZONE_DRAFT_HEADER = "X-Zone-Draft"
+ZONE_DRAFT_MAX = 9000
+ZONE_SAVES_PER_MINUTE = 20
 ZONES_NONE = "Person tracking is active. No alert zones are configured."  # the decision's sentence, as the page reads
 TRACKING_ACTIVE, NO_ZONES = "Person tracking is active.", "No alert zones are configured."
 TRACKING_WAS = "Person tracking was active at the last report."  # once the page is not current (D71)
 ZONE_POINTS = {"bottom_center": "the bottom centre of a person's box (the foot point)",
                "center": "the centre of a person's box"}
-ZONES_NOTE = ("These are the zones this run started with, as they are saved: corners in fractions of the picture, x to "
-              "the right, y downwards. A zone's rule counts a person while the point it tests is inside the polygon, "
+ZONES_NOTE = ("These are the zones this run loaded when it started; they do not change while it runs. Corners are in "
+              "fractions of the picture, x to the right, y downwards. A zone's rule counts a person while the point it tests is inside the polygon, "
               "on frames the person was detected on, once the track is confirmed, and during the zone's schedule if "
               "it has one. A box that reaches the bottom edge of the picture has its bottom centre on that edge, "
               "which is outside every zone that tests that point, the whole view included.")
 ZONES_SHOW = ("Zones, above the picture, draws them over the live picture with each tracked person's box and the "
               "point tested, placed by the same fractions at whatever size the picture is shown.")
+ZONES_NEXT_SAME = "Next launch: the same zones as now."
+ZONES_NEXT_LATER = ("This run keeps the zones it started with; the zones below take effect the next time Sentinel is "
+                    "launched (stop it, then start it again).")
+ZONE_EDGE_NOTE = ("A person whose box is cut off by the bottom edge of the picture is in no zone that tests the bottom "
+                  "centre, the whole view included: keep a zone's lower edge above the picture's.")
+ZONE_NO_REMOVE = ("A zone that is saved cannot be removed here: disable it, or redraw and rename it. To start again from "
+                  "the configuration file's own zones, delete the saved zones file while Sentinel is stopped.")
 MAX_STREAM_REQUESTS = 4  # live picture requests at once, for every viewer together (each holds one connection)
 PAGE_CURRENT_S = 5  # current claims are shown only this long after the browser shows the page (D71; CSS only)
 PREVIEW_OFF = {"enabled": False, "state": "off",
@@ -1268,10 +1298,10 @@ def _clock(stamp: object, *, date: bool = False) -> str:
         return _e(None)
     try:
         when = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-    except ValueError:
+        if when.tzinfo is not None:
+            when = when.astimezone(timezone.utc)  # (a time at the calendar's edge cannot be moved: shown as stored)
+    except (ValueError, OverflowError):
         return f"<span class=mono>{_e(stamp)}</span>"
-    if when.tzinfo is not None:
-        when = when.astimezone(timezone.utc)
     text = when.strftime("%Y-%m-%d %H:%M:%S" if date else "%H:%M:%S") + f".{when.microsecond // 1000:03d} UTC"
     return f'<time datetime="{_e(stamp)}">{text}</time>'
 
@@ -2019,6 +2049,124 @@ def _live_frame(view: Mapping[str, Any] | None) -> str:
             f"{icon('clock')}<span></span></figcaption></figure>")
 
 
+class ZoneStore:
+    """Beta.2 S3: the zones the next launch would start with, as they are on disk now (the configuration file's own
+    list, or the dashboard's saved file in its place), the editor's drafts composed from them, and its saves. The
+    list on disk is read again only when one of the two files changed. Thread-safe."""
+
+    def __init__(self, config_path: Path, running: Any, *, now: Callable[[], datetime] | None = None) -> None:
+        self._path = Path(config_path)
+        self._running = zones_digest(running)
+        self._now = now or (lambda: datetime.now(timezone.utc))
+        self._lock = threading.Lock()
+        self._read: tuple[Any, dict[str, Any]] | None = None  # (the two files' signature, what was read)
+        self._drafts: dict[str, dict[str, Any]] = {}
+        self._saves: deque[float] = deque(maxlen=ZONE_SAVES_PER_MINUTE)
+
+    def _signature(self) -> tuple[Any, ...]:
+        out = []
+        # the configuration file as the loader reads it (through a link, if it is one); the saved file itself
+        for path, follow in ((self._path, True), (saved_zones_path(self._path), False)):
+            try:
+                info = os.stat(path, follow_symlinks=follow)
+                out.append((info.st_ino, info.st_size, info.st_mtime_ns))
+            except OSError:
+                out.append(None)
+        return tuple(out)
+
+    def next(self) -> dict[str, Any]:
+        """What the next launch would start with: {"state": "ok", "zones": the ZoneConfigs, "base": their digest,
+        "source": "saved_file" or "configuration", "file", "saved_utc", "own": how many zones the configuration file
+        itself lists, "differs": whether they are not this run's, "folder": why nothing can be saved there, or
+        None}, or {"state": "problem", "problem": why it cannot be read}."""
+        signature = self._signature()
+        with self._lock:
+            view = self._read[1] if self._read is not None and self._read[0] == signature else None
+        if view is None:
+            try:
+                loaded = load_with_zones(self._path)
+            except ConfigError as exc:
+                view = {"state": "problem", "problem": "; ".join(exc.problems)[:300]}
+            else:
+                base = zones_digest(loaded.config.zones)
+                view = {"state": "ok", "zones": tuple(loaded.config.zones), "base": base,
+                        "source": "saved_file" if loaded.saved is not None else "configuration",
+                        "file": saved_zones_path(self._path).name, "configuration": self._path.name,
+                        "saved_utc": None if loaded.saved is None else loaded.saved.saved_utc,
+                        "own": len(loaded.own), "differs": base != self._running}
+            with self._lock:
+                self._read = (signature, view)
+                self._drafts.clear()  # composed from the list that was on disk before
+        if view["state"] != "ok":
+            return view
+        return {**view, "folder": zones_folder_problem(self._path.parent)}  # judged anew each time: it can be put right
+
+    def draft(self, text: str) -> dict[str, Any]:
+        """A draft as a picture's request carries it: {"n": its number, "zones": the composed list, or None,
+        "problem": what the validator says, or None}. Composed once for each text (the last few are kept)."""
+        with self._lock:
+            known = self._drafts.get(text)
+        if known is not None:
+            return known
+        out: dict[str, Any] = {"n": None, "zones": None, "problem": "the draft could not be read"}
+        try:
+            if len(text) > ZONE_DRAFT_MAX:
+                raise ValueError
+            request = json.loads(text)
+            if (not isinstance(request, dict) or set(request) != {"n", "zones"} or isinstance(request["n"], bool)
+                    or not isinstance(request["n"], int) or not 0 <= request["n"] < 2**31):
+                raise ValueError
+            out["n"] = request["n"]
+            current = self.next()
+            if current["state"] != "ok":
+                out["problem"] = "the zones for the next launch cannot be read now"
+            else:
+                out.update(zones=compose_zones(current["zones"], request["zones"]), problem=None)
+        except ZonesProblem as exc:
+            out["problem"] = exc.reason
+        except (ValueError, RecursionError):
+            pass
+        with self._lock:
+            if len(self._drafts) >= 4:
+                self._drafts.pop(next(iter(self._drafts)))
+            self._drafts[text] = out
+        return out
+
+    def save(self, request: object) -> tuple[int, dict[str, Any]]:
+        """POST /zones' answer for a request that came from this page with the operator's key."""
+        if (not isinstance(request, dict) or set(request) != {"base", "zones"} or not isinstance(request["base"], str)
+                or len(request["base"]) > 64):
+            return 400, {"state": "invalid", "reason": "exactly the list's base and the zones are expected"}
+        now = time.monotonic()
+        with self._lock:
+            if len(self._saves) == ZONE_SAVES_PER_MINUTE and now - self._saves[0] < 60.0:
+                return 429, {"state": "busy", "reason": f"at most {ZONE_SAVES_PER_MINUTE} saves a minute"}
+            self._saves.append(now)
+        saved_utc = self._now().astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        try:
+            result = save_zones(self._path, request["base"], request["zones"], saved_utc=saved_utc)
+        except ZonesProblem as exc:
+            if exc.conflict:
+                with self._lock:
+                    self._read = None  # the answer carries what is on disk now, as the save itself just read it
+                return 409, {"state": "changed", "reason": exc.reason, "next": zones_next_document(self.next())}
+            if exc.device:  # the request was in order: the device could not save it here, now
+                return 503, {"state": "error", "reason": exc.reason}
+            return 400, {"state": "invalid", "reason": exc.reason}
+        except Exception:  # noqa: BLE001 - never show exception text
+            return 500, {"state": "error", "reason": "the zones could not be saved; nothing was changed"}
+        return 200, {"state": result["state"], "next": zones_next_document(self.next())}
+
+
+def zones_next_document(view: Mapping[str, Any]) -> dict[str, Any]:
+    """``ZoneStore.next`` for the page's documents: plain numbers, labels and the zones' own names."""
+    if view.get("state") != "ok":
+        return {"state": "problem", "problem": view.get("problem")}
+    return {**{key: view[key] for key in ("state", "base", "source", "file", "configuration", "saved_utc", "own",
+                                           "differs", "folder")},
+            "zones": saved_zones(view["zones"])}
+
+
 def _zone_row(zone: Mapping[str, Any]) -> str:
     """One configured zone as it is saved; its polygon and tested point are also data, for the page's own drawing."""
     polygon = zone.get("polygon") or []
@@ -2045,7 +2193,7 @@ def _zones(view: Mapping[str, Any] | None, live: Mapping[str, Any], preview: Map
     shows nothing of zones and has no Zones button."""
     if view is None:
         return ""
-    head = f"<h3>{icon('scan')}Alert zones</h3>"
+    head = f"<h3>{icon('scan')}Alert zones: active now (this run)</h3>"
     if view.get("state") != "running":
         why = ("The zones are listed once the runtime is running." if view.get("state") == "starting"
                else "The zones cannot be read from the runtime now.")
@@ -2073,6 +2221,84 @@ def _zones(view: Mapping[str, Any] | None, live: Mapping[str, Any], preview: Map
     return (f"{head}<p class=zone-lead data-zones={len(zones)} data-enabled={enabled}>{lead}</p>"
             + (f"<ul class=zone-list>{rows}</ul>" if rows else "")
             + f"<p class=note>{_e(ZONES_NOTE)}{show}</p>")
+
+
+ZONE_EDITOR_OFF = {
+    "no_controls": ("Zones can be changed from this page only in a run with the operator's feature controls "
+                    "(sentinel run --feature-controls; the package's launcher starts every run with them)."),
+    "problem": "Zones cannot be changed from this page until the zones for the next launch can be read.",
+}
+
+
+def _zones_next(view: Mapping[str, Any] | None) -> str:
+    """Beta.2 S3: the zones the next launch would start with, apart from this run's, with whether and why they differ;
+    and, for the editor, that list as data (the editor reads it once, when it is opened). Empty without a zone store."""
+    following = (view or {}).get("next")
+    if not following:
+        return ""
+    head = f"<h3>{icon('clock')}Alert zones: for the next launch (not active now)</h3>"
+    editor = (view or {}).get("editor")
+    if following.get("state") != "ok":
+        return (f"{head}<p class=note><strong>The zones for the next launch cannot be read:</strong> "
+                f"{_e(following.get('problem'))}. A launch is refused until this is corrected.</p>"
+                f'<div id=zone-draft-source hidden data-editor="problem"></div>')
+    zones = following.get("zones") or []
+    running = {zone.get("zone_id"): zone.get("revision") for zone in (view or {}).get("zones") or []}
+    source = ""
+    if following.get("source") == "saved_file":
+        source = (f"<p class=note>Zones are read from <span class=mono>{_e(following.get('file'))}</span>, written by "
+                  f"this page (last at {_clock(following.get('saved_utc'), date=True)}); the zones: list of "
+                  f"<span class=mono>{_e(following.get('configuration'))}</span> ({_e(following.get('own'))} listed) is "
+                  "not used while that file exists.</p>")
+    rows = ""
+    for zone in zones:
+        known = running.get(zone.get("zone_id"))
+        change = "same as now" if known == zone.get("revision") else "changed" if known is not None else "new"
+        state = _badge("off", "Next launch: enabled" if zone.get("enabled") else "Next launch: disabled",
+                       glyph="clock" if zone.get("enabled") else None)
+        corners = " ".join(f"({x!r}, {y!r})" for x, y in zone.get("polygon") or [])
+        rows += (f'<li class=zone-next data-key="next-{_e(zone.get("zone_id"))}"><span class=zone-name><strong>'
+                 f"{_e(zone.get('zone_id'))}</strong>{state}<span class=muted>{_e(change)} · revision "
+                 f"{_e(zone.get('revision'))}</span></span><span class='mono zone-corners'>corners (x, y): "
+                 f"{_e(corners)}</span></li>")
+    if following.get("differs"):
+        enabled = sum(1 for zone in zones if zone.get("enabled"))
+        lead = (f"<p class=zone-lead>{_e(f'{len(zones)} zone' + ('' if len(zones) == 1 else 's'))} saved for the next "
+                f"launch, {_e(enabled)} enabled. {_e(ZONES_NEXT_LATER)}</p>"
+                + (f"<ul class=zone-list>{rows}</ul>" if rows else ""))
+    else:
+        lead = f"<p class=zone-lead>{_e(ZONES_NEXT_SAME)}</p>"
+    if editor == "on":
+        how = "<span class=js-only>Edit zones, above the picture, changes the zones for the next launch.</span>"
+    elif editor == "folder":
+        how = _e(f"Zones cannot be saved from this page: {following.get('folder')}.")
+    else:
+        how = _e(ZONE_EDITOR_OFF.get(editor, ZONE_EDITOR_OFF["problem"]))
+    draft = [{key: zone.get(key) for key in ("zone_id", "enabled", "anchor", "polygon")} for zone in zones]
+    return (f"{head}{lead}{source}<p class=note>{how}</p>"
+            f'<div id=zone-draft-source hidden data-editor="{_e(editor)}" data-base="{_e(following.get("base"))}" '
+            f'data-zones="{_e(json.dumps(draft))}"></div>')
+
+
+def _zone_editor() -> str:
+    """Beta.2 S3: the editor's own part of the page, outside every region (an update never replaces it or what the
+    tester typed): shown by the script when Edit zones is pressed. The zones are drawn on the live picture above."""
+    return f"""<div id=zone-editor class="zone-editor js-only" role=group aria-labelledby=h-zone-editor hidden>
+<h3 id=h-zone-editor tabindex=-1>{icon("scan")}Edit the zones for the next launch</h3>
+<p class=note>Draw and adjust on the live picture above. Nothing here changes this run: saved zones take effect the next time Sentinel is launched. While this is open, the picture shows this draft, not the zones that are active now, and the lines under the picture say what the zone rule would decide for it; they follow the draft while the picture is in view.</p>
+<div class="row zone-new"><button type=button class=ghost id=zone-draw aria-pressed=false>{icon("scan")}Draw a zone</button><button type=button class=ghost id=zone-add-box>Add a box</button><button type=button class=ghost id=zone-add-whole>Add a whole-view zone</button><span class=muted id=zone-count></span></div>
+<fieldset class=zone-pick id=zone-pick><legend>Zone to edit</legend><p class=muted id=zone-pick-empty>No zone yet. Press Draw a zone and drag on the picture, or press Add a box. No zone is needed for tracking: a zone only adds alerts.</p><div id=zone-pick-list></div></fieldset>
+<div id=zone-fields class=zone-fields hidden>
+<label for=zone-name>Name <span class=muted>(letters, digits, dots, hyphens, underscores; at most 32)</span></label>
+<div class=field><input id=zone-name type=text maxlength=32 autocomplete=off spellcheck=false></div>
+<label class=zone-enabled><input type=checkbox id=zone-enabled> Enabled from the next launch</label>
+<fieldset class=zone-corners-edit><legend id=zone-corners-legend>Corners, as fractions of the picture (x to the right, y downwards)</legend><div id=zone-corner-list></div></fieldset>
+<div class=row><button type=button class=ghost id=zone-undo>Undo changes to this zone</button><button type=button class=ghost id=zone-remove>Remove this new zone</button></div>
+</div>
+<p class=note>{_e(ZONE_EDGE_NOTE)} {_e(ZONE_NO_REMOVE)}</p>
+<p id=zone-editor-note class=zone-editor-note role=status></p>
+<div class="row zone-actions"><button type=button class=button id=zone-save>{icon("check")}Save for the next launch</button><button type=button class=ghost id=zone-reload hidden>Load the saved zones</button><button type=button class=ghost id=zone-unlock data-open-settings=features hidden>Open Features to unlock</button><button type=button class=ghost id=zone-close>Close</button><button type=button class=ghost id=zone-discard hidden>Discard changes and close</button></div>
+</div>"""
 
 
 def _picture_size(shown: Mapping[str, Any], picture: Mapping[str, Any] | None) -> str:
@@ -2511,6 +2737,7 @@ def status_regions(status: Mapping[str, Any], *, theme: Look | str | None = None
         "live-facts": _live_facts(view),
         "caps": _capabilities(live, components, running),
         "zones": _zones(status.get("zones"), live, view),  # beta.2 S3
+        "zones-next": _zones_next(status.get("zones")),
         "incidents-meta": (f"<span class=muted data-loaded={len(recent)}>{_e(incidents.get('unresolved'))} unresolved "
                            f"in {'the' if earlier is None else 'this run' + chr(39) + 's'} database; the latest "
                            f"{len(recent)} of at most {MAX_INCIDENTS} are loaded here</span>"),
@@ -2636,15 +2863,17 @@ def render_html(status: Mapping[str, Any], *, theme: Look | str | None = None,
 {NOSCRIPT}
 <main class=board id=board>
 <section id=live class="panel live" aria-labelledby=h-live>
-<div class=phead><h2 id=h-live>{icon("video")}Live view</h2><div class=tools><div class="segs view-size js-only" role=group aria-label="Picture size in this browser"><button type=button class=seg data-view=fit aria-pressed=true>{icon("fit")}Fit</button><button type=button class=seg data-view=actual aria-pressed=false>{icon("actual")}Actual size</button></div>{f'<button type=button class="ghost js-only" id=zones-toggle aria-pressed=false aria-controls=zone-readout>{icon("scan")}<span>Zones</span></button>' if status.get("zones") is not None and (view or {}).get("enabled") else ""}<button type=button class="ghost js-only" id=focus-toggle aria-pressed=false>{icon("expand")}<span>Focus</span></button></div></div>
+<div class=phead><h2 id=h-live>{icon("video")}Live view</h2><div class=tools><div class="segs view-size js-only" role=group aria-label="Picture size in this browser"><button type=button class=seg data-view=fit aria-pressed=true>{icon("fit")}Fit</button><button type=button class=seg data-view=actual aria-pressed=false>{icon("actual")}Actual size</button></div>{f'<button type=button class="ghost js-only" id=zones-toggle aria-pressed=false aria-controls=zone-readout>{icon("scan")}<span>Zones</span></button>' if status.get("zones") is not None and (view or {}).get("enabled") else ""}{f'<button type=button class="ghost js-only" id=zones-edit aria-expanded=false aria-controls=zone-editor>{icon("sliders")}<span>Edit zones</span></button>' if (status.get("zones") or {}).get("next") and (view or {}).get("enabled") else ""}<button type=button class="ghost js-only" id=focus-toggle aria-pressed=false>{icon("expand")}<span>Focus</span></button></div></div>
 <div id=player-state class=player-state role=status></div>
 <div class="report live-report" data-region=live-head>{regions["live-head"]}</div>
 <div id=frame data-live={"on" if (view or {}).get("enabled") else "off"} data-token="{_e(chat_token)}" data-stale-after-ms="{_e(((view or {}).get("bounds") or {}).get("stale_after_ms") or 2000)}">{_live_frame(view)}</div>
 <details class="tech js-only" id=d-delivery><summary>{icon("chevron", "ic chev")}Picture delivery in this browser</summary><div class=body><dl id=player-facts class="facts player-facts" hidden></dl><p class=note>Measured here, from the pictures this page has shown; never sent anywhere.</p></div></details>
 <p id=zone-readout class="zone-readout js-only" hidden></p>
+{_zone_editor() if (status.get("zones") or {}).get("next") and (view or {}).get("enabled") else ""}
 <div class="report live-report" data-region=live-facts>{regions["live-facts"]}</div>
 <div class=report data-region=caps>{regions["caps"]}</div>
 <div class="report zones" data-region=zones>{regions["zones"]}</div>
+<div class="report zones" data-region=zones-next>{regions["zones-next"]}</div>
 </section>
 <section id=faces class="panel faces" aria-labelledby=h-faces>
 <div class=phead><h2 id=h-faces>{icon("scan")}Recognition</h2></div>
@@ -3053,6 +3282,7 @@ class StatusServer:
         evidence: Callable[[], Any] | None = None,
         runs: RunRecords | None = None,
         zones: Callable[[], Any] | None = None,
+        zone_store: ZoneStore | None = None,
     ) -> None:
         if host != LOOPBACK_HOST:
             raise ValueError(f"the status page binds {LOOPBACK_HOST} only")
@@ -3077,6 +3307,8 @@ class StatusServer:
         # None while it is starting. None here: the page shows nothing of zones (its region stays empty, and it has
         # no Zones button), and a picture never carries marks.
         self._zones = zones
+        # beta.2 S3, the editor: what the next launch would start with, and where the page's saves go (config.save_zones)
+        self._zone_store = zone_store if zones is not None else None
         self._earlier_lock = threading.Lock()
         self._earlier: tuple[tuple[tuple[Any, ...], ...], dict[str, Any]] | None = None  # (signature, view)
         self._now = now
@@ -3125,19 +3357,38 @@ class StatusServer:
             return None
         try:
             view = self._zones()
-            return {"state": "starting", "zones": []} if view is None else {"state": "running", "zones": view.saved()}
+            out = {"state": "starting", "zones": []} if view is None else {"state": "running", "zones": view.saved()}
         except Exception:  # noqa: BLE001 - never show exception text
-            return {"state": "unavailable", "zones": []}
+            out = {"state": "unavailable", "zones": []}
+        if self._zone_store is not None:
+            try:
+                following = zones_next_document(self._zone_store.next())
+            except Exception:  # noqa: BLE001 - never show exception text
+                following = {"state": "problem", "problem": "the configuration's folder cannot be read"}
+            # the editor: only with the operator's key (the feature controls), a list that reads, a folder to save in
+            editor = ("problem" if following["state"] != "ok" else "no_controls" if self._control_key is None
+                      else "folder" if following.get("folder") else "on")
+            out = {**out, "next": following, "editor": editor}
+        return out
 
-    def zone_marks(self, frame: Any) -> str | None:
+    def zone_marks(self, frame: Any, draft: str | None = None) -> str | None:
         """Beta.2 S3: the marks of a picture of ``frame`` as the ZONE_MARKS_HEADER's value (JSON, ASCII, at most
-        ZONE_MARKS_MAX characters: people that do not fit are left out and counted), or None when there are none."""
+        ZONE_MARKS_MAX characters: people that do not fit are left out and counted), or None when there are none.
+        ``draft`` (the editor's, ZONE_DRAFT_HEADER): the people are tested against that list instead of the run's
+        zones, and the marks carry its number and what the validator says of it ("draft"); a draft that is not valid
+        gets no verdicts, and one without a tracking result still gets its answer ("none")."""
         if self._zones is None:
             return None
         try:
             view = self._zones()
+            drafted = None if draft is None or self._zone_store is None else self._zone_store.draft(draft)
+            zones = None if drafted is None else (drafted["zones"] if drafted["zones"] is not None else ())
             # the live view takes a frame before the tracker has processed it: wait a moment for its own result
-            marks = None if view is None else view.marks(frame, wait_s=ZONE_MARKS_WAIT_S)
+            marks = None if view is None else view.marks(frame, wait_s=ZONE_MARKS_WAIT_S, zones=zones)
+            if drafted is not None:
+                marks = {**(marks or {"frame": frame_token(frame), "own": False, "lag_ms": 0, "people": [], "more": 0,
+                                      "none": True}),
+                         "draft": {"n": drafted["n"], "problem": drafted["problem"]}}
             if marks is None:
                 return None
             people = list(marks["people"])
@@ -3477,7 +3728,8 @@ class _Handler(BaseHTTPRequestHandler):
                                  "stale_after_ms": stale_after_ms})
             else:
                 picture = answer.picture
-                marks = self.page.zone_marks(picture.frame) if with_zones else None
+                draft = self.headers.get(ZONE_DRAFT_HEADER) if with_zones else None
+                marks = self.page.zone_marks(picture.frame, draft) if with_zones else None
                 self._send(200, "image/jpeg", picture.jpeg, extra={
                     "X-Frame": picture.token, "X-Frame-Ingest": frame_facts(picture.frame)["ingest_utc"],
                     "X-Frame-Age-Ms": str(answer.age_ms), "X-Frame-Size": f"{picture.width}x{picture.height}",
@@ -3512,11 +3764,14 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802 - the chat route (D74) and the feature controls (D99) only
         path = urlsplit(self.path).path
-        if path not in (CHAT_PATH, CHAT_HOLD_PATH, FEATURES_PATH, UNLOCK_PATH):
+        if path not in (CHAT_PATH, CHAT_HOLD_PATH, FEATURES_PATH, UNLOCK_PATH, ZONES_PATH):
             self._refuse()
             return
         if not self._host_allowed():
             self._send(421, "text/plain; charset=utf-8", b"misdirected request\n")
+            return
+        if path == ZONES_PATH:
+            self._zones_post()
             return
         if path == CHAT_HOLD_PATH:
             self._chat_hold()
@@ -3554,6 +3809,50 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(*(answer if answer is not None else service.ask(question)))
         except Exception:  # noqa: BLE001 - never show exception text
             self._json(500, {"state": "error", "reason": "the question could not be taken"})
+
+    def _zones_post(self) -> None:
+        """Beta.2 S3: POST /zones saves the editor's list as the zones of the next launch. As a feature change, it
+        must come from this page and carry the operator's key (the same key, the same count of wrong keys and the same
+        lock); without the feature controls there is no such route. The body is read before any refusal that follows
+        its size check (a refusal with an unread body can reach the page as a broken connection). Nothing of a
+        request is echoed: a refusal's words are the zone validator's own. This run's zones are never changed."""
+        page = self.page
+        if page._control_key is None or page._zone_store is None:
+            self._json(404, {"state": "off", "reason": "zones are saved from this page only in a run with the "
+                                                       "operator's feature controls (--feature-controls)"})
+            return
+        controls = page.feature_controls()
+        length = self.headers.get("Content-Length", "")
+        length = int(length) if length.isascii() and length.isdigit() and len(length) <= 9 else None
+        problem = ((411, {"state": "invalid", "reason": "a Content-Length is required"}) if length is None
+                   else self._chat_request_problem(max_body=ZONES_MAX_BODY))
+        body = self.rfile.read(length) if length is not None and length <= ZONES_MAX_BODY else b""
+        if problem is not None:
+            if controls is not None:
+                controls.refused("not_this_page")
+            self._json(*problem)
+            return
+        verdict = page.check_key(self.headers.get(CONTROL_HEADER, "").encode("latin-1", "replace"))
+        if verdict != "ok":
+            if controls is not None:
+                controls.refused("locked" if verdict == "locked" else "wrong_key")
+            wait = page.controls_view()["locked_s"]
+            if verdict == "locked":
+                self._json(429, {"state": "locked", "reason": f"too many wrong keys: controls are locked for {wait} s"})
+            else:
+                self._json(403, {"state": "refused", "reason": "the control key is not this run's"})
+            return
+        try:
+            request = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError, RecursionError):
+            request = None
+        try:
+            code, document = page._zone_store.save(request)
+        except Exception:  # noqa: BLE001 - never show exception text
+            code, document = 500, {"state": "error", "reason": "the zones could not be saved; nothing was changed"}
+        if code == 400 and controls is not None:
+            controls.refused("invalid")
+        self._json(code, document)
 
     def _control(self, path: str) -> None:
         """D99: POST /features/unlock (checks the key) and POST /features (one change). Each must come from this page

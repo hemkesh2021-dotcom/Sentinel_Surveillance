@@ -7,7 +7,8 @@
 # Removes only what the installer's own record (<prefix>/install-manifest.txt) names: the package, its Python
 # environment, its model files and builds (unless --keep-assets), the libraries' caches and temporary files
 # (<prefix>/cache and <prefix>/tmp, in both forms) and its two record files. Nothing else in the prefix. No sudo.
-# Your data directory (configuration, the device-artifacts record, enrollment, run and build records), two choices:
+# Your data directory (configuration, the zones saved from the dashboard, the device-artifacts record, enrollment,
+# run and build records), two choices:
 #   - by default it is KEPT, unchanged, and its place is shown (for an upgrade or a reinstall);
 #   - --delete-data also DELETES the Sentinel data in it, after showing every item it would delete and everything it
 #     keeps (what Sentinel did not make), and only when you type DELETE (--yes never answers it). The items are found

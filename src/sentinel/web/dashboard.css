@@ -277,7 +277,44 @@ html[data-focus=live] .live .frame img, html[data-focus=live] .live .frame canva
 .zone-readout[hidden] { display: none; }
 .zone-readout span { display: block; }
 .zone-source { color: var(--muted); }
+/* Beta.2 S3, the editor: the draft is drawn in the same layer (told apart from the run's zones by its own dashes,
+   its colour and "(draft)" in its name; the zone being edited has the thicker line), and the selected zone's corners
+   are buttons laid over the picture's own box, each with a 44 px area around its dot, for a finger as for a pointer.
+   While a zone is being drawn the whole box takes the pointer; otherwise only the corners do. */
+.zone-shape.zone-draft { fill: rgb(92 225 255 / .14); stroke: #5ce1ff; stroke-dasharray: 10 5; }
+.zone-shape.zone-draft.selected { stroke-width: 3.5; }
+.zone-shape.zone-draft[data-enabled="0"] { fill: none; stroke-dasharray: 3 6; }
+.zone-handles { position: absolute; pointer-events: none; }
+.zone-handles.drawing { pointer-events: auto; cursor: crosshair; touch-action: none; }
+.zone-handle { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; padding: 0; border: 0;
+  background: none; pointer-events: auto; touch-action: none; cursor: grab; }
+.zone-handle::after { content: ""; position: absolute; left: 15px; top: 15px; width: 10px; height: 10px;
+  border-radius: 50%; background: #fff; border: 2px solid #000; }
+.zone-handle:focus-visible { outline: none; }
+.zone-handle:focus-visible::after { left: 12px; top: 12px; width: 16px; height: 16px; background: #5ce1ff; }
+.zone-editor { display: grid; gap: 10px; margin-top: 12px; padding: 14px 16px; border-radius: var(--radius-m);
+  background: var(--sunken); border: 1px solid var(--deep-clear, var(--line)); }
+.zone-editor[hidden] { display: none; }
+.zone-editor h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 1rem; }
+.zone-editor .note { margin: 0; }
+.zone-pick { display: grid; gap: 6px; margin: 0; padding: 8px 12px; border: 1px solid var(--line);
+  border-radius: var(--radius-s); }
+.zone-pick legend, .zone-corners-edit legend { padding: 0 6px; color: var(--muted); font-size: .86rem; }
+.zone-pick p { margin: 0; }
+.zone-pick-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 3px 0; }
+.zone-fields { display: grid; gap: 8px; }
+.zone-fields[hidden] { display: none; }
+.zone-fields .field input { width: 100%; padding: 8px 10px; border: 0; background: none; color: var(--ink); font: inherit; }
+.zone-enabled { display: flex; align-items: center; gap: 8px; }
+.zone-corners-edit { display: grid; gap: 6px; margin: 0; padding: 8px 12px; border: 1px solid var(--line);
+  border-radius: var(--radius-s); font-size: .86rem; }
+.zone-corner-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 2px 0; }
+.zone-corner-row label { display: flex; align-items: center; gap: 6px; }
+.zone-corner-row input { width: 6.4em; padding: 5px 8px; border: 1px solid var(--deep-clear, var(--border));
+  border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; }
+.zone-editor-note { margin: 0; min-height: 1.5em; font-weight: 650; overflow-wrap: anywhere; }
 .zones h3 { display: flex; align-items: center; gap: 8px; margin: 14px 0 6px; font-size: 1rem; }
+.zone-next { display: grid; gap: 3px; padding: 9px 12px; border-radius: var(--radius-s); border: 1px dashed var(--border); }
 .zone-lead { margin: 0 0 8px; font-weight: 650; }
 .zone-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 8px; }
 .zone { display: grid; gap: 3px; padding: 9px 12px; border-radius: var(--radius-s); border: 1px solid var(--line);

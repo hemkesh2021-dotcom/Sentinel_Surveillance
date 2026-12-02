@@ -52,7 +52,7 @@ beta_features() {
   [ -x "$RT_PY" ] || beta_stop "the Python environment is not there ($VENV). Run: bash $PKG/setup-env.sh"
   [ -f "$CONFIG" ] || beta_stop "your configuration is not at $CONFIG. Run install.sh again from the extracted archive: it writes the file when it is missing"
   valid="$(cd "$APP" && env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src "DEEPFACE_HOME=$DEEPFACE_HOME_DIR" "$RT_PY" -m sentinel.cli config validate "$CONFIG" 2>&1)" \
-    || { printf '%s\n' "$valid" >&2; beta_stop "the configuration did not validate ($CONFIG)"; }
+    || { printf '%s\n' "$valid" >&2; beta_stop "the configuration did not validate ($CONFIG), or the zones saved beside it did not: the lines above name the file and what to do"; }
   FEATURES=core
   if grep -q '^  adapter legacy-deepface-facenet512-yunet: enabled ' <<<"$valid"; then FEATURES="$FEATURES,face"; fi
   if grep -q '^  adapter llama-lfm2-vl-scene: enabled ' <<<"$valid"; then FEATURES="$FEATURES,chat"; fi

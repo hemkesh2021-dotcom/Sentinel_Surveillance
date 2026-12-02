@@ -459,7 +459,8 @@ def test_tracking_with_no_zone_runs_ready_and_records_no_incident(blank: Blank) 
     # zone's rule would test (through `sentinel run` as the launcher starts it: the status page reads the runtime's zones)
     assert "zones" not in status
     page, zones = zone_documents(port)
-    assert zones == {"state": "running", "zones": []}
+    assert (zones["state"], zones["zones"]) == ("running", [])
+    assert zones["editor"] == "on" and (zones["next"]["source"], zones["next"]["differs"]) == ("configuration", False)
     assert "Person tracking is active.</span>" in page and "</span> No alert zones are configured.</p>" in page
     assert "id=zones-toggle" in page and "<li class=zone " not in page
     marks = zone_marks(port, page)
@@ -489,6 +490,58 @@ def zone_marks(port: int, page: str) -> dict:
     with urllib.request.urlopen(request, timeout=10) as response:
         assert response.headers["Content-Type"] == "image/jpeg"
         return json.loads(response.headers["X-Zone-Marks"])
+
+
+SAVED_ZONE = ('{"zone_id": "Doorway", "rule": "restricted", "polygon": [[0.55, 0.25], [0.85, 0.25], [0.85, 0.95], [0.55, 0.95]], '
+              '"anchor": "bottom_center", "min_duration_s": 1.0, "gap_tolerance_s": 1.0, "severity": "warning", "schedule": null, '
+              '"enabled": %s}')
+
+
+def saved_zones(launch: Blank, zones: str) -> Path:
+    """The dashboard's saved zones file beside the installed configuration, with ``zones`` (JSON) as its list."""
+    path = launch.config.with_name("live.zones.json")
+    path.write_text('{"schema": "sentinel-zones/1", "saved_utc": "2026-12-02T03:04:05Z", "zones": [%s]}\n' % zones)
+    path.chmod(0o600)
+    return path
+
+
+def test_the_check_reports_the_zones_saved_from_the_dashboard_and_stops_on_a_saved_file_it_cannot_use(blank: Blank) -> None:
+    """Beta.2 S3: the zones a launch starts with are those of the dashboard's saved file when there is one. check.sh
+    says where they come from and how many are enabled; when none can alert it says so and what changes that; and a
+    saved file this build cannot use stops the check, naming that file, although live.yaml itself is in order."""
+    launch = blank
+    record = launch.core_ready()
+    source = ("zones_source=saved_file (live.zones.json (saved from the dashboard, 2026-12-02T03:04:05Z); the zones: list "
+              "of the configuration file itself (0 listed) is not used while that file exists)")
+    path = saved_zones(launch, SAVED_ZONE % "true")
+    check = launch.check("--device-artifacts", str(record))
+    assert check.returncode == 0, said(check)
+    assert "zones configured: 1; zones enabled: 1" in check.stdout and source in check.stdout.splitlines()
+    assert "zones=none" not in check.stdout
+    saved_zones(launch, SAVED_ZONE % "false")  # kept, disabled: nothing can alert
+    check = launch.check("--device-artifacts", str(record))
+    assert check.returncode == 0 and "zones configured: 1; zones enabled: 0" in check.stdout and source in check.stdout.splitlines()
+    assert ("zones=none enabled: of the 1 configured, every one is disabled. People are detected and tracked; no zone "
+            "alert can occur until one is enabled (Edit zones on the dashboard; it takes effect at the next launch).") in check.stdout.splitlines()
+    saved_zones(launch, "")  # a saved file that lists none: live.yaml's own list is not what would change that
+    check = launch.check("--device-artifacts", str(record))
+    assert check.returncode == 0 and "zones configured: 0; zones enabled: 0" in check.stdout
+    assert (f"zones=none: the zones are read from {path}, which lists none. People are detected and tracked; no zone alert can "
+            f"occur until you draw one (Edit zones on the dashboard; it takes effect at the next launch), or delete that file to "
+            f"return to the zones: list of {launch.config}.") in check.stdout.splitlines()
+    assert "zones=none (people are detected and tracked" not in check.stdout and "zones_source=saved_file (" in check.stdout
+    for content, why in ((b"{", "the saved zones file is not valid JSON"),
+                         (b'{"schema": "sentinel-zones/9", "saved_utc": "2026-12-02T03:04:05Z", "zones": []}',
+                          "the saved zones file was not written by this revision")):
+        path.write_bytes(content)
+        check = launch.check("--device-artifacts", str(record))
+        assert check.returncode == 1 and "BETA_CHECK=passed" not in check.stdout, said(check)
+        shown = check.stdout + check.stderr
+        assert str(path) in shown and why in shown and "delete live.zones.json to return to the configuration file's own zones" in shown
+        assert "the configuration did not validate" in shown and "or the zones saved beside it did not" in shown
+    path.unlink()  # deleted, as the message says: the installed configuration's own list again
+    check = launch.check("--device-artifacts", str(record))
+    assert check.returncode == 0 and "zones=none (people are detected and tracked" in check.stdout and "zones_source" not in check.stdout
 
 
 # The beta.2 rehearsal's doorway (r10, Run B, 2026-11-23), as zone-line.py wrote it into live.yaml.

@@ -98,7 +98,7 @@ beta_local_env "$PKG"
 
 # ---- what this launch starts: what the configuration enables, as the runtime itself reads the file ----
 cd "$APP" || stop_now "the package's application tree is not at $APP"
-VALID="$("${RT[@]}" config validate "$CONFIG" 2>&1)" || { printf '%s\n' "$VALID"; stop_now "the configuration did not validate ($CONFIG)"; }
+VALID="$("${RT[@]}" config validate "$CONFIG" 2>&1)" || { printf '%s\n' "$VALID"; stop_now "the configuration did not validate ($CONFIG), or the zones saved beside it did not: the lines above name the file and what to do"; }
 SCENE_LINE='  adapter llama-lfm2-vl-scene: enabled (enabled)'
 FACE_LINE='  adapter legacy-deepface-facenet512-yunet: enabled (enabled for guarded --face-validation runs only (admission pending validation))'
 HAS_FACE=0; HAS_CHAT=0
@@ -119,6 +119,19 @@ FEATURES=core; PROFILE="core monitoring"; NOT_SELECTED=""
 if [ "$HAS_FACE" = 1 ]; then FEATURES="$FEATURES,face"; PROFILE="$PROFILE + face recognition"; else NOT_SELECTED="face recognition"; fi
 if [ "$HAS_CHAT" = 1 ]; then FEATURES="$FEATURES,chat"; PROFILE="$PROFILE + visual chat"; else NOT_SELECTED="${NOT_SELECTED:+$NOT_SELECTED, }visual chat"; fi
 ZONES="$(grep -c '^  zone ' <<<"$VALID" || true)"
+# beta.2 S3: how many of them are enabled (a disabled zone has no rule), and whether they are the zones saved from the
+# dashboard's editor (a file beside the configuration, read in place of its zones: list; the runtime says so)
+ZONES_ON="$(grep -c '^  zone [^ ]*: [a-z]*, enabled, ' <<<"$VALID" || true)"
+ZONES_SAVED="$(grep -m 1 '^  saved zones: ' <<<"$VALID" | sed 's/^  saved zones: the [0-9]* above are read from //' || true)"
+ZONES_FILE="${CONFIG%.yaml}.zones.json"
+zones_note() {  # $1: the line's opening. Said when no zone can alert, with what would change that.
+  if [ "$ZONES_ON" != 0 ]; then return 0; fi
+  if [ "$ZONES" != 0 ]; then
+    echo "${1}none enabled: of the $ZONES configured, every one is disabled. People are detected and tracked; no zone alert can occur until one is enabled (Edit zones on the dashboard; it takes effect at the next launch)."
+  elif [ -n "$ZONES_SAVED" ]; then
+    echo "${1}none: the zones are read from $ZONES_FILE, which lists none. People are detected and tracked; no zone alert can occur until you draw one (Edit zones on the dashboard; it takes effect at the next launch), or delete that file to return to the zones: list of $CONFIG."
+  fi
+}
 
 python3 -I -B "$PKG/lib/beta.py" verify-assets --package "$PKG" --features "$FEATURES" \
   || stop_now "an asset is missing or is not the pinned file (above). bash $PKG/configure.sh shows every path"
@@ -284,8 +297,10 @@ if [ "$MODE" = check ]; then
   [ "$LINE" = "run: rtsp_url_missing" ] || stop_now "the launch command was not accepted up to the camera URL check"
   echo "package=$(head -n 1 "$PKG/VERSION")"
   grep -m 1 '^application=' "$PKG/VERSION" || echo "application=not stated in $PKG/VERSION"
-  echo "BETA_CHECK_PROFILE=$FEATURES ($PROFILE${NOT_SELECTED:+; not selected, and nothing of it is needed: $NOT_SELECTED}); camera stream: $STREAM_NAME; zones configured: $ZONES"
-  [ "$ZONES" != 0 ] || echo "zones=none (people are detected and tracked; no zone alert can occur until you add a zone to $CONFIG)"
+  echo "BETA_CHECK_PROFILE=$FEATURES ($PROFILE${NOT_SELECTED:+; not selected, and nothing of it is needed: $NOT_SELECTED}); camera stream: $STREAM_NAME; zones configured: $ZONES; zones enabled: $ZONES_ON"
+  [ "$ZONES" != 0 ] || [ -n "$ZONES_SAVED" ] || echo "zones=none (people are detected and tracked; no zone alert can occur until you add a zone to $CONFIG)"
+  zones_note "zones="
+  [ -z "$ZONES_SAVED" ] || echo "zones_source=saved_file ($ZONES_SAVED)"
   [ "$ZONE_OVERLAY" != 1 ] || echo "diagnostic=zone_overlay (the live view's pictures show the zones, each person's box, the point the zone rule tested and what it decided; nothing is saved)"
   if [ "$HAS_CHAT" = 1 ]; then
     echo "memfree_bytes=$(meminfo MemFree) launch_floor_bytes=$FLOOR display_manager=$(systemctl is-active display-manager 2>/dev/null || true)"
@@ -371,7 +386,9 @@ if [ "$ZONE_OVERLAY" = 1 ]; then
 
 BOX
 fi
-[ "$ZONES" != 0 ] || echo "Zones: none configured. People are detected and tracked; no zone alert can occur until you add a zone to $CONFIG."
+[ "$ZONES" != 0 ] || [ -n "$ZONES_SAVED" ] || echo "Zones: none configured. People are detected and tracked; no zone alert can occur until you add a zone to $CONFIG, or draw one on the dashboard (Edit zones, above the live picture; it takes effect at the next launch)."
+zones_note "Zones: "
+[ -z "$ZONES_SAVED" ] || echo "Zones: the $ZONES configured are read from the dashboard's saved file, $ZONES_SAVED."
 
 make_obs() {
   [ -z "$OBS" ] || return 0
@@ -484,7 +501,7 @@ if [ "$RUN_FACE$RUN_CHAT" = 11 ]; then
   echo "not admitted) with recorded-fact answers, follow-ups, refresh, zoom and scan; feature controls; no snapshots;"
   echo "no notifications."
 else
-  echo "core monitoring: person detection and tracking, your zones ($ZONES configured), incidents on this device, live"
+  echo "core monitoring: person detection and tracking, your zones ($ZONES configured, $ZONES_ON enabled), incidents on this device, live"
   echo "view on, feature controls; no snapshots; no notifications."
   [ "$RUN_FACE" != 1 ] || echo "main-stream head-window recognition, experimental; your own enrollment; identity retention, experimental (PROPOSED values)."
   [ "$RUN_CHAT" != 1 ] || echo "capped LFM3 scene analysis; chat, experimental (a validation run; not admitted)."
@@ -506,7 +523,8 @@ if [ "$RUN_FACE" = 1 ]; then fingerprint > "$OBS/identity-before.txt" || stop_no
 # a run with face recognition or visual chat is a validation run, kept apart from core monitoring's history
 if [ "$RUN_FACE$RUN_CHAT" = 00 ]; then HISTORY=monitoring; else HISTORY=validation; fi
 { echo "kind=live_observation_validates_nothing"; echo "history=$HISTORY"; echo "prepared_utc=$PREPARED_UTC"; echo "camera_start_typed_utc=$START_UTC"; echo "package=$(head -n 1 "$PKG/VERSION")"
-  echo "memfree_before_launch_bytes=$FREE"; echo "in_use_before_launch_bytes=$IN_USE"; echo "display_manager_stopped_by_launcher=0"; } > "$OBS/launch.txt"
+  echo "memfree_before_launch_bytes=$FREE"; echo "in_use_before_launch_bytes=$IN_USE"; echo "display_manager_stopped_by_launcher=0"
+  echo "zones_configured=$ZONES"; echo "zones_enabled=$ZONES_ON"; echo "zones_source=$([ -n "$ZONES_SAVED" ] && echo saved_file || echo configuration)"; } > "$OBS/launch.txt"
 if [ "$RUN_FACE$RUN_CHAT" != 11 ] || [ "$RUN_CHAT" != "$HAS_CHAT" ]; then  # said only when it is not the full selection, as configured
   { echo "features_configured=$FEATURES"; echo "features_launched=core$([ "$RUN_FACE" != 1 ] || echo ,face)$([ "$RUN_CHAT" != 1 ] || echo ,chat)"
     echo "guard_readiness_required=${READY[1]}"; echo "on_device_admission_evidence=pending"; } >> "$OBS/launch.txt"

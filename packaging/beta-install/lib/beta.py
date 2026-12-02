@@ -524,7 +524,9 @@ def _temporary(name: str) -> str:
     return rf"\.{re.escape(name)}\.\d+\.tmp"
 
 
-CONFIG_FILES = ("live.yaml", "site.conf", "device-artifacts.json")
+# live.zones.json: the zones saved from the dashboard's editor (beta.2 S3; sentinel.config.saved_zones_path), written
+# by the runtime beside live.yaml, which is never rewritten
+CONFIG_FILES = ("live.yaml", "live.zones.json", "site.conf", "device-artifacts.json")
 # E21: the diagnostic raw embedding captures of `sentinel run --face-capture-raw NAME` (validation runs only, never the
 # launcher's): each in a private folder of its own in the identity folder's raw-captures/, holding the sealed capture
 # (identity.experiment.RAW_FILE) and, if its write was interrupted, the temporary file of that write
@@ -546,7 +548,8 @@ DATA_FOLDERS_OWNED = (
      (rf"obs-{STAMP}",), False),
     ("builds", "your build records (guarded-build.sh)", ("lock", "state.json", "STOP-REQUEST"),
      (rf"refused-(engine|llama)-{STAMP}\.txt", _temporary("state.json")), (rf"(engine|llama)-{STAMP}",), False),
-    ("config", "your configuration and settings, and the device-artifacts record", CONFIG_FILES,
+    ("config", "your configuration and settings, the zones saved from the dashboard, and the device-artifacts record",
+     CONFIG_FILES,
      tuple(_temporary(name) for name in CONFIG_FILES), (), False),
 )
 STORES = (RAW_CAPTURES,)

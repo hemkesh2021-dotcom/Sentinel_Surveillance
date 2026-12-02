@@ -103,12 +103,13 @@ class Tracked:
         while len(self.decisions) > self._kept:
             self.decisions.popitem(last=False)
 
-    def marks(self, frame: FrameRef | None = None, *, wait_s: float = 0.0) -> dict[str, Any] | None:
+    def marks(self, frame: FrameRef | None = None, *, wait_s: float = 0.0, zones: Any = None) -> dict[str, Any] | None:
+        """``zones``: the editor's draft, tested in place of the run's zones (ZoneView.marks)."""
         with self._lock:
             if frame is None or not self.late:
                 if frame is not None:
                     self._process(frame)
-                return self.view.marks(frame)
-            marks = self.view.marks(frame)  # what a request finds before the frame's own step has run
+                return self.view.marks(frame, zones=zones)
+            marks = self.view.marks(frame, zones=zones)  # what a request finds before the frame's own step has run
             self._process(frame)
             return marks

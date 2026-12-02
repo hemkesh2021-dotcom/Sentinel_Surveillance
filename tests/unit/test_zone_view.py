@@ -357,9 +357,11 @@ def test_with_no_zone_the_page_says_tracking_is_active_and_none_is_configured(se
     assert document["zones"] == {"state": "running", "zones": []}
     assert document["live"]["people"] == 1  # tracking goes on
     region = Layers(document["page"]["regions"]["zones"])
-    assert region.reads(current=True).startswith(f"Alert zones {ZONES_NONE} These are the zones this run started with")
+    assert region.reads(current=True).startswith(
+        f"Alert zones: active now (this run) {ZONES_NONE} These are the zones this run loaded when it started; they do "
+        "not change while it runs.")
     assert region.reads(current=False).startswith(
-        "Alert zones Person tracking was active at the last report. No alert zones are configured.")
+        "Alert zones: active now (this run) Person tracking was active at the last report. No alert zones are configured.")
     assert [classes & {"cur", "old"} for text, classes in region.texts if "Person tracking" in text] == [{"cur"}, {"old"}]
     # no fresh video, or a detector that has stopped processing frames: nobody is tracked, and the page says why
     for reason in ("no fresh video", "detector has not processed a recent frame"):

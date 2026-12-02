@@ -165,7 +165,8 @@ class Page:
 
     def key(self, key: str, *, shift: bool = False) -> None:
         """Press and release one key (Tab, Enter, Space, ...), as a keyboard user would."""
-        codes = {"Tab": 9, "Enter": 13, " ": 32, "Escape": 27, "ArrowDown": 40, "ArrowUp": 38}
+        codes = {"Tab": 9, "Enter": 13, " ": 32, "Escape": 27, "ArrowDown": 40, "ArrowUp": 38, "ArrowLeft": 37,
+                 "ArrowRight": 39}
         base = {"key": key, "code": "Space" if key == " " else key, "windowsVirtualKeyCode": codes.get(key, 0),
                 "modifiers": 8 if shift else 0}
         text = {"Enter": "\r", " ": " "}.get(key)

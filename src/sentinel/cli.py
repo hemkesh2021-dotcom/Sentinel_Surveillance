@@ -27,6 +27,7 @@ from .config import (
     NotificationsConfig,
     SentinelConfig,
     load_config,
+    load_with_zones,
 )
 from .demo_runtime import DATABASE_NAME, Devices, FaceOptions, RunOptions, SceneOptions, StartupRefused, assemble
 from .device_artifacts import DeviceArtifactsError
@@ -569,8 +570,13 @@ def main(
     if args.command == "incident":  # reads no configuration: the database holds everything it needs
         with _json_stdout() as out:
             return _incident_ack(args, clock or SystemClock(), out)
+    # Beta.2 S3: a run, and the check of what a run would start (config validate), read the zones saved from the
+    # dashboard beside the configuration file, when there are any, in place of the file's own list. The probes and the
+    # identity commands use no zone: they read the configuration file alone, whatever that other file holds.
+    with_saved_zones = args.command not in ("capture", "track", "identity")
     try:
-        config = load_config(args.path)
+        loaded = load_with_zones(args.path) if with_saved_zones else None
+        config = loaded.config if loaded is not None else load_config(args.path)
     except ConfigError as exc:
         print(exc, file=sys.stderr)
         return 1
@@ -617,6 +623,10 @@ def main(
             when = f"{windows} {zone.schedule.timezone}"
         state = "enabled" if zone.enabled else "disabled"
         print(f"  zone {zone.zone_id}: {zone.rule}, {state}, {zone.severity}, {when}")
+    if loaded is not None and loaded.saved is not None:  # beta.2 S3 (a line that is neither a zone's nor an adapter's)
+        print(f"  saved zones: the {len(config.zones)} above are read from {loaded.saved.path.name} (saved from the "
+              f"dashboard, {loaded.saved.saved_utc}); the zones: list of the configuration file itself "
+              f"({len(loaded.own)} listed) is not used while that file exists")
     return 0
 
 
@@ -1022,7 +1032,7 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
     page = None
     if args.status_port:
         # Bound before any model loads: a busy port refuses fast, and the page shows "starting" meanwhile.
-        from .status_page import StatusServer
+        from .status_page import StatusServer, ZoneStore
 
         def snapshot() -> dict[str, Any]:
             runtime = holder.get("runtime")
@@ -1056,7 +1066,7 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
             page = StatusServer(args.status_port, snapshot, options.data_dir / DATABASE_NAME,
                                 preview=preview if args.live_preview else None, chat=chat if args.chat else None,
                                 page_snapshot=page_snapshot, evidence=evidence if args.chat else None, runs=runs,
-                                zones=zones)
+                                zones=zones, zone_store=ZoneStore(Path(args.path), config.zones))
         except OSError as exc:
             print(f"run: status_port_unavailable:{type(exc).__name__}", file=sys.stderr)
             return 1
