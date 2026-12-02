@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import math
 import os
 import stat
 import threading
@@ -29,7 +30,7 @@ import pytest
 from status_fixtures import Camera, Runtime
 from zone_scene import Tracked, box_at
 
-from sentinel import cli, config
+from sentinel import cli, config, status_page
 from sentinel.config import (
     SAVED_ZONES_SCHEMA,
     ConfigError,
@@ -596,6 +597,28 @@ def test_a_held_frame_s_people_get_the_device_s_marks_for_the_draft_and_nothing_
     assert preview({"n": 1, "zones": draft, "people": held, "at": at}, Origin="http://evil.example")[0] == 403
     assert preview(b"x" * 30000)[0] == 413 and r.request("GET", "/zones/preview")[0] == 404
     assert not (folder / "live.zones.json").exists() and r.document()["zones"]["next"]["differs"] is False
+
+
+def test_a_draft_that_fits_the_live_pictures_limit_fits_the_held_frames_too(rig, folder: Path) -> None:
+    """The preview of a held frame passed the draft on to the same reader as a live picture's draft header, but wrote
+    it again with spaces after every comma and colon first: a draft of many corners that fits the header's limit as
+    the page writes it (no spaces) went over it there, and the held frame got no verdict where a live picture did."""
+    r = rig()
+    ring = [[round(0.5 + 0.3123 * math.cos(2 * math.pi * k / 32), 4),
+             round(0.5 + 0.3123 * math.sin(2 * math.pi * k / 32), 4)] for k in range(32)]  # 32 corners each
+    named = [(f"z{i:02d}-" + "x" * 32)[:32] for i in range(2, 16)]  # the longest names a zone may have
+    draft = {"n": 3, "zones": [*KEEP, *({"zone_id": name, "from": None, "enabled": True, "polygon": ring} for name in named)]}
+    compact = json.dumps(draft, separators=(",", ":"))
+    assert len(compact) <= status_page.ZONE_DRAFT_MAX < len(json.dumps(draft)), (len(compact), len(json.dumps(draft)))
+    live = r.picture(text=compact)  # a live picture with this draft, as the page writes it: its verdict
+    assert live["draft"] == {"n": 3, "problem": None}
+    held = [{key: person[key] for key in ("track_id", "box", "confirmed", "predicted", "detected")} for person in live["people"]]
+    body = json.dumps({"n": 3, "zones": draft["zones"], "people": held, "at": "2026-12-02T12:00:00Z"}, separators=(",", ":"))
+    headers = {key: value for key, value in r.good().items() if key != "X-Sentinel-Control"}
+    code, _, data = r.request("POST", "/zones/preview", body.encode(), headers)
+    answer = json.loads(data)
+    assert code == 200, answer
+    assert answer["draft"] == {"n": 3, "problem": None} and len(answer["people"][0]["zones"]) == len(live["people"][0]["zones"])
 
 
 def test_the_store_follows_a_linked_configuration_file_as_the_loader_reads_it(tmp_path: Path) -> None:

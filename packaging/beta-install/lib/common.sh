@@ -47,6 +47,20 @@ beta_load_paths() {
 # is opened or loaded): core monitoring always, face recognition and visual chat each only with its adapter enabled.
 # Sets FEATURES ("core", "core,face", "core,chat" or "core,face,chat"). start.sh makes the same reading, and also
 # refuses an adapter that is in the file but is not as this package expects it.
+# beta.2 O2: whether the last thing the headless step (prepare-headless.sh) recorded in FILE about the desktop is a
+# stop it asked for and has not seen undone: done, or with no outcome recorded, or interrupted or reported as failed
+# while the desktop was not left running (state= says what it left). A stop that left it running is not the step's.
+headless_stop_ours() {
+  local line
+  line="$(grep -E '^desktop_(stopped_by_prepare_headless|stop_requested|stop_failed|stop_interrupted|restored|found_running) ' "$1" 2>/dev/null | tail -n 1)"
+  case "$line" in
+    "desktop_stopped_by_prepare_headless "*|"desktop_stop_requested "*) return 0 ;;
+    "desktop_stop_failed state="*|"desktop_stop_interrupted state="*)
+      case "$line" in *" state=active "*) return 1 ;; *) return 0 ;; esac ;;
+    *) return 1 ;;
+  esac
+}
+
 beta_features() {
   local valid
   [ -x "$RT_PY" ] || beta_stop "the Python environment is not there ($VENV). Run: bash $PKG/setup-env.sh"

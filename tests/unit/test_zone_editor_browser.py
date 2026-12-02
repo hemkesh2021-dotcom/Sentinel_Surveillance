@@ -13,6 +13,7 @@ temporary folder.
 from __future__ import annotations
 
 import base64
+import contextlib
 import json
 import stat
 import threading
@@ -40,6 +41,9 @@ camera: {id: cam-1}
 zones:
   - {zone_id: Yard, rule: dwell, polygon: [[0.05, 0.1], [0.4, 0.1], [0.3333333, 0.5]], min_duration_s: 2.5,
      severity: critical, anchor: center}
+"""
+# a hand-written zone with corners of five decimals, on the picture's bottom edge (``site`` with the parameter "edge")
+DOOR = """  - {zone_id: Door, rule: restricted, polygon: [[0.12345, 0.5], [0.5, 0.5], [0.5, 1.0], [0.12345, 1.0]]}
 """
 PERSON = box_at(0.70, 0.60)  # feet at (0.70, 0.60)
 FOOT = anchor_point(PERSON, Anchor.BOTTOM_CENTER)
@@ -116,7 +120,7 @@ def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fixtur
     folder = tmp_path / "config"
     folder.mkdir(mode=0o700)
     path = folder / "live.yaml"
-    path.write_text(YAML)
+    path.write_text(YAML + (DOOR if getattr(request, "param", None) == "edge" else ""))
     running = load_with_zones(path).config
     camera = Camera(picture=PICTURE_4X3, size=(640, 480))
     tracked = Tracked(running, camera)
@@ -701,4 +705,147 @@ def test_a_late_answer_does_not_relabel_a_held_picture_and_a_live_view_turned_of
         assert gone["player"].startswith("OFF") and gone["figure"] == "" and gone["pixel"] is None
         assert gone["note"] == "The held picture was let go: the live view was turned off."
     finally:
+        page.close()
+
+
+@pytest.mark.parametrize("site", ["edge"], indirect=True)
+def test_a_key_that_moves_nothing_leaves_a_hand_written_zone_as_saved(browser: Browser, site: dict[str, Any]) -> None:
+    """A zone on the picture's bottom edge cannot move further down: the arrow key moves nothing. It still rounded
+    every corner of the zone to four decimals (0.12345 became 0.1235), so the zone read "changed, not saved", and a
+    save gave it a new rule revision, which changes how its cases are attributed. The same for a corner's arrow key
+    at the edge, which rounded the corner's other coordinate."""
+    page = opened(browser, site["url"])
+    try:
+        until(page, lambda s: s["pageEditor"] == "on" and not s["opener"]["disabled"])
+        unlock(page, site["key"])
+        press(page, "#zones-edit")
+        until(page, lambda s: s["open"] and len(s["list"]) == 2)
+        press(page, "#zone-pick-1")
+        picked = until(page, lambda s: s["name"] == "Door" and len(s["handles"]) == 4)
+        door = [[0.12345, 0.5], [0.5, 0.5], [0.5, 1.0], [0.12345, 1.0]]
+        assert picked["corners"] == door and picked["list"][1] == [True, "Door as saved, enabled"]
+        page.evaluate("document.querySelector('#frame .zone-grab-shape').focus()")
+        page.key("ArrowDown")  # the whole zone, down: it is on the edge already
+        page.evaluate("document.querySelectorAll('#frame .zone-handle')[3].focus()")
+        page.key("ArrowDown")  # its bottom-left corner (0.12345, 1.0), down: on the edge already
+        time.sleep(0.5)
+        still = editor(page)
+        assert still["corners"] == door, still["corners"]
+        assert still["list"][1] == [True, "Door as saved, enabled"] and still["undo"] == [False, True], still["list"]
+        # and a real move of the whole zone still moves every corner by the same amount
+        page.evaluate("document.querySelector('#frame .zone-grab-shape').focus()")
+        page.key("ArrowUp")
+        moved = until(page, lambda s: s["corners"] != door)
+        assert offsets(moved["corners"], door) == {(0.0, -0.005)} and moved["list"][1] == [True, "Door changed, not saved, enabled"]
+        press(page, "#zone-undo")
+        until(page, lambda s: s["corners"] == door and s["list"][1] == [True, "Door as saved, enabled"])
+        # a save of another change: Door is the very zone it was, its revision with it
+        press(page, "#zone-pick-0")
+        until(page, lambda s: s["name"] == "Yard")
+        press(page, "#zone-enabled")
+        until(page, lambda s: s["enabled"] is False)
+        page.evaluate("document.querySelector('#frame .zone-grab-shape') && 0")
+        page.evaluate("document.getElementById('zone-pick-1').click()")
+        until(page, lambda s: s["name"] == "Door")
+        page.evaluate("document.querySelector('#frame .zone-grab-shape').focus()")
+        page.key("ArrowDown")
+        time.sleep(0.3)
+        press(page, "#zone-save")
+        until(page, lambda s: s["note"].startswith("Saved for the next launch at "))
+        launch = load_config(site["path"], saved_zones=True).zones
+        assert [zone.zone_id for zone in launch] == ["Yard", "Door"] and launch[0].enabled is False
+        assert launch[1].polygon == door and launch[1].revision == site["running"].zones[1].revision
+    finally:
+        page.close()
+
+
+PREVIEW_AND_PICTURES = {"patterns": [{"urlPattern": "*/zones/preview*"}, {"urlPattern": "*/live/frame*"}]}
+
+
+def paused_kind(page: Page, kind: str, seconds: float, others: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The next request held by interception whose URL holds ``kind``; requests of the other kind are kept held."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        event = page.paused(max(0.1, deadline - time.monotonic()))
+        if event is None:
+            return None
+        if kind in event["request"]["url"]:
+            return event
+        others.append(event)
+    return None
+
+
+def test_a_picture_held_again_while_a_preview_is_on_its_way_gets_its_own_verdict(browser: Browser, site: dict[str, Any]) -> None:
+    """Hold this picture, change the draft, Return to live view and Hold this picture again before a newer picture is
+    drawn, all while the first preview request is on its way: when that answer came, the loop saw the frame released
+    and stopped, although the new hold had asked for its own preview. The held picture then read "Checking the
+    draft…" until the draft changed again."""
+    page = opened(browser, site["url"])
+    try:
+        until(page, lambda s: s["pageEditor"] == "on" and not s["opener"]["disabled"])
+        press(page, "#zones-edit")
+        until(page, lambda s: s["open"])
+        press(page, "#zone-add-box")
+        look(page)
+        until(page, lambda s: "would be" in s["said"] and "zone-1" in s["said"])  # the draft's verdict, live
+        held_back: list[dict[str, Any]] = []
+        page.call("Fetch.enable", PREVIEW_AND_PICTURES)  # no newer picture, and each preview waits for the test
+        assert paused_kind(page, "/live/frame", 10.0, held_back) is not None
+        press(page, "#zone-hold")
+        until(page, lambda s: s["figure"] == "held")
+        first = paused_kind(page, "/zones/preview", 10.0, held_back)
+        assert first is not None
+        page.evaluate("document.querySelectorAll('#frame .zone-handle')[0].focus()")
+        page.key("ArrowLeft")  # the draft changes while the first preview is on its way
+        press(page, "#zone-hold")  # Return to live view: no newer picture arrives (its requests are held)
+        until(page, lambda s: s["hold"] == ["false", "Hold this picture"])
+        press(page, "#zone-hold")  # and Hold this picture again, the same picture
+        until(page, lambda s: s["figure"] == "held")
+        page.call("Fetch.continueRequest", {"requestId": first["requestId"]})
+        second = paused_kind(page, "/zones/preview", 5.0, held_back)
+        assert second is not None, "no preview was asked for the picture held again"
+        page.call("Fetch.continueRequest", {"requestId": second["requestId"]})
+        answered = until(page, lambda s: "would be" in s["said"] and s["source"].startswith("HELD FRAME"))
+        assert "Checking the draft" not in answered["said"]
+    finally:
+        with contextlib.suppress(Exception):
+            page.call("Fetch.disable", {})
+        page.close()
+
+
+def test_closing_the_editor_while_a_held_frames_preview_is_on_its_way_raises_nothing(
+        browser: Browser, site: dict[str, Any]) -> None:
+    """A preview on its way, the draft changed meanwhile (its preview to be asked next), then the editor closed (its
+    draft discarded): when the answer came, the loop went on to ask for the next one and read the draft that was no
+    longer there (TypeError, an unhandled rejection)."""
+    page = opened(browser, site["url"])
+    try:
+        page.evaluate("window.__rejections = []; window.addEventListener('unhandledrejection', (e) => "
+                      "window.__rejections.push(String(e.reason))); window.addEventListener('error', (e) => "
+                      "window.__rejections.push(String(e.message)))")
+        until(page, lambda s: s["pageEditor"] == "on" and not s["opener"]["disabled"])
+        press(page, "#zones-edit")
+        until(page, lambda s: s["open"])
+        press(page, "#zone-add-box")
+        look(page)
+        until(page, lambda s: "would be" in s["said"] and "zone-1" in s["said"])
+        held_back: list[dict[str, Any]] = []
+        page.call("Fetch.enable", PREVIEW_AND_PICTURES)
+        press(page, "#zone-hold")
+        until(page, lambda s: s["figure"] == "held")
+        first = paused_kind(page, "/zones/preview", 10.0, held_back)
+        assert first is not None
+        page.evaluate("document.querySelectorAll('#frame .zone-handle')[0].focus()")
+        page.key("ArrowLeft")  # the next preview is due
+        press(page, "#zone-close")
+        until(page, lambda s: s["discard"] is False)
+        press(page, "#zone-discard")
+        until(page, lambda s: not s["open"])
+        page.call("Fetch.continueRequest", {"requestId": first["requestId"]})
+        assert paused_kind(page, "/zones/preview", 2.0, held_back) is None  # nothing is asked for a closed editor
+        time.sleep(0.5)
+        assert page.evaluate("window.__rejections") == []
+    finally:
+        with contextlib.suppress(Exception):
+            page.call("Fetch.disable", {})
         page.close()

@@ -30,6 +30,7 @@ from .config import (
     load_with_zones,
 )
 from .demo_runtime import DATABASE_NAME, Devices, FaceOptions, RunOptions, SceneOptions, StartupRefused, assemble
+from .storage.database import upgrade_sentence
 from .device_artifacts import DeviceArtifactsError
 from .device_artifacts import load as load_device_artifacts
 from .identity.experiment import raw_capture_directory
@@ -167,7 +168,9 @@ def _incident_ack(args: argparse.Namespace, clock: Clock, out: TextIO) -> int:
 
     Every refusal is a fixed label on stderr with exit 1, and changes nothing: an invalid ID is refused before the
     database is touched; an absent database is never created; the writer lock (``Database.open``) refuses while a
-    runtime owns it, and the runtime refuses to start while this holds it.
+    runtime owns it, and the runtime refuses to start while this holds it. One exception (beta.2 E16): opening an
+    earlier build's database upgrades it (after its verified copy), before the incident is looked up; a refusal after
+    that says so and names the copy instead of "nothing changed", as no later command can.
     """
     from .incidents.service import IncidentService, InvalidTransition, UnknownIncident
     from .storage.database import Database, DatabaseError, MissingDatabase, UpgradeBackupFailed, WriterBusy
@@ -175,6 +178,11 @@ def _incident_ack(args: argparse.Namespace, clock: Clock, out: TextIO) -> int:
     def refuse(label: str) -> int:
         print(f"incident ack: {label}", file=sys.stderr)
         return 1
+
+    def refuse_after_open(label: str, why: str) -> int:  # ``why``: what was refused, said inside the parentheses
+        if upgrade is None:
+            return refuse(f"{label} ({why}; nothing changed)" if why else label)
+        return refuse(f"{label}{f' ({why})' if why else ''}; {upgrade_sentence(upgrade.report())}")
 
     if not _INCIDENT_ID.fullmatch(args.incident_id):
         return refuse("invalid_incident_id (expected the ID shown on the status page, such as inc-...)")
@@ -198,11 +206,11 @@ def _incident_ack(args: argparse.Namespace, clock: Clock, out: TextIO) -> int:
         service = IncidentService(database, clock, incidents=IncidentsConfig(), notifications=NotificationsConfig())
         result = service.acknowledge(args.incident_id, actor=f"operator:{args.actor}", reason=args.note)
     except UnknownIncident:
-        return refuse(f"unknown_incident (no incident {args.incident_id} in this database; nothing changed)")
+        return refuse_after_open("unknown_incident", f"no incident {args.incident_id} in this database")
     except InvalidTransition as exc:
-        return refuse(f"not_acknowledgeable ({exc}; nothing changed)")
+        return refuse_after_open("not_acknowledgeable", str(exc))
     except (DatabaseError, sqlite3.Error) as exc:
-        return refuse(f"database_unusable:{type(exc).__name__}")
+        return refuse_after_open(f"database_unusable:{type(exc).__name__}", "")
     finally:
         database.close()
     seen = result.acknowledgment
@@ -1076,10 +1084,15 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
     except (StartupRefused, KeyboardInterrupt) as exc:
         if page is not None:
             page.stop(2.0)
+        upgraded = getattr(exc, "database_upgrade", None)  # beta.2 E16: said now, or never (the next start cannot)
         if isinstance(exc, KeyboardInterrupt):
             print("run: interrupted during startup", file=sys.stderr)
+            if upgraded is not None:
+                print(f"run: {upgrade_sentence(upgraded)}", file=sys.stderr)
             return 130
         print(f"run: {exc.label}", file=sys.stderr)
+        if upgraded is not None:
+            print(f"run: {upgrade_sentence(upgraded)}", file=sys.stderr)
         return 1
     except BaseException:
         if page is not None:
@@ -1098,6 +1111,8 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
             page.stop(2.0)
             assembly.close(runtime.shutdown())
             print(f"run: control_key_unwritable:{type(exc).__name__}", file=sys.stderr)
+            if "database_upgrade" in assembly.startup:  # beta.2 E16: said now, or never
+                print(f"run: {upgrade_sentence(assembly.startup['database_upgrade'])}", file=sys.stderr)
             return 1
         page.enable_controls(lambda: runtime.controls, key)
         del key

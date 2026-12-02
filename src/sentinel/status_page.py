@@ -3845,7 +3845,10 @@ class _Handler(BaseHTTPRequestHandler):
             at = datetime.fromisoformat(request["at"].replace("Z", "+00:00")) if isinstance(request["at"], str) else None
             if at is None or at.tzinfo is None:
                 raise ValueError
-            draft = page._zone_store.draft(json.dumps({"n": request["n"], "zones": request["zones"]}))
+            # written as the page writes a picture's draft header (no spaces), so that the same draft meets the
+            # same length limit here as with a live picture
+            draft = page._zone_store.draft(json.dumps({"n": request["n"], "zones": request["zones"]},
+                                                      separators=(",", ":"), ensure_ascii=False))
             people = marks_of_held(request["people"], draft["zones"] if draft["zones"] is not None else (), at)
         except (UnicodeDecodeError, ValueError, RecursionError, OverflowError):
             self._json(400, {"state": "invalid", "reason": "a draft, the held frame's people and its time are expected"})

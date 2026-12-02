@@ -1179,7 +1179,7 @@
         do {
           z.again = false;
           const held = z.held;
-          const text = z.draft.header();
+          const text = held && z.draft ? z.draft.header() : null;  // (the editor may have been closed meanwhile)
           if (!held || !text) break;
           const draft = JSON.parse(text);
           let answer = null;
@@ -1194,7 +1194,9 @@
           } catch (error) {
             answer = null;
           }
-          if (z.held !== held) break;  // released meanwhile
+          // released meanwhile: nothing of this answer is shown; a picture held again since has asked (again),
+          // and is served by the next turn of the loop
+          if (z.held !== held) continue;
           // the answer is that of the frame the people were of (the held picture's own, or the earlier one its marks
           // came from), under that frame's name
           const marks = answer && read(JSON.stringify({frame: held.frame, own: held.own, lag_ms: held.lag,
@@ -1443,7 +1445,9 @@
       const ys = start.map((corner) => corner[1]);
       const x = Math.min(Math.max(dx, -Math.min(...xs)), 1 - Math.max(...xs));
       const y = Math.min(Math.max(dy, -Math.min(...ys)), 1 - Math.max(...ys));
-      return start.map((corner) => [fraction4(corner[0] + x), fraction4(corner[1] + y)]);
+      // a coordinate that does not move is kept exactly as it is (a hand-written zone's may have more decimals):
+      // a move stopped by the edge changes nothing, so the zone stays the very zone it was, with its rule revision
+      return start.map(([cx, cy]) => [x ? fraction4(cx + x) : cx, y ? fraction4(cy + y) : cy]);
     }
 
     // The selected zone's own shape, to take hold of: a drag on it moves the whole zone, as do the arrow keys while
@@ -1477,7 +1481,9 @@
           return;
         }
         const [x, y] = at(event);
-        current().polygon = shifted(e.drag.start, x - e.drag.move[0], y - e.drag.move[1]);
+        const moved = shifted(e.drag.start, x - e.drag.move[0], y - e.drag.move[1]);
+        if (same(moved, current().polygon)) return;
+        current().polygon = moved;
         bump();
       });
       shape.addEventListener("pointerup", (event) => end(event, true));
@@ -1495,7 +1501,9 @@
         if (!by || !current()) return;
         event.preventDefault();
         const size = event.shiftKey ? 10 * STEP : STEP;
-        current().polygon = shifted(current().polygon, by[0] * size, by[1] * size);
+        const moved = shifted(current().polygon, by[0] * size, by[1] * size);
+        if (same(moved, current().polygon)) return;  // at the edge: nothing moves, nothing changes
+        current().polygon = moved;
         bump();
       });
       svg.append(shape);
@@ -1510,7 +1518,11 @@
     function moveCorner(index, x, y) {
       const zone = current();
       if (!zone || !zone.polygon[index]) return;
-      zone.polygon[index] = [fraction4(x), fraction4(y)];
+      // a coordinate that is not changed is kept exactly as it is (see shifted)
+      const [ox, oy] = zone.polygon[index];
+      const corner = [x === ox ? ox : fraction4(x), y === oy ? oy : fraction4(y)];
+      if (corner[0] === ox && corner[1] === oy) return;  // at the edge, or the same number typed: nothing changes
+      zone.polygon[index] = corner;
       bump();
     }
 

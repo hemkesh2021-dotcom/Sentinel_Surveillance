@@ -56,6 +56,8 @@ def sentinel_data(world: World) -> tuple[list[Path], list[Path]]:
         observe / RUN_A / "db" / "snapshots" / "inc-1.jpg": "a synthetic incident picture",
         observe / RUN_A / "guard" / "run.jsonl": '{"run": "stopped"}\n',
         observe / RUN_B / "launch.txt": "a second run's record\n",
+        # beta.2 O2: what prepare-headless.sh did (the desktop stopped, the cache dropped), kept beside the runs
+        observe / "headless-preparation.txt": "desktop_stopped_by_prepare_headless utc=2026-11-30T01:00:00Z\n",
         builds / "engine-20261120T090000Z" / "RESULT.txt": "BUILD_RESULT=ok\n",
         builds / "refused-llama-20261121T090000Z.txt": "refused: memory\n",
         builds / "state.json": "{}\n",
@@ -83,6 +85,7 @@ def sentinel_data(world: World) -> tuple[list[Path], list[Path]]:
     listed = [ident / name for name in ("gallery.sealed", ".gallery.sealed.staged", ".gallery.sealed.previous",
                                         ".gallery.lock", "audit.jsonl")]
     listed += [ident / "inbox" / "loose.jpg", ident / "inbox" / "me", observe / RUN_A, observe / RUN_B,
+               observe / "headless-preparation.txt",
                builds / "engine-20261120T090000Z", builds / "refused-llama-20261121T090000Z.txt",
                builds / "state.json", builds / "lock", builds / ".state.json.4242.tmp",
                config / "live.yaml", config / "site.conf", config / "device-artifacts.json",
@@ -247,6 +250,7 @@ def test_a_data_directory_with_nothing_else_in_it_is_removed_entirely(world: Wor
     (world.data / "identity/gallery.sealed").write_text("a synthetic sealed gallery")
     (world.data / f"observe/{RUN_A}").mkdir()
     (world.data / f"observe/{RUN_A}/launch.txt").write_text("a run's record")
+    (world.data / "observe/headless-preparation.txt").write_text("page_cache_dropped utc=2026-11-30T01:00:00Z\n")
     beside = world.data.parent / "beside the data"
     beside.write_text("not the tester's data directory")
     result = world.run("uninstall.sh", "--delete-data", "--yes", package=world.installed, stdin="DELETE\n")

@@ -76,9 +76,12 @@ package itself that changed since revision 9. Everything else under `app/` equal
   `sentinel run` on a data directory that was kept. beta.1 does not write an upgraded database, so before anything is
   upgraded a copy of the database as it is, committed records still in its log included, is made and verified
   (SQLite's integrity and cross-link checks, and its content against the database's) and kept beside it in
-  `upgrade-backups/`, readable by you only; the command names it. Without a verified copy nothing is upgraded, and
-  the command says why. To go back to the earlier Sentinel with those records, copy the `.backup` file into a new,
-  empty folder as `sentinel.db` and use that folder; records written after the upgrade are not in the copy. A copy is
+  `upgrade-backups/`, readable by you only; the command names it, also when it then stops (an acknowledgement
+  refused for its incident, a run refused or interrupted while it starts). Without a verified copy nothing is
+  upgraded, and the command says why. To go back to the earlier Sentinel with those records, copy the `.backup` file
+  into a new, empty folder as `sentinel.db` and use that folder; records written after the upgrade are not in the
+  copy. If an earlier upgrade was interrupted, the command names that earlier copy too: the one of schema 3 is the
+  one beta.1 opens. A copy is
   never listed under Earlier runs, and lies inside its run's records folder, which `uninstall.sh --delete-data`
   deletes whole. Shown on synthetic databases only, the released beta.1 code reading the restored copy; a launch from
   this package starts each run with a new database, so only the acknowledging command meets an earlier one.
@@ -267,8 +270,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod7a5d05f-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod7a5d05f-r10.tar.gz && cd sentinel-personal-beta-949da67-mod7a5d05f-r10
+sha256sum -c sentinel-personal-beta-949da67-mod5ac00d5-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod5ac00d5-r10.tar.gz && cd sentinel-personal-beta-949da67-mod5ac00d5-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -650,8 +653,13 @@ bash ~/sentinel-beta/package/prepare-headless.sh --restore   # afterwards: start
 It first lists the logged-in graphical sessions that would end with the desktop (their unsaved work is lost) and
 the memory now, then asks for each privileged step by its own word: **STOP-DESKTOP** (`sudo systemctl stop
 display-manager`; nothing is disabled) and **DROP-CACHE** (`sync; sudo sysctl -w vm.drop_caches=1`, once). Enter
-skips a step. A remote desktop (VNC or similar) started another way is not ended by it. What it did is recorded in
-`~/sentinel-beta-data/observe/headless-preparation.txt`. `--restore` starts only a desktop that this step stopped,
+skips a step. A remote desktop (VNC or similar) started another way is not ended by it. A desktop that is changing
+(`activating`, `deactivating`) or whose state cannot be read counts as running, as for `start.sh`, and the stop is
+offered for it. What it did is recorded in `~/sentinel-beta-data/observe/headless-preparation.txt` (deleted with the
+run records by `uninstall.sh --delete-data`). A stop that was interrupted (Ctrl-C, a lost SSH session) or that
+`systemctl` reported as failed is recorded with the state it left, and counts as this step's unless the desktop was
+still running then. `--restore` starts nothing while the desktop is changing or its state cannot be read, and it
+starts only a desktop that this step stopped,
 refuses while a run is still going (a desktop starting during a run can take the memory the run needs), asks
 **RESTORE**, and if the desktop does not start it says how to recover it. The launcher's closing lines remind you
 when the desktop is still stopped by this step.
@@ -724,7 +732,11 @@ nothing else on the Jetson until `OBS_exit`.
 - **If you stopped the desktop with the headless preparation:** `bash ~/sentinel-beta/package/prepare-headless.sh
   --restore` once the run has ended; if that fails, `sudo systemctl start display-manager`.
 
-A Ctrl-C or the 60-minute stop that ends cleanly reads `clean=yes` and `OBS_exit=0`. A guard stop reads
+A Ctrl-C or the 60-minute stop that ends cleanly reads `clean=yes` and `OBS_exit=0`. With face recognition the
+closing also reads `enrollment=unchanged`, or `enrollment=changed_by_identity_commands (revoke 1)` (or purge,
+enroll) when you used `identity.sh` during the run, which the run follows (section 6); a change those commands
+do not account for (none of their lines in the audit log, or a permission in the identity folder changed) reads
+`enrollment=CHANGED` and `OBS_exit=1`: report it. A guard stop reads
 `status=guard_stop`, `ended_by=the guard`, `OBS_exit=1`: the memory guard ended the run safely. With the route, the
 run's folder also keeps the record it used (`device-artifacts.json`) and `launch.txt` reads
 `resource_validation=pending`: a run that ends cleanly is an observation, not a validation of your device.

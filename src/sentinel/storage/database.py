@@ -254,12 +254,30 @@ class Upgrade:
     from_version: int
     to_version: int
     backup: backup.Backup
+    # the copies of an older schema kept from an earlier attempt that was interrupted after some migrations had
+    # committed (this attempt's copy is then of an intermediate schema): the way back to the earlier build
+    earlier: tuple[backup.Backup, ...] = ()
 
     def report(self) -> dict[str, object]:
         """For a command's or a run's own record: schema numbers, the copy's place from the data directory, whether
-        an earlier copy of the same content was kept instead of a new one, and the copy's SHA-256."""
+        an earlier copy of the same content was kept instead of a new one, and the copy's SHA-256; and, only when
+        there are any, the copies of an older schema an earlier, interrupted attempt made."""
         return {"from_schema": self.from_version, "to_schema": self.to_version, "backup": self.backup.relative,
-                "backup_kept_from_earlier_attempt": self.backup.reused, "backup_sha256": self.backup.sha256}
+                "backup_kept_from_earlier_attempt": self.backup.reused, "backup_sha256": self.backup.sha256,
+                **({"earlier_backups": [{"schema": kept.schema_version, "backup": kept.relative,
+                                         "backup_sha256": kept.sha256} for kept in self.earlier]}
+                   if self.earlier else {})}
+
+
+def upgrade_sentence(report: dict[str, object]) -> str:
+    """Beta.2 E16: an upgrade's report (``Upgrade.report``) in words, for a command's refusal or a run's: said
+    wherever the command stops, because the next open finds nothing to upgrade and cannot say it again."""
+    said = (f"the database was upgraded from schema {report['from_schema']} to schema {report['to_schema']} first; "
+            f"a verified copy of it as it was: {report['backup']} (SHA-256 {report['backup_sha256']})")
+    for kept in report.get("earlier_backups", ()):  # type: ignore[union-attr]
+        said += (f"; the copy an earlier, interrupted upgrade made, the way back to the build that writes schema "
+                 f"{kept['schema']}: {kept['backup']} (SHA-256 {kept['backup_sha256']})")
+    return said
 
 
 def _configure(connection: sqlite3.Connection) -> None:
@@ -350,7 +368,8 @@ class Database:
                                                  application=f"sentinel schema {SCHEMA_VERSION}")
                 except backup.BackupFailed as exc:
                     raise UpgradeBackupFailed(version, exc.cause) from None
-                upgrade = Upgrade(version, SCHEMA_VERSION, kept)
+                upgrade = Upgrade(version, SCHEMA_VERSION, kept,
+                                  tuple(backup.earlier(backup.directory_of(path), path.name, version)))
             migrate(connection)
         except BaseException:
             if connection is not None:

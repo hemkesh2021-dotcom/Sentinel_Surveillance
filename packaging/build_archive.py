@@ -199,7 +199,10 @@ _UPGRADE_BACKUP = (
     "database's); it is kept beside the database in upgrade-backups/ with a record of its checksums. Without a "
     "verified copy nothing is migrated and the command says why. A verified copy is never overwritten: an "
     "interrupted migration leaves it, the next attempt keeps it when the database is unchanged and makes a fresh "
-    "one beside it when the database changed meanwhile")
+    "one beside it when the database changed meanwhile. A command that stops after the upgrade (an acknowledgement "
+    "refused for its incident, a run refused or interrupted during its start) says that the database was upgraded "
+    "and names the copy, and after an upgrade interrupted once some migrations had committed the earlier build's "
+    "copy is named too")
 _UPGRADE_BACKUP_RUN_WITH = (
     "synthetic tests on the reference device only: the store the released v2.0.0-beta.1 wrote, the released beta.1 "
     "code (the tag's, in its own process) writing to it and reading the restored copy, this build's process killed at "
@@ -553,7 +556,11 @@ PACKAGE_FILES_CHANGED = {
                 "the launch says so before START and launch.txt records it; without it nothing differs. "
                 "Beta.2 S3: the check and the launch say how many zones are enabled, say when no zone can alert "
                 "because none is enabled, and say when the zones are read from the dashboard's saved file "
-                "(live.zones.json); launch.txt records the counts and the source",
+                "(live.zones.json); launch.txt records the counts and the source. Beta.2 E1: an enrollment "
+                "changed during a launch with face recognition by the identity commands alone (revoke, purge, enroll: "
+                "the audit log grew by their lines only, and no permission in the identity folder changed) is said as "
+                "such and leaves a clean run's exit at 0; any other change is still CHANGED and fails it. The closing reminder of a desktop stopped by the headless "
+                "step counts an interrupted stop too, and is said only while the desktop is not running",
     "check.sh": "its description only: what the check covers for each feature (start.sh makes the checks), and "
                 "the option --zone-overlay",
     "configure.sh": "its description only: paths are shown by the feature that needs them (lib/beta.py)",
@@ -583,7 +590,10 @@ PACKAGE_FILES_CHANGED = {
                    "in the identity folder's raw-captures/ (the sealed capture and its interrupted write's temporary "
                    "file in each capture's folder), keeps anything else there, and follows no link. Beta.2 S3: the "
                    "zones saved from the dashboard (config/live.zones.json, and an interrupted save's temporary "
-                   "file) are listed and deleted with the configuration",
+                   "file) are listed and deleted with the configuration. Beta.2 O2: the headless preparation's "
+                   "record (observe/headless-preparation.txt) is listed and deleted with the run records. Beta.2 E1: "
+                   "enrollment-change tells start.sh whether an enrollment that changed during a face launch was "
+                   "changed by the identity commands alone",
     "uninstall.sh": "its description and options only: the two data choices (--delete-data) and --preview; what it "
                     "removes of the installation is unchanged (lib/beta.py); its description names the zones saved from the "
                     "dashboard among the data (beta.2 S3)",
@@ -599,7 +609,9 @@ PACKAGE_FILES_CHANGED = {
                               "only when the launch starts them; a record that does not name a feature refuses it. "
                               "For the full selection every line is what it was",
     "lib/common.sh": "beta_features: what the configuration enables, read by the runtime's own `config validate`; "
-                     "its stop line also names the zones saved beside the configuration (beta.2 S3)",
+                     "its stop line also names the zones saved beside the configuration (beta.2 S3). Beta.2 O2: "
+                     "headless_stop_ours, the one rule by which prepare-headless.sh and start.sh read whether the "
+                     "headless step's record ends with a stop of its own",
     "lib/features.py": "the summary a launch prints of what it started is given what the launch asked for: a feature "
                        "that was not selected is said to be not selected, not unavailable, and core monitoring is "
                        "named first; for the full selection the summary is what it was. A launch with the zone "
@@ -616,6 +628,10 @@ PACKAGE_FILES_CHANGED = {
                            "would end with the desktop, then runs each privileged step only on its own typed word "
                            "(STOP-DESKTOP, DROP-CACHE), recording what it did; --restore starts only a desktop it "
                            "stopped, never while a run goes on, on RESTORE, and says how to recover a failed start. "
+                           "A stop it asked for that was interrupted, or that systemctl reported as failed, is "
+                           "recorded with the state it left and counts as its own unless the desktop was left running; "
+                           "--restore starts nothing while the desktop is neither running nor stopped; it offers the "
+                           "stop for every state start.sh counts as a running desktop (not only active). "
                            "It closes no program and signals no process",
     "manifest/profiles.json": "a new file (beta.2 O2): the lighter profiles start.sh may offer instead of a selection "
                               "with visual chat, each with its validation on the target hardware. Both are pending: "

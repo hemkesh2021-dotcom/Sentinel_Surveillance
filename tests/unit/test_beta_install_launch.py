@@ -805,7 +805,8 @@ def test_headless_preparation_then_a_launch_then_restore_undoes_only_what_it_did
     assert "Done: the desktop was stopped; the page cache was dropped." in text
     assert f"bash {launch.installed}/prepare-headless.sh --restore" in text
     assert launch.calls() == ["systemctl is-active display-manager", "sudo -v", "sudo systemctl stop display-manager",
-                              "sudo -v", "sudo sysctl -w vm.drop_caches=1"], launch.calls()
+                              "sudo -v", "sudo sysctl -w vm.drop_caches=1",
+                              "systemctl is-active display-manager"], launch.calls()  # (read again for its reminder)
     assert recorded_headless(launch) == ["desktop_stop_requested", "desktop_stopped_by_prepare_headless",
                                          "page_cache_dropped"]
     assert (launch.data / "observe/headless-preparation.txt").stat().st_mode & 0o777 == 0o600
@@ -871,6 +872,214 @@ def test_the_restore_never_starts_a_desktop_it_did_not_stop_and_says_how_to_reco
     assert terminal.wait_for(r"type RESTORE"), terminal.text()
     terminal.type("")
     assert terminal.finish() == 0 and "the desktop stays stopped" in terminal.text()
+
+
+
+def until_file(path: Path, text: str, seconds: float = 20.0) -> None:
+    deadline = time.monotonic() + seconds
+    while path.read_text() != text and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert path.read_text() == text, path.read_text()
+
+
+def test_an_interrupted_desktop_stop_is_counted_as_this_steps_and_restored_by_it(launch: Launch) -> None:
+    """Review of stage 4: STOP-DESKTOP is typed, and the stop is queued in systemd (the desktop goes down) while
+    systemctl still waits; the operator presses Ctrl-C (or the SSH session drops). The record then ended at
+    "desktop_stop_requested", and --restore said that this step had not stopped the desktop and offered nothing;
+    the launcher did not remind either. Now the interruption is recorded with the state it left, the launcher reminds,
+    and --restore counts the stop as its own and offers RESTORE."""
+    launch.fixture("desktop", "active\n")
+    launch.fixture("sessions", "2 tester x11 active\n")
+    launch.command("sudo", 'echo "sudo $*" >> "$FIXTURE/calls.log"; if [ "$*" = "systemctl stop display-manager" ]; then '
+                           'echo inactive > "$FIXTURE/desktop"; sleep 30; fi; exit 0')
+    terminal = headless(launch)
+    assert terminal.wait_for(r"type STOP-DESKTOP"), terminal.text()
+    terminal.type("STOP-DESKTOP")
+    until_file(launch.tmp / "desktop", "inactive\n")  # the stop job ran; systemctl is still waiting
+    terminal.interrupt()
+    assert terminal.finish() == 1
+    text = terminal.text()
+    assert "STOP: interrupted while the desktop was being stopped; the desktop (display-manager) is now inactive" in text, text
+    assert f"bash {launch.installed}/prepare-headless.sh --restore starts it again" in text, text
+    assert recorded_headless(launch) == ["desktop_stop_requested", "desktop_stop_interrupted state=inactive"]
+    # the launch (READY: no desktop runs) reminds at its end that the desktop is stopped by the headless step
+    launch.command("sudo", 'echo "sudo $*" >> "$FIXTURE/calls.log"; exit 0')
+    terminal = Terminal(launch)
+    to_the_start_prompt(terminal)
+    terminal.type("START")
+    assert terminal.wait_for(r"Features this run started with:", 30), terminal.text()
+    terminal.interrupt()
+    assert terminal.finish() == 0, terminal.text()
+    assert (f"The desktop is still stopped by prepare-headless.sh. To bring it back once nothing of this run is left: "
+            f"bash {launch.installed}/prepare-headless.sh --restore") in terminal.text()
+    # --restore counts the stop as its own
+    restore = headless(launch, "--restore")
+    assert restore.wait_for(r"type RESTORE to start it again now"), restore.text()
+    assert "This step asked for the desktop to be stopped" in restore.text() and "is inactive now" in restore.text()
+    restore.type("RESTORE")
+    assert restore.finish() == 0 and "The desktop was started again." in restore.text()
+    assert launch.calls()[-2:] == ["sudo -v", "sudo systemctl start display-manager"]
+    assert recorded_headless(launch)[-1] == "desktop_restored"
+
+
+def test_a_desktop_stop_reported_as_failed_that_left_the_desktop_down_is_said_so_and_restorable(launch: Launch) -> None:
+    """systemctl can return a failure although the stop went ahead (a Ctrl-C that reached only systemctl, under sudo's
+    own terminal): the step said "the desktop did not stop" and then "Its state now: deactivating", and --restore
+    refused it as not this step's."""
+    launch.fixture("desktop", "active\n")
+    launch.fixture("sessions", "2 tester x11 active\n")
+    launch.command("sudo", 'echo "sudo $*" >> "$FIXTURE/calls.log"; if [ "$*" = "systemctl stop display-manager" ]; then '
+                           'echo deactivating > "$FIXTURE/desktop"; exit 1; fi; exit 0')
+    terminal = headless(launch)
+    assert terminal.wait_for(r"type STOP-DESKTOP"), terminal.text()
+    terminal.type("STOP-DESKTOP")
+    assert terminal.finish() == 1
+    text = terminal.text()
+    assert "the desktop did not stop" not in text, text
+    assert ("STOP: systemctl reported a failure (above), and the desktop (display-manager) is now deactivating "
+            f"(changing, or its state could not be read). Once it has stopped, bash {launch.installed}/prepare-headless.sh "
+            "--restore starts it again") in text, text
+    assert recorded_headless(launch) == ["desktop_stop_requested", "desktop_stop_failed state=deactivating"]
+    launch.fixture("desktop", "inactive\n")  # it settled
+    launch.command("sudo", 'echo "sudo $*" >> "$FIXTURE/calls.log"; exit 0')
+    restore = headless(launch, "--restore")
+    assert restore.wait_for(r"type RESTORE to start it again now"), restore.text()
+    restore.type("RESTORE")
+    assert restore.finish() == 0 and recorded_headless(launch)[-1] == "desktop_restored"
+    # a failed stop that left the desktop running: nothing to restore, and nothing is started
+    (launch.data / "observe/headless-preparation.txt").write_text(
+        "desktop_stop_requested utc=2026-11-30T01:00:00Z\ndesktop_stop_failed state=deactivating utc=2026-11-30T01:00:01Z\n")
+    launch.fixture("desktop", "active\n")
+    launch.fixture("calls.log", "")
+    again = headless(launch, "--restore")
+    assert again.finish() == 0 and "The desktop is running; nothing to restore." in again.text(), again.text()
+    assert not any(call.startswith("sudo") for call in launch.calls())
+
+
+def test_a_stop_that_failed_while_the_desktop_kept_running_is_never_counted_as_this_steps(launch: Launch) -> None:
+    """STOP-DESKTOP fails and the desktop keeps running (the step says so). Later the desktop is stopped another way
+    (by its owner, or it crashed into failed): the failed stop was counted as this step's, the launch reminded that
+    the step had stopped it, and --restore offered to start it. The state a failed or interrupted stop left is now
+    recorded with it, and a stop that left the desktop running is not the step's."""
+    launch.fixture("desktop", "active\n")
+    launch.fixture("sessions", "2 tester x11 active\n")
+    launch.command("sudo", 'echo "sudo $*" >> "$FIXTURE/calls.log"; [ "$*" = "systemctl stop display-manager" ] && exit 1; exit 0')
+    terminal = headless(launch)
+    assert terminal.wait_for(r"type STOP-DESKTOP"), terminal.text()
+    terminal.type("STOP-DESKTOP")
+    assert terminal.finish() == 1
+    assert "STOP: the desktop did not stop (above); it is still running. Nothing else was done" in terminal.text()
+    assert recorded_headless(launch) == ["desktop_stop_requested", "desktop_stop_failed state=active"]
+    launch.fixture("desktop", "failed\n")  # later: stopped another way
+    launch.command("sudo", 'echo "sudo $*" >> "$FIXTURE/calls.log"; exit 0')
+    launch.fixture("calls.log", "")
+    restore = headless(launch, "--restore")
+    assert restore.finish() == 0, restore.text()
+    assert "This step has not stopped the desktop" in restore.text() and launch.calls() == []
+    # nor does a launch remind of a stop the step did not make
+    terminal = Terminal(launch)
+    to_the_start_prompt(terminal)
+    terminal.type("START")
+    assert terminal.wait_for(r"Features this run started with:", 30), terminal.text()
+    terminal.interrupt()
+    assert terminal.finish() == 0, terminal.text()
+    assert "still stopped by prepare-headless.sh" not in terminal.text()
+
+
+@pytest.mark.parametrize("state, shown", [("activating", "activating"), ("deactivating", "deactivating"),
+                                          ("reloading", "reloading"), ("", "unknown")])
+def test_the_restore_starts_nothing_while_the_desktop_is_neither_running_nor_stopped(
+        launch: Launch, state: str, shown: str) -> None:
+    """The restore offered RESTORE (and said the desktop was stopped) for every state but active: for a desktop that
+    is starting, reloading, going down, or whose state cannot be read. It now starts nothing until the state is
+    inactive or failed, and says why; the step's own closing reminds of a stop it asked for, as the launch does."""
+    (launch.data / "observe").mkdir(parents=True, exist_ok=True)
+    (launch.data / "observe/headless-preparation.txt").write_text(
+        "desktop_stop_requested utc=2026-11-30T01:00:00Z\ndesktop_stop_interrupted state=deactivating utc=2026-11-30T01:00:01Z\n")
+    launch.fixture("desktop", f"{state}\n" if state else "")
+    restore = headless(launch, "--restore")
+    assert restore.finish() == 0, restore.text()
+    assert (f"The desktop (display-manager) is {shown}: neither running nor stopped (it may be changing, or its state "
+            "could not be read). Nothing was started; run --restore again in a moment.") in restore.text(), restore.text()
+    assert not any(call.startswith("sudo") for call in launch.calls())
+    # stopped now: the step's own closing reminds of the stop it asked for
+    launch.fixture("desktop", "inactive\n")
+    terminal = headless(launch)
+    assert terminal.wait_for(r"type DROP-CACHE"), terminal.text()
+    terminal.type("")
+    assert terminal.finish() == 0
+    assert f"To bring the desktop back afterwards (once the run has ended: OBS_exit): bash {launch.installed}/prepare-headless.sh --restore" in terminal.text()
+
+
+@pytest.mark.parametrize("state, shown", [("deactivating", "deactivating"), ("activating", "activating"),
+                                          ("reloading", "reloading"), ("", "unknown")])
+def test_a_desktop_that_is_neither_running_nor_stopped_is_treated_by_the_headless_step_as_the_launch_treats_it(
+        launch: Launch, state: str, shown: str) -> None:
+    """start.sh counts every state but inactive and failed as a desktop that keeps visual chat from launching, and
+    names prepare-headless.sh as the one step for it; that step said "no graphical session to end, nothing to stop"
+    for every state but active, so the two sent the operator back and forth. Now the step offers the stop for the
+    same states the launch refuses."""
+    launch.fixture("desktop", f"{state}\n" if state else "")
+    launch.fixture("sessions", "2 tester x11 active\n")
+    refused = Terminal(launch)
+    assert refused.finish() == 1
+    assert f"NOT READY: visual chat needs a headless session, and the desktop (display-manager) is {shown}" in refused.text()
+    terminal = headless(launch)
+    assert terminal.wait_for(r"type STOP-DESKTOP to stop it now"), terminal.text()
+    text = terminal.text()
+    assert "nothing to stop" not in text and f"The desktop (display-manager) is {shown}" in text, text
+    assert "start.sh counts it as running" in text, text
+    terminal.type("")
+    assert terminal.wait_for(r"type DROP-CACHE"), terminal.text()
+    terminal.type("")
+    assert terminal.finish() == 0 and not any(call.startswith("sudo") for call in launch.calls())
+
+
+@pytest.mark.parametrize("change", ["revoke", "purge", "unexplained", "revoke_and_mode"])
+def test_an_identity_command_during_a_face_launch_is_said_and_does_not_fail_a_clean_run(launch: Launch, change: str) -> None:
+    """E1 made a change of the enrollment during a run a supported action (QUICKSTART: a running launch follows a
+    revoke or a purge). The launcher still compared the identity folder before and after, printed
+    enrollment=CHANGED and turned a clean run into OBS_exit=1. Now a change made by the identity commands (the audit
+    log grew by their lines only, its earlier lines as they were) is said as such and does not fail the run; any
+    other change still does."""
+    terminal = Terminal(launch)
+    to_the_start_prompt(terminal)
+    terminal.type("START")
+    assert terminal.wait_for(r"Features this run started with:", 30), terminal.text()
+    ident = launch.data / "identity"
+    if change in ("revoke", "revoke_and_mode"):  # as `sentinel identity revoke` does: a new file renamed over, two lines
+        staged = ident / ".gallery.sealed.staged"
+        staged.write_bytes(b"a new placeholder, one identity fewer")
+        staged.chmod(0o600)
+        staged.rename(ident / "gallery.sealed")
+        with (ident / "audit.jsonl").open("a") as audit:
+            audit.write('{"action":"revoke_started","identity_id":"idn-0001","utc":"2026-12-02T12:00:00+00:00"}\n'
+                        '{"action":"revoke","identity_id":"idn-0001","utc":"2026-12-02T12:00:00+00:00"}\n')
+    elif change == "purge":  # as `sentinel identity purge` does: the gallery deleted, between two audit lines
+        with (ident / "audit.jsonl").open("a") as audit:
+            audit.write('{"action":"purge_started","identity_id":null,"utc":"2026-12-02T12:00:00+00:00"}\n')
+        (ident / "gallery.sealed").unlink()
+        with (ident / "audit.jsonl").open("a") as audit:
+            audit.write('{"action":"purge","gallery":1,"identity_id":null,"inbox_files":0,"utc":"2026-12-02T12:00:01+00:00"}\n')
+    else:  # the gallery changed with no line of an identity command
+        (ident / "gallery.sealed").write_bytes(b"changed by something else")
+    if change == "revoke_and_mode":  # and, beside it, a change no identity command makes: the gallery readable to all
+        (ident / "gallery.sealed").chmod(0o644)
+    terminal.interrupt()
+    code = terminal.finish()
+    text = terminal.text()
+    assert re.search(r"Observation ended: status=operator_interrupt .* clean=yes", text), text
+    (observation,) = launch.observations()
+    record = (observation / "launch.txt").read_text()
+    if change in ("unexplained", "revoke_and_mode"):
+        assert code == 1 and "enrollment=CHANGED" in text and "OBS_exit=1" in text
+        assert "enrollment=CHANGED" in record.splitlines()
+    else:
+        assert code == 0 and "OBS_exit=0" in text, text
+        said = f"enrollment=changed_by_identity_commands ({change} 1)"
+        assert said in text and "enrollment=changed_by_identity_commands" in record.splitlines(), text
+        assert ("an identity command (identity.sh) changed the enrollment during this run, as QUICKSTART allows; the "
+                "run followed it") in text
 
 
 @pytest.mark.parametrize("session", ["x11", "wayland"])

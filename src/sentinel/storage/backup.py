@@ -154,7 +154,7 @@ def verify(record: str | os.PathLike[str]) -> Backup:
     record = Path(record)
     try:
         facts = json.loads(record.read_text(encoding="utf-8"))
-        if facts.get("format") != FORMAT or facts.get("format_version") != FORMAT_VERSION:
+        if not isinstance(facts, dict) or facts.get("format") != FORMAT or facts.get("format_version") != FORMAT_VERSION:
             raise BackupFailed("record_not_recognised")
         path = record.parent / str(facts["backup"])
         if _sha256(path) != facts["sha256"]:
@@ -164,7 +164,7 @@ def verify(record: str | os.PathLike[str]) -> Backup:
                       dict(facts["rows"]), str(facts["created_utc"]), reused=True)
     except BackupFailed:
         raise
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, RecursionError):
         raise BackupFailed("record_not_recognised") from None
     except (OSError, sqlite3.Error) as exc:
         raise BackupFailed(_cause(exc)) from None
@@ -182,6 +182,33 @@ def records(directory: str | os.PathLike[str]) -> list[Path]:
         return sorted((path for path in Path(directory).iterdir() if path.name.endswith(SUFFIX + RECORD)), key=made)
     except OSError:
         return []
+
+
+def earlier(directory: str | os.PathLike[str], database: str, below: int) -> list[Backup]:
+    """For each schema older than ``below``, the newest kept copy of ``database`` of that schema (the last made: an
+    earlier one of the same schema predates writes the earlier build made since), each still the file its record
+    names (its bytes unchanged); oldest schema first. After an upgrade that was interrupted once some of the
+    migrations had committed, the copy made then is the way back to the earlier build, and the copy made at the next
+    attempt is of an intermediate schema that no released build may write: a report names both. Never raises: [] when
+    none can be read."""
+    found: dict[int, Backup] = {}
+    for record in records(directory):
+        try:
+            facts = json.loads(record.read_text(encoding="utf-8"))
+            if not isinstance(facts, dict):
+                continue
+            version = facts.get("schema_version")
+            if (facts.get("format"), facts.get("database")) != (FORMAT, database) or not isinstance(version, int) \
+                    or isinstance(version, bool) or version >= below:
+                continue
+            path = record.parent / str(facts["backup"])
+            if not stat.S_ISREG(os.lstat(path).st_mode) or _sha256(path) != facts["sha256"]:
+                continue
+            found[version] = Backup(path, record, version, str(facts["sha256"]), str(facts["content_sha256"]),
+                                    dict(facts["rows"]), str(facts["created_utc"]), reused=True)
+        except (OSError, KeyError, TypeError, ValueError, RecursionError):
+            continue
+    return [found[version] for version in sorted(found)]
 
 
 # ---------------------------------------------------------------- the parts
@@ -212,6 +239,8 @@ def _kept(directory: Path, database: str, version: int, content: str) -> Backup 
     for record in reversed(records(directory)):
         try:
             facts = json.loads(record.read_text(encoding="utf-8"))
+            if not isinstance(facts, dict):  # JSON, but not a copy's record: passed over, as an unreadable one is
+                continue
             if (facts.get("format"), facts.get("database"), facts.get("schema_version"),
                     facts.get("content_sha256")) != (FORMAT, database, version, content):
                 continue
@@ -220,7 +249,7 @@ def _kept(directory: Path, database: str, version: int, content: str) -> Backup 
                 continue  # no longer the copy that was verified: left where it is, and not relied on
             return Backup(path, record, version, str(facts["sha256"]), content, dict(facts["rows"]),
                           str(facts["created_utc"]), reused=True)
-        except (OSError, KeyError, TypeError, ValueError):
+        except (OSError, KeyError, TypeError, ValueError, RecursionError):
             continue
     return None
 

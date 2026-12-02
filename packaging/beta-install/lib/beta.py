@@ -15,6 +15,8 @@ touches anything outside the prefix and the data directory it is given. Sub-comm
   active       --prefix DIR                  this user's processes started from this installation
   watch-run    --guard-pidfile FILE --out DIR --record FILE   record what descends from a run's guard
   after-guard  --record FILE --data-dir DIR --verdict FILE --stop-script FILE   nothing of a run is left running
+  enrollment-change --identity DIR --before FILE --after FILE   after a face launch whose identity folder changed: by the
+                                             identity commands alone (and which), or CHANGED
   stop-run     --observe-root DIR --stop-script FILE          stop.sh: ask the latest observation to stop
   configure    --package DIR [--set KEY=VALUE ...]   show the settings; change one only when asked to
   fetch-assets --package DIR [--manifest FILE] [--only ID]   download the listed files and check them
@@ -544,8 +546,8 @@ DATA_FOLDERS_OWNED = (
     (os.path.join("identity", "inbox"), "your enrollment's photo copies (everything in the inbox)", (), (), (), True),
     (RAW_CAPTURES, "your diagnostic raw embedding captures (sentinel run --face-capture-raw, validation runs only): "
      "the sealed capture in each capture's folder", (RAW_CAPTURE_FILE,), (_temporary(RAW_CAPTURE_FILE),), (), False),
-    ("observe", "your run records: each run's incidents and their pictures, its launch and guard records", (), (),
-     (rf"obs-{STAMP}",), False),
+    ("observe", "your run records: each run's incidents and their pictures, its launch and guard records, and what "
+     "the headless preparation did (prepare-headless.sh)", ("headless-preparation.txt",), (), (rf"obs-{STAMP}",), False),
     ("builds", "your build records (guarded-build.sh)", ("lock", "state.json", "STOP-REQUEST"),
      (rf"refused-(engine|llama)-{STAMP}\.txt", _temporary("state.json")), (rf"(engine|llama)-{STAMP}",), False),
     ("config", "your configuration and settings, the zones saved from the dashboard, and the device-artifacts record",
@@ -1259,6 +1261,56 @@ def command_after_guard(args: argparse.Namespace) -> int:
     return 0
 
 
+# beta.2 E1: the identity commands' audit lines (identity/gallery.py): started, completed, aborted; a purge that
+# left something is purge_incomplete. Counted by their completed lines.
+IDENTITY_ACTIONS = {f"{action}{suffix}" for action in ("enroll", "revoke", "purge")
+                    for suffix in ("", "_started", "_aborted")} | {"purge_incomplete"}
+IDENTITY_COMPLETED = {"enroll": "enroll", "revoke": "revoke", "purge": "purge", "purge_incomplete": "purge"}
+
+
+def command_enrollment_change(args: argparse.Namespace) -> int:
+    """start.sh, after a launch with face recognition whose identity folder is not as it was at START: was it changed
+    by the identity commands alone? Prints ``changed_by_identity_commands (<action> <count>, ...)`` when the audit log
+    still begins with exactly the bytes it held at START (its SHA-256 and size, from start.sh's own fingerprint) and
+    every line added since is one of those commands' own, and no permission in the folder changed (the folder, the
+    gallery, the audit log, the inbox: those commands keep them private); otherwise ``CHANGED``. Reads the audit log
+    and start.sh's two fingerprints only; prints no identity ID and nothing of a line but its action. A gallery file
+    replaced by other means in the same run as one of those commands is not told apart from theirs."""
+    try:
+        before = Path(args.before).read_text(encoding="utf-8").splitlines()
+        after = Path(args.after).read_text(encoding="utf-8").splitlines()
+
+        def modes(lines: list[str]) -> dict[str, str]:  # stat -c '%a %s %Y %n': the permission of each name
+            return {parts[3]: parts[0] for parts in map(str.split, lines) if len(parts) == 4}
+
+        then, now = modes(before), modes(after)
+        if any(now[name] != mode for name, mode in then.items() if name in now):
+            raise ValueError
+        digest = next((parts[0] for parts in map(str.split, before) if len(parts) == 2 and parts[1] == "audit.jsonl"), None)
+        size = next((int(parts[1]) for parts in map(str.split, before)
+                     if len(parts) == 4 and parts[3] == "audit.jsonl" and parts[1].isdigit()), None)
+        audit = Path(args.identity) / "audit.jsonl"
+        if digest is None or size is None or not stat.S_ISREG(os.lstat(audit).st_mode):
+            raise ValueError
+        data = audit.read_bytes()
+        added = data[size:]
+        if len(data) <= size or hashlib.sha256(data[:size]).hexdigest() != digest or not added.endswith(b"\n"):
+            raise ValueError
+        counts: dict[str, int] = {}
+        for line in added.decode("utf-8").splitlines():
+            action = json.loads(line).get("action")
+            if action not in IDENTITY_ACTIONS:
+                raise ValueError
+            if action in IDENTITY_COMPLETED:
+                counts[IDENTITY_COMPLETED[action]] = counts.get(IDENTITY_COMPLETED[action], 0) + 1
+    except (OSError, ValueError, AttributeError, UnicodeDecodeError):
+        print("CHANGED")
+        return 0
+    said = ", ".join(f"{action} {count}" for action, count in counts.items()) or "none completed"
+    print(f"changed_by_identity_commands ({said})")
+    return 0
+
+
 def command_stop(args: argparse.Namespace) -> int:
     """stop.sh: the same request Ctrl-C makes, to the latest observation only. Signals the guard recorded for it, if
     that process is still that guard; else a runtime started for that observation's own data directory. With nothing
@@ -1359,6 +1411,10 @@ def build_parser() -> argparse.ArgumentParser:
     after.add_argument("--stop-script", required=True)
     after.add_argument("--runtime-wait", type=float, default=100.0)
     after.add_argument("--server-wait", type=float, default=15.0)
+    enrollment = commands.add_parser("enrollment-change")
+    enrollment.add_argument("--identity", required=True)
+    enrollment.add_argument("--before", required=True)
+    enrollment.add_argument("--after", required=True)
     stop = commands.add_parser("stop-run")
     stop.add_argument("--observe-root", required=True)
     stop.add_argument("--stop-script", required=True)
@@ -1387,6 +1443,7 @@ def main(argv: list[str] | None = None) -> int:
     handlers = {"paths": command_paths, "verify-package": command_verify_package, "local-env": command_local_env,
                 "install": command_install, "own": command_own, "uninstall": command_uninstall,
                 "active": command_active, "watch-run": command_watch, "after-guard": command_after_guard,
+                "enrollment-change": command_enrollment_change,
                 "stop-run": command_stop, "configure": command_configure, "fetch-assets": command_fetch, "verify-assets": command_verify,
                 "asset": command_asset}
     try:

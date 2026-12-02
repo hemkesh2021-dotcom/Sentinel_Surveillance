@@ -602,7 +602,16 @@ esac
 
 if [ "$RUN_FACE" = 1 ]; then
   fingerprint > "$OBS/identity-after.txt" 2>/dev/null
-  if cmp -s "$OBS/identity-before.txt" "$OBS/identity-after.txt"; then ENROLL=unchanged; else ENROLL=CHANGED; fi
+  if cmp -s "$OBS/identity-before.txt" "$OBS/identity-after.txt"; then
+    ENROLL=unchanged
+  else
+    # beta.2 E1: identity.sh may revoke, purge or enrol while a launch runs, and the run follows it. Such a change is
+    # said as such (the audit log grew by the identity commands' own lines only, its earlier lines as they were, and
+    # no permission in the folder changed, which those commands never do); any other change is still CHANGED, and
+    # fails the run's exit
+    ENROLL="$(python3 -I -B "$PKG/lib/beta.py" enrollment-change --identity "$IDENT" --before "$OBS/identity-before.txt" --after "$OBS/identity-after.txt" 2>/dev/null | head -n 1)"
+    case "$ENROLL" in "changed_by_identity_commands ("*")") ;; *) ENROLL=CHANGED ;; esac
+  fi
 else
   ENROLL=not_used  # no face recognition in this launch: no enrollment was read, and none is needed
 fi
@@ -619,6 +628,7 @@ echo "Observation ended: $RESULT"
 echo "ended_by=$ENDED_BY"
 echo "runtime_after_guard=$RESIDUE"
 echo "enrollment=$ENROLL"
+case "$ENROLL" in changed_by_identity_commands*) echo "  an identity command (identity.sh) changed the enrollment during this run, as QUICKSTART allows; the run followed it" ;; esac
 [ -z "$DEVICE_RECORD" ] || echo "route=device artifacts (experimental validation run on this device's own files; resource_validation=pending: this run measured and validated nothing)"
 if [ "$RUN_FACE" = 1 ]; then
   echo "records: $OBS (per-face numbers from the run are in guard/run.jsonl; a validation run: its incidents are listed only by a later launch with face recognition or visual chat, never in core monitoring's history; no pictures; delete the folder when you no longer need it)"
@@ -627,11 +637,16 @@ elif [ "$HISTORY" = validation ]; then
 else
   echo "records: $OBS (the incidents of this run are in db/sentinel.db, and the next core monitoring launch's dashboard lists them under Earlier runs; no pictures; delete the folder when you no longer need it)"
 fi
-{ echo "$RESULT"; echo "ended_by=$ENDED_BY"; echo "runtime_after_guard=$RESIDUE"; echo "enrollment=$ENROLL"; echo "guard_exit=$GX"; } >> "$OBS/launch.txt"
+{ echo "$RESULT"; echo "ended_by=$ENDED_BY"; echo "runtime_after_guard=$RESIDUE"; echo "enrollment=${ENROLL%% *}"; echo "guard_exit=$GX"; } >> "$OBS/launch.txt"
+case "$ENROLL" in changed_by_identity_commands*) ENROLL_SAID="${ENROLL#*(}"; echo "enrollment_commands=${ENROLL_SAID%)}" >> "$OBS/launch.txt" ;; esac
 [ "$ENROLL" != CHANGED ] || CODE=1
-# what the separate headless step recorded: a desktop it stopped is brought back by the same step, not by this launcher
-if [ "$(grep -E '^desktop_(stopped_by_prepare_headless|restored|found_running) ' "$OBS_ROOT/headless-preparation.txt" 2>/dev/null | tail -n 1 | cut -d' ' -f1)" = desktop_stopped_by_prepare_headless ]; then
-  echo "The desktop is still stopped by prepare-headless.sh. To bring it back once nothing of this run is left: bash $PKG/prepare-headless.sh --restore"
+# what the separate headless step recorded: a desktop it stopped (or asked to stop: an interrupted stop or one
+# reported as failed counts too) is brought back by the same step, not by this launcher; said only while the desktop
+# is not running (after a reboot it is running again, whatever the record says)
+if headless_stop_ours "$OBS_ROOT/headless-preparation.txt"; then
+  case "$(systemctl is-active display-manager 2>/dev/null | head -n 1)" in
+    inactive|failed) echo "The desktop is still stopped by prepare-headless.sh. To bring it back once nothing of this run is left: bash $PKG/prepare-headless.sh --restore" ;;
+  esac
 fi
 [ "$RESIDUE" = none ] || CODE=1
 echo "OBS_exit=$CODE"

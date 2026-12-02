@@ -8,7 +8,9 @@
 # Each privileged step runs only on its own typed word, and Enter skips it:
 #   STOP-DESKTOP   sudo systemctl stop display-manager (nothing is disabled: it comes back at the next boot too)
 #   DROP-CACHE     sync; sudo sysctl -w vm.drop_caches=1 (once; nothing to undo, the cache fills again by itself)
-#   RESTORE        sudo systemctl start display-manager (--restore), only for a desktop this step stopped
+#   RESTORE        sudo systemctl start display-manager (--restore), only for a desktop this step stopped (a stop
+#                  it asked for counts, also when it was interrupted or systemctl reported a failure, if the desktop is
+#                  not running now)
 # It closes no program, by name or otherwise, and signals no process. Before STOP-DESKTOP it lists the logged-in
 # graphical sessions that would end with the desktop. Run it from a plain SSH shell, never from a terminal inside the
 # desktop it would stop. What it did is recorded in <data dir>/observe/headless-preparation.txt as it happens.
@@ -33,7 +35,7 @@ beta_load_paths "$HERE"
 beta_verify_package "$PKG"
 [ -t 0 ] && [ -t 1 ] || stop_now "run this in an interactive SSH shell: each step waits for your typed word"
 RECORD="$OBS_ROOT/headless-preparation.txt"
-trap 'stop_now "interrupted; nothing more was done (what was done is recorded in $RECORD)"' INT TERM HUP
+STOPPING=0  # the trap is set below, once the function it calls is defined
 
 meminfo() { awk -v k="$1:" '$1==k && NF==3 && $2 ~ /^[0-9]+$/ && $3=="kB" {print $2*1024}' "$MEMINFO"; }
 memory() { echo "Memory now: MemFree $(meminfo MemFree || true) B, MemAvailable $(meminfo MemAvailable || true) B."; }
@@ -42,27 +44,58 @@ note() {
   mkdir -p -m 700 "$OBS_ROOT" && touch "$RECORD" && chmod 600 "$RECORD" && echo "$1 utc=$(date -u +%FT%TZ)" >> "$RECORD" \
     || stop_now "could not write $RECORD"
 }
-# the last thing recorded about the desktop: whether this step stopped it and has not seen it back since
-last_desktop() { grep -E '^desktop_(stopped_by_prepare_headless|restored|found_running) ' "$RECORD" 2>/dev/null | tail -n 1 | cut -d' ' -f1; }
+# Ctrl-C, a hangup or TERM. While the desktop is being stopped, systemd goes on with a stop it has queued even when
+# the command that asked for it is ended: the state it left is recorded, so that --restore can count the stop as
+# this step's
+interrupted() {
+  if [ "$STOPPING" = 1 ]; then
+    STOPPING=0
+    local now; now="$(desktop)"
+    note "desktop_stop_interrupted state=$now"
+    case "$now" in
+      active) stop_now "interrupted while the desktop was being stopped; the desktop (display-manager) is still running. Nothing else was done (recorded in $RECORD)" ;;
+      inactive|failed) stop_now "interrupted while the desktop was being stopped; the desktop (display-manager) is now $now. bash $PKG/prepare-headless.sh --restore starts it again (recorded in $RECORD)" ;;
+      *) stop_now "interrupted while the desktop was being stopped; the desktop (display-manager) is now $now (changing, or its state could not be read). Once it has stopped, bash $PKG/prepare-headless.sh --restore starts it again (recorded in $RECORD)" ;;
+    esac
+  fi
+  stop_now "interrupted; nothing more was done (what was done is recorded in $RECORD)"
+}
+trap 'interrupted' INT TERM HUP
+# the last line recorded about the desktop (whether it is a stop of this step's: headless_stop_ours, lib/common.sh)
+last_desktop() { grep -E '^desktop_(stopped_by_prepare_headless|stop_requested|stop_failed|stop_interrupted|restored|found_running) ' "$RECORD" 2>/dev/null | tail -n 1; }
 run_going() {
   pgrep -u "$(id -u)" -f -- "-m sentinel\.cli run" >/dev/null 2>&1 || pgrep -u "$(id -u)" -x llama-server >/dev/null 2>&1
 }
 
 if [ "$MODE" = restore ]; then
-  if [ "$(last_desktop)" != desktop_stopped_by_prepare_headless ]; then
+  if ! headless_stop_ours "$RECORD"; then
     echo "This step has not stopped the desktop (nothing in $RECORD says so): nothing to restore."
     echo "It never starts a desktop it did not stop."
     exit 0
   fi
+  LASTLINE="$(last_desktop)"; LAST="${LASTLINE%% *}"
   STATE="$(desktop)"
-  if [ "$STATE" = active ]; then
-    note "desktop_found_running"
-    echo "The desktop is running again already; nothing to do."
-    exit 0
-  fi
+  case "$STATE" in
+    inactive|failed) ;;
+    active)
+      note "desktop_found_running"
+      if [ "$LAST" = desktop_stopped_by_prepare_headless ]; then
+        echo "The desktop is running again already; nothing to do."
+      else
+        echo "The desktop is running; nothing to restore."
+      fi
+      exit 0 ;;
+    *) echo "The desktop (display-manager) is $STATE: neither running nor stopped (it may be changing, or its state could not be read). Nothing was started; run --restore again in a moment."
+       exit 0 ;;
+  esac
   # a desktop that starts while a run goes on can take the memory the run needs: the memory guard would stop it
   if run_going; then stop_now "a Sentinel run is still going: restore the desktop after its OBS_exit. Nothing was changed"; fi
-  echo "The desktop (display-manager) is $STATE; this step stopped it ($(grep '^desktop_stopped_by_prepare_headless ' "$RECORD" | tail -n 1 | cut -d' ' -f2))."
+  WHEN="$(sed -n 's/.* \(utc=[^ ]*\)$/\1/p' <<<"$LASTLINE")"
+  if [ "$LAST" = desktop_stopped_by_prepare_headless ]; then
+    echo "The desktop (display-manager) is $STATE; this step stopped it ($WHEN)."
+  else
+    echo "This step asked for the desktop to be stopped ($WHEN) and did not see the outcome to the end (it was interrupted, or systemctl reported a failure); the desktop (display-manager) is $STATE now, so this step counts it as stopped by itself."
+  fi
   read -rp 'type RESTORE to start it again now (sudo systemctl start display-manager; sudo may ask your password), or press Enter to leave it stopped: ' A || A=""
   [ "$A" = RESTORE ] || { echo "Left as it is: the desktop stays stopped. bash $PKG/prepare-headless.sh --restore asks again."; exit 0; }
   sudo -v || stop_now "sudo was not authenticated; the desktop was left stopped"
@@ -87,8 +120,14 @@ echo "  Nothing below happens unless you type its word; Enter skips it."
 echo "============================================================================"
 memory
 DONE=""
-if [ "$STATE" = active ]; then
-  echo "The desktop (display-manager) is active. STOP-DESKTOP would end these logged-in graphical sessions:"
+# start.sh counts every state but inactive and failed as a running desktop (it keeps visual chat from launching), and
+# names this step for it: so this step offers the stop for every such state too
+if [ "$STATE" != inactive ] && [ "$STATE" != failed ]; then
+  if [ "$STATE" = active ]; then
+    echo "The desktop (display-manager) is active. STOP-DESKTOP would end these logged-in graphical sessions:"
+  else
+    echo "The desktop (display-manager) is $STATE: neither stopped nor failed (it may be changing, or its state could not be read), so start.sh counts it as running. STOP-DESKTOP would end these logged-in graphical sessions:"
+  fi
   if SESSIONS="$(loginctl list-sessions --no-legend 2>/dev/null)"; then
     FOUND=0
     while read -r ID _; do
@@ -112,15 +151,25 @@ if [ "$STATE" = active ]; then
   if [ "$A" = STOP-DESKTOP ]; then
     sudo -v || stop_now "sudo was not authenticated; nothing was changed"
     note "desktop_stop_requested"
+    STOPPING=1
     if sudo systemctl stop display-manager; then
+      STOPPING=0
       note "desktop_stopped_by_prepare_headless"
       DONE="the desktop was stopped"
     else
-      note "desktop_stop_failed"
-      stop_now "the desktop did not stop (above); nothing else was done. Its state now: $(desktop)"
+      STOPPING=0
+      NOW="$(desktop)"
+      note "desktop_stop_failed state=$NOW"
+      case "$NOW" in
+        active) stop_now "the desktop did not stop (above); it is still running. Nothing else was done" ;;
+        inactive|failed) stop_now "systemctl reported a failure (above), and the desktop (display-manager) is now $NOW, not running: bash $PKG/prepare-headless.sh --restore starts it again. Nothing else was done" ;;
+        *) stop_now "systemctl reported a failure (above), and the desktop (display-manager) is now $NOW (changing, or its state could not be read). Once it has stopped, bash $PKG/prepare-headless.sh --restore starts it again. Nothing else was done" ;;
+      esac
     fi
-  else
+  elif [ "$STATE" = active ]; then
     echo "The desktop was left running. Visual chat cannot be launched while it runs."
+  else
+    echo "The desktop was left as it is ($STATE). Visual chat cannot be launched until it is stopped."
   fi
 else
   echo "The desktop (display-manager) is $STATE: no graphical session to end, nothing to stop."
@@ -138,7 +187,9 @@ else
 fi
 memory
 echo "Done: ${DONE:-nothing was changed}. Now run start.sh: it reads memory again and says READY or NOT READY."
-if [ "$(last_desktop)" = desktop_stopped_by_prepare_headless ]; then
-  echo "To bring the desktop back afterwards (once the run has ended: OBS_exit): bash $PKG/prepare-headless.sh --restore"
+if headless_stop_ours "$RECORD"; then
+  case "$(desktop)" in
+    inactive|failed) echo "To bring the desktop back afterwards (once the run has ended: OBS_exit): bash $PKG/prepare-headless.sh --restore" ;;
+  esac
 fi
 exit 0

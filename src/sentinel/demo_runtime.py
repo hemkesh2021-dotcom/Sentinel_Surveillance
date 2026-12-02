@@ -2413,11 +2413,13 @@ def assemble(
             startup["chat"] = runtime.chat.availability()
         if runtime.controls is not None:  # D99: which features this run can pause and resume (never the key)
             startup["feature_controls"] = {name: runtime.controls.switchable(name) for name in FEATURES}
-    except BaseException:
+    except BaseException as exc:
         if server is not None:
             server.stop(10.0)
         if store is not None:
             store.close()
         database.close()
+        if "database_upgrade" in startup:  # beta.2 E16: the refusal or interruption carries it; the next start cannot
+            exc.database_upgrade = startup["database_upgrade"]  # type: ignore[attr-defined]
         raise
     return Assembly(runtime, database, startup)

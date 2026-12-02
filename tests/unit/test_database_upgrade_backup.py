@@ -241,6 +241,31 @@ def test_sentinel_incident_ack_backs_an_earlier_builds_database_up_before_it_wri
     assert "database_upgrade" not in json.loads(capsys.readouterr().out) and len(kept(path)) == 1  # nothing to upgrade
 
 
+
+@pytest.mark.parametrize("incident, state", [("inc-not-there", None), ("inc-door-queued", "resolved")])
+def test_a_refused_acknowledgement_after_the_upgrade_says_so_and_names_the_copy(tmp_path, capsys, incident, state) -> None:
+    """The acknowledging command opens (and so upgrades) the database before it looks the incident up. When it then
+    refuses (an ID not in the database, an incident that cannot be acknowledged), the database has been upgraded all
+    the same: the refusal must not say that nothing changed, and must name the copy, which no later command can (the
+    next open finds nothing to upgrade)."""
+    path = beta1_store(tmp_path)
+    if state is not None:
+        connection = sqlite3.connect(path)
+        connection.execute("UPDATE incidents SET status = ? WHERE incident_id = ?", (state, incident))
+        connection.commit()
+        connection.close()
+    assert cli.main(["incident", "ack", incident, "--data-dir", str(tmp_path)]) == 1
+    said = capsys.readouterr()
+    [record] = kept(path)
+    copy = backup.verify(record)
+    assert schema(path) == SCHEMA_VERSION and said.out == ""
+    assert said.err.startswith("incident ack: unknown_incident" if state is None else "incident ack: not_acknowledgeable")
+    assert "nothing changed" not in said.err, said.err
+    assert (f"the database was upgraded from schema 3 to schema {SCHEMA_VERSION} first; a verified copy of it as it "
+            f"was: upgrade-backups/{copy.path.name} (SHA-256 {copy.sha256})") in said.err, said.err
+    assert cli.main(["incident", "ack", "inc-yard-sent", "--data-dir", str(tmp_path)]) == 0  # nothing more to upgrade
+    assert "database_upgrade" not in json.loads(capsys.readouterr().out) and kept(path) == [record]
+
 def run_started_on(folder: Path):
     """``sentinel run``'s own start (assemble) on that data directory, with stand-in devices."""
     sys.path.insert(0, str(Path(__file__).parent))  # the runtime tests' stand-in devices, beside this file
@@ -265,6 +290,126 @@ def test_sentinel_run_on_an_earlier_builds_data_directory_backs_it_up_and_says_w
     assembly.database.close()
     assert "database_upgrade" not in assembly.startup and len(kept(path)) == 1
 
+
+
+def test_a_run_refused_after_the_upgrade_still_names_the_copy(tmp_path, capsys, monkeypatch) -> None:
+    """``sentinel run`` upgrades the database early in its start. A refusal after that (here the snapshot folder; an
+    interruption the same) used to print only its label, and the next start finds nothing to upgrade: the only
+    report of the upgrade and of its copy was lost."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_demo_runtime import ThreadedSource, fake_devices
+
+    from sentinel.incidents import snapshots
+
+    def unusable(self):
+        raise snapshots.SnapshotDirectoryError("snapshot_dir_not_private")
+
+    monkeypatch.setattr(snapshots.SnapshotStore, "open", unusable)
+    data = tmp_path / "data"
+    data.mkdir()
+    path = beta1_store(data)
+    config = tmp_path / "config.yaml"
+    config.write_text("config_version: 1\ncamera: {id: cam-1}\n")
+    code = cli.main(["run", str(config), "--data-dir", str(data), "--engine", str(tmp_path / "x.engine"),
+                     "--status-port", "0", "--snapshots"], devices=fake_devices(ThreadedSource()))
+    said = capsys.readouterr()
+    [record] = kept(path)
+    copy = backup.verify(record)
+    assert code == 1 and schema(path) == SCHEMA_VERSION
+    assert said.err.splitlines()[0] == "run: snapshots: snapshot_dir_not_private", said.err
+    assert (f"run: the database was upgraded from schema 3 to schema {SCHEMA_VERSION} first; a verified copy of it as "
+            f"it was: upgrade-backups/{copy.path.name} (SHA-256 {copy.sha256})") in said.err.splitlines(), said.err
+
+
+def test_an_interrupted_start_after_the_upgrade_still_names_the_copy(tmp_path, monkeypatch) -> None:
+    """The same for an interruption (Ctrl-C while a model loads): what ``assemble`` raises carries the report."""
+    path = beta1_store(tmp_path)
+    from sentinel.incidents import snapshots
+
+    def interrupt(self):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(snapshots.SnapshotStore, "open", interrupt)
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_demo_runtime import ThreadedSource, fake_devices, make_config
+
+    from sentinel.incidents.snapshots import SnapshotPolicy
+
+    with pytest.raises(KeyboardInterrupt) as raised:
+        assemble(make_config(), RunOptions(tmp_path, tmp_path / "x.engine", snapshots=SnapshotPolicy()),
+                 fake_devices(ThreadedSource()), FakeClock())
+    [record] = kept(path)
+    copy = backup.verify(record)
+    assert getattr(raised.value, "database_upgrade", None) == {
+        "from_schema": 3, "to_schema": SCHEMA_VERSION, "backup": f"upgrade-backups/{copy.path.name}",
+        "backup_kept_from_earlier_attempt": False, "backup_sha256": copy.sha256}
+
+
+def free_port() -> int:
+    import socket
+
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+@pytest.mark.parametrize("failure", ["interrupted", "control_key_unwritable"])
+def test_the_run_command_names_the_copy_when_it_stops_after_the_upgrade(tmp_path, capsys, monkeypatch, failure) -> None:
+    """What the operator reads from ``sentinel run`` itself, for an interruption during its start and for a control
+    key it cannot write (after assemble, before the run starts): the label, then the upgrade and its copy."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    from test_demo_runtime import ThreadedSource, fake_devices
+
+    from sentinel.incidents import snapshots
+
+    arguments = []
+    if failure == "interrupted":
+        def interrupt(self):
+            raise KeyboardInterrupt
+
+        monkeypatch.setattr(snapshots.SnapshotStore, "open", interrupt)
+        arguments = ["--status-port", "0", "--snapshots"]
+    else:
+        def unwritable(directory, key):
+            raise PermissionError("not writable")
+
+        monkeypatch.setattr(status_page, "write_control_key", unwritable)
+        arguments = ["--status-port", str(free_port()), "--feature-controls"]
+    data = tmp_path / "data"
+    data.mkdir()
+    path = beta1_store(data)
+    config = tmp_path / "config.yaml"
+    config.write_text("config_version: 1\ncamera: {id: cam-1}\n")
+    code = cli.main(["run", str(config), "--data-dir", str(data), "--engine", str(tmp_path / "x.engine"), *arguments],
+                    devices=fake_devices(ThreadedSource()))
+    said = capsys.readouterr()
+    [record] = kept(path)
+    copy = backup.verify(record)
+    lines = said.err.splitlines()
+    sentence = (f"run: the database was upgraded from schema 3 to schema {SCHEMA_VERSION} first; a verified copy of it "
+                f"as it was: upgrade-backups/{copy.path.name} (SHA-256 {copy.sha256})")
+    if failure == "interrupted":
+        assert code == 130 and lines == ["run: interrupted during startup", sentence], said.err
+    else:
+        assert code == 1 and lines == ["run: control_key_unwritable:PermissionError", sentence], said.err
+
+
+def test_a_damaged_record_beside_the_copies_never_stops_an_upgrade(tmp_path) -> None:
+    """A record in upgrade-backups/ that is JSON but not an object (or nested too deeply to read) is not a copy's
+    record: it is passed over, as an unreadable one is. It ended the open with an unlabelled AttributeError (or
+    RecursionError), at every attempt, so the database could never be upgraded."""
+    path = beta1_store(tmp_path)
+    folder = tmp_path / "upgrade-backups"
+    folder.mkdir(mode=0o700)
+    (folder / "sentinel.db.schema3.20261101T000000Z.backup.json").write_text("[]")
+    (folder / "sentinel.db.schema3.20261101T000001Z.backup.json").write_text("[" * 200000 + "]" * 200000)
+    (folder / "sentinel.db.schema2.20261101T000002Z.backup.json").write_text("null")
+    upgrade = upgraded(path)
+    assert upgrade is not None and schema(path) == SCHEMA_VERSION and not upgrade.backup.reused
+    assert "earlier_backups" not in upgrade.report() and backup.verify(upgrade.backup.record).schema_version == 3
+    for damaged in ("sentinel.db.schema3.20261101T000000Z.backup.json", "sentinel.db.schema2.20261101T000002Z.backup.json"):
+        with pytest.raises(backup.BackupFailed, match="record_not_recognised"):  # checked again: said, not raised as is
+            backup.verify(folder / damaged)
 
 def test_a_new_database_one_of_this_schema_and_a_newer_one_get_no_copy(tmp_path) -> None:
     new = tmp_path / "new" / "sentinel.db"
@@ -379,6 +524,9 @@ def test_the_verified_copy_is_kept_through_an_interrupted_migration(wal_store, b
         assert not upgrade.backup.reused and upgrade.from_version == 4 and kept(wal_store) == [record,
                                                                                                upgrade.backup.record]
         assert backup.verify(upgrade.backup.record).schema_version == 4
+        # no released build writes schema 4: the report names the first copy too, the way back to beta.1
+        assert upgrade.report()["earlier_backups"] == [{"schema": 3, "backup": f"upgrade-backups/{first.path.name}",
+                                                        "backup_sha256": first.sha256}]
     restored = tmp_path / "restored" / "sentinel.db"  # and the first copy is still the way back to beta.1
     restored.parent.mkdir()
     shutil.copy2(first.path, restored)
@@ -407,6 +555,28 @@ def test_when_beta1_wrote_again_before_the_next_attempt_a_fresh_copy_is_made_bes
     read = beta1(beta1_code, "list", restored)
     assert [incident for incident, _ in read["incidents"]] == [*STORE, IN_THE_WAL, "inc-yard2-beta1"]
 
+
+def test_after_beta1_wrote_again_and_a_later_upgrade_was_interrupted_only_the_newest_beta1_copy_is_named(
+        wal_store, beta1_code, tmp_path) -> None:
+    """Two copies of schema 3: the first, then a fresh one after beta.1 wrote again. A later attempt interrupted once
+    migration 4 had committed leaves the database at schema 4; the next one names the way back to beta.1. Both schema-3
+    copies were named in the same words, the stale first one first; only the newest is the way back."""
+    interrupted(wal_store, "in_migration_4")
+    [stale_record] = kept(wal_store)
+    beta1(beta1_code, "record", wal_store, "yard2")
+    interrupted(wal_store, "after_migration_4")  # a fresh schema-3 copy, then migration 4 commits
+    stale_record_, fresh_record = kept(wal_store)
+    assert stale_record_ == stale_record and schema(wal_store) == 4
+    fresh = backup.verify(fresh_record)
+    assert fresh.schema_version == 3 and "inc-yard2-beta1" in incidents(fresh.path, file_alone=True)
+    upgrade = upgraded(wal_store)
+    assert upgrade.from_version == 4 and upgrade.report()["earlier_backups"] == [
+        {"schema": 3, "backup": f"upgrade-backups/{fresh.path.name}", "backup_sha256": fresh.sha256}]
+    restored = tmp_path / "restored" / "sentinel.db"
+    restored.parent.mkdir()
+    shutil.copy2(fresh.path, restored)
+    read = beta1(beta1_code, "list", restored)
+    assert [incident for incident, _ in read["incidents"]] == [*STORE, IN_THE_WAL, "inc-yard2-beta1"]
 
 def test_an_unfinished_or_unrecorded_or_damaged_copy_is_never_relied_on(tmp_path) -> None:
     folder = tmp_path / "data"
