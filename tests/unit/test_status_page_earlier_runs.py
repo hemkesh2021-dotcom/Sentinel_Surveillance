@@ -203,6 +203,67 @@ def test_a_change_in_an_earlier_runs_records_shows_on_the_next_update(site) -> N
     assert [i["status"] for i in again["recent"] if i["incident_id"] == site["second"][0]] == ["acknowledged"]
 
 
+@pytest.fixture
+def history_server(tmp_path: Path):
+    root = tmp_path / "observe"
+    runs = runs_under(root)
+    server = StatusServer(0, lambda: RUNTIME, root / runs.current / "db/sentinel.db", runs=runs)
+    try:
+        yield server
+    finally:
+        server.stop(3.0)
+
+
+def test_cached_history_counts_changes_beyond_the_latest_runs(tmp_path: Path, monkeypatch, history_server) -> None:
+    root = tmp_path / "observe"
+    for n in range(MAX_EARLIER_RUNS):
+        Database.open(database(root, f"obs-20261102T00{n:02d}00Z")).close()
+    server = history_server
+    first = server.earlier_view()
+    assert first["runs"] == MAX_EARLIER_RUNS and first["older_runs"] == 0
+
+    # Only the total outside the window changes. All the displayed database pages are already cached.
+    monkeypatch.setattr(status_page, "connect_finished",
+                        lambda path: pytest.fail(f"reopened an unchanged displayed database: {path.name}"))
+    old = database(root, "obs-20261101T000000Z")
+    Database.open(old).close()
+    assert server.earlier_view()["older_runs"] == 1
+    folder = old.parent.parent
+    marker = folder / "launch.txt"
+    marker.write_text("history=validation\n")
+    stamp = marker.stat().st_mtime_ns
+    assert server.earlier_view()["older_runs"] == 0
+    marker.write_text("history=monitoring\n")
+    os.utime(marker, ns=(stamp, stamp))  # same inode, byte length and mtime as the earlier version
+    assert server.earlier_view()["older_runs"] == 1
+    folder.rename(root / "archived-elsewhere")
+    assert server.earlier_view()["older_runs"] == 0
+    assert first["older_runs"] == 0  # a later reader does not mutate an earlier reader's response
+
+
+@pytest.mark.parametrize("through_dashboard", [False, True])
+def test_earlier_listing_uses_one_catalog_selection_per_request(
+        tmp_path: Path, monkeypatch, through_dashboard, history_server) -> None:
+    root = tmp_path / "observe"
+    old = "obs-20261101T000000Z"
+    Database.open(database(root, old)).close()
+    runs = runs_under(root)
+    scans = []
+
+    def folders(_runs):
+        scans.append(None)
+        return [old] if len(scans) == 1 else []  # the old folder is retired between two reads
+
+    monkeypatch.setattr(RunRecords, "folders", folders)
+    read = history_server.earlier_view if through_dashboard else lambda: read_earlier(runs)
+    first = read()
+    assert (first["runs"], first["older_runs"]) == (1, 0)
+    assert len(scans) == 1
+    second = read()
+    assert (second["runs"], second["older_runs"]) == (0, 0)
+    assert len(scans) == 2
+
+
 def test_a_finished_runs_connection_is_read_only(site) -> None:
     connection = connect_finished(site["root"] / "obs-20261123T100000Z/db/sentinel.db")
     try:

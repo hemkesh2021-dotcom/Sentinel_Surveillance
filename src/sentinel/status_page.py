@@ -218,6 +218,7 @@ EARLIER_NOTE = (f"Incidents that this installation's earlier runs recorded, each
 # (a plain file, never a link) is not the launcher's, and is read as before.
 HISTORY_MONITORING, HISTORY_VALIDATION = "monitoring", "validation"
 LAUNCH_RECORD = "launch.txt"
+HISTORY_STAT_SETTLE_NS = 2_000_000_000  # a freshly rewritten marker can share its predecessor's filesystem timestamp
 LAUNCH_KIND = "kind=live_observation_validates_nothing"  # the first line every revision of the launcher writes
 STAMPED_ID = re.compile(r"inc-(\d{8}T\d{6}Z)-[0-9a-f]{12}")  # incidents.service: the second it was recorded, in UTC
 MAX_DELIVERIES = 30
@@ -569,9 +570,7 @@ def _unavailable(exc: Exception) -> dict[str, Any]:
 # ---------------------------------------------------------------- earlier runs (beta.2 phase 2)
 
 
-@functools.lru_cache(maxsize=1024)
-def _history_of(path: str, _device: int, _inode: int, _size: int, _mtime_ns: int) -> str:
-    """The history a launch record names (``run_history``), read once for each version of the file."""
+def _read_history(path: str) -> str:
     try:
         with open(path, "rb") as handle:
             lines = handle.read(65536).decode("utf-8", errors="replace").splitlines()
@@ -591,6 +590,11 @@ def _history_of(path: str, _device: int, _inode: int, _size: int, _mtime_ns: int
     return HISTORY_MONITORING
 
 
+@functools.lru_cache(maxsize=1024)
+def _history_of(path: str, _device: int, _inode: int, _size: int, _mtime_ns: int, _ctime_ns: int) -> str:
+    return _read_history(path)
+
+
 def run_history(folder: Path) -> str:
     """Review R7: HISTORY_VALIDATION or HISTORY_MONITORING for the run whose records folder is ``folder``, from the
     launcher's record in it (LAUNCH_RECORD, a plain file); a folder without one is a monitoring run's."""
@@ -601,7 +605,9 @@ def run_history(folder: Path) -> str:
         return HISTORY_MONITORING
     if not stat.S_ISREG(info.st_mode):
         return HISTORY_MONITORING  # a link or anything else in its place is not the launcher's record
-    return _history_of(str(path), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+    if time.time_ns() - info.st_ctime_ns < HISTORY_STAT_SETTLE_NS:
+        return _read_history(str(path))
+    return _history_of(str(path), info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
 
 @dataclass(frozen=True)
@@ -661,6 +667,12 @@ class RunRecords:
                 break
         return found
 
+    def overview(self) -> tuple[list[tuple[str, Path]], int]:
+        """The displayed runs and count beyond them from one pass over eligible folders."""
+        eligible = self.earlier(None)
+        listed = eligible[:MAX_EARLIER_RUNS]
+        return listed, len(eligible) - len(listed)
+
 
 def connect_finished(path: Path) -> sqlite3.Connection:
     """A read-only connection to an earlier run's database that leaves nothing behind in that run's records. SQLite's
@@ -676,10 +688,13 @@ def connect_finished(path: Path) -> sqlite3.Connection:
 def read_earlier(runs: RunRecords) -> dict[str, Any]:
     """The latest incidents of the earlier runs, the latest first, each with the run that recorded it; read only
     (``connect_finished``). A database that cannot be read is named, not hidden."""
+    return _read_earlier(*runs.overview())
+
+
+def _read_earlier(listed: list[tuple[str, Path]], older: int) -> dict[str, Any]:
     found: list[dict[str, Any]] = []
     unreadable: list[dict[str, str]] = []
     read = 0
-    listed = runs.earlier()
     for name, path in listed:
         try:
             connection = connect_finished(path)
@@ -695,7 +710,6 @@ def read_earlier(runs: RunRecords) -> dict[str, Any]:
         read += 1
         found += [{**dict(zip((*EARLIER_COLUMNS, "_boot", "_mono"), row)), "run": name} for row in rows]
     found.sort(key=lambda item: (str(item["created_utc"]), item["run"]), reverse=True)
-    older = len(runs.earlier(None)) - len(listed)  # runs with records beyond the latest ones: not read for the list
     recent = found[:MAX_EARLIER_INCIDENTS]
     _add_earlier_entries(dict(listed), recent)
     return {"runs": read, "unreadable": unreadable, "older_runs": older, "recent": recent}
@@ -739,10 +753,13 @@ def holds(db_path: Path, incident_id: str, connect: Callable[[Path], sqlite3.Con
 
 
 def earlier_signature(runs: RunRecords) -> tuple[tuple[Any, ...], ...]:
-    """What changes when an earlier run's records change: which folders there are, and each database's and -wal
-    file's size and modification time. No database is opened for it."""
+    """The displayed runs and their database and WAL file metadata, read without opening SQLite."""
+    return _earlier_signature(runs.earlier())
+
+
+def _earlier_signature(listed: list[tuple[str, Path]]) -> tuple[tuple[Any, ...], ...]:
     signature: list[tuple[Any, ...]] = []
-    for name, path in runs.earlier():
+    for name, path in listed:
         for part in (path, Path(f"{path}-wal")):
             try:
                 facts = part.stat()
@@ -3413,14 +3430,18 @@ class StatusServer:
         changed (``earlier_signature``); None without ``runs``."""
         if self._runs is None:
             return None
-        signature = earlier_signature(self._runs)
         with self._earlier_lock:
+            listed, older = self._runs.overview()
+            signature = _earlier_signature(listed)
             if self._earlier is not None and self._earlier[0] == signature:
-                return self._earlier[1]
-        view = read_earlier(self._runs)
-        with self._earlier_lock:
+                cached = self._earlier[1]
+                if cached["older_runs"] == older:
+                    return cached
+                view = {**cached, "older_runs": older}
+            else:
+                view = _read_earlier(listed, older)
             self._earlier = (signature, view)
-        return view
+            return view
 
     def chat_service(self) -> Any | None:
         return None if self._chat is None else self._chat()
