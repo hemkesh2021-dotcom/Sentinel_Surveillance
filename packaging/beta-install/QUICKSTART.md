@@ -658,9 +658,9 @@ skips a step. A remote desktop (VNC or similar) started another way is not ended
 offered for it. What it did is recorded in `~/sentinel-beta-data/observe/headless-preparation.txt` (deleted with the
 run records by `uninstall.sh --delete-data`). A stop that was interrupted (Ctrl-C, a lost SSH session) or that
 `systemctl` reported as failed is recorded with the state it left, and counts as this step's unless the desktop was
-still running then. `--restore` starts nothing while the desktop is changing or its state cannot be read, and it
-starts only a desktop that this step stopped,
-refuses while a run is still going (a desktop starting during a run can take the memory the run needs), asks
+still running then. `--restore` starts only a desktop that this step stopped, and nothing while the desktop is
+changing or its state cannot be read; it refuses while a run is still going (a desktop starting during a run can
+take the memory the run needs), asks
 **RESTORE**, and if the desktop does not start it says how to recover it. The launcher's closing lines remind you
 when the desktop is still stopped by this step.
 
