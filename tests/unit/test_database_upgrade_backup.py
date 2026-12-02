@@ -15,6 +15,7 @@ Synthetic records, temporary directories: no camera, no model.
 
 from __future__ import annotations
 
+import errno
 import functools
 import hashlib
 import json
@@ -501,6 +502,87 @@ def test_when_the_copy_cannot_be_made_or_verified_nothing_is_migrated(tmp_path, 
 
 
 # ---------------------------------------------------------------- an interrupted migration
+
+def test_interrupted_backup_publication_retries_without_space_for_a_second_image(
+        wal_store, beta1_code, tmp_path, monkeypatch) -> None:
+    interrupted(wal_store, "after_backup_data")
+    directory = backup.directory_of(wal_store)
+    [image] = directory.glob("*.backup")
+    original = sha(image)
+    assert not kept(wal_store) and schema(wal_store) == 3
+    # Space for a small record, less than the original image or the full-copy admission floor.
+    assert image.stat().st_size > 16_384
+    monkeypatch.setattr(backup.os, "statvfs", lambda path: SimpleNamespace(f_bavail=4, f_frsize=4096))
+    result = upgraded(wal_store)
+    assert result is not None and result.backup.reused and result.backup.path == image
+    [record] = kept(wal_store)
+    assert backup.verify(record).sha256 == original
+    assert list(directory.glob("*.backup")) == [image]
+    restored = tmp_path / "retry-restored" / "sentinel.db"
+    restored.parent.mkdir()
+    shutil.copy2(image, restored)
+    old = beta1(beta1_code, "list", restored)
+    assert old["schema"] == 3 and [ident for ident, _ in old["incidents"]] == [*STORE, IN_THE_WAL]
+    assert upgraded(wal_store) is None and kept(wal_store) == [record]
+
+
+def test_a_retry_after_interrupted_publication_backs_up_the_current_source(wal_store, beta1_code) -> None:
+    interrupted(wal_store, "after_backup_data")
+    [old] = backup.directory_of(wal_store).glob("*.backup")
+    original = sha(old)
+    beta1(beta1_code, "record", wal_store, "yard2")
+    result = upgraded(wal_store)
+    assert result is not None and result.backup.path != old
+    assert "inc-yard2-beta1" in incidents(backup.verify(result.backup.record).path, file_alone=True)
+    assert sha(old) == original
+
+
+def test_a_corrupt_staged_copy_cannot_authorize_a_migration(wal_store, monkeypatch) -> None:
+    interrupted(wal_store, "after_backup_data")
+    directory = backup.directory_of(wal_store)
+    [image] = directory.glob("*.backup")
+    with image.open("ab") as handle:
+        handle.write(b"damaged in storage")
+    damaged = sha(image)
+    monkeypatch.setattr(backup.os, "statvfs", lambda path: SimpleNamespace(f_bavail=4, f_frsize=4096))
+    with pytest.raises(UpgradeBackupFailed, match="full"):
+        upgraded(wal_store)
+    assert schema(wal_store) == 3 and incidents(wal_store) == [*STORE, IN_THE_WAL]
+    assert sha(image) == damaged and kept(wal_store) == []
+
+
+def test_reusing_a_completed_copy_frees_only_this_databases_abandoned_scratch(wal_store) -> None:
+    interrupted(wal_store, "after_backup")
+    [record] = kept(wal_store)
+    own = record.parent / "sentinel.db.schema3.20260101T000000Z.backup.incomplete"
+    other = record.parent / "second.db.schema3.20260101T000000Z.backup.incomplete"
+    own.write_bytes(b"unfinished data")
+    other.write_bytes(b"another writer's unfinished data")
+    result = upgraded(wal_store)
+    assert result.backup.reused and result.backup.record == record
+    assert not own.exists()
+    assert other.read_bytes() == b"another writer's unfinished data"
+
+
+def test_a_visible_record_after_a_failed_directory_sync_must_be_synced_on_retry(wal_store, monkeypatch) -> None:
+    directory = backup.directory_of(wal_store)
+    fsync = backup._fsync
+
+    def fail_published_sync(path):
+        if path == directory and backup.records(directory):
+            raise OSError(errno.EIO, "synthetic final directory sync failure")
+        fsync(path)
+
+    with monkeypatch.context() as fault:
+        fault.setattr(backup, "_fsync", fail_published_sync)
+        for _ in range(2):
+            with pytest.raises(UpgradeBackupFailed, match="io_error"):
+                upgraded(wal_store)
+            assert schema(wal_store) == 3 and len(kept(wal_store)) == 1
+    [image] = directory.glob("*.backup")
+    result = upgraded(wal_store)
+    assert result.backup.reused and result.backup.path == image
+    assert backup.verify(result.backup.record).sha256 == sha(image)
 
 
 @pytest.mark.parametrize("point, left_at", [("after_backup", 3), ("in_migration_4", 3), ("after_migration_4", 4),

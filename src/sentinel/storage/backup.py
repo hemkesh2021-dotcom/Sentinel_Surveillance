@@ -8,8 +8,9 @@ that holds an earlier schema, and migrates only once a verified copy exists:
 
 - **Where.** ``<data directory>/upgrade-backups/`` (0700, the files 0600), beside the database:
   ``sentinel.db.schema<N>.<UTC>.backup`` and its record, ``….backup.json``. A copy is first written as
-  ``….backup.incomplete`` and renamed only when verified; the record is written last, so a copy without its record was
-  never verified. The dashboard's Earlier runs reads ``<records>/obs-<UTC>/db/sentinel.db`` only, so nothing in this
+  ``….backup.incomplete``. The writer stages the verification record before publishing the data and publishes the
+  record last. A retry can finish that pair after verifying it again. The dashboard's Earlier runs reads
+  ``<records>/obs-<UTC>/db/sentinel.db`` only, so nothing in this
   folder is ever listed as a run.
 - **How.** SQLite's online backup of the open writer connection: it copies what that connection reads, so committed
   transactions still in the write-ahead log (a run that ended abruptly) are in the copy. The copy is one
@@ -38,10 +39,11 @@ import errno
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import stat
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -50,8 +52,9 @@ BACKUP_DIR = "upgrade-backups"
 FORMAT = "sentinel-database-backup"
 FORMAT_VERSION = 1
 SUFFIX = ".backup"
-INCOMPLETE = ".incomplete"  # a copy (or a record) being written; never read as a backup
+INCOMPLETE = ".incomplete"  # never listed among published records
 RECORD = ".json"
+STAMP_PATTERN = r"[0-9]{8}T[0-9]{6}Z(?:-(?:[2-9]|[1-9][0-9]+))?"
 PRIVATE_DIR_MODE = 0o700
 PRIVATE_FILE_MODE = 0o600
 CHUNK = 1 << 20
@@ -135,11 +138,15 @@ def before_upgrade(
     try:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
         directory = _private_directory(directory_of(database_path))
-        _remove_unfinished(directory)
+        _remove_unfinished(directory, database_path.name)
         content, rows = content_digest(connection)
         kept = _kept(directory, database_path.name, version, content)
         if kept is not None:
+            _fsync(directory)  # a previous final rename could be visible after a failed directory sync
             return kept
+        recovered = _resume_publication(directory, database_path.name, version, content, rows)
+        if recovered is not None:
+            return recovered
         return _make(connection, database_path, directory, version, to_version, content, rows, utc_now(), copy,
                      application)
     except BackupFailed:
@@ -224,14 +231,52 @@ def _private_directory(directory: Path) -> Path:
         raise BackupFailed("backup_directory_not_usable")
     if stat.S_IMODE(facts.st_mode) != PRIVATE_DIR_MODE:
         os.chmod(directory, PRIVATE_DIR_MODE)  # ours: made private (mkdir's mode is masked by the umask)
+    _fsync(directory.parent)  # the backup directory's name must also survive before migration
     return directory
 
 
-def _remove_unfinished(directory: Path) -> None:
-    """An earlier attempt's unfinished copy, its journal or an unfinished record: never verified, never a backup."""
+def _remove_unfinished(directory: Path, database: str) -> None:
+    """Clean this database's abandoned scratch files, preserving a record paired with a published image."""
+    scratch = re.compile(re.escape(database) + rf"\.schema[0-9]+\.{STAMP_PATTERN}"
+                         + r"\.backup(?:\.json)?\.incomplete(?:-journal|-wal|-shm)?")
     for path in directory.iterdir():
-        if INCOMPLETE in path.name and stat.S_ISREG(os.lstat(path).st_mode):
-            path.unlink()
+        if not scratch.fullmatch(path.name) or not stat.S_ISREG(path.lstat().st_mode):
+            continue
+        if path.name.endswith(RECORD + INCOMPLETE) and os.path.lexists(path.with_suffix("").with_suffix("")):
+            continue  # preserve provenance beside a published image, including on a transient read failure
+        path.unlink()
+
+
+def _resume_publication(directory: Path, database: str, version: int, content: str, rows: dict[str, int]) -> Backup | None:
+    """Publish a staged record for its verified image. Only a copy of the current source can authorize migration."""
+    prefix = f"{database}.schema{version}."
+    suffix = SUFFIX + RECORD + INCOMPLETE
+    pattern = re.compile(re.escape(prefix) + STAMP_PATTERN + re.escape(suffix))
+    for staged in sorted(directory.iterdir(), reverse=True):
+        if not pattern.fullmatch(staged.name):
+            continue
+        record = staged.with_suffix("")
+        image = record.with_suffix("")
+        if os.path.lexists(record):
+            continue
+        try:
+            if not all(stat.S_ISREG(path.lstat().st_mode) for path in (staged, image)):
+                continue
+            facts = json.loads(staged.read_text(encoding="utf-8"))
+            if not isinstance(facts, dict) or (facts.get("database"), facts.get("backup"), facts.get("schema_version")) != (
+                    database, image.name, version):
+                continue
+            checked = verify(staged)
+        except (BackupFailed, OSError, ValueError, RecursionError):
+            continue  # an incomplete or damaged pair cannot authorize a migration
+        _fsync(image)
+        _fsync(staged)
+        _fsync(directory)  # make the data name durable first, even if its previous fsync failed
+        os.rename(staged, record)  # the caller holds this database's writer lock
+        _fsync(directory)
+        if checked.content_sha256 == content and checked.rows == rows:
+            return replace(checked, record=record)
+    return None
 
 
 def _kept(directory: Path, database: str, version: int, content: str) -> Backup | None:
@@ -266,6 +311,7 @@ def _make(connection: sqlite3.Connection, database_path: Path, directory: Path, 
     final = directory / f"{name}{SUFFIX}"
     unfinished = directory / f"{name}{SUFFIX}{INCOMPLETE}"
     record = directory / f"{name}{SUFFIX}{RECORD}"
+    staged = Path(f"{record}{INCOMPLETE}")
     needed = sum(_size(Path(f"{database_path}{part}")) for part in ("", "-wal")) + HEADROOM_BYTES
     room = os.statvfs(directory)
     if room.f_bavail * room.f_frsize < needed:
@@ -288,18 +334,22 @@ def _make(connection: sqlite3.Connection, database_path: Path, directory: Path, 
         _fsync(unfinished)
         digest = _sha256(unfinished)
         size = _size(unfinished)
-        os.rename(unfinished, final)
-        _fsync(directory)
         created = now.astimezone(timezone.utc).isoformat(timespec="seconds")
         facts = {"format": FORMAT, "format_version": FORMAT_VERSION, "database": database_path.name,
                  "backup": final.name, "schema_version": version, "made_before_upgrade_to": to_version,
                  "created_utc": created, "bytes": size, "sha256": digest, "content_sha256": content, "rows": rows,
                  "integrity_check": "ok", "foreign_key_check": "ok", "made_by": application, "restore": RESTORE}
-        _write_private(Path(f"{record}{INCOMPLETE}"), json.dumps(facts, indent=1, sort_keys=True) + "\n")
-        os.rename(f"{record}{INCOMPLETE}", record)
+        _write_private(staged, json.dumps(facts, indent=1, sort_keys=True) + "\n")
+        _fsync(directory)
+        os.rename(unfinished, final)
+        _fsync(directory)
+        os.rename(staged, record)
         _fsync(directory)
     except BaseException:
-        for path in (unfinished, Path(f"{unfinished}-journal"), Path(f"{record}{INCOMPLETE}")):
+        scratch = [unfinished, Path(f"{unfinished}-journal")]
+        if not os.path.lexists(final):
+            scratch.append(staged)  # retain the matching record if the image has its final name
+        for path in scratch:
             try:
                 path.unlink()
             except OSError:
