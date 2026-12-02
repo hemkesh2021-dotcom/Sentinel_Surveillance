@@ -1,6 +1,6 @@
 # Sentinel v2 — implementation status
 
-## Beta.2 fix handoff — 2026-11-22 to 2026-12-02 (Claude Code)
+## Beta.2 fix handoff — 2026-11-22 to 2026-12-03 (Claude Code)
 
 Branch `codex/beta2-core`, base `2f99eec44b887b554a4cb4442c654d8e9c77bddf` (public `master`; its `src/` and
 `packaging/` equal the tag `v2.0.0-beta.1`, `59be406`). Source of the work: the beta.2 fix handoff and release plan
@@ -11,7 +11,7 @@ system was touched; nothing is pushed, tagged, built for release or published.**
 Selected packages, in the order committed: (1) S1/T2, a model-only smoke warning stays local; (2) E22 with S3, a
 zone edit opens a linked successor incident; (3) P1/E26/O2/O1, enrollment-free core monitoring; (4) the
 follow-ups from two independent reviews of those three commits, one commit per area; (5) the release plan's phase
-2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29); (12) stage 2: O2, a launch that fits around the operator's work, and R7, validation runs kept out of monitoring history (2026-11-30); (13) stage 3: S3, the zones shown where the rule uses them and an optional zone editor on the dashboard (2026-12-02); (14) stage 4: S3's two drawing details (a held frame, a zone moved whole), one independent review of E1, E16, O2, R7 and S3 together with its repairs, and the full suites (2026-12-02). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
+2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29); (12) stage 2: O2, a launch that fits around the operator's work, and R7, validation runs kept out of monitoring history (2026-11-30); (13) stage 3: S3, the zones shown where the rule uses them and an optional zone editor on the dashboard (2026-12-02); (14) stage 4: S3's two drawing details (a held frame, a zone moved whole), one independent review of E1, E16, O2, R7 and S3 together with its repairs, and the full suites (2026-12-02); (15) the overview comparison's two undercounts of the operator's work (2026-12-03). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
 be wrong is marked *Corrected*, and entry 4 says what changed. Hardware checks and the next task are at the end.
 
 ### 1. S1/T2: a scene-model-only smoke warning stays on the device
@@ -2176,6 +2176,58 @@ product batch is not started.
 - O2: the headless step's restore never acts while the desktop is changing or unreadable, and counts a failed stop as
   its own only when the desktop was not left running.
 - The release deferral asked about after entry 10 is still undecided; the entries 8 to 13 owner questions stand.
+
+### 15. The overview comparison's two undercounts of the operator's work (one commit)
+
+**Request (the maintainer, 2026-12-03).** From `32cd092`: the review of 2026-12-02 (`REVIEW.md` with its verifier and
+expected results, private, outside the repository) found two ways `benchmarks/runner/overview_compare.py` undercounts
+what the operator must do. Fix both; count a missed review when a labelled visit needs one and no case appears; count a
+false alert shown across several refreshes once, even when it is gone before the last poll; add both regressions; keep
+the five controls that passed and the existing overlapping-visit test; run the seven checks and the labelled replays,
+camera and models off.
+
+**Reproduced first.** The review's verifier on `32cd092` (Python 3.10.14): 2 of 7 checks disagree, as in the review
+at `2bb1827`. *A visit that needs review and has no case:* expected 1, shown 0, missed review calls **0** (the
+expected 1), missed entries 1. Missed calls were counted as the saved cases linked to such visits less those shown
+with a request, so a visit with no case counted nothing. *A false row at 4 s and 6 s only:* during the labelled outside
+pass, an unrelated unresolved case shown on two polls and gone by the last: **0** false prompts and the criterion
+**met** beside the qualifying-entry control (expected 1, 300 per covered hour in this 12 s fixture, not met). Prompts
+were read from the last poll's list only.
+
+**Change (`899f84d`).** `measure()` reads every poll, not only the last. Each distinct unresolved case listed on any
+poll is one attention prompt, however many polls show it and whether or not it is listed at the end; it is false when
+it holds no labelled qualifying entry, a duplicate when an older case holds every visit it holds (its page read from
+the run, or its own overview entries where the run kept no page). The last poll's count is kept apart
+(`attention_prompts_final`). Each labelled visit that asks for review (seen to enter, nobody saw it leave) is answered
+only by a request shown on some poll whose case holds an entry of it, each entry answering one visit (`assign`, as
+for entries): a request covers two visits only when its case holds an entry of each. A visit no request covers is a
+missed call, with a case or without one; a request whose case holds no entry of such a visit is a false one. The
+criterion (`success`) uses these counts, as before. The docstring and the report's table say what is counted.
+
+*Tests* (`tests/replay/test_overview_compare.py`, 9 more): the review's seven checks on the replays' own rendered
+pages (four review counts: a correct request, an observable entry with no case, a case without its request, a visit
+inside an outage; three prompt counts: a clean outside pass, a false row at 4 s and 6 s only, the same row through the
+last poll, each with the criterion beside the qualifying-entry control); one request whose case holds one entry,
+labelled with two visits that each ask for review (one covered, one missed: before, both were credited); and a
+replay built here, one case holding two entries whose departures nobody saw, one request (both covered: nothing missed
+or false; its labels checked against the scene's geometry). Before the change: 3 failed for the defects (the visit
+with no case, the row at 4 s and 6 s, the single-entry request credited twice), 2 failed only on the new last-poll
+field, 4 passed.
+
+| Check | Code | Result | Log or output (private) |
+|---|---|---|---|
+| The review's verifier, Python 3.10.14 | `32cd092` | exit 1: **2 of 7 disagree** (above) | `analytics-credit/verify-before-32cd092.txt` |
+| The new tests | `32cd092` with the new tests | **5 failed, 4 passed** | `logs/ac-fails.txt` |
+| The scorer's test module | `899f84d`'s tree | **31 passed** (22 before, all kept: the two one-to-one overlap tests and the criterion's) | `logs/ac-fixed-a.txt` |
+| The review's verifier, Python 3.10.14 and 3.12.3 | `899f84d`'s tree | exit 0: **7 of 7 agree** | `analytics-credit/verify-after.txt`, `verify-after-py312.txt` |
+| The labelled replays, `overview_compare.py --require-success` | `32cd092` / `899f84d` | exit 0 both; criterion **met** both; every count of the seven replays unchanged (they hold no case gone before the last poll and no review-needing visit without a case); `attention_prompts_final` added, equal to the prompts in each | `analytics-credit/replays-before-32cd092/`, `replays-after/` |
+| Every replay test, Python 3.10.14 and 3.12.3 | `899f84d`'s tree | **93 passed** each | `logs/ac-replay-py310.txt`, `ac-replay-py312.txt` |
+
+Logs are under `~/sentinel-validation/beta2-core-claude/fix7/`. **Not run:** the full suites (the scorer and its test
+module are not packaged and nothing else reads these measures; the last full suites are entry 14's, on `9468f24`); the
+live doorway check, which stays pending: the comparison is synthetic replays only. *What is not changed:* the
+application, the package, the labels, the seven fixtures, the entry and page-opening measures (still read from the last
+poll: what the operator answers at the end).
 
 **Decisions left open (maintainer's), from all entries.**
 
