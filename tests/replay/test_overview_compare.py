@@ -12,6 +12,7 @@ import dataclasses
 import json
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -393,6 +394,155 @@ def test_the_criterion_requires_the_overviews_own_answer_to_be_right() -> None:
     assert proposed["problems"] == ["the entry at 2.0 s is read as 3.1 s in the zone; it was 5.2 s"]
     done = oc.success([result])
     assert (done["all_answered_from_overview"], done["met"]) == (False, False)
+
+
+# ---------------------------------------------------------------- the operator's workload across every poll
+# The review of 2026-12-02 (two replays the scorer undercounted, five controls it got right), on the replays' own
+# rendered pages: a labelled visit that needs review and has no case, and a false row gone before the last poll.
+
+REVIEW_COUNTS = ("review_calls_expected", "review_calls", "missed_review_calls", "missed")
+
+
+def review_counts(run: oc.Run) -> tuple[int, ...]:
+    measured = oc.measure(run, oc.PROPOSED)
+    return tuple(measured[key] for key in REVIEW_COUNTS)
+
+
+def without_badges(run: oc.Run) -> oc.Run:
+    """The same run, its one case kept on every poll, but never shown as asking for review."""
+    def cases(poll: oc.Poll) -> list[oc.CaseShown]:
+        return oc.read_overview(poll.proposed, run.fixture.start_utc)
+
+    early = next(poll for poll in run.polls if cases(poll) and not any(case.review for case in cases(poll)))
+    return dataclasses.replace(run, polls=[dataclasses.replace(poll, proposed=early.proposed)
+                                           if any(case.review for case in cases(poll)) else poll
+                                           for poll in run.polls])
+
+
+def without_cases(run: oc.Run) -> oc.Run:
+    """The same labelled visit, and Sentinel showing and storing nothing: every poll as the first, empty one."""
+    empty = run.polls[0]
+    assert not oc.read_overview(empty.proposed, run.fixture.start_utc)
+    return dataclasses.replace(run, recorded=[], case_pages={},
+                               polls=[dataclasses.replace(poll, proposed=empty.proposed, current=empty.current,
+                                                          snapshot=empty.snapshot) for poll in run.polls])
+
+
+@pytest.mark.parametrize("case, expected", [
+    ("review correctly requested", (1, 1, 0, 0)),
+    ("observable entry with no case", (1, 0, 1, 1)),
+    ("case saved but badge missing", (1, 0, 1, 0)),
+    ("visit entirely during outage", (0, 0, 0, 1)),
+])
+def test_a_visit_that_needs_review_is_a_missed_call_when_no_request_covers_it(case: str, expected: tuple[int, ...],
+                                                                             tmp_path: Path) -> None:
+    """(expected, shown, missed review calls, missed entries.) A labelled visit that could be seen entering and
+    nobody could see leave asks for review. With no case at all it asked for review all the same, and no request
+    answered it: before, missed review calls were counted only among the cases Sentinel had saved, so this one
+    counted none."""
+    lost = oc.replay(FIXTURES["coverage_lost_during_visit"], tmp_path / "lost")
+    run = {"review correctly requested": lambda: lost,
+           "observable entry with no case": lambda: without_cases(lost),
+           "case saved but badge missing": lambda: without_badges(lost),
+           "visit entirely during outage": lambda: oc.replay(FIXTURES["visit_inside_outage"], tmp_path / "out")}[case]()
+    assert review_counts(run) == expected
+    if expected[2]:  # a missed call is a prompt fault: the criterion is not met
+        assert oc.success([{"required": True, oc.CURRENT: oc.measure(run, oc.CURRENT),
+                            oc.PROPOSED: oc.measure(run, oc.PROPOSED)}])["met"] is False
+
+
+@pytest.mark.parametrize("case, shown_at, expected_false, expected_met", [
+    ("clean negative", (), 0, True),
+    ("same false row at 4 s and 6 s only", (4000, 6000), 1, False),
+    ("same false row through final poll", "from 4000", 1, False),
+])
+def test_a_false_row_counts_once_however_many_polls_show_it_and_whether_or_not_it_stays(
+        case: str, shown_at: Any, expected_false: int, expected_met: bool, tmp_path: Path) -> None:
+    """The labelled outside pass (nothing qualifies), with the qualifying entry's real case row shown on some of its
+    polls: an unrelated unresolved case, a false demand for the operator's attention. Shown at 4 s and 6 s and gone
+    by the last poll, it was not counted at all (the prompts were read from the last poll only), and the benchmark
+    passed beside the ordinary qualifying-entry control. One distinct false prompt, however many polls show it."""
+    negative = oc.replay(FIXTURES["outside_pass"], tmp_path / "negative")
+    positive = oc.replay(FIXTURES["qualifying_entry"], tmp_path / "positive")
+    assert not negative.fixture.qualifying and negative.covered_ms == 12000
+    by_time = {poll.at_ms: poll for poll in positive.polls}
+    times = {poll.at_ms for poll in negative.polls if poll.at_ms >= 4000} if shown_at == "from 4000" else set(shown_at)
+    polls = [by_time[poll.at_ms] if poll.at_ms in times else poll for poll in negative.polls]
+    rows = [case.incident_id for poll in polls for case in oc.read_overview(poll.proposed, negative.fixture.start_utc)
+            if case.status in oc.UNRESOLVED]
+    assert len(rows) == len(times) and len(set(rows)) == expected_false  # the same row on every poll that shows it
+    run = dataclasses.replace(negative, polls=polls, case_pages=positive.case_pages)
+    proposed = oc.measure(run, oc.PROPOSED)
+    assert (proposed["false_prompts"], proposed["attention_prompts"], proposed["duplicate_prompts"]) == (
+        expected_false, expected_false, 0)
+    assert proposed["false_prompts_per_covered_hour"] == expected_false * 3_600_000 / 12000
+    assert proposed["attention_prompts_final"] == (1 if shown_at == "from 4000" else 0)  # the last poll, apart
+    control = {"required": True, oc.CURRENT: oc.measure(positive, oc.CURRENT),
+               oc.PROPOSED: oc.measure(positive, oc.PROPOSED)}
+    measured = {"required": True, oc.CURRENT: oc.measure(run, oc.CURRENT), oc.PROPOSED: proposed}
+    assert oc.success([control, measured])["met"] is expected_met
+
+
+def test_one_request_covers_only_the_visits_it_gives_evidence_for(tmp_path: Path) -> None:
+    """The coverage-loss replay labelled with a second visit at the same time that also needs review (both entered in
+    view, nobody saw either leave), while Sentinel's input holds one person: one case, one entry, one request. The
+    request covers one visit; the other's review is missed. Before, a request was credited to every visit its case
+    could belong to."""
+    fixture = FIXTURES["coverage_lost_during_visit"]
+    seen, = fixture.visits
+    labelled = dataclasses.replace(fixture, visits=(seen, dataclasses.replace(seen, enters_ms=2400)))
+    assert [labelled.asks(v) for v in labelled.visits] == [True, True]
+    run = oc.replay(labelled, tmp_path)
+    proposed = oc.measure(run, oc.PROPOSED)
+    assert (proposed["review_calls_expected"], proposed["review_calls"], proposed["missed_review_calls"],
+            proposed["false_review_calls"], proposed["entries_recorded"]) == (2, 1, 1, 0, 1)
+
+
+def two_visits_lost_in_one_case(tmp_path: Path) -> oc.Fixture:
+    """One person enters the door zone twice, 15 s apart; each time the camera stops delivering frames while they are
+    in it, and they leave meanwhile: two entries in one case, neither departure seen. Built here frame by frame."""
+    control = FIXTURES["coverage_lost_during_visit"]
+    outside, inside = [0.05, 0.2, 0.25, 0.9], [0.65, 0.2, 0.85, 0.9]
+    events: list[dict[str, Any]] = [{"at_ms": 0, "event": "connect"}]
+    for start in (0, 15000):  # each cycle: 1 s empty, 1 s outside, then in the zone until the frames stop at +4.9 s
+        events += [{"at_ms": start, "event": "frame", "repeat": 10, "every_ms": 100, "persons": []},
+                   {"at_ms": start + 1000, "event": "frame", "repeat": 10, "every_ms": 100,
+                    "persons": [{"track": 1 + start // 15000, "box": outside}]},
+                   {"at_ms": start + 2000, "event": "frame", "repeat": 29, "every_ms": 100,
+                    "persons": [{"track": 1 + start // 15000, "box": inside}]},
+                   {"at_ms": start + 8000, "event": "disconnect", "note": "the capture reports the stream as ended"},
+                   {"at_ms": start + 13000, "event": "connect"},
+                   {"at_ms": start + 13000, "event": "frame", "repeat": 20, "every_ms": 100, "persons": []}]
+    title = "One person, two visits to the door zone, each lost when the camera stops delivering frames"
+    data = {"name": "two_visits_lost_in_one_case", "title": title, "order": 98, "required": True,
+            "start_utc": "2026-11-25T12:00:00Z", "end_ms": 30000, "zones": list(control.zones),
+            "labels": {"visits": [
+                {"zone": "door", "enters_ms": 2000, "leaves_ms": 9000, "departure_seen": False,
+                 "departure_unknown_because": "video_lost"},
+                {"zone": "door", "enters_ms": 17000, "leaves_ms": 24000, "departure_seen": False,
+                 "departure_unknown_because": "video_lost"}],
+                "coverage_gaps_ms": [[4900, 13000], [19900, 28000]]},
+            "timeline": [{"event": "timeline", "name": "two-visits-lost-in-one-case", "description": title}, *events]}
+    path = tmp_path / "two_visits_lost_in_one_case.json"
+    path.write_text(json.dumps(data))
+    return oc.load_fixture(path)
+
+
+def test_one_request_whose_case_holds_an_entry_for_each_visit_covers_both(tmp_path: Path) -> None:
+    """The other side: one case holds both visits' entries, each with its departure not seen, and one request is shown
+    for it. It covers both visits, because its case gives an entry for each: nothing is missed or false."""
+    fixture = two_visits_lost_in_one_case(tmp_path)
+    frames, gaps = scene(fixture)  # the labels, against the scene's own geometry
+    assert gaps == [(4800, 13000), (19800, 28000)]  # no frame from 4.9 s and from 19.9 s (the labels' gaps)
+    feet_in = sorted(at for at in frames for _, inside in frames[at] if inside)
+    assert (feet_in[0], feet_in[28], feet_in[29], feet_in[-1], len(feet_in)) == (2000, 4800, 17000, 19800, 58)
+    assert [fixture.asks(v) for v in fixture.visits] == [True, True]
+    run = oc.replay(fixture, tmp_path / "run")
+    final = oc.read_overview(run.polls[-1].proposed, fixture.start_utc)
+    assert len(final) == 1 and len(final[0].entries) == 2  # one case, both entries in it
+    proposed = oc.measure(run, oc.PROPOSED)
+    assert (proposed["review_calls_expected"], proposed["review_calls"], proposed["missed_review_calls"],
+            proposed["false_review_calls"]) == (2, 1, 0, 0)
 
 
 def test_the_command_writes_its_report_and_gives_the_same_one_again(tmp_path: Path, capsys) -> None:

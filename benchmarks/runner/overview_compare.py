@@ -29,9 +29,13 @@ entries are counted from the labels, so a visit that produced no case is a miss,
 **Measures**, per replay and overview: whether the operator can tell what happened from the overview alone, and the
 case pages needed to answer correctly; qualifying entries shown as distinct entries on the overview, recorded only
 inside a case, and missed; the time from the moment an entry qualifies (by the labels) to the first poll that shows
-it; attention prompts (unresolved cases listed), false ones (no labelled qualifying entry in them) and duplicates (a
-further case for an entry another case holds); calls for review, false and missed against the labels (a visit that
-Sentinel could see enter and nobody could see leave); alerts queued by the unchanged notification policy; and
+it; attention prompts (each distinct unresolved case listed on any poll of the run, once however many polls show it,
+whether or not it is still listed at the end; the last poll's count is kept apart), false ones (no labelled
+qualifying entry in them) and duplicates (a further case for an entry another case holds); calls for review against
+the labels (a visit that Sentinel could see enter and nobody could see leave): missed for each such visit that no
+request shown on any poll covers, with a case or without one (a request covers a visit when its case holds an entry
+of it, each entry one visit), false for a request whose case holds no entry of any such visit; alerts queued by the
+unchanged notification policy; and
 coverage: the labelled gaps, the gaps Sentinel measured (video not fresh) and the covered time, with false prompts
 per covered camera-hour when the covered time is known.
 
@@ -703,22 +707,45 @@ def measure(run: Run, kind: str) -> dict[str, Any]:
               for i in sorted(shown)]
     extra_entries = [entry for j, (_, entry) in enumerate(recorded)
                      if j not in held.values() and any(_belongs(entry, v) for v in key)]
-    prompts = [case for case in final if case.status in UNRESOLVED]
-    false_prompts = [case for case in prompts
-                     if not any(_belongs(entry, v) for entry in pages[case.incident_id] for v in key)]
-    held: set[Visit] = set()
+    # What the operator was shown over the whole run, not only at its end: every case listed on any poll (a case can
+    # be listed, then acknowledged or gone before the last poll), each read from its own page where the run kept one.
+    listed: dict[str, CaseShown] = {}
+    prompted: list[str] = []  # the distinct unresolved cases, in the order they were first shown unresolved
+    asked: list[str] = []  # the distinct cases shown asking for review, likewise
+    for poll in run.polls:
+        for case in read_overview(getattr(poll, kind), fixture.start_utc):
+            listed[case.incident_id] = case
+            if case.status in UNRESOLVED and case.incident_id not in prompted:
+                prompted.append(case.incident_id)
+            if case.review and case.incident_id not in asked:
+                asked.append(case.incident_id)
+    seen = {incident: pages[incident] if incident in pages
+            else (read_case_page(run.case_pages[incident][kind], fixture.start_utc, case.zone)
+                  if incident in run.case_pages else list(case.entries))
+            for incident, case in listed.items()}
+
+    def visits_of(incident: str, among: list[Visit]) -> set[Visit]:
+        return {v for v in among if any(_belongs(entry, v) for entry in seen[incident])}
+
+    # attention prompts: each distinct unresolved case shown on any poll, once however many polls showed it; false when
+    # it holds no labelled qualifying entry, a duplicate when every visit it holds an older one held already
+    false_prompts = [incident for incident in prompted if not visits_of(incident, list(key))]
+    held_visits: set[Visit] = set()
     duplicate_prompts = 0
-    for case in reversed(prompts):  # the list is newest first: the oldest case holds a visit first
-        visits = {v for v in key if any(_belongs(entry, v) for entry in pages[case.incident_id])}
-        duplicate_prompts += 1 if visits and visits <= held else 0
-        held |= visits
-    asked = {case.incident_id for poll in run.polls
-             for case in read_overview(getattr(poll, kind), fixture.start_utc) if case.review}
+    for incident in prompted:  # in the order first shown: the older case holds a visit first
+        visits = visits_of(incident, list(key))
+        duplicate_prompts += 1 if visits and visits <= held_visits else 0
+        held_visits |= visits
+    final_prompts = [case for case in final if case.status in UNRESOLVED]
+    # calls for review: every labelled visit that asks for one (seen to enter, nobody saw it leave) is answered only
+    # by a request shown on some poll whose case holds an entry of that visit; each entry answers one visit, so a
+    # request covers two visits only when its case holds an entry for each. A visit no request covers, with a case or
+    # without one, is a missed call; a request whose case holds no entry of any such visit is a false one.
     expected = [v for v in key if fixture.asks(v)]
-    asking = {case.incident_id for case in final
-              if any(_belongs(entry, v) for entry in pages[case.incident_id] for v in expected)}
+    answered = assign(fixture, tuple(expected), [entry for incident in asked for entry in seen[incident]], _belongs,
+                      lambda e: e.began_ms, _start_error)
     covered_h = run.covered_ms / 3_600_000
-    false_calls = len(asked - asking)
+    false_calls = sum(1 for incident in asked if not visits_of(incident, expected))
     return {
         **result,
         "qualifying_expected": len(key),
@@ -727,7 +754,8 @@ def measure(run: Run, kind: str) -> dict[str, Any]:
         "missed": len(missed),
         "missed_not_observable": sum(1 for v in missed if not fixture.observable(v)),
         "first_display_after_ms": delays,
-        "attention_prompts": len(prompts),
+        "attention_prompts": len(prompted),  # distinct unresolved cases shown on any poll
+        "attention_prompts_final": len(final_prompts),  # those still listed unresolved on the last poll
         "false_prompts": len(false_prompts),
         "duplicate_prompts": duplicate_prompts,
         "entries_recorded": len(recorded),
@@ -736,7 +764,7 @@ def measure(run: Run, kind: str) -> dict[str, Any]:
         "review_calls": len(asked) if kind == PROPOSED else None,  # the current overview has no such signal
         "review_calls_expected": len(expected),
         "false_review_calls": false_calls if kind == PROPOSED else None,
-        "missed_review_calls": len(asking - asked) if kind == PROPOSED else None,
+        "missed_review_calls": len(expected) - len(answered) if kind == PROPOSED else None,
         "false_prompts_per_covered_hour": (None if covered_h <= 0
                                            else round((len(false_prompts) + (false_calls if kind == PROPOSED else 0))
                                                       / covered_h, 1)),
@@ -839,9 +867,11 @@ def summary_markdown(results: list[dict[str, Any]]) -> str:
               "Shown: listed on the overview as an entry of its own. In a case only: recorded, and visible only on "
               "the case's page. Recorded after: from the moment the visit qualified (by the labels) to its stored "
               "entry. First shown: to the first poll that shows it (the poll period is "
-              f"{POLL_MS // 1000} s, so at most that much after it is recorded).", "",
+              f"{POLL_MS // 1000} s, so at most that much after it is recorded). Prompts: each distinct unresolved "
+              "case listed on any poll, once. Review calls: missed for each labelled visit needing review that no "
+              "request covers, whether or not a case exists.", "",
               "| Replay | Overview | Shown as entries | In a case only | Missed | Recorded after | First shown after | "
-              "Prompts (false, duplicate) | Review calls (expected; false, missed) |",
+              "Prompts, every poll (false, duplicate) | Review calls (expected; false, missed) |",
               "|---|---|---|---|---|---|---|---|---|"]
     for r in results:
         stored = ", ".join(f"{ms / 1000:.1f} s" for ms in r["replay"]["recorded_after_ms"]) or "–"
