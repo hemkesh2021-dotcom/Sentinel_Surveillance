@@ -37,7 +37,7 @@ from pathlib import Path
 import pytest
 from beta_install_fixture import REPO, said
 from browser_harness import headless_browser
-from zone_scene import PICTURE_4X3
+from zone_scene import PICTURE_4X3, PICTURE_4X3_LIGHT
 
 sys.path.insert(0, str(Path(__file__).parent))  # the core package tests' blank device and the journey's helpers
 from test_beta_install_core import Blank, device  # noqa: E402
@@ -90,7 +90,8 @@ def test_a_zone_drawn_on_the_packaged_dashboard_is_the_zone_the_next_launch_runs
     saved = launch.config.with_name("live.zones.json")
     record = launch.core_ready()  # the configuration as installed: zone setup skipped
     installed_yaml = launch.config.read_bytes()
-    (launch.tmp / "picture-640x480.jpg").write_bytes(PICTURE_4X3)  # the stand-in camera's picture: a real 4:3 one
+    (launch.tmp / "picture-640x480.jpg").write_bytes(PICTURE_4X3)  # the stand-in camera's picture: a real 4:3 one,
+    (launch.tmp / "picture-640x480-b.jpg").write_bytes(PICTURE_4X3_LIGHT)  # of two greys in turn: it changes
 
     # ---- launch 1: no zone; tracking works; the tester draws and saves a doorway zone
     check = launch.check("--device-artifacts", str(record))
@@ -113,14 +114,39 @@ def test_a_zone_drawn_on_the_packaged_dashboard_is_the_zone_the_next_launch_runs
     until(page, lambda s: s["pageEditor"] == "on" and not s["opener"]["disabled"], 15.0)
     press(page, "#zones-edit")
     until(page, lambda s: s["open"] and s["count"] == "0 of 16 zones")
+    # the tester holds a frame to draw on: the picture stays that frame's while the camera goes on (it changes with
+    # every picture here: two greys in turn)
+    look(page)
+    changing = {until(page, lambda s: s["pixel"] is not None)["pixel"] for _ in range(12) if not time.sleep(0.15)}
+    assert changing >= {128, 180}, changing
+    press(page, "#zone-hold")
+    held = until(page, lambda s: s["figure"] == "held" and s["hold"] == ["true", "Return to live view"])
+    captured = status(port)["frames"]["captured"]
+    time.sleep(1.2)
+    still = until(page, lambda s: s["figure"] == "held")
+    assert (still["frame"], still["pixel"]) == (held["frame"], held["pixel"]) and still["player"].startswith("HELD frame ")
+    assert status(port)["frames"]["captured"] > captured + 5
+    # a box drawn beside the doorway (the person standing in the doorway is outside it), then the whole zone dragged
+    # onto the doorway: on the held frame, the device says the person would be in it
     press(page, "#zone-draw")
     until(page, lambda s: s["drawing"] == "true")
-    drag(page, (0.55, 0.25), (0.85, 0.95))
-    drawn = until(page, lambda s: len(s["list"]) == 1 and len(s["handles"]) == 4 and s["focus"] == "zone-name")
+    drag(page, (0.30, 0.25), (0.60, 0.95))
+    beside = until(page, lambda s: len(s["list"]) == 1 and len(s["handles"]) == 4 and s["focus"] == "zone-name")
     page.call("Input.insertText", {"text": "Doorway"})  # the default name is selected: typing replaces it
     until(page, lambda s: s["name"] == "Doorway" and s["nameInvalid"] is None)
     look(page)
-    seen = until(page, lambda s: "would be IN Doorway" in s["said"], 15.0)  # the device's verdict for the draft
+    until(page, lambda s: "would be OUT of Doorway" in s["said"] and s["source"].startswith("HELD FRAME"), 15.0)
+    drag(page, (0.45, 0.60), (0.70, 0.60))
+    drawn = until(page, lambda s: s["corners"] != beside["corners"])
+    moved = {(round(now[0] - was[0], 4), round(now[1] - was[1], 4)) for now, was in zip(drawn["corners"], beside["corners"])}
+    assert len(moved) == 1 and abs(moved.pop()[0] - 0.25) < 0.004, (beside["corners"], drawn["corners"])  # whole, its shape kept
+    inside_held = until(page, lambda s: "would be IN Doorway" in s["said"], 15.0)
+    assert inside_held["frame"] == held["frame"] and inside_held["source"].startswith(f"HELD FRAME {held['frame']}")
+    press(page, "#zone-hold")  # back to the live view
+    until(page, lambda s: s["player"] == "LIVE" and s["frame"] != held["frame"], 20.0)
+    look(page)
+    seen = until(page, lambda s: "would be IN Doorway" in s["said"] and s["source"] == "Tracking result of this picture's own frame.",
+                 15.0)  # the device's verdict for the draft, on the live pictures
     assert seen["said"].startswith("PREVIEW of the draft (not saved, not active; this run's own zones still decide alerts): #3 foot (0.700, 0.860)")
     shot(page, "s3-01-doorway-drawn")
     press(page, "#zone-save")
@@ -132,7 +158,7 @@ def test_a_zone_drawn_on_the_packaged_dashboard_is_the_zone_the_next_launch_runs
     [zone] = load_config(launch.config, saved_zones=True).zones
     assert (zone.zone_id, zone.rule, zone.enabled, zone.anchor, zone.min_duration_s) == ("Doorway", "restricted", True, "bottom_center", 1.0)
     assert zone.polygon == drawn["corners"] and load_config(launch.config).zones == []
-    assert abs(zone.polygon[0][0] - 0.55) < 0.003 and abs(zone.polygon[2][1] - 0.95) < 0.003
+    assert abs(zone.polygon[0][0] - 0.55) < 0.006 and abs(zone.polygon[2][1] - 0.95) < 0.003
     lower = zone.polygon[2][1]
     inside, outside = (0.70, round(lower - 0.09, 3)), round(min(0.995, lower + 0.02), 3)
     assert contains(zone.points, inside) and not contains(zone.points, (0.70, outside))

@@ -180,7 +180,7 @@ from .config import (
     zones_folder_problem,
 )
 from .config import save_zones
-from .zone_overlay import frame_token
+from .zone_overlay import frame_token, marks_of_held
 from .zone_overlay import saved as saved_zones
 from .chat_evidence import guide_answer, recorded_answer
 from .scene.chat import ADVISORY, CHAT_MAX_BODY, CHAT_MAX_QUESTION, ChatRequestError, parse_chat_request
@@ -243,6 +243,13 @@ ZONE_MARKS_WAIT_S = 0.15  # the longest a picture waits for its own frame's trac
 # what the zone validator says of the draft. Nothing of a draft is kept.
 ZONES_PATH = "/zones"
 ZONES_MAX_BODY = 32768
+# The editor can hold a frame while a zone is drawn on it (the picture and its marks stay that frame's, in the page's
+# memory; nothing is saved). The device keeps a frame's people only for a few seconds, so for a held frame the page
+# sends back the boxes the device gave it with that frame, with the draft: POST /zones/preview answers with the marks
+# made for them, by the same functions (zone_overlay.marks_of_held). It computes and keeps nothing; it needs this page
+# (the token, the origin), not the operator's key.
+ZONES_PREVIEW_PATH = "/zones/preview"
+ZONES_PREVIEW_MAX_BODY = 24576
 ZONE_DRAFT_HEADER = "X-Zone-Draft"
 ZONE_DRAFT_MAX = 9000
 ZONE_SAVES_PER_MINUTE = 20
@@ -2285,8 +2292,8 @@ def _zone_editor() -> str:
     tester typed): shown by the script when Edit zones is pressed. The zones are drawn on the live picture above."""
     return f"""<div id=zone-editor class="zone-editor js-only" role=group aria-labelledby=h-zone-editor hidden>
 <h3 id=h-zone-editor tabindex=-1>{icon("scan")}Edit the zones for the next launch</h3>
-<p class=note>Draw and adjust on the live picture above. Nothing here changes this run: saved zones take effect the next time Sentinel is launched. While this is open, the picture shows this draft, not the zones that are active now, and the lines under the picture say what the zone rule would decide for it; they follow the draft while the picture is in view.</p>
-<div class="row zone-new"><button type=button class=ghost id=zone-draw aria-pressed=false>{icon("scan")}Draw a zone</button><button type=button class=ghost id=zone-add-box>Add a box</button><button type=button class=ghost id=zone-add-whole>Add a whole-view zone</button><span class=muted id=zone-count></span></div>
+<p class=note>Draw and adjust on the live picture above; Hold this picture keeps one frame still while you draw (in this page only: nothing is saved). Drag a corner to move it, or drag the zone itself to move it whole. Nothing here changes this run: saved zones take effect the next time Sentinel is launched. While this is open, the picture shows this draft, not the zones that are active now, and the lines under the picture say what the zone rule would decide for it; they follow the draft while the picture is in view.</p>
+<div class="row zone-new"><button type=button class=ghost id=zone-hold aria-pressed=false>{icon("image")}<span>Hold this picture</span></button><button type=button class=ghost id=zone-draw aria-pressed=false>{icon("scan")}Draw a zone</button><button type=button class=ghost id=zone-add-box>Add a box</button><button type=button class=ghost id=zone-add-whole>Add a whole-view zone</button><span class=muted id=zone-count></span></div>
 <fieldset class=zone-pick id=zone-pick><legend>Zone to edit</legend><p class=muted id=zone-pick-empty>No zone yet. Press Draw a zone and drag on the picture, or press Add a box. No zone is needed for tracking: a zone only adds alerts.</p><div id=zone-pick-list></div></fieldset>
 <div id=zone-fields class=zone-fields hidden>
 <label for=zone-name>Name <span class=muted>(letters, digits, dots, hyphens, underscores; at most 32)</span></label>
@@ -3764,7 +3771,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802 - the chat route (D74) and the feature controls (D99) only
         path = urlsplit(self.path).path
-        if path not in (CHAT_PATH, CHAT_HOLD_PATH, FEATURES_PATH, UNLOCK_PATH, ZONES_PATH):
+        if path not in (CHAT_PATH, CHAT_HOLD_PATH, FEATURES_PATH, UNLOCK_PATH, ZONES_PATH, ZONES_PREVIEW_PATH):
             self._refuse()
             return
         if not self._host_allowed():
@@ -3772,6 +3779,9 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if path == ZONES_PATH:
             self._zones_post()
+            return
+        if path == ZONES_PREVIEW_PATH:
+            self._zones_preview()
             return
         if path == CHAT_HOLD_PATH:
             self._chat_hold()
@@ -3809,6 +3819,41 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(*(answer if answer is not None else service.ask(question)))
         except Exception:  # noqa: BLE001 - never show exception text
             self._json(500, {"state": "error", "reason": "the question could not be taken"})
+
+    def _zones_preview(self) -> None:
+        """Beta.2 S3: POST /zones/preview: the marks of a held frame's people for the editor's draft. The body is
+        {"n": the draft's number, "zones": the draft as POST /zones takes it, "people": the held frame's people as the
+        device gave them (track number, box, three flags), "at": that frame's time}; the answer is {"people": their
+        marks for the draft, "draft": {"n", "problem"}}, a draft that is not valid getting no verdicts. Only this page
+        may ask; nothing is kept, saved or echoed."""
+        page = self.page
+        if page._zone_store is None:
+            self._json(404, {"state": "off", "reason": "this page has no zone editor"})
+            return
+        length = self.headers.get("Content-Length", "")
+        length = int(length) if length.isascii() and length.isdigit() and len(length) <= 9 else None
+        problem = ((411, {"state": "invalid", "reason": "a Content-Length is required"}) if length is None
+                   else self._chat_request_problem(max_body=ZONES_PREVIEW_MAX_BODY))
+        body = self.rfile.read(length) if length is not None and length <= ZONES_PREVIEW_MAX_BODY else b""
+        if problem is not None:
+            self._json(*problem)
+            return
+        try:
+            request = json.loads(body.decode("utf-8"))
+            if not isinstance(request, dict) or set(request) != {"n", "zones", "people", "at"}:
+                raise ValueError
+            at = datetime.fromisoformat(request["at"].replace("Z", "+00:00")) if isinstance(request["at"], str) else None
+            if at is None or at.tzinfo is None:
+                raise ValueError
+            draft = page._zone_store.draft(json.dumps({"n": request["n"], "zones": request["zones"]}))
+            people = marks_of_held(request["people"], draft["zones"] if draft["zones"] is not None else (), at)
+        except (UnicodeDecodeError, ValueError, RecursionError, OverflowError):
+            self._json(400, {"state": "invalid", "reason": "a draft, the held frame's people and its time are expected"})
+            return
+        except Exception:  # noqa: BLE001 - never show exception text
+            self._json(500, {"state": "error", "reason": "the preview could not be made"})
+            return
+        self._json(200, {"people": people, "draft": {"n": draft["n"], "problem": draft["problem"]}})
 
     def _zones_post(self) -> None:
         """Beta.2 S3: POST /zones saves the editor's list as the zones of the next launch. As a feature change, it

@@ -12,6 +12,7 @@ temporary folder.
 
 from __future__ import annotations
 
+import base64
 import json
 import stat
 import threading
@@ -23,7 +24,7 @@ from typing import Any
 import pytest
 from browser_harness import Browser, Page, headless_browser, wait_until
 from status_fixtures import Camera, Runtime
-from zone_scene import PICTURE_4X3, Tracked, box_at
+from zone_scene import PICTURE_4X3, PICTURE_4X3_LIGHT, Tracked, box_at
 
 from sentinel import status_page
 from sentinel.config import load_config, load_with_zones, save_zones, zones_digest
@@ -71,6 +72,14 @@ EDITOR = """(() => {
     labels: layer ? [...layer.querySelectorAll('text.zone-label')].map((t) => t.textContent) : [],
     feet: layer ? [...layer.querySelectorAll('g.zone-foot')].map((m) => ({state: m.dataset.state, 'in': m.dataset.in, out: m.dataset.out,
       x: Number(m.dataset.x), y: Number(m.dataset.y)})) : [],
+    player: document.getElementById('player-state').innerText.replace(/\\s+/g, ' ').trim(),
+    figure: pic && pic.closest('figure') ? (pic.closest('figure').dataset.state || '') : '',
+    // the picture's own grey, read from the canvas (it is the page's own picture: nothing is tainted)
+    pixel: pic && pic.tagName === 'CANVAS' ? pic.getContext('2d').getImageData(5, 5, 1, 1).data[0] : null,
+    picOpacity: pic ? Number(getComputedStyle(pic).opacity) : null, layerOpacity: layer ? Number(getComputedStyle(layer).opacity) : null,
+    hold: [$('zone-hold').getAttribute('aria-pressed'), $('zone-hold').querySelector('span').textContent],
+    grab: (() => { const g = document.querySelector('#frame .zone-grab-shape'); return g ? g.getAttribute('aria-label') : null; })(),
+    window: [innerWidth, innerHeight], layerBox: layer ? rect(layer) : null,
     draftNumber: layer ? layer.dataset.draft : '', marksFrame: layer ? layer.dataset.marks : '',
     frame: pic && pic.closest('figure') ? (pic.closest('figure').dataset.frameShown || '') : '',
     invalid: [...document.querySelectorAll('#zone-corner-list input[aria-invalid]')].length,
@@ -91,8 +100,17 @@ def browser() -> Iterator[Browser]:
         yield connection
 
 
+def moving(frame: Any) -> dict[int, Any]:
+    """A person who stands a little elsewhere on every frame (inside x 0.66 to 0.74, feet at y 0.60)."""
+    return {1: (box_at(0.66 + 0.002 * (frame.frame_seq % 40), 0.60), TrackStatus.CONFIRMED)}
+
+
 @pytest.fixture
-def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, Any]]:
+def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest) -> Iterator[dict[str, Any]]:
+    """The page with its live view, a zone source, the zone store and the operator's controls. Asked for as
+    ``changing`` (an indirect parameter): a picture that changes from frame to frame (two greys in turn) and a person
+    who moves on every frame."""
+    changing = getattr(request, "param", None) == "changing"
     monkeypatch.setattr(status_page, "REFRESH_S", 1)
     Database.open(tmp_path / "sentinel.db").close()
     folder = tmp_path / "config"
@@ -102,11 +120,15 @@ def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, 
     running = load_with_zones(path).config
     camera = Camera(picture=PICTURE_4X3, size=(640, 480))
     tracked = Tracked(running, camera)
-    tracked.place({1: (PERSON, TrackStatus.CONFIRMED)})
+    tracked.place(moving if changing else {1: (PERSON, TrackStatus.CONFIRMED)})
     stop = threading.Event()
+    made: list[int] = []
 
     def frames() -> None:
         while not stop.wait(0.1):
+            if changing:
+                camera.picture = PICTURE_4X3_LIGHT if len(made) % 2 else PICTURE_4X3
+            made.append(1)
             camera.frame(0.1)
 
     threading.Thread(target=frames, name="fake-camera", daemon=True).start()
@@ -118,7 +140,7 @@ def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[dict[str, 
     server.start()
     try:
         yield {"url": f"http://127.0.0.1:{server.address[1]}/dashboard", "path": path, "saved": folder / "live.zones.json",
-               "key": key, "running": running, "yaml": path.read_bytes()}
+               "key": key, "running": running, "yaml": path.read_bytes(), "frames": made, "tracked": tracked}
     finally:
         stop.set()
         assert server.stop(3.0)
@@ -488,5 +510,195 @@ def test_a_saved_zone_is_edited_and_disabled_and_a_draft_is_never_lost_or_saved_
         press(page, "#zone-close")  # nothing changed in the draft: it closes at once
         until(page, lambda s: not s["open"])
         assert json.loads(site["saved"].read_text())["saved_utc"] == "2026-12-02T02:00:00Z"
+    finally:
+        page.close()
+
+
+def foot_on(frame: str) -> tuple[float, float]:
+    """Where the moving person's foot point is on the frame named ``frame`` (<epoch>-<sequence>), by the rule's own
+    arithmetic on the test's box for that frame."""
+    box = moving(type("Frame", (), {"frame_seq": int(frame.split("-")[1])})())[1][0]
+    return anchor_point(box, Anchor.BOTTOM_CENTER)
+
+
+def centre_on(frame: str) -> tuple[float, float]:
+    """The centre of that person's box on that frame: the point Yard, which tests the centre, is asked about."""
+    box = moving(type("Frame", (), {"frame_seq": int(frame.split("-")[1])})())[1][0]
+    return anchor_point(box, Anchor.CENTER)
+
+
+def offsets(corners: list[list[float]], start: list[list[float]]) -> set[tuple[float, float]]:
+    """How far each corner moved from ``start``, to four decimals: one value when the shape was kept."""
+    return {(round(now[0] - before[0], 4), round(now[1] - before[1], 4)) for now, before in zip(corners, start)}
+
+
+@pytest.mark.parametrize("site", ["changing"], indirect=True)
+def test_a_frame_is_held_while_drawing_and_a_whole_zone_is_dragged_within_the_picture(
+        browser: Browser, site: dict[str, Any]) -> None:
+    """The picture changes with every frame (two greys in turn) and the person moves on every frame. Held, the picture
+    and its marks stay one frame's while the camera goes on: at full strength, labelled as held, still placed on the
+    picture when the window is resized, and with the device's verdict for each new draft made for that frame's people.
+    A zone is moved whole by dragging it (and by the arrow keys), every corner by the same amount and no further than
+    the picture's edges; its corners still move one by one. Return to live view brings the pictures back."""
+    page = opened(browser, site["url"])
+    try:
+        until(page, lambda s: s["pageEditor"] == "on" and not s["opener"]["disabled"])
+        press(page, "#zones-edit")
+        until(page, lambda s: s["open"] and s["hold"] == ["false", "Hold this picture"])
+        look(page)
+        live = [editor(page) for _ in range(12) if not time.sleep(0.15)]
+        assert len({s["frame"] for s in live}) >= 4 and {s["pixel"] for s in live} >= {128, 180}, [(s["frame"], s["pixel"]) for s in live]
+        assert all(s["player"] == "LIVE" for s in live)
+        # hold: this picture stays, labelled as held, at full strength; the camera goes on
+        press(page, "#zone-hold")
+        held = until(page, lambda s: s["hold"] == ["true", "Return to live view"] and s["figure"] == "held")
+        frame, pixel, made = held["frame"], held["pixel"], len(site["frames"])
+        assert held["player"].startswith(f"HELD frame {frame}, received at ") and "nothing is saved" in held["player"]
+        assert held["note"].startswith("This picture is held while you draw")
+        foot = foot_on(frame)
+        for _ in range(8):
+            time.sleep(0.2)
+            shown = editor(page)
+            assert (shown["frame"], shown["pixel"], shown["figure"]) == (frame, pixel, "held"), shown["frame"]
+            assert shown["picOpacity"] == 1 and shown["layerOpacity"] == 1  # held on purpose: never dimmed as an old frame
+            assert shown["marksFrame"] == frame and shown["source"].startswith(f"HELD FRAME {frame}, received at ")
+            assert [(m["x"], m["y"]) for m in shown["feet"]] == [centre_on(frame)]  # that frame's person, where it was
+        assert len(site["frames"]) >= made + 10  # the camera made a dozen frames meanwhile
+        # draw on the held frame, around where the person stands on it: the device's verdict for that frame's person
+        press(page, "#zone-draw")
+        until(page, lambda s: s["drawing"] == "true")
+        drag(page, (foot[0] - 0.1, 0.35), (foot[0] + 0.1, 0.8))
+        drawn = until(page, lambda s: len(s["list"]) == 2 and len(s["handles"]) == 4 and s["grab"] is not None)
+        assert drawn["grab"] == "Move zone-1 as a whole: drag it, or use the arrow keys"
+        assert contains([tuple(c) for c in drawn["corners"]], foot)
+        inside = until(page, lambda s: "would be IN zone-1" in s["said"])
+        assert (inside["frame"], inside["marksFrame"], inside["pixel"]) == (frame, frame, pixel)
+        assert inside["source"].startswith(f"HELD FRAME {frame}") and [(m["x"], m["y"], m["in"]) for m in inside["feet"] if m["y"] == 0.6] == [(*foot, "zone-1")]
+        # the window is resized while the frame is held: its marks and the corners stay on the picture
+        page.viewport(1024, 576)
+        look(page)
+        resized = until(page, lambda s: s["window"] == [1024, 576] and s["layerBox"] is not None
+                        and all(abs(a - b) < 0.05 for a, b in zip(s["layerBox"], box_of(s))))
+        left, top, width, height = box_of(resized)
+        assert resized["frame"] == frame and left - resized["pic"][0] > 20  # bars beside the held 4:3 picture
+        for handle, (x, y) in zip(resized["handles"], resized["corners"]):
+            assert abs(handle["at"][0] - (left + x * width)) < 0.6 and abs(handle["at"][1] - (top + y * height)) < 0.6
+        page.viewport(1280, 900)
+        look(page)
+        until(page, lambda s: s["window"] == [1280, 900])
+        # the whole zone, dragged by the pointer from inside it: every corner moves by the same amount
+        start = drawn["corners"]
+        middle = ((start[0][0] + start[2][0]) / 2, (start[0][1] + start[2][1]) / 2)
+        drag(page, middle, (middle[0] - 0.3, middle[1] + 0.05))
+        moved = until(page, lambda s: s["corners"] != start)
+        [by] = offsets(moved["corners"], start)  # one amount: the shape is kept
+        assert abs(by[0] + 0.3) < 0.004 and abs(by[1] - 0.05) < 0.004
+        assert not contains([tuple(c) for c in moved["corners"]], foot)
+        outside = until(page, lambda s: "would be OUT of zone-1" in s["said"])  # the held frame's person, the moved zone
+        assert outside["frame"] == frame and outside["pixel"] == pixel
+        # dragged past the picture's edge: it stops at the edge, and keeps its shape
+        drag(page, (middle[0] - 0.3, middle[1] + 0.05), (middle[0] + 0.9, middle[1] + 0.05))
+        edged = until(page, lambda s: max(c[0] for c in s["corners"]) == 1)
+        assert len(offsets(edged["corners"], start)) == 1 and min(c[0] for c in edged["corners"]) == round(1 - (start[1][0] - start[0][0]), 4)
+        # by the keyboard: the shape has focus, the arrow keys move the whole zone
+        page.evaluate("document.querySelector('#frame .zone-grab-shape').focus()")
+        for _ in range(4):
+            page.key("ArrowLeft", shift=True)
+        page.key("ArrowUp")
+        keyed = until(page, lambda s: offsets(s["corners"], edged["corners"]) == {(-0.2, -0.005)})
+        # and a corner still moves by itself
+        drag(page, tuple(keyed["corners"][2]), (keyed["corners"][2][0] - 0.05, keyed["corners"][2][1] - 0.1))
+        cornered = until(page, lambda s: s["corners"][2] != keyed["corners"][2])
+        assert [cornered["corners"][i] for i in (0, 1, 3)] == [keyed["corners"][i] for i in (0, 1, 3)]
+        assert cornered["frame"] == frame and cornered["figure"] == "held"  # all of it on the one held frame
+        # return to live view: pictures again, and the draft on each of them
+        press(page, "#zone-hold")
+        back = until(page, lambda s: s["hold"] == ["false", "Hold this picture"] and s["player"] == "LIVE" and s["frame"] != frame, 15.0)
+        assert back["figure"] == "live"
+        look(page)
+        again = [editor(page) for _ in range(12) if not time.sleep(0.15)]
+        assert len({s["frame"] for s in again}) >= 4 and {s["pixel"] for s in again} >= {128, 180}
+        until(page, lambda s: s["source"] == "Tracking result of this picture's own frame." and s["marksFrame"] == s["frame"])
+        # closing the editor lets a held picture go
+        press(page, "#zone-hold")
+        until(page, lambda s: s["figure"] == "held")
+        press(page, "#zone-close")
+        until(page, lambda s: s["discard"] is False)
+        press(page, "#zone-discard")
+        until(page, lambda s: not s["open"] and s["player"] == "LIVE" and s["figure"] == "live", 15.0)
+    finally:
+        page.close()
+
+
+LIVE_REQUESTS = {"patterns": [{"urlPattern": "*/live/frame*"}]}
+
+
+@pytest.mark.parametrize("site", ["changing"], indirect=True)
+def test_a_held_frame_names_the_frame_its_marks_are_of(browser: Browser, site: dict[str, Any]) -> None:
+    """As in a run, a picture can arrive before the tracker has processed its frame: its marks are then an earlier
+    frame's, and are named so. Held, they still are: the person is drawn where that earlier frame had them, the layer
+    names that frame, and the words say the marks are an earlier frame's, before and after the device has answered
+    for a draft. They are never passed off as the held frame's own."""
+    site["tracked"].late = True
+    page = opened(browser, site["url"])
+    try:
+        until(page, lambda s: s["pageEditor"] == "on" and not s["opener"]["disabled"])
+        press(page, "#zones-edit")
+        until(page, lambda s: s["open"])
+        look(page)
+        until(page, lambda s: s["source"].startswith("Tracking result of an earlier frame"))
+        press(page, "#zone-hold")
+        held = until(page, lambda s: s["figure"] == "held" and s["source"].startswith("HELD FRAME"))
+        frame, earlier = held["frame"], held["marksFrame"]
+        assert earlier and earlier != frame and int(earlier.split("-")[1]) < int(frame.split("-")[1]), (frame, earlier)
+        assert "the marks are the tracking result of an earlier frame" in held["source"], held["source"]
+        press(page, "#zone-add-box")
+        answered = until(page, lambda s: "zone-1" in s["said"] and "would be" in s["said"])  # the device's answer for the draft
+        assert (answered["frame"], answered["marksFrame"]) == (frame, earlier)  # still named as the earlier frame's
+        assert "the marks are the tracking result of an earlier frame" in answered["source"], answered["source"]
+        assert "these marks are that frame's" not in answered["source"]
+        assert [(m["x"], m["y"]) for m in answered["feet"] if m["y"] == 0.6] == [foot_on(earlier)]
+    finally:
+        page.close()
+
+
+def test_a_late_answer_does_not_relabel_a_held_picture_and_a_live_view_turned_off_lets_it_go(
+        browser: Browser, site: dict[str, Any]) -> None:
+    """A picture request can be on its way when Hold this picture is pressed. If it then fails, the held picture stays
+    held: its label, at full strength, not dimmed as an old frame under another label. If its answer says that the
+    live view was turned off in Features, the picture is removed, as it is for anyone, and the hold ends: the button
+    offers to hold again, and the editor says why."""
+    page = opened(browser, site["url"])
+    try:
+        until(page, lambda s: s["pageEditor"] == "on" and not s["opener"]["disabled"])
+        press(page, "#zones-edit")
+        until(page, lambda s: s["open"])
+        look(page)
+        page.call("Fetch.enable", LIVE_REQUESTS)  # the next picture request waits, unanswered
+        waiting = page.paused(10.0)
+        assert waiting is not None
+        press(page, "#zone-hold")
+        held = until(page, lambda s: s["figure"] == "held" and s["player"].startswith("HELD frame "))
+        page.call("Fetch.failRequest", {"requestId": waiting["requestId"], "errorReason": "ConnectionReset"})
+        for _ in range(6):
+            time.sleep(0.2)
+            shown = editor(page)
+            assert shown["player"].startswith("HELD frame ") and shown["figure"] == "held", shown["player"]
+            assert shown["picOpacity"] == 1 and shown["frame"] == held["frame"]
+        page.call("Fetch.disable", {})
+        press(page, "#zone-hold")
+        until(page, lambda s: s["player"] == "LIVE" and s["frame"] != held["frame"], 20.0)
+        # again; this time the answer on its way says the live view was turned off
+        page.call("Fetch.enable", LIVE_REQUESTS)
+        waiting = page.paused(10.0)
+        assert waiting is not None
+        press(page, "#zone-hold")
+        until(page, lambda s: s["figure"] == "held")
+        body = base64.b64encode(json.dumps({"state": "paused", "reason": "the live view is turned off in Features"}).encode()).decode()
+        page.call("Fetch.fulfillRequest", {"requestId": waiting["requestId"], "responseCode": 200, "body": body,
+                                           "responseHeaders": [{"name": "Content-Type", "value": "application/json"}]})
+        gone = until(page, lambda s: s["hold"] == ["false", "Hold this picture"])
+        assert gone["player"].startswith("OFF") and gone["figure"] == "" and gone["pixel"] is None
+        assert gone["note"] == "The held picture was let go: the live view was turned off."
     finally:
         page.close()

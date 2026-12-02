@@ -698,6 +698,33 @@ class ZoneView:
                 "more": max(0, found.total - len(found.people))}
 
 
+def marks_of_held(people: object, zones: Sequence[ZoneConfig], at: datetime) -> list[dict[str, Any]]:
+    """The marks of the people of a frame that a page holds (the editor's held frame, beta.2 S3), against ``zones`` (its
+    draft): the boxes are those the device gave the page with that frame, sent back because the device keeps a frame's
+    people only for a few seconds; the tested points and the verdicts are made here, by the rule's own functions, as
+    for a live picture, with each zone's schedule judged at ``at``, the held frame's time. ValueError for anything
+    that is not such a list (at most MAX_PEOPLE people: a track number, a box of four fractions, three flags)."""
+    if not isinstance(people, list) or len(people) > MAX_PEOPLE:
+        raise ValueError("people")
+    seen = []
+    for person in people:
+        if (not isinstance(person, dict) or set(person) != {"track_id", "box", "confirmed", "predicted", "detected"}
+                or isinstance(person["track_id"], bool) or not isinstance(person["track_id"], int)
+                or not 0 <= person["track_id"] < 2**31 or not isinstance(person["box"], list) or len(person["box"]) != 4
+                or any(isinstance(v, bool) or not isinstance(v, (int, float)) for v in person["box"])
+                or not all(isinstance(person[flag], bool) for flag in ("confirmed", "predicted", "detected"))):
+            raise ValueError("person")
+        x1, y1, x2, y2 = (float(v) for v in person["box"])
+        try:
+            box = NormalizedBox(x1=x1, y1=y1, x2=x2, y2=y2)
+        except Exception:  # noqa: BLE001 - not a box of the picture
+            raise ValueError("box") from None
+        seen.append(_Seen(person["track_id"], box, person["confirmed"], person["predicted"], person["detected"]))
+    schedules = [zone.schedule.build() if zone.schedule is not None else None for zone in zones]
+    active = [schedule is None or schedule.active_at(at) for schedule in schedules]
+    return [person_marks(person, zones, active) for person in seen]
+
+
 def person_marks(person: Any, zones: Sequence[ZoneConfig], active: Sequence[bool] | None = None) -> dict[str, Any]:
     """One published person for the page: the box the rule was given, its bottom centre (the foot point, the rule's
     default), what each enabled zone's rule tests in it, and whether the rule counts this detection at all

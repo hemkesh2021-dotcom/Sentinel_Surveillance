@@ -543,6 +543,61 @@ def test_a_picture_asked_for_with_a_draft_carries_marks_made_for_the_draft_and_k
     assert r.picture() is None
 
 
+def test_a_held_frame_s_people_get_the_device_s_marks_for_the_draft_and_nothing_is_kept(rig, folder: Path) -> None:
+    """The editor can hold a frame while a zone is drawn. The device keeps a frame's people for a few seconds only, so
+    the page sends back the boxes the device gave it with that frame, and the device makes the marks for the draft:
+    the same functions as for a live picture, the zone's schedule judged at the held frame's time. Only this page may
+    ask; it computes, and keeps nothing."""
+    r = rig()
+    live = r.picture({"n": 1, "zones": [*KEEP, {"zone_id": "z2", "from": None, "polygon": DOORWAY}]})
+    held = [{key: person[key] for key in ("track_id", "box", "confirmed", "predicted", "detected")} for person in live["people"]]
+    at = "2026-12-02T12:00:00.066667Z"
+
+    def preview(body: object, **headers: Any):
+        sent = {key: value for key, value in {**r.good(), "X-Sentinel-Control": None, **headers}.items() if value is not None}
+        raw = body if isinstance(body, bytes) else json.dumps(body).encode()
+        code, _, data = r.request("POST", "/zones/preview", raw, sent)
+        return code, json.loads(data) if data.startswith(b"{") else {}
+
+    draft = [*KEEP, {"zone_id": "z2", "from": None, "polygon": DOORWAY}]
+    code, answer = preview({"n": 7, "zones": draft, "people": held, "at": at})  # no operator key is needed to look
+    assert code == 200 and answer["draft"] == {"n": 7, "problem": None}
+    def without_schedule(people: list) -> list:  # (Yard's schedule is judged at each frame's own time: below)
+        return [{**person, "zones": [{k: v for k, v in tested.items() if k != "active"} for tested in person["zones"]]}
+                for person in people]
+
+    # for the same boxes and draft: exactly the marks a live picture carried
+    assert without_schedule(answer["people"]) == without_schedule(live["people"]) and len(answer["people"]) == 1
+    moved = [*KEEP, {"zone_id": "z2", "from": None, "polygon": [[0.1, 0.1], [0.3, 0.1], [0.3, 0.3], [0.1, 0.3]]}]
+    code, answer = preview({"n": 8, "zones": moved, "people": held, "at": at})
+    tested = {t["zone_id"]: t for t in answer["people"][0]["zones"]}
+    assert code == 200 and tested["z2"] == {"zone_id": "z2", "point": [0.7, 0.6], "inside": False, "active": True}
+    assert answer["people"][0]["box"] == held[0]["box"] and answer["draft"]["n"] == 8
+    # Yard has a schedule (22:00 to 06:00 in Kolkata): judged at the held frame's time, not at the time of asking
+    night = preview({"n": 9, "zones": draft, "people": held, "at": "2026-12-02T18:00:00Z"})[1]  # 23:30 there
+    day = preview({"n": 9, "zones": draft, "people": held, "at": "2026-12-02T06:00:00Z"})[1]  # 11:30 there
+    assert [t["active"] for t in night["people"][0]["zones"] if t["zone_id"] == "Yard"] == [True]
+    assert [t["active"] for t in day["people"][0]["zones"] if t["zone_id"] == "Yard"] == [False]
+    # a draft the validator refuses: its words, no verdict; what is not a held frame's people is refused
+    code, answer = preview({"n": 10, "zones": [*KEEP, {"zone_id": "z2", "from": None, "polygon": [[0, 0], [1, 0], [0.2, 1], [0.8, 1]]}],
+                            "people": held, "at": at})
+    assert code == 200 and answer["draft"]["problem"].startswith("zone 3, polygon: the side after corner 2")
+    assert answer["people"][0]["zones"] == [] and answer["people"][0]["foot"] == [0.7, 0.6]
+    for body in ({"n": 1, "zones": draft, "people": held}, {"n": 1, "zones": draft, "people": held, "at": "noon"},
+                 {"n": 1, "zones": draft, "people": held, "at": "2026-12-02T12:00:00"},
+                 {"n": 1, "zones": draft, "people": [{**held[0], "box": [0.9, 0.1, 0.2, 0.5]}], "at": at},
+                 {"n": 1, "zones": draft, "people": [{**held[0], "box": [0.1, 0.1, 0.2, 1.5]}], "at": at},
+                 {"n": 1, "zones": draft, "people": [{**held[0], "identity": "idn-1"}], "at": at},
+                 {"n": 1, "zones": draft, "people": held * 13, "at": at}, b"not json", b"[]"):
+        code, answer = preview(body)
+        assert (code, answer["state"]) == (400, "invalid"), body
+        assert answer["reason"] == "a draft, the held frame's people and its time are expected"
+    assert preview({"n": 1, "zones": draft, "people": held, "at": at}, **{"X-Sentinel-Token": "0" * 32})[0] == 403
+    assert preview({"n": 1, "zones": draft, "people": held, "at": at}, Origin="http://evil.example")[0] == 403
+    assert preview(b"x" * 30000)[0] == 413 and r.request("GET", "/zones/preview")[0] == 404
+    assert not (folder / "live.zones.json").exists() and r.document()["zones"]["next"]["differs"] is False
+
+
 def test_the_store_follows_a_linked_configuration_file_as_the_loader_reads_it(tmp_path: Path) -> None:
     """A tester may keep live.yaml as a link to a file elsewhere. The loader reads through it, so the store must
     notice a change of the file it points to: otherwise every save would be refused as changed, for the whole run."""

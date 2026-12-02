@@ -267,8 +267,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-modcf72594-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-modcf72594-r10.tar.gz && cd sentinel-personal-beta-949da67-modcf72594-r10
+sha256sum -c sentinel-personal-beta-949da67-mod7a5d05f-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod7a5d05f-r10.tar.gz && cd sentinel-personal-beta-949da67-mod7a5d05f-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -518,8 +518,12 @@ included.
 **Drawing a zone on the dashboard (optional).** **Edit zones**, above the live picture, edits the zones *for the
 next launch* on the picture itself: **Draw a zone** and drag across the area (or **Add a box**, which needs no
 pointer), move its corners (drag them, or focus one and use the arrow keys, Shift for larger steps, or type the
-numbers), name it, and switch **Enabled from the next launch** on or off. **Add a whole-view zone** makes the whole
-view a zone: it is never assumed. While the editor is open the picture shows the draft, and the
+numbers), move the zone whole (drag it by its inside, or focus it and use the arrow keys: its shape is kept and it
+stops at the picture's edges), name it, and switch **Enabled from the next launch** on or off. **Add a whole-view
+zone** makes the whole view a zone: it is never assumed. **Hold this picture** keeps the frame now shown still while
+you draw: it is labelled HELD with its frame and time, its marks are that frame's own, it is kept in the page only
+(nothing is saved, and monitoring goes on), and **Return to live view** shows new pictures again. While the editor
+is open the picture shows the draft, and the
 lines under the picture say what the zone rule *would* decide for each tracked person: the device's own answer for
 the draft, not an estimate of the page. **Save for the next launch** needs the operator's control key, as a feature
 switch does (unlock under Features; the key is in the run's `control-key` file and is new for each run). Saving

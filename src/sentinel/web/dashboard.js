@@ -467,6 +467,7 @@
       token: TOKEN.test(slot.dataset.token || "") ? slot.dataset.token : "",
       after: null, shown: null, state: null, reason: "", failures: 0, running: false, wake: null,
       pending: null, decoding: false, canvas: null, context: null, seen: [], inSight: true, statsTimer: 0,
+      held: false, lost: null,
     };
 
     // ------------------------------------------------ its timer (the picture and the LIVE label share it)
@@ -494,6 +495,9 @@
       reload: ["off", "off", "RELOAD TO RESUME", "the runtime restarted after this page was loaded; reload the page"],
       error: ["crit", "crit", "NO PICTURE", ""], off: ["off", "off", "OFF", ""],
       turned_off: ["off", "off", "OFF", "the live view is turned off in Features"],  // D99
+      // beta.2 S3: the zone editor holds the picture shown while a zone is drawn on it (not live, and not an old
+      // frame that could not be replaced: held on purpose, in this page only, until Return to live view)
+      held: ["off", "clock", "HELD", ""],
     };
 
     function clearPicture() {  // D99: turned off: the picture is removed, not kept dimmed; the server's empty frame
@@ -508,6 +512,16 @@
 
     function setState(name, reason) {
       const text = reason || "";
+      if (p.held && name !== "held") {
+        // a picture is held on purpose: an answer that was on its way when it was held changes nothing of it (asked
+        // again on the return to the live view), except that the live view was turned off, which removes the
+        // picture for everyone: the hold ends, and whoever holds it is told
+        if (name !== "turned_off") return;
+        p.held = false;
+        const lost = p.lost;
+        p.lost = null;
+        if (lost) lost();
+      }
       if (p.state === name && p.reason === text) return;
       p.state = name;
       p.reason = text;
@@ -529,6 +543,11 @@
       const shown = p.shown || (figure && figure.dataset.frame ? {id: figure.dataset.frame, ingest: figure.dataset.ingest}
                                                                 : null);
       if (!figure || !shown || name === "connecting") return;
+      if (name === "held") {  // held on purpose: shown at full strength, with its own label, never as an old frame
+        figure.dataset.state = "held";
+        if (zoneLayer) zoneLayer.layout();
+        return;
+      }
       figure.dataset.state = name === "disconnected" || name === "error" || name === "busy" ? "failed" : "retained";
       const cause = {
         stale: "the camera has no current frame", offline: "the camera has no current frame",
@@ -653,8 +672,8 @@
 
     // ------------------------------------------------ asking
 
-    function wanted() {
-      return document.visibilityState !== "hidden" && p.inSight;
+    function wanted() {  // (never while a picture is held: no picture is asked for, and a late one is not drawn)
+      return document.visibilityState !== "hidden" && p.inSight && !p.held;
     }
 
     function sleep(ms) {
@@ -755,7 +774,7 @@
           const wait = await askOnce();
           if (wait > 0 && wanted()) await sleep(wait);
         }
-        setState("paused");
+        if (!p.held) setState("paused");
       } finally {
         p.running = false;
       }
@@ -826,6 +845,25 @@
     p.statsTimer = setInterval(stats, 1000);
     return {
       run, resume, expire,
+      // Beta.2 S3: hold the picture now shown (a drawn picture of the player's: null when there is none). No picture
+      // is asked for while it is held; release() asks again.
+      hold(lost) {  // lost(): called if the picture is removed while held (the live view turned off)
+        if (!p.shown || !p.canvas || !p.canvas.isConnected) return null;
+        p.held = true;
+        p.lost = lost || null;
+        p.pending = null;
+        if (p.wake) p.wake();
+        setState("held", `frame ${p.shown.id}, received at ${clock(p.shown.ingest)}: held in this page while you draw; `
+                         + "nothing is saved, and no newer picture is shown until you return to the live view");
+        return p.shown;
+      },
+      release() {
+        if (!p.held) return;
+        p.held = false;
+        p.lost = null;
+        setState("connecting");
+        resume();
+      },
       status(doc) {  // a status update may say the live view is off or starting; it never restarts the picture's timer
         const preview = doc.preview;
         p.empty = doc.page.frame_empty;
@@ -871,7 +909,8 @@
     const readout = document.getElementById("zone-readout");
     if (!toggle || !slot || !readout) return null;
     const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
-    const z = {on: false, meta: null, layer: null, watched: [], observer: null, text: "", draft: null};
+    const z = {on: false, meta: null, layer: null, watched: [], observer: null, text: "", draft: null,
+               held: null, asking: false, again: false};
 
     function svg(tag, attributes) {
       const node = document.createElementNS(SVG, tag);
@@ -949,7 +988,10 @@
       if (marks && marks.none) marks = null;
       let said = draft.on ? "The draft is drawn, not the zones that are active now." : "The zones are drawn as this run loaded them.";
       if (draft.on && draft.problem) said = `The draft cannot be used as it is: ${draft.problem}.`;
-      else if (draft.on && !draft.current) said = "Checking the draft…";
+      else if (draft.on && !draft.current) {
+        said = z.held && z.held.failed ? "The device did not answer for the draft on this held frame, so no verdict is "
+          + "shown. Change the draft to ask again, or return to the live view." : "Checking the draft…";
+      }
       else if (marks && !marks.people.length) said = "No person box on this frame.";
       else if (marks && marks.people.length) {
         const lines = marks.people.slice(0, 3).map((person) => {
@@ -974,7 +1016,14 @@
           + lines.join("; ") + (rest > 0 ? `; and ${rest} more` : "") + ".";
       }
       let source = "";
-      if (old) source = "OLD FRAME: these are the marks of the old picture shown, not of now.";
+      if (z.held) {
+        const whose = !z.held.known ? "no tracking result came with this picture, so there is no person to test"
+          : z.held.own ? "the picture and these marks are that frame's"
+            : "the marks are the tracking result of an earlier frame, about "
+              + `${Math.max(50, Math.round(z.held.lag / 50) * 50)} ms before this picture`;
+        source = `HELD FRAME ${z.held.id}, received at ${clock(z.held.ingest)}: ${whose}. Return to live view to see `
+          + "pictures again.";
+      } else if (old) source = "OLD FRAME: these are the marks of the old picture shown, not of now.";
       else if (!meta || !meta.asked) source = "Person boxes and the points tested come with the next picture.";
       else if (!marks) source = "No tracking result came with this picture.";
       else if (marks.own) source = "Tracking result of this picture's own frame.";
@@ -1116,6 +1165,50 @@
       say(...describe(fits ? meta : null, old));
     }
 
+    // A held frame (the editor's): the picture stays, and so do its people. The device keeps a frame's people only
+    // for a few seconds, so the boxes it gave with the frame are sent back with each new draft, and the device makes
+    // the marks for them (POST /zones/preview): the verdicts shown are still its own, never this script's.
+    async function askHeld() {
+      if (!z.held || !z.draft) return;
+      if (z.asking) {
+        z.again = true;
+        return;
+      }
+      z.asking = true;
+      try {
+        do {
+          z.again = false;
+          const held = z.held;
+          const text = z.draft.header();
+          if (!held || !text) break;
+          const draft = JSON.parse(text);
+          let answer = null;
+          try {
+            const response = await fetch("/zones/preview", {
+              method: "POST", cache: "no-store", credentials: "same-origin", redirect: "error",
+              headers: {"Content-Type": "application/json", "X-Sentinel-Token": state.token || slot.dataset.token || ""},
+              body: JSON.stringify({n: draft.n, zones: draft.zones, people: held.people, at: held.ingest}),
+            });
+            const body = response.status === 200 ? await response.text() : "";
+            answer = body && body.length < 20000 ? JSON.parse(body) : null;
+          } catch (error) {
+            answer = null;
+          }
+          if (z.held !== held) break;  // released meanwhile
+          // the answer is that of the frame the people were of (the held picture's own, or the earlier one its marks
+          // came from), under that frame's name
+          const marks = answer && read(JSON.stringify({frame: held.frame, own: held.own, lag_ms: held.lag,
+                                                        more: held.more, none: !held.known,
+                                                        people: answer.people, draft: answer.draft}));
+          held.failed = !marks;
+          if (marks && z.meta) z.meta.marks = marks;
+          layout();
+        } while (z.again);
+      } finally {
+        z.asking = false;
+      }
+    }
+
     function set(on) {
       z.on = on;
       toggle.setAttribute("aria-pressed", on || z.draft ? "true" : "false");
@@ -1129,6 +1222,35 @@
     return {
       read, layout, wanted: () => z.on || Boolean(z.draft),
       draftHeader: () => (z.draft ? z.draft.header() : null),
+      // The editor holds the picture shown, with its people as the device gave them (false: there is none to hold),
+      // and returns to the live view. While held, every change of the draft asks the device for that frame's marks.
+      hold(lost) {  // lost(): the held picture was removed (the live view was turned off)
+        const meta = player ? player.hold(() => {
+          z.held = null;
+          layout();
+          if (lost) lost();
+        }) : null;
+        if (!meta) return false;
+        const marks = meta.marks && !meta.marks.none ? meta.marks : null;
+        z.held = {id: meta.id, ingest: meta.ingest, known: Boolean(marks), frame: marks ? marks.frame : meta.id,
+                  own: Boolean(marks && marks.own), lag: marks ? marks.lag : 0, more: marks ? marks.more : 0,
+                  failed: false,
+                  people: (marks ? marks.people : []).map((person) => ({
+                    track_id: person.track, box: person.box, confirmed: person.confirmed, predicted: person.predicted,
+                    detected: person.detected}))};
+        z.meta = meta;
+        layout();
+        askHeld();
+        return true;
+      },
+      release() {
+        if (!z.held) return;
+        z.held = null;
+        if (player) player.release();
+        layout();
+      },
+      held: () => Boolean(z.held),
+      changed: () => askHeld(),  // the draft changed: a held frame's marks are asked for again
       // The editor's draft (null: none): while one is set the layer is shown, with the draft in place of the run's
       // zones, and Zones cannot be switched off; afterwards the layer is as it was.
       setDraft(draft) {
@@ -1241,6 +1363,11 @@
       $("zone-count").textContent = `${e.zones.length} of ${MOST} zones`;
       for (const id of ["zone-add-box", "zone-add-whole", "zone-draw"]) $(id).disabled = e.zones.length >= MOST;
       $("zone-draw").setAttribute("aria-pressed", e.drawing ? "true" : "false");
+      const holding = zoneLayer.held();
+      $("zone-hold").setAttribute("aria-pressed", holding ? "true" : "false");
+      const holdLabel = $("zone-hold").querySelector("span");
+      const holdText = holding ? "Return to live view" : "Hold this picture";
+      if (holdLabel.textContent !== holdText) holdLabel.textContent = holdText;
       $("zone-pick-empty").hidden = e.zones.length > 0;
       const list = $("zone-pick-list");
       const held = document.activeElement && document.activeElement.name === "zone-pick";
@@ -1292,12 +1419,87 @@
       e.n = (e.n + 1) % 2000000000;
       render();
       zoneLayer.layout();
+      zoneLayer.changed();  // a held frame's marks are made again for the draft as it is now
     }
 
     // ------------------------------------------------ on the picture: the selected zone's corners, and drawing
 
     function released(event) {  // a mouse that moves with its primary button up: the drag is over
       return event.pointerType === "mouse" && !(event.buttons & 1);
+    }
+
+    function capture(element, event) {  // the drag follows the pointer outside the element, where the browser can
+      try {
+        element.setPointerCapture(event.pointerId);
+      } catch (error) {
+        // not an active pointer of this browser: the element still gets the events sent to it
+      }
+    }
+
+    // The whole zone, moved by (dx, dy): every corner by the same amount, so its shape is kept, and no further than
+    // the picture's edges.
+    function shifted(start, dx, dy) {
+      const xs = start.map((corner) => corner[0]);
+      const ys = start.map((corner) => corner[1]);
+      const x = Math.min(Math.max(dx, -Math.min(...xs)), 1 - Math.max(...xs));
+      const y = Math.min(Math.max(dy, -Math.min(...ys)), 1 - Math.max(...ys));
+      return start.map((corner) => [fraction4(corner[0] + x), fraction4(corner[1] + y)]);
+    }
+
+    // The selected zone's own shape, to take hold of: a drag on it moves the whole zone, as do the arrow keys while
+    // it has focus. (The browser decides whether a pointer is on the shape; this script tests no geometry.)
+    function grab() {
+      const svg = document.createElementNS(SVG, "svg");
+      svg.setAttribute("class", "zone-grab");
+      svg.setAttribute("viewBox", "0 0 1 1");
+      svg.setAttribute("preserveAspectRatio", "none");
+      const shape = document.createElementNS(SVG, "polygon");
+      for (const [name, value] of [["class", "zone-grab-shape"], ["tabindex", "0"], ["role", "button"]]) {
+        shape.setAttribute(name, value);
+      }
+      const end = (event, keep) => {
+        if (!e.drag || !e.drag.move || e.drag.pointer !== event.pointerId) return;
+        if (!keep) current().polygon = e.drag.start;
+        e.drag = null;
+        bump();
+      };
+      shape.addEventListener("pointerdown", (event) => {
+        if ((event.pointerType === "mouse" && event.button !== 0) || e.drag || !current()) return;
+        event.preventDefault();
+        shape.focus();
+        capture(shape, event);
+        e.drag = {move: at(event), start: copy(current().polygon), pointer: event.pointerId};
+      });
+      shape.addEventListener("pointermove", (event) => {
+        if (!e.drag || !e.drag.move || e.drag.pointer !== event.pointerId) return;
+        if (released(event)) {
+          end(event, true);
+          return;
+        }
+        const [x, y] = at(event);
+        current().polygon = shifted(e.drag.start, x - e.drag.move[0], y - e.drag.move[1]);
+        bump();
+      });
+      shape.addEventListener("pointerup", (event) => end(event, true));
+      shape.addEventListener("pointercancel", (event) => end(event, false));
+      shape.addEventListener("lostpointercapture", (event) => end(event, true));
+      shape.addEventListener("keydown", (event) => {
+        const by = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}[event.key];
+        if (event.key === "Escape" && e.drag && e.drag.move) {
+          event.stopPropagation();
+          current().polygon = e.drag.start;
+          e.drag = null;
+          bump();
+          return;
+        }
+        if (!by || !current()) return;
+        event.preventDefault();
+        const size = event.shiftKey ? 10 * STEP : STEP;
+        current().polygon = shifted(current().polygon, by[0] * size, by[1] * size);
+        bump();
+      });
+      svg.append(shape);
+      return svg;
     }
 
     function at(event) {  // the pointer's place as fractions of the picture's own box
@@ -1318,17 +1520,17 @@
         if ((event.button !== 0 && event.pointerType === "mouse") || e.drag) return;
         event.preventDefault();
         button.focus();
-        button.setPointerCapture(event.pointerId);
+        capture(button, event);
         e.drag = {index, start: copy(current().polygon), pointer: event.pointerId};
       });
       const end = (event, keep) => {
-        if (!e.drag || e.drag.box || e.drag.pointer !== event.pointerId) return;
+        if (!e.drag || e.drag.box || e.drag.move || e.drag.pointer !== event.pointerId) return;
         if (!keep) current().polygon = e.drag.start;
         e.drag = null;
         bump();
       };
       button.addEventListener("pointermove", (event) => {
-        if (!e.drag || e.drag.box || e.drag.pointer !== event.pointerId) return;
+        if (!e.drag || e.drag.box || e.drag.move || e.drag.pointer !== event.pointerId) return;
         if (released(event)) end(event, true);  // the button was let go where the page did not see it
         else moveCorner(index, ...at(event));
       });
@@ -1337,7 +1539,7 @@
       button.addEventListener("lostpointercapture", (event) => end(event, true));
       button.addEventListener("keydown", (event) => {
         const by = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}[event.key];
-        if (event.key === "Escape" && e.drag) {  // a drag is undone; the editor stays open, nothing else hears it
+        if (event.key === "Escape" && e.drag && !e.drag.move && !e.drag.box) {  // a drag is undone; nothing else hears it
           event.stopPropagation();
           current().polygon = e.drag.start;
           e.drag = null;
@@ -1381,9 +1583,16 @@
       const key = `${e.selected}:${count}`;
       if (e.handles.dataset.for !== key) {  // never rebuilt during a drag: the pointer's capture and focus stay
         e.handles.dataset.for = key;
-        e.handles.replaceChildren(...Array.from({length: count}, (_, index) => handle(index)));
+        // the zone's shape first (to move it whole), its corners over it
+        e.handles.replaceChildren(...(count ? [grab()] : []), ...Array.from({length: count}, (_, index) => handle(index)));
       }
-      for (const button of e.handles.children) {
+      const shape = e.handles.querySelector(".zone-grab-shape");
+      if (shape) {
+        shape.setAttribute("points", zone.polygon.map(([x, y]) => `${x},${y}`).join(" "));
+        const label = `Move ${zone.name || "zone"} as a whole: drag it, or use the arrow keys`;
+        if (shape.getAttribute("aria-label") !== label) shape.setAttribute("aria-label", label);
+      }
+      for (const button of e.handles.querySelectorAll("button.zone-handle")) {
         const [x, y] = zone.polygon[Number(button.dataset.corner)];
         button.style.left = `${x * 100}%`;
         button.style.top = `${y * 100}%`;
@@ -1396,7 +1605,7 @@
       if (!e.drawing || event.target !== e.handles || e.zones.length >= MOST || e.drag) return;
       if (event.pointerType === "mouse" && event.button !== 0) return;  // only the primary button draws
       event.preventDefault();
-      e.handles.setPointerCapture(event.pointerId);
+      capture(e.handles, event);
       const [x, y] = at(event);
       e.zones.push({from: null, name: freeName("zone"), enabled: true, polygon: [[x, y], [x, y], [x, y], [x, y]], was: null});
       e.selected = e.zones.length - 1;
@@ -1474,6 +1683,7 @@
     }
 
     function hide() {
+      zoneLayer.release();  // a held picture is let go: the live view again
       e.open = false;
       e.drawing = false;
       e.drag = null;
@@ -1562,6 +1772,21 @@
       e.drawing = !e.drawing;
       tell(e.drawing ? "Drag on the live picture, from one corner of the area to the opposite one." : "");
       bump();
+    });
+    $("zone-hold").addEventListener("click", () => {
+      if (zoneLayer.held()) {
+        zoneLayer.release();
+        tell("The live view again: the draft is drawn on each new picture.");
+      } else if (zoneLayer.hold(() => {
+        tell("The held picture was let go: the live view was turned off.");
+        render();
+      })) {
+        tell("This picture is held while you draw: it and its marks stay this frame's. Return to live view shows new "
+             + "pictures again.");
+      } else {
+        tell("There is no live picture to hold now.");
+      }
+      render();
     });
     $("zone-add-box").addEventListener("click", () => add([[0.3, 0.3], [0.7, 0.3], [0.7, 0.7], [0.3, 0.7]], "zone",
       "A box was added in the middle of the picture. Move its corners, give it a name, then Save for the next launch."));

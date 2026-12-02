@@ -107,8 +107,10 @@ _ZONE_VIEW = (
 # stand-ins).
 _ZONE_EDITOR = (
     "the zone editor (revision 10, beta.2 S3, second part; optional): Edit zones, above the live picture, edits the "
-    "zones for the next launch on the picture itself (draw a box, move its corners by pointer, arrow keys or typed "
-    "numbers, name it, enable or disable it; the whole view only by its own button). The draft's verdict for each "
+    "zones for the next launch on the picture itself (draw a box, move it whole or move its corners by pointer, "
+    "arrow keys or typed numbers, name it, enable or disable it; the whole view only by its own button). Hold this "
+    "picture keeps the frame shown still while a zone is drawn, in the page's memory only, labelled as held, with "
+    "that frame's own marks, until Return to live view. The draft's verdict for each "
     "tracked person is made on the device, by the zone rule's own functions, and shown under the picture. Saving "
     "needs the operator's control key, as a feature switch does. What is saved is kept in a file beside the "
     "configuration file (live.zones.json), which no program rewrites; while that file exists its zones are the ones "
@@ -118,8 +120,10 @@ _ZONE_EDITOR = (
     "from them, the zones for the next launch")
 _ZONE_EDITOR_RUN_WITH = (
     "The zone editor (beta.2 S3): synthetic tests on the reference device only: temporary configuration folders; "
-    "headless Chromium with a real pointer and keyboard on a synthetic 640x480 picture; and the installed package "
-    "with stand-ins for the camera, the detector and the memory guard, launched three times (a zone drawn and saved "
+    "headless Chromium with a real pointer and keyboard on a synthetic 640x480 picture that changes with every "
+    "frame; WebKitGTK with events sent by script (it has no input device there); and the installed package "
+    "with stand-ins for the camera, the detector and the memory guard, launched three times (a zone drawn on a "
+    "held frame, moved whole and saved "
     "in the first launch runs in the second: an outside pass records nothing, an entry is recorded once; disabled, "
     "it records nothing in the third). No run with a camera or a model has used it")
 _ZONE_VIEW_RUN_WITH = (
@@ -294,7 +298,8 @@ CHANGED_SINCE_ACCEPTED = {
         "the dashboard's stylesheet, for " + _ZONE_VIEW + ". This file adds the rules of that list and of the layer "
         "drawn over the live picture (shown only while Zones is pressed or the editor is open; the picture's own "
         "pixels are never changed). Also " + _ZONE_EDITOR + "; this file adds the editor's rules (its panel, the "
-        "draft's own line, the corner handles). Nothing else: every other rule is the accepted commit's",
+        "draft's own line, the corner handles, the shape a zone is moved by, a held picture at full strength). "
+        "Nothing else: every other rule is the accepted commit's",
         _ZONE_VIEW_RUN_WITH + ". " + _ZONE_EDITOR_RUN_WITH),
     "src/sentinel/web/dashboard.js": (
         "the Ask panel's conversation on the dashboard (session 116, part 52): the scroll event of a scroll that "
@@ -308,8 +313,9 @@ CHANGED_SINCE_ACCEPTED = {
         "picture's own box, measured again whenever the picture, its frame or the window changes size, and places "
         "the server's numbers in it; it derives none, and it asks for a picture's marks only while Zones is pressed "
         "or the editor is open. Also " + _ZONE_EDITOR + "; this file is the editor: it keeps the draft, sends it with "
-        "each picture's request, shows only the verdicts the device made for the draft as it is now, and sends the "
-        "save with the unlocked operator's key. "
+        "each picture's request, shows only the verdicts the device made for the draft as it is now, holds a picture "
+        "(asking for none meanwhile, and asking the device for that frame's marks again at each change of the draft), "
+        "moves a zone whole within the picture, and sends the save with the unlocked operator's key. "
         "Nothing else of the page is changed: its other texts, style, controls, updates and every other rule of the "
         "conversation's scrolling are the accepted commit's",
         "browser tests on the reference device only (headless Chromium with its own scroll anchoring switched off "
@@ -390,8 +396,9 @@ CHANGED_SINCE_ACCEPTED = {
         "page's own documents (zones; never the plain /status.json), and gives a live picture its marks in a header "
         "(X-Zone-Marks, at most 8000 characters) only when the page asks for them (zones=1). Also " + _ZONE_EDITOR + "; "
         "this file serves the editor, reads what the next launch would start with, makes a picture's marks for the "
-        "draft its request carries, and takes the save (POST /zones: this page and the operator's key, as a feature "
-        "change; nothing of a request is echoed)",
+        "draft its request carries, makes a held frame's marks for the draft from the boxes the page sends back "
+        "(POST /zones/preview: this page only; it computes, and keeps nothing), and takes the save (POST /zones: this "
+        "page and the operator's key, as a feature change; nothing of a request is echoed)",
         _NOTIFY_RUN_WITH + ". " + _ZONE_VIEW_RUN_WITH + ". " + _ZONE_EDITOR_RUN_WITH),
     "src/sentinel/chat_evidence.py": (
         "which observations may notify a channel (revision 10, S1/T2): chat's recorded-fact answer about alerts "
@@ -451,7 +458,7 @@ CHANGED_SINCE_ACCEPTED = {
         + _ZONE_VIEW + "; this file makes those numbers (the zones as saved; per frame, each published box with the "
         "point each enabled zone's rule tests and whether it is in the zone), without the diagnostic and without "
         "OpenCV; for the zone editor it makes the same numbers for a draft list of zones, which no rule of the run "
-        "holds",
+        "holds, and for the boxes of a frame the page holds",
         _DIAGNOSTIC_RUN_WITH + ". " + _ZONE_VIEW_RUN_WITH + ". " + _ZONE_EDITOR_RUN_WITH),
     "src/sentinel/incidents/entries.py": (
         "a new file: " + _ZONE_ENTRIES + ". This file derives those facts from the incident database, read only, "

@@ -144,13 +144,18 @@ def encode(image: object, pixel_format: object, *, max_width: int, max_height: i
            annotate: object = None) -> EncodedJpeg:
     """One small grey picture; with the zone diagnostic, the frame's drawing is made first, on the frame's stand-in.
     With $FIXTURE/picture-640x480.jpg (a test's real 640x480 JPEG), that picture instead: the dashboard then shows
-    the frame's own 4:3 shape, as a camera's picture has."""
+    the frame's own 4:3 shape, as a camera's picture has; with $FIXTURE/picture-640x480-b.jpg too, the two in turn."""
     if annotate is not None:
         annotate(PICTURE)  # type: ignore[operator]
     real = FIXTURE / "picture-640x480.jpg"
     if real.exists():
-        return EncodedJpeg(real.read_bytes(), 640, 480)
+        other = FIXTURE / "picture-640x480-b.jpg"  # with a second one: the two in turn, a picture that changes
+        _ENCODED.append(1)
+        return EncodedJpeg((other if other.exists() and len(_ENCODED) % 2 == 0 else real).read_bytes(), 640, 480)
     return EncodedJpeg(GREY, 8, 8)
+
+
+_ENCODED: list[int] = []
 
 
 def zone_render(image: object, plan: object) -> object:
