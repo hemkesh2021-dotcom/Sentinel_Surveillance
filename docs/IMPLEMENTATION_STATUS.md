@@ -11,7 +11,7 @@ system was touched; nothing is pushed, tagged, built for release or published.**
 Selected packages, in the order committed: (1) S1/T2, a model-only smoke warning stays local; (2) E22 with S3, a
 zone edit opens a linked successor incident; (3) P1/E26/O2/O1, enrollment-free core monitoring; (4) the
 follow-ups from two independent reviews of those three commits, one commit per area; (5) the release plan's phase
-2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29); (12) stage 2: O2, a launch that fits around the operator's work, and R7, validation runs kept out of monitoring history (2026-11-30); (13) stage 3: S3, the zones shown where the rule uses them and an optional zone editor on the dashboard (2026-12-02); (14) stage 4: S3's two drawing details (a held frame, a zone moved whole), one independent review of E1, E16, O2, R7 and S3 together with its repairs, and the full suites (2026-12-02); (15) the overview comparison's two undercounts of the operator's work (2026-12-03). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
+2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29); (12) stage 2: O2, a launch that fits around the operator's work, and R7, validation runs kept out of monitoring history (2026-11-30); (13) stage 3: S3, the zones shown where the rule uses them and an optional zone editor on the dashboard (2026-12-02); (14) stage 4: S3's two drawing details (a held frame, a zone moved whole), one independent review of E1, E16, O2, R7 and S3 together with its repairs, and the full suites (2026-12-02); (15) the overview comparison's two undercounts of the operator's work (2026-12-03); (16) Codex's E16 and R7 repairs (branch `codex/fable-beta2-dec03`), reviewed and integrated, with the release checks (2026-12-03). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
 be wrong is marked *Corrected*, and entry 4 says what changed. Hardware checks and the next task are at the end.
 
 ### 1. S1/T2: a scene-model-only smoke warning stays on the device
@@ -2229,6 +2229,82 @@ live doorway check, which stays pending: the comparison is synthetic replays onl
 application, the package, the labels, the seven fixtures, the entry and page-opening measures (still read from the last
 poll: what the operator answers at the end).
 
+### 16. E16 and R7 repairs from Codex's branch `codex/fable-beta2-dec03`, reviewed and integrated; the release checks
+
+**Request (the maintainer, 2026-12-03).** Review the local branch `codex/fable-beta2-dec03` against `df72c75`;
+integrate its E16 backup repair, its R7 history repair and the matching quickstart update into `codex/beta2-core`;
+run the combined release checks on the integrated commit; update the register with the results, E16 and R7 kept
+partial until their remaining requirements are verified.
+
+**The branch.** Three commits on `df72c75` by another agent (Codex), each with a one-line message; its handoff notes
+(private) describe them, the eight new test cases (six failing and two passing controls on `df72c75`), its focused
+runs (187 passed on each interpreter) and two builds of the package that gave byte-identical archives.
+
+- `33533e1`, E16: *a verified copy whose publication was interrupted is finished on the next attempt.* The copy is
+  verified as `….backup.incomplete`; its record is now staged (`….backup.json.incomplete`) and the folder synced
+  before the copy takes its final name; then the record is published. A stop between the two renames left a verified
+  copy with no record, and the next attempt made a second copy (refused when there was no room for one). Now the next
+  attempt verifies the staged pair again (bytes, integrity and cross-link checks, schema, content) and publishes it,
+  writing nothing else; only a pair whose content equals the database's as it is now authorizes the migration (a pair
+  of older content is published and kept, and a fresh copy made). A record that became visible after a failed folder
+  sync is synced before it is relied on. The clean-up of unfinished files is limited to this database's own names (it
+  removed another database's in the same folder). The data folder itself is synced once the copies' folder is made.
+- `2b076ba`, R7: *the dashboard's count of older runs comes from the same selection as its list.* The list of the
+  latest 20 eligible earlier runs and the count beyond them are taken from one scan (a folder that changed between
+  two scans gave a wrong, even negative count), and the cached view's count is refreshed when only runs beyond the 20
+  changed (it stayed at its first value). The launch record's cached classification is keyed on its change time as
+  well, and read without the cache within 2 s of a change (a rewrite can keep its size and modification time).
+- `5ab54ee`: the quickstart names the package built from this tree, `sentinel-personal-beta-949da67-mod44628c5-r10`.
+
+**The review.** Three fresh read-only reviewers (Opus 5.5), one each for the copy's publication, the history and the
+integration, each finding given to a second reader to refute. Verdict: both repairs sound to integrate. The copy:
+after a stop at any point the next open finds scratch it removes, a staged pair it verifies again and finishes, or a
+published record it keeps; a migration is authorized only by a copy whose bytes match its record and whose content
+equals the database's, under its writer lock. The history: every route that lists or opens earlier cases still
+filters by history; databases are still opened only when a displayed run changed, at most 20 (R10's bound). Confirmed
+and *not changed here* (both low; fixing either changes packaged code, and so the archive's name, so the maintainer
+chose to record them as follow-ups): (a) the new sync of the data folder refuses the upgrade (`permission_denied`) in
+a data directory that can be written but not read, which `df72c75` upgraded (not the package's layout: its data
+folders are 0700); (b) before this branch too, a cached "not read" for an earlier run stays after its database's
+permissions are fixed (the cache's signature has no change time). Confirmed and *added*: no test reached the cached
+path of the launch-record classification, so the change time in its key was untested (the branch's test reads within
+the 2 s window); `e22b203` adds one, which fails with the change time removed from the key (a mutation run). Noted:
+`33533e1` and `2b076ba` by themselves name the old archive in the quickstart (the guide's test fails at each); only
+their sum, `5ab54ee`, is consistent. Two of the five new E16 tests guard the new path and pass on `df72c75`, as the
+branch's notes say.
+
+**Integrated** by fast-forward: `codex/beta2-core` = `5ab54ee` (Codex's three commits, unchanged, so the archive's
+recorded `package_commit` is on the branch), then `e22b203` (the test; tests only). The packaged files of `e22b203`
+are `5ab54ee`'s; the archive's copies of `status_page.py`, `storage/backup.py` and `QUICKSTART.md` are byte for byte
+those of `e22b203` (checked here), and its two builds have the same SHA-256 (`b08a1cf4…87052`, both checksum files
+verified here). No archive was built in this entry.
+
+**Verification.**
+
+| Check | Code | Result | Log (private) |
+|---|---|---|---|
+| The new cache-key test, with the change time removed from the key | `5ab54ee` + the test, mutated | **fails** (`validation` read again from the cache) | `logs/dec03-ctime-mutation.txt` |
+| The earlier-runs module with it | `5ab54ee` + the test | **20 passed, 1 skipped** (a browser test, run here without the Chromium pin) | `logs/dec03-ctime-pass.txt` |
+| Full suite, Python 3.10.14, clean clone | `e22b203` | **4,950 passed, 10 skipped** (1:13:42) | `logs/s4-full-py310-e22b203.txt` |
+| As CI, package check, Python 3.10.14 | `e22b203` | **280 passed, 49 skipped** (0:12:07) | `logs/s4-ci-py310-e22b203.txt` |
+| Full suite, Python 3.12.3, clean clone | `e22b203` | **4,950 passed, 10 skipped** (1:11:15) | `logs/s4-full-py312-e22b203.txt` |
+| As CI, package check, Python 3.12.3 | `e22b203` | **280 passed, 49 skipped** (0:12:18) | `logs/s4-ci-py312-e22b203.txt` |
+| The labelled replays (`overview_compare.py --require-success`) and the operator-workload verifier (seven checks) | `e22b203` | on Python 3.10.14 and 3.12.3: the replays' criterion **met** (results identical to entry 15's); the verifier **7 of 7** agree | `analytics-credit/` |
+
+*Skips.* The full suites: 10, optional libraries the portable environments do not install: `torch` (1), `numpy` (5), `cv2` (4). The CI-style checks: 49, `build-llama.sh` stops where the CUDA 12.6 compiler's path does not exist (the namespace hides it, as a CI runner lacks it). **Disk:** free space had fallen 166 MB below the snapshot store's reserve (a Claude Code update that
+morning added a 385 MB version; the system's package caches grew too), so no run could start. I removed two clean
+verification clones of mine and made my working clone a shared one (about 135 MB), and, with the maintainer's
+approval, three old Claude Code versions that nothing used (2.1.331 to 2.1.333, about 1.1 GB; 2.1.334, in use, and
+2.1.335 kept). Then the runs as before (their own temporary folders, removed after them; a stop 32 MiB above the reserve, never reached); free space was lowest at 13,328,830,464 B, 940 MB above the reserve.
+
+**Register.** E16 and R7 stay partial. E16: the restore command, replaying records written after the upgrade, and
+pruning or a budget for the copies; and follow-up (a). R7: R5's case retention and a storage budget; and follow-up (b).
+Counts after this entry (the register rebuilt): no status changed; of the 105 IDs, 12 verified, 24 partial, 41 open, 13 awaiting measurement, 6 owner skips, 3 owner deferrals, 2 deferred to a delegated review, 1 scope decision, 3 dropped proposals; of the 24 fixes selected for beta.2, 11 verified, 8 partial, 1 awaiting measurement, 4 open (O3, R8, S9, E9). **The release condition of the product batch is not met;** it is not started.
+
+**Owner decisions from this entry** (recorded, not taken): the two follow-ups above (each changes packaged code and
+so needs a new build of the package); whether integrated commits from another agent keep their own one-line messages
+(kept here, with this entry as their record).
+
 **Decisions left open (maintainer's), from all entries.**
 
 - *Core's memory figure* (entry 3). No run of core monitoring alone has been measured. The launcher uses the guard's
@@ -2280,6 +2356,9 @@ poll: what the operator answers at the end).
 - *Entry 13's:* listed at the end of entry 13 (S3: no removal from the page, the saved file in place of `live.yaml`'s
   list, the operator's key for a save, the packaged editor journey as a required hosted test; its first two, a zone
   moved as a whole and a held still, are built in entry 14).
+- *Entry 16's:* listed at the end of entry 16 (two follow-ups from its review, each changing packaged code: an
+  upgrade refused in a data directory that can be written but not read; a cached "not read" earlier run kept after its
+  permissions are fixed).
 - *Entry 14's:* listed at the end of entry 14 (the held frame's preview from the boxes the page sends back; an
   enrollment changed by the identity commands during a face launch no longer failing its exit; the headless step's
   restore never acting on a changing or unreadable desktop).
@@ -2341,7 +2420,7 @@ poll: what the operator answers at the end).
 release condition requires (they set the denominator of 24 in-scope fixes; asked after entry 10, still undecided), and
 the owner questions of entries 8 to 13 and of the register (`register/owner-questions.txt`, private). Then the in-scope
 fixes not yet verified, one commit each with a test that fails first, and both full suites on the last commit (the last
-full suites are entry 14's, on `9468f24`): E2 and
+full suites are entry 16's, on `e22b203`): E2 and
 E16 (entry 11 lists what E16 does not build: a restore command, replaying later operations, pruning; with O3/E2's staged
 versions and lifecycle lock); open O3, R8, S9 and E9. O2's remaining parts are a device run of the new flow and the
 supervised comparison that could validate a lighter profile (checks 3 and 12); R7's are R5's case retention and a
