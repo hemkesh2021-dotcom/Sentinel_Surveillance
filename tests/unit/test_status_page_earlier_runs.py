@@ -16,6 +16,7 @@ import os
 import sqlite3
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -240,6 +241,27 @@ def test_cached_history_counts_changes_beyond_the_latest_runs(tmp_path: Path, mo
     assert server.earlier_view()["older_runs"] == 0
     assert first["older_runs"] == 0  # a later reader does not mutate an earlier reader's response
 
+
+
+def test_a_cached_history_is_read_again_when_only_the_records_change_time_differs(tmp_path: Path, monkeypatch) -> None:
+    """The cached classification of a launch record (``_history_of``) is keyed on its change time too: a record
+    rewritten with the same inode, byte length and modification time is classified again. Read here past the settle
+    window (set to zero), so that the cache is used: the test above reads inside the window, where the cache is not
+    consulted, and passes without the change time in the key."""
+    monkeypatch.setattr(status_page, "HISTORY_STAT_SETTLE_NS", 0)
+    folder = tmp_path / "obs-20261101T000000Z"
+    folder.mkdir()
+    marker = folder / "launch.txt"
+    marker.write_text("history=validation\n")
+    assert status_page.run_history(folder) == status_page.HISTORY_VALIDATION  # read once, and kept
+    before = marker.stat()
+    time.sleep(0.05)  # past the filesystem's timestamp granularity: the rewrite gets a later change time
+    marker.write_text("history=monitoring\n")  # the same length
+    os.utime(marker, ns=(before.st_atime_ns, before.st_mtime_ns))  # and the same modification time
+    after = marker.stat()
+    assert (after.st_ino, after.st_size, after.st_mtime_ns) == (before.st_ino, before.st_size, before.st_mtime_ns)
+    assert after.st_ctime_ns != before.st_ctime_ns
+    assert status_page.run_history(folder) == status_page.HISTORY_MONITORING
 
 @pytest.mark.parametrize("through_dashboard", [False, True])
 def test_earlier_listing_uses_one_catalog_selection_per_request(
