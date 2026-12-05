@@ -1,0 +1,240 @@
+{
+  "clones": {
+    "clones": [
+      {
+        "count": 8,
+        "timestamp": "2026-11-20T00:00:00Z",
+        "uniques": 7
+      },
+      {
+        "count": 17,
+        "timestamp": "2026-11-21T00:00:00Z",
+        "uniques": 10
+      },
+      {
+        "count": 5,
+        "timestamp": "2026-11-22T00:00:00Z",
+        "uniques": 5
+      },
+      {
+        "count": 11,
+        "timestamp": "2026-11-23T00:00:00Z",
+        "uniques": 9
+      },
+      {
+        "count": 34,
+        "timestamp": "2026-11-24T00:00:00Z",
+        "uniques": 21
+      },
+      {
+        "count": 5,
+        "timestamp": "2026-11-25T00:00:00Z",
+        "uniques": 5
+      },
+      {
+        "count": 4,
+        "timestamp": "2026-11-26T00:00:00Z",
+        "uniques": 3
+      },
+      {
+        "count": 16,
+        "timestamp": "2026-11-27T00:00:00Z",
+        "uniques": 11
+      },
+      {
+        "count": 3,
+        "timestamp": "2026-11-28T00:00:00Z",
+        "uniques": 2
+      },
+      {
+        "count": 16,
+        "timestamp": "2026-11-29T00:00:00Z",
+        "uniques": 11
+      },
+      {
+        "count": 2,
+        "timestamp": "2026-11-30T00:00:00Z",
+        "uniques": 2
+      },
+      {
+        "count": 6,
+        "timestamp": "2026-12-01T00:00:00Z",
+        "uniques": 4
+      },
+      {
+        "count": 4,
+        "timestamp": "2026-12-02T00:00:00Z",
+        "uniques": 4
+      },
+      {
+        "count": 3,
+        "timestamp": "2026-12-03T00:00:00Z",
+        "uniques": 1
+      }
+    ],
+    "count": 134,
+    "uniques": 83
+  },
+  "collected_at": "2026-12-05T04:43:02.821905Z",
+  "paths": [
+    {
+      "count": 36,
+      "path": "/hemkesh2021-dotcom/Sentinel_Surveillance",
+      "title": "Overview",
+      "uniques": 14
+    },
+    {
+      "count": 9,
+      "path": "/hemkesh2021-dotcom/Sentinel_Surveillance/graphs/traffic",
+      "title": "/graphs/traffic",
+      "uniques": 1
+    },
+    {
+      "count": 8,
+      "path": "/hemkesh2021-dotcom/Sentinel_Surveillance/blob/v2.0.0-beta.1/packaging/beta-install/QUICKSTART.md",
+      "title": "/blob/v2.0.0-beta.1/packaging/beta-install/QUICKSTART.md",
+      "uniques": 8
+    },
+    {
+      "count": 7,
+      "path": "/hemkesh2021-dotcom/Sentinel_Surveillance/pulse",
+      "title": "/pulse",
+      "uniques": 1
+    },
+    {
+      "count": 6,
+      "path": "/hemkesh2021-dotcom/Sentinel_Surveillance/forks",
+      "title": "/forks",
+      "uniques": 1
+    },
+    {
+      "count": 2,
+      "path": "/hemkesh2021-dotcom/Sentinel_Surveillance/tree/v2.0.0-beta.1",
+      "title": "/tree/v2.0.0-beta.1",
+      "uniques": 1
+    },
+    {
+      "count": 1,
+      "path": "/hemkesh2021-dotcom/Sentinel_Surveillance/actions/workflows/traffic-tracker.yml",
+      "title": "/actions/workflows/traffic-tracker.yml",
+      "uniques": 1
+    },
+    {
+      "count": 1,
+      "path": "/hemkesh2021-dotcom/Sentinel_Surveillance/blob/master/CLAUDE.md",
+      "title": "/blob/master/CLAUDE.md",
+      "uniques": 1
+    },
+    {
+      "count": 1,
+      "path": "/hemkesh2021-dotcom/Sentinel_Surveillance/blob/master/docs/LEGACY_V1.md",
+      "title": "/blob/master/docs/LEGACY_V1.md",
+      "uniques": 1
+    },
+    {
+      "count": 1,
+      "path": "/hemkesh2021-dotcom/Sentinel_Surveillance/blob/master/docs/RELEASE_NOTES_v2.0.0-beta.1.md",
+      "title": "/blob/master/docs/RELEASE_NOTES_v2.0.0-beta.1.md",
+      "uniques": 1
+    }
+  ],
+  "referrers": [
+    {
+      "count": 19,
+      "referrer": "github.com",
+      "uniques": 2
+    },
+    {
+      "count": 3,
+      "referrer": "com.reddit.frontpage",
+      "uniques": 3
+    },
+    {
+      "count": 3,
+      "referrer": "reddit.com",
+      "uniques": 3
+    },
+    {
+      "count": 1,
+      "referrer": "linkedin.com",
+      "uniques": 1
+    }
+  ],
+  "repository": "hemkesh2021-dotcom/Sentinel_Surveillance",
+  "views": {
+    "count": 88,
+    "uniques": 28,
+    "views": [
+      {
+        "count": 4,
+        "timestamp": "2026-11-20T00:00:00Z",
+        "uniques": 3
+      },
+      {
+        "count": 16,
+        "timestamp": "2026-11-21T00:00:00Z",
+        "uniques": 4
+      },
+      {
+        "count": 19,
+        "timestamp": "2026-11-22T00:00:00Z",
+        "uniques": 7
+      },
+      {
+        "count": 8,
+        "timestamp": "2026-11-23T00:00:00Z",
+        "uniques": 1
+      },
+      {
+        "count": 5,
+        "timestamp": "2026-11-24T00:00:00Z",
+        "uniques": 3
+      },
+      {
+        "count": 5,
+        "timestamp": "2026-11-25T00:00:00Z",
+        "uniques": 2
+      },
+      {
+        "count": 5,
+        "timestamp": "2026-11-26T00:00:00Z",
+        "uniques": 4
+      },
+      {
+        "count": 6,
+        "timestamp": "2026-11-27T00:00:00Z",
+        "uniques": 4
+      },
+      {
+        "count": 6,
+        "timestamp": "2026-11-28T00:00:00Z",
+        "uniques": 1
+      },
+      {
+        "count": 3,
+        "timestamp": "2026-11-29T00:00:00Z",
+        "uniques": 2
+      },
+      {
+        "count": 0,
+        "timestamp": "2026-11-30T00:00:00Z",
+        "uniques": 0
+      },
+      {
+        "count": 1,
+        "timestamp": "2026-12-01T00:00:00Z",
+        "uniques": 1
+      },
+      {
+        "count": 0,
+        "timestamp": "2026-12-02T00:00:00Z",
+        "uniques": 0
+      },
+      {
+        "count": 10,
+        "timestamp": "2026-12-03T00:00:00Z",
+        "uniques": 4
+      }
+    ]
+  }
+}
