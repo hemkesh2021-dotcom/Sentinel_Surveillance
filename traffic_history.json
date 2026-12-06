@@ -1,5 +1,5 @@
 {
-  "collected_at": "2026-12-05T04:43:02.821905Z",
+  "collected_at": "2026-12-06T04:16:51.081739Z",
   "days": {
     "2026-10-05": {
       "clones": {
@@ -568,168 +568,175 @@
     "2026-11-21": {
       "clones": {
         "count": 17,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 10
       },
       "views": {
         "count": 16,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 4
       }
     },
     "2026-11-22": {
       "clones": {
         "count": 5,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 5
       },
       "views": {
         "count": 19,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 7
       }
     },
     "2026-11-23": {
       "clones": {
         "count": 11,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 9
       },
       "views": {
         "count": 8,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 1
       }
     },
     "2026-11-24": {
       "clones": {
         "count": 34,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 21
       },
       "views": {
         "count": 5,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 3
       }
     },
     "2026-11-25": {
       "clones": {
         "count": 5,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 5
       },
       "views": {
         "count": 5,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 2
       }
     },
     "2026-11-26": {
       "clones": {
         "count": 4,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 3
       },
       "views": {
         "count": 5,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 4
       }
     },
     "2026-11-27": {
       "clones": {
         "count": 16,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 11
       },
       "views": {
         "count": 6,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 4
       }
     },
     "2026-11-28": {
       "clones": {
         "count": 3,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 2
       },
       "views": {
         "count": 6,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 1
       }
     },
     "2026-11-29": {
       "clones": {
         "count": 16,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 11
       },
       "views": {
         "count": 3,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 2
       }
     },
     "2026-11-30": {
       "clones": {
         "count": 2,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 2
       },
       "views": {
         "count": 0,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 0
       }
     },
     "2026-12-01": {
       "clones": {
         "count": 6,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 4
       },
       "views": {
         "count": 1,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 1
       }
     },
     "2026-12-02": {
       "clones": {
         "count": 4,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 4
       },
       "views": {
         "count": 0,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 0
       }
     },
     "2026-12-03": {
       "clones": {
         "count": 3,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 1
       },
       "views": {
         "count": 10,
-        "observed_at": "2026-12-05T04:43:02.821905Z",
+        "observed_at": "2026-12-06T04:16:51.081739Z",
         "uniques": 4
+      }
+    },
+    "2026-12-04": {
+      "clones": {
+        "count": 22,
+        "observed_at": "2026-12-06T04:16:51.081739Z",
+        "uniques": 14
+      },
+      "views": {
+        "count": 7,
+        "observed_at": "2026-12-06T04:16:51.081739Z",
+        "uniques": 1
       }
     }
   },
   "latest": {
     "clones": {
       "clones": [
-        {
-          "count": 8,
-          "timestamp": "2026-11-20T00:00:00Z",
-          "uniques": 7
-        },
         {
           "count": 17,
           "timestamp": "2026-11-21T00:00:00Z",
@@ -794,20 +801,25 @@
           "count": 3,
           "timestamp": "2026-12-03T00:00:00Z",
           "uniques": 1
+        },
+        {
+          "count": 22,
+          "timestamp": "2026-12-04T00:00:00Z",
+          "uniques": 14
         }
       ],
-      "count": 134,
-      "uniques": 83
+      "count": 148,
+      "uniques": 91
     },
     "paths": [
       {
-        "count": 36,
+        "count": 37,
         "path": "/hemkesh2021-dotcom/Sentinel_Surveillance",
         "title": "Overview",
-        "uniques": 14
+        "uniques": 11
       },
       {
-        "count": 9,
+        "count": 11,
         "path": "/hemkesh2021-dotcom/Sentinel_Surveillance/graphs/traffic",
         "title": "/graphs/traffic",
         "uniques": 1
@@ -819,7 +831,7 @@
         "uniques": 8
       },
       {
-        "count": 7,
+        "count": 8,
         "path": "/hemkesh2021-dotcom/Sentinel_Surveillance/pulse",
         "title": "/pulse",
         "uniques": 1
@@ -863,7 +875,7 @@
     ],
     "referrers": [
       {
-        "count": 19,
+        "count": 22,
         "referrer": "github.com",
         "uniques": 2
       },
@@ -873,9 +885,9 @@
         "uniques": 3
       },
       {
-        "count": 3,
+        "count": 2,
         "referrer": "reddit.com",
-        "uniques": 3
+        "uniques": 2
       },
       {
         "count": 1,
@@ -884,14 +896,9 @@
       }
     ],
     "views": {
-      "count": 88,
-      "uniques": 28,
+      "count": 91,
+      "uniques": 25,
       "views": [
-        {
-          "count": 4,
-          "timestamp": "2026-11-20T00:00:00Z",
-          "uniques": 3
-        },
         {
           "count": 16,
           "timestamp": "2026-11-21T00:00:00Z",
@@ -956,6 +963,11 @@
           "count": 10,
           "timestamp": "2026-12-03T00:00:00Z",
           "uniques": 4
+        },
+        {
+          "count": 7,
+          "timestamp": "2026-12-04T00:00:00Z",
+          "uniques": 1
         }
       ]
     }
@@ -967,7 +979,7 @@
       "peak_14d_views": 3
     },
     "com.reddit.frontpage": {
-      "last_seen": "2026-12-05T04:43:02.821905Z",
+      "last_seen": "2026-12-06T04:16:51.081739Z",
       "peak_14d_uniques": 3,
       "peak_14d_views": 3
     },
@@ -977,7 +989,7 @@
       "peak_14d_views": 1
     },
     "github.com": {
-      "last_seen": "2026-12-05T04:43:02.821905Z",
+      "last_seen": "2026-12-06T04:16:51.081739Z",
       "peak_14d_uniques": 3,
       "peak_14d_views": 34
     },
@@ -987,12 +999,12 @@
       "peak_14d_views": 5
     },
     "linkedin.com": {
-      "last_seen": "2026-12-05T04:43:02.821905Z",
+      "last_seen": "2026-12-06T04:16:51.081739Z",
       "peak_14d_uniques": 1,
       "peak_14d_views": 1
     },
     "reddit.com": {
-      "last_seen": "2026-12-05T04:43:02.821905Z",
+      "last_seen": "2026-12-06T04:16:51.081739Z",
       "peak_14d_uniques": 4,
       "peak_14d_views": 4
     }
