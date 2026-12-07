@@ -1,8 +1,8 @@
 # Repository traffic — hemkesh2021-dotcom/Sentinel_Surveillance
 
-Last successful collection: **2026-12-06T04:16:51.081739Z**. Daily dates are UTC.
+Last successful collection: **2026-12-07T04:35:42.719374Z**. Daily dates are UTC.
 
-Observed daily coverage: **2026-10-05 → 2026-12-04**. Missing dates are unknown, not zero.
+Observed daily coverage: **2026-10-05 → 2026-12-05**. Missing dates are unknown, not zero.
 
 This report measures repository interest, not product usage or validated adoption. Clones may include automation and development activity. The collector uses API calls only, with no git clone/fetch/checkout.
 
@@ -12,8 +12,8 @@ GitHub supplies approximately the last 14 days. These window-level unique counts
 
 | Metric | Events | Unique visitors/cloners in API window | Latest daily bucket |
 | --- | ---: | ---: | --- |
-| Views | 91 | 25 | 2026-12-04 |
-| Clones | 148 | 91 | 2026-12-04 |
+| Views | 75 | 22 | 2026-12-05 |
+| Clones | 154 | 99 | 2026-12-05 |
 
 ## Totals across recorded days
 
@@ -21,8 +21,8 @@ These cover only observed dates, not the repository's lifetime. Daily unique cou
 
 | Metric | Recorded events | Sum of daily uniques | Observed dates |
 | --- | ---: | ---: | ---: |
-| Views | 360 | 84 | 61 |
-| Clones | 861 | 438 | 61 |
+| Views | 360 | 84 | 62 |
+| Clones | 884 | 456 | 62 |
 
 ## Monthly summary
 
@@ -30,7 +30,7 @@ Months may be partial. Separate coverage counts expose gaps in either metric.
 
 | Month | View dates | Views | Visitor-days | Clone dates | Clones | Cloner-days |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 2026-12 | 4 | 18 | 6 | 4 | 35 | 23 |
+| 2026-12 | 5 | 18 | 6 | 5 | 58 | 41 |
 | 2026-11 | 30 | 226 | 55 | 30 | 446 | 226 |
 | 2026-10 | 27 | 116 | 23 | 27 | 380 | 189 |
 
@@ -40,8 +40,8 @@ Absence from the top 10 does not establish zero traffic.
 
 | Referrer | Rolling-window views | Rolling-window uniques |
 | --- | ---: | ---: |
-| github.com | 22 | 2 |
-| com.reddit.frontpage | 3 | 3 |
+| github.com | 19 | 2 |
+| com.reddit.frontpage | 2 | 2 |
 | reddit.com | 2 | 2 |
 | linkedin.com | 1 | 1 |
 
@@ -52,27 +52,27 @@ Peaks refer to overlapping rolling windows; they are not cumulative totals or cu
 | Referrer | Peak window views | Peak window uniques | Last observed UTC |
 | --- | ---: | ---: | --- |
 | Google | 3 | 2 | 2026-10-30T02:56:06.645220Z |
-| com.reddit.frontpage | 3 | 3 | 2026-12-06T04:16:51.081739Z |
+| com.reddit.frontpage | 3 | 3 | 2026-12-07T04:35:42.719374Z |
 | forums.developer.nvidia.com | 1 | 1 | 2026-11-24T07:05:27.112750Z |
-| github.com | 34 | 3 | 2026-12-06T04:16:51.081739Z |
+| github.com | 34 | 3 | 2026-12-07T04:35:42.719374Z |
 | hemkesh2021-dotcom.github.io | 5 | 3 | 2026-12-03T22:17:58.280154Z |
-| linkedin.com | 1 | 1 | 2026-12-06T04:16:51.081739Z |
-| reddit.com | 4 | 4 | 2026-12-06T04:16:51.081739Z |
+| linkedin.com | 1 | 1 | 2026-12-07T04:35:42.719374Z |
+| reddit.com | 4 | 4 | 2026-12-07T04:35:42.719374Z |
 
 ## Popular paths in latest response
 
 | Path | Views | Uniques |
 | --- | ---: | ---: |
-| /hemkesh2021-dotcom/Sentinel_Surveillance | 37 | 11 |
-| /hemkesh2021-dotcom/Sentinel_Surveillance/graphs/traffic | 11 | 1 |
+| /hemkesh2021-dotcom/Sentinel_Surveillance | 31 | 8 |
+| /hemkesh2021-dotcom/Sentinel_Surveillance/graphs/traffic | 9 | 1 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/blob/v2.0.0-beta.1/packaging/beta-install/QUICKSTART.md | 8 | 8 |
-| /hemkesh2021-dotcom/Sentinel_Surveillance/pulse | 8 | 1 |
-| /hemkesh2021-dotcom/Sentinel_Surveillance/forks | 6 | 1 |
+| /hemkesh2021-dotcom/Sentinel_Surveillance/pulse | 7 | 1 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/tree/v2.0.0-beta.1 | 2 | 1 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/actions/workflows/traffic-tracker.yml | 1 | 1 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/blob/master/CLAUDE.md | 1 | 1 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/blob/master/docs/LEGACY_V1.md | 1 | 1 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/blob/master/docs/RELEASE_NOTES_v2.0.0-beta.1.md | 1 | 1 |
+| /hemkesh2021-dotcom/Sentinel_Surveillance/blob/master/packaging/beta-install/QUICKSTART.md | 1 | 1 |
 
 ## Daily breakdown
 
@@ -80,6 +80,7 @@ Recent dates may be partial or revised by GitHub. A later response replaces the 
 
 | UTC date | Views | Daily unique visitors | Clones | Daily unique cloners |
 | --- | ---: | ---: | ---: | ---: |
+| 2026-12-05 | 0 | 0 | 23 | 18 |
 | 2026-12-04 | 7 | 1 | 22 | 14 |
 | 2026-12-03 | 10 | 4 | 3 | 1 |
 | 2026-12-02 | 0 | 0 | 4 | 4 |
