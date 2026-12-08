@@ -1,8 +1,8 @@
 # Repository traffic — hemkesh2021-dotcom/Sentinel_Surveillance
 
-Last successful collection: **2026-12-07T04:35:42.719374Z**. Daily dates are UTC.
+Last successful collection: **2026-12-08T08:34:04.729727Z**. Daily dates are UTC.
 
-Observed daily coverage: **2026-10-05 → 2026-12-05**. Missing dates are unknown, not zero.
+Observed daily coverage: **2026-10-05 → 2026-12-07**. Missing dates are unknown, not zero.
 
 This report measures repository interest, not product usage or validated adoption. Clones may include automation and development activity. The collector uses API calls only, with no git clone/fetch/checkout.
 
@@ -12,8 +12,8 @@ GitHub supplies approximately the last 14 days. These window-level unique counts
 
 | Metric | Events | Unique visitors/cloners in API window | Latest daily bucket |
 | --- | ---: | ---: | --- |
-| Views | 75 | 22 | 2026-12-05 |
-| Clones | 154 | 99 | 2026-12-05 |
+| Views | 53 | 16 | 2026-12-07 |
+| Clones | 198 | 127 | 2026-12-07 |
 
 ## Totals across recorded days
 
@@ -21,8 +21,8 @@ These cover only observed dates, not the repository's lifetime. Daily unique cou
 
 | Metric | Recorded events | Sum of daily uniques | Observed dates |
 | --- | ---: | ---: | ---: |
-| Views | 360 | 84 | 62 |
-| Clones | 884 | 456 | 62 |
+| Views | 365 | 85 | 64 |
+| Clones | 944 | 501 | 64 |
 
 ## Monthly summary
 
@@ -30,7 +30,7 @@ Months may be partial. Separate coverage counts expose gaps in either metric.
 
 | Month | View dates | Views | Visitor-days | Clone dates | Clones | Cloner-days |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 2026-12 | 5 | 18 | 6 | 5 | 58 | 41 |
+| 2026-12 | 7 | 23 | 7 | 7 | 118 | 86 |
 | 2026-11 | 30 | 226 | 55 | 30 | 446 | 226 |
 | 2026-10 | 27 | 116 | 23 | 27 | 380 | 189 |
 
@@ -40,7 +40,7 @@ Absence from the top 10 does not establish zero traffic.
 
 | Referrer | Rolling-window views | Rolling-window uniques |
 | --- | ---: | ---: |
-| github.com | 19 | 2 |
+| github.com | 12 | 2 |
 | com.reddit.frontpage | 2 | 2 |
 | reddit.com | 2 | 2 |
 | linkedin.com | 1 | 1 |
@@ -52,27 +52,27 @@ Peaks refer to overlapping rolling windows; they are not cumulative totals or cu
 | Referrer | Peak window views | Peak window uniques | Last observed UTC |
 | --- | ---: | ---: | --- |
 | Google | 3 | 2 | 2026-10-30T02:56:06.645220Z |
-| com.reddit.frontpage | 3 | 3 | 2026-12-07T04:35:42.719374Z |
+| com.reddit.frontpage | 3 | 3 | 2026-12-08T08:34:04.729727Z |
 | forums.developer.nvidia.com | 1 | 1 | 2026-11-24T07:05:27.112750Z |
-| github.com | 34 | 3 | 2026-12-07T04:35:42.719374Z |
+| github.com | 34 | 3 | 2026-12-08T08:34:04.729727Z |
 | hemkesh2021-dotcom.github.io | 5 | 3 | 2026-12-03T22:17:58.280154Z |
-| linkedin.com | 1 | 1 | 2026-12-07T04:35:42.719374Z |
-| reddit.com | 4 | 4 | 2026-12-07T04:35:42.719374Z |
+| linkedin.com | 1 | 1 | 2026-12-08T08:34:04.729727Z |
+| reddit.com | 4 | 4 | 2026-12-08T08:34:04.729727Z |
 
 ## Popular paths in latest response
 
 | Path | Views | Uniques |
 | --- | ---: | ---: |
-| /hemkesh2021-dotcom/Sentinel_Surveillance | 31 | 8 |
-| /hemkesh2021-dotcom/Sentinel_Surveillance/graphs/traffic | 9 | 1 |
+| /hemkesh2021-dotcom/Sentinel_Surveillance | 21 | 7 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/blob/v2.0.0-beta.1/packaging/beta-install/QUICKSTART.md | 8 | 8 |
-| /hemkesh2021-dotcom/Sentinel_Surveillance/pulse | 7 | 1 |
+| /hemkesh2021-dotcom/Sentinel_Surveillance/graphs/traffic | 7 | 1 |
+| /hemkesh2021-dotcom/Sentinel_Surveillance/pulse | 6 | 1 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/tree/v2.0.0-beta.1 | 2 | 1 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/actions/workflows/traffic-tracker.yml | 1 | 1 |
-| /hemkesh2021-dotcom/Sentinel_Surveillance/blob/master/CLAUDE.md | 1 | 1 |
-| /hemkesh2021-dotcom/Sentinel_Surveillance/blob/master/docs/LEGACY_V1.md | 1 | 1 |
-| /hemkesh2021-dotcom/Sentinel_Surveillance/blob/master/docs/RELEASE_NOTES_v2.0.0-beta.1.md | 1 | 1 |
-| /hemkesh2021-dotcom/Sentinel_Surveillance/blob/master/packaging/beta-install/QUICKSTART.md | 1 | 1 |
+| /hemkesh2021-dotcom/Sentinel_Surveillance/blob/v2.0.0-alpha.2/README.md | 1 | 1 |
+| /hemkesh2021-dotcom/Sentinel_Surveillance/discussions | 1 | 1 |
+| /hemkesh2021-dotcom/Sentinel_Surveillance/discussions/1 | 1 | 1 |
+| /hemkesh2021-dotcom/Sentinel_Surveillance/discussions/6 | 1 | 1 |
 
 ## Daily breakdown
 
@@ -80,6 +80,8 @@ Recent dates may be partial or revised by GitHub. A later response replaces the 
 
 | UTC date | Views | Daily unique visitors | Clones | Daily unique cloners |
 | --- | ---: | ---: | ---: | ---: |
+| 2026-12-07 | 0 | 0 | 26 | 14 |
+| 2026-12-06 | 5 | 1 | 34 | 31 |
 | 2026-12-05 | 0 | 0 | 23 | 18 |
 | 2026-12-04 | 7 | 1 | 22 | 14 |
 | 2026-12-03 | 10 | 4 | 3 | 1 |
