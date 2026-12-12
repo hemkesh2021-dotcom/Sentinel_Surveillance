@@ -1,8 +1,8 @@
 # Repository traffic — hemkesh2021-dotcom/Sentinel_Surveillance
 
-Last successful collection: **2026-12-11T12:18:57.121631Z**. Daily dates are UTC.
+Last successful collection: **2026-12-12T12:27:59.100169Z**. Daily dates are UTC.
 
-Observed daily coverage: **2026-10-05 → 2026-12-09**. Missing dates are unknown, not zero.
+Observed daily coverage: **2026-10-05 → 2026-12-11**. Missing dates are unknown, not zero.
 
 This report measures repository interest, not product usage or validated adoption. Clones may include automation and development activity. The collector uses API calls only, with no git clone/fetch/checkout.
 
@@ -12,8 +12,8 @@ GitHub supplies approximately the last 14 days. These window-level unique counts
 
 | Metric | Events | Unique visitors/cloners in API window | Latest daily bucket |
 | --- | ---: | ---: | --- |
-| Views | 43 | 13 | 2026-12-09 |
-| Clones | 177 | 113 | 2026-12-09 |
+| Views | 34 | 9 | 2026-12-11 |
+| Clones | 203 | 124 | 2026-12-11 |
 
 ## Totals across recorded days
 
@@ -21,8 +21,8 @@ These cover only observed dates, not the repository's lifetime. Daily unique cou
 
 | Metric | Recorded events | Sum of daily uniques | Observed dates |
 | --- | ---: | ---: | ---: |
-| Views | 365 | 85 | 66 |
-| Clones | 962 | 513 | 66 |
+| Views | 367 | 87 | 68 |
+| Clones | 1008 | 539 | 68 |
 
 ## Monthly summary
 
@@ -30,7 +30,7 @@ Months may be partial. Separate coverage counts expose gaps in either metric.
 
 | Month | View dates | Views | Visitor-days | Clone dates | Clones | Cloner-days |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 2026-12 | 9 | 23 | 7 | 9 | 136 | 98 |
+| 2026-12 | 11 | 25 | 9 | 11 | 182 | 124 |
 | 2026-11 | 30 | 226 | 55 | 30 | 446 | 226 |
 | 2026-10 | 27 | 116 | 23 | 27 | 380 | 189 |
 
@@ -40,10 +40,9 @@ Absence from the top 10 does not establish zero traffic.
 
 | Referrer | Rolling-window views | Rolling-window uniques |
 | --- | ---: | ---: |
-| github.com | 11 | 1 |
-| com.reddit.frontpage | 2 | 2 |
-| reddit.com | 2 | 2 |
+| github.com | 11 | 2 |
 | linkedin.com | 1 | 1 |
+| reddit.com | 1 | 1 |
 
 ## Historically observed referrer peaks
 
@@ -54,25 +53,24 @@ Peaks refer to overlapping rolling windows; they are not cumulative totals or cu
 | Google | 3 | 2 | 2026-10-30T02:56:06.645220Z |
 | com.reddit.frontpage | 3 | 3 | 2026-12-11T12:18:57.121631Z |
 | forums.developer.nvidia.com | 1 | 1 | 2026-11-24T07:05:27.112750Z |
-| github.com | 34 | 3 | 2026-12-11T12:18:57.121631Z |
+| github.com | 34 | 3 | 2026-12-12T12:27:59.100169Z |
 | hemkesh2021-dotcom.github.io | 5 | 3 | 2026-12-03T22:17:58.280154Z |
-| linkedin.com | 1 | 1 | 2026-12-11T12:18:57.121631Z |
-| reddit.com | 4 | 4 | 2026-12-11T12:18:57.121631Z |
+| linkedin.com | 1 | 1 | 2026-12-12T12:27:59.100169Z |
+| reddit.com | 4 | 4 | 2026-12-12T12:27:59.100169Z |
 
 ## Popular paths in latest response
 
 | Path | Views | Uniques |
 | --- | ---: | ---: |
-| /hemkesh2021-dotcom/Sentinel_Surveillance | 17 | 5 |
-| /hemkesh2021-dotcom/Sentinel_Surveillance/blob/v2.0.0-beta.1/packaging/beta-install/QUICKSTART.md | 8 | 8 |
+| /hemkesh2021-dotcom/Sentinel_Surveillance | 16 | 5 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/graphs/traffic | 5 | 1 |
+| /hemkesh2021-dotcom/Sentinel_Surveillance/blob/v2.0.0-beta.1/packaging/beta-install/QUICKSTART.md | 4 | 4 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/pulse | 4 | 1 |
-| /hemkesh2021-dotcom/Sentinel_Surveillance/tree/v2.0.0-beta.1 | 2 | 1 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/actions/workflows/traffic-tracker.yml | 1 | 1 |
-| /hemkesh2021-dotcom/Sentinel_Surveillance/blob/v2.0.0-alpha.2/README.md | 1 | 1 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/discussions | 1 | 1 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/discussions/1 | 1 | 1 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/discussions/6 | 1 | 1 |
+| /hemkesh2021-dotcom/Sentinel_Surveillance/network | 1 | 1 |
 
 ## Daily breakdown
 
@@ -80,6 +78,8 @@ Recent dates may be partial or revised by GitHub. A later response replaces the 
 
 | UTC date | Views | Daily unique visitors | Clones | Daily unique cloners |
 | --- | ---: | ---: | ---: | ---: |
+| 2026-12-11 | 2 | 2 | 30 | 18 |
+| 2026-12-10 | 0 | 0 | 16 | 8 |
 | 2026-12-09 | 0 | 0 | 14 | 9 |
 | 2026-12-08 | 0 | 0 | 4 | 3 |
 | 2026-12-07 | 0 | 0 | 26 | 14 |
