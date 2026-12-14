@@ -286,6 +286,83 @@ def test_earlier_listing_uses_one_catalog_selection_per_request(
     assert len(scans) == 2
 
 
+needs_permissions = pytest.mark.skipif(os.geteuid() == 0, reason="file permissions do not bind root")
+SECOND = "obs-20261123T110000Z"
+
+
+def listed(view: dict) -> list[str]:
+    return [item["incident_id"] for item in view["recent"]]
+
+
+@needs_permissions
+@pytest.mark.parametrize("start", ["readable", "unreadable"])
+def test_a_permission_change_alone_is_followed_both_ways_once_the_view_is_cached(site, start) -> None:
+    """Entry 16's follow-up (b): the cached earlier-runs view is read again when only a database's permission
+    changed, its size and modification time as they were. Before, a run listed as not read stayed so after access
+    returned, and a run that became unreadable went on showing the cases read before. Each case is listed once."""
+    root = site["root"]
+    path = root / SECOND / "db" / "sentinel.db"
+    server = StatusServer(0, lambda: RUNTIME, root / "obs-20261123T120000Z/db/sentinel.db", runs=runs_under(root))
+    readable = {"runs": 2, "unreadable": [], "cases": sorted(site["first"] + site["second"])}
+    unreadable = {"runs": 1, "unreadable": [{"run": SECOND, "problem": "database_unreadable:OperationalError"}],
+                  "cases": sorted(site["first"])}
+
+    def shown(view: dict) -> dict:
+        assert len(listed(view)) == len(set(listed(view)))  # no case twice
+        return {"runs": view["runs"], "unreadable": view["unreadable"], "cases": sorted(listed(view))}
+
+    try:
+        before = path.stat()
+        states = [readable, unreadable] if start == "readable" else [unreadable, readable]
+        for step, (mode, expected) in enumerate(zip([0o600, 0, 0o600] if start == "readable" else [0, 0o600, 0],
+                                                    states + states[:1])):
+            changed = path.stat().st_ctime_ns
+            time.sleep(0.05)  # the view has settled; past the filesystem's timestamp granularity
+            path.chmod(mode)
+            after = path.stat()
+            assert (after.st_size, after.st_mtime_ns) == (before.st_size, before.st_mtime_ns)  # the permission alone
+            assert after.st_ctime_ns != changed
+            view = server.earlier_view()
+            assert shown(view) == expected, step
+            assert server.earlier_view() is view  # settled: unchanged, it is the cached view (nothing is reopened)
+    finally:
+        path.chmod(0o600)
+        server.stop(3.0)
+
+
+@needs_permissions
+def test_a_permission_change_keeps_validation_runs_out_and_the_bound_of_twenty(tmp_path: Path, monkeypatch) -> None:
+    """With the latest MAX_EARLIER_RUNS monitoring runs listed, one older beyond them and a validation run among them:
+    a permission change on a listed run's database reads the listed ones again (at most MAX_EARLIER_RUNS opened), the
+    older one stays counted and not read, and the validation run is never listed, read or counted."""
+    root = tmp_path / "observe"
+    for n in range(MAX_EARLIER_RUNS + 1):
+        Database.open(database(root, f"obs-20261102T00{n:02d}00Z")).close()
+    validation = database(root, "obs-20261102T005900Z")
+    Database.open(validation).close()
+    (validation.parent.parent / "launch.txt").write_text("kind=live_observation_validates_nothing\nhistory=validation\n")
+    target = root / f"obs-20261102T00{MAX_EARLIER_RUNS:02d}00Z" / "db" / "sentinel.db"  # the newest listed run
+    opened: list[str] = []
+    real = status_page.connect_finished
+    monkeypatch.setattr(status_page, "connect_finished", lambda path: opened.append(path.parent.parent.name) or real(path))
+    server = StatusServer(0, lambda: RUNTIME, root / "obs-20261123T120000Z/db/sentinel.db", runs=runs_under(root))
+    try:
+        for mode, readable in ((0o600, MAX_EARLIER_RUNS), (0, MAX_EARLIER_RUNS - 1), (0o600, MAX_EARLIER_RUNS)):
+            time.sleep(0.05)  # past the filesystem's timestamp granularity
+            target.chmod(mode)
+            opened.clear()
+            view = server.earlier_view()
+            assert (view["runs"], view["older_runs"], len(view["unreadable"])) == (
+                readable, 1, MAX_EARLIER_RUNS - readable)
+            assert len(opened) == MAX_EARLIER_RUNS and "obs-20261102T005900Z" not in opened
+            assert "obs-20261102T000000Z" not in opened  # the oldest monitoring run: beyond the bound, counted only
+            opened.clear()
+            assert server.earlier_view() is view and opened == []
+    finally:
+        target.chmod(0o600)
+        server.stop(3.0)
+
+
 def test_a_finished_runs_connection_is_read_only(site) -> None:
     connection = connect_finished(site["root"] / "obs-20261123T100000Z/db/sentinel.db")
     try:

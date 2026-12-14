@@ -758,15 +758,17 @@ def earlier_signature(runs: RunRecords) -> tuple[tuple[Any, ...], ...]:
 
 
 def _earlier_signature(listed: list[tuple[str, Path]]) -> tuple[tuple[Any, ...], ...]:
+    # The change time is in it (beta.2 R7, entry 16's follow-up): a permission or owner change alters nothing else
+    # of the file, and decides whether the page can read it, in either direction.
     signature: list[tuple[Any, ...]] = []
     for name, path in listed:
         for part in (path, Path(f"{path}-wal")):
             try:
                 facts = part.stat()
             except OSError:
-                signature.append((name, part.name, None, None))
+                signature.append((name, part.name, None, None, None))
             else:
-                signature.append((name, part.name, facts.st_mtime_ns, facts.st_size))
+                signature.append((name, part.name, facts.st_mtime_ns, facts.st_size, facts.st_ctime_ns))
     return tuple(signature)
 
 
