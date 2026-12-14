@@ -2389,12 +2389,12 @@ mark becomes `modae43f1a` (checked against the code at `83f3e1f`); the archive b
 | E16: upgrade and acknowledgement; review, release, core, upgrade | the E16 tree | **53 passed**; **176 passed** | `b5-e16-a.txt`, `b5-e16-pkg.txt` |
 | Full suite, Python 3.10.14, clean clone | `83f3e1f` | **4,964 passed, 10 skipped**, 0 failed (1:14:33); exit 0 | `s4-full-py310-83f3e1f.txt` |
 | As CI, package check, Python 3.10.14 | `83f3e1f` | **281 passed, 49 skipped** (0:12:15); exit 0 | `s4-ci-py310-83f3e1f.txt` |
-| Full suite, Python 3.12.3, clean clone | `83f3e1f` | **stopped, not complete** (exit 143): the disk guard stopped it 32 MiB above the reserve after 1,626 results (about a third), 1,624 passed and 2 skipped, none failed | `s4-full-py312-83f3e1f.txt` |
-| As CI, package check, Python 3.12.3 | `83f3e1f` | **not run** (exit 143): stopped at its start, free space still within 32 MiB of the reserve | `s4-ci-py312-83f3e1f.txt` |
+| Full suite, Python 3.12.3, clean clone | `83f3e1f` | **4,964 passed, 10 skipped**, 0 failed (1:10:50); exit 0. Run again: the first run was stopped by the disk guard after 1,626 results (1,624 passed, 2 skipped, none failed; exit 143) | `s4-full-py312-83f3e1f.txt`; the stopped run in `stopped-20261215/` |
+| As CI, package check, Python 3.12.3 | `83f3e1f` | **281 passed, 49 skipped** (0:12:27); exit 0. Run again: the first was stopped at its start (exit 143) | `s4-ci-py312-83f3e1f.txt`; the stopped run in `stopped-20261215/` |
 | Labelled replays (`--require-success`) | `83f3e1f` | on Python 3.10.14 and 3.12.3: the criterion **met** (each exit 0); the results identical between the interpreters and to entry 16's | `replays-83f3e1f-py*.txt` |
 | The seven-check operator-workload verifier | `83f3e1f` | on Python 3.10.14 and 3.12.3: **7 of 7** agree, no mismatching case (each exit 0) | `verifier-83f3e1f-py*.txt` |
 
-*Skips.* The full suite (3.10): 10, optional libraries the portable environments do not install: `torch` (1), `numpy` (5), `cv2` (4). The CI-style check (3.10): 49, `build-llama.sh` stops where the CUDA 12.6 compiler's path does not exist. The stopped 3.12 run: 2 before the stop (pytest was stopped before printing their reasons). The guide's mark was checked against the clone at `83f3e1f` (`modae43f1a`, thirty-two files). **Disk:** free space was 579,569,664 B above the reserve when the batch began and 384,464,896 B when these runs began. Lowest during the 3.10 full suite: 12,718,243,840 B (329 MB above); during its CI-style check, 335 MB above. At 01:25:06 on 2026-12-15 the Claude Code updater wrote a new version (2.1.347, 335,341,208 B) into `~/.local/share/claude/versions/`, and the 3.12 suite's monitor stopped it at 12,398,223,360 B (9.4 MB above the reserve); the run's own temporary folder had used at most 7.4 MB. Afterwards free space was 12,400,910,336 B (12.1 MB above the reserve), below the 64 MiB a run needs to start, so the 3.12 checks were not repeated. Two older Claude Code versions that nothing runs (2.1.334 and 2.1.335, about 803 MB) were not removed: entry 16's approval covered 2.1.331 to 2.1.333 only. The second NVMe disk was not used: the guard watches the root filesystem, and the runs' practice is unchanged.
+*Skips.* The full suites: 10 each, optional libraries the portable environments do not install: `torch` (1), `numpy` (5), `cv2` (4). The CI-style checks: 49 each, `build-llama.sh` stops where the CUDA 12.6 compiler's path does not exist. The stopped first 3.12 run: 2 before the stop (pytest was stopped before printing their reasons). The guide's mark was checked against the clone at `83f3e1f` (`modae43f1a`, thirty-two files). **Disk:** free space was 579,569,664 B above the reserve when the batch began and 384,464,896 B when these runs began. Lowest during the 3.10 full suite: 12,718,243,840 B (329 MB above); during its CI-style check, 335 MB above. At 01:25:06 on 2026-12-15 the Claude Code updater wrote a new version (2.1.347, 335,341,208 B) into `~/.local/share/claude/versions/`, and the 3.12 suite's monitor stopped it at 12,398,223,360 B (9.4 MB above the reserve); the run's own temporary folder had used at most 7.4 MB. Afterwards free space was 12,400,910,336 B (12.1 MB above the reserve), below the 64 MiB a run needs to start. With the maintainer's approval, two older Claude Code versions that nothing ran (2.1.334 and 2.1.335, 802,999,456 B) were removed (2.1.346, in use, and 2.1.347 kept); both 3.12 checks then ran again on the same clean clone, free space lowest at 13,162,668,032 B (774 MB above the reserve). The second NVMe disk was not used: the guard watches the root filesystem, and the runs' practice is unchanged.
 
 **Limits, as they are.** S9: what waits in memory is still lost at an abrupt stop, and observations beyond the 256
 slots during a long interruption are still dropped: they are now counted and shown with their time span, not kept.
@@ -2441,7 +2441,8 @@ whether lost observations should change the launcher's exit code (they do not no
   snapshot store's reserve. Below 12.39 GB free a launch with `--snapshots` saves no pictures; a full test session that keeps
   its temporary folders crosses that margin (the test no longer depends on it, entry 8). R6's database-volume warning
   (1 GB) sits far below that reserve. On 2026-12-15 (entry 17) free space was 12.1 MB above it after a Claude Code
-  update during the final checks (335 MB; another, 328 MB, had arrived on 2026-12-14), and a full suite could not finish.
+  update during the final checks (335 MB; another, 328 MB, had arrived on 2026-12-14), and a full suite could not finish;
+  with two unused versions removed at the maintainer's word, 0.81 GB above it.
 - *Entry 8's:* listed at the end of entry 8 (S11's notification and timings, R6's levels and cadence, R10's
   migration form and counters, T3's browser pin and push, X1's release-page pointer, the integrated commits' author
   line, and which implementation steps the release condition requires).
@@ -2532,8 +2533,7 @@ whether lost observations should change the launcher's exit code (they do not no
 release condition requires (they set the denominator of 24 in-scope fixes; asked after entry 10, still undecided), and
 the owner questions of entries 8 to 13 and of the register (`register/owner-questions.txt`, private). Then the in-scope
 fixes not yet verified, one commit each with a test that fails first, and both full suites on the last commit (the last
-full suites are entry 16's, on `e22b203`; entry 17's on `83f3e1f` passed under Python 3.10.14, and its Python 3.12.3
-suites were stopped by the disk reserve): E2 and
+full suites are entry 17's, on `83f3e1f`): E2 and
 E16 (entry 11 lists what E16 does not build: a restore command, replaying later operations, pruning; with O3/E2's staged
 versions and lifecycle lock); open O3, R8 and E9; S9's durable queue and its replay after an abrupt stop (partial since
 entry 17, which makes the losses visible; the options are in `docs/S9_R5_STORAGE_OPTIONS.md`, for the maintainer). O2's remaining parts are a device run of the new flow and the
