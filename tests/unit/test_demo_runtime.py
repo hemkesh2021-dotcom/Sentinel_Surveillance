@@ -756,7 +756,8 @@ def test_a_retry_after_a_commit_whose_return_was_lost_is_a_duplicate(tmp_path) -
 def test_observations_beyond_the_bound_are_counted_as_lost_not_hidden(tmp_path) -> None:
     h = Harness(tmp_path, flaky={"before": 10**6})
     for _ in range(MAX_PENDING_SIGNALS + 5):
-        h.runtime._enqueue(object(), None)  # type: ignore[arg-type]
+        # beta.2 S9: a dropped signal is read for its own observation time only
+        h.runtime._enqueue(SimpleNamespace(observed_utc=T0), None)  # type: ignore[arg-type]
     snapshot_dropped = h.runtime.counters["signals_dropped"]
     assert snapshot_dropped == 5
     h.idle(0.0)

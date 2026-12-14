@@ -119,7 +119,12 @@ print(json.dumps({"run": "starting", "startup": {"face": {"validation_run": True
                                                  "feature_controls": {"face": True}}}), flush=True)
 while not stop["now"]:
     time.sleep(0.05)
-print(json.dumps({"run": "stopped"}), flush=True)
+summary = os.path.join(os.environ["FIXTURE"], "shutdown.json")  # beta.2 S9: a stop summary given by the test
+if os.path.exists(summary):
+    with open(summary) as given:
+        print(json.dumps({"run": "stopped", "shutdown": json.load(given), "database_closed": True}), flush=True)
+else:
+    print(json.dumps({"run": "stopped"}), flush=True)
 '''
 GIT = r'''#!/bin/bash
 # Stand-in for git in build-llama.sh: no network, no clone; it answers what the script and its note ask.
@@ -873,6 +878,44 @@ def test_the_restore_never_starts_a_desktop_it_did_not_stop_and_says_how_to_reco
     terminal.type("")
     assert terminal.finish() == 0 and "the desktop stays stopped" in terminal.text()
 
+
+
+def test_the_closing_says_which_rule_observations_were_not_recorded_apart_and_when(launch: Launch) -> None:
+    """Beta.2 S9: the runtime's own stop summary (its last line in guard/run.jsonl) says how many rule observations
+    it could not record, those still waiting in memory at the stop apart from those dropped at the queue's bound, and
+    for each interruption of recording that lost some, when and the span of their own observation times. The closing
+    said nothing of it. It never turns them into a number of visits, and a run with nothing lost says nothing."""
+    gaps = [{"began_utc": "2026-12-14T06:00:00+00:00", "resumed_utc": "2026-12-14T06:00:30.500000+00:00", "lost": 3,
+             "lost_first_observed_utc": "2026-12-14T06:00:04+00:00", "lost_last_observed_utc": "2026-12-14T06:16:43+00:00"},
+            {"began_utc": "2026-12-14T07:00:00+00:00", "resumed_utc": None, "lost": 1,
+             "lost_first_observed_utc": "2026-12-14T07:00:09+00:00", "lost_last_observed_utc": "2026-12-14T07:00:09+00:00"}]
+    launch.fixture("shutdown.json", json.dumps({
+        "stopped": {"capture": True}, "all_stopped": True, "signals_not_recorded": 6, "signals_pending_at_stop": 2,
+        "signals_dropped": 4, "signal_loss_gaps": gaps, "signal_loss_gaps_omitted": 1}))
+    terminal = Terminal(launch)
+    to_the_start_prompt(terminal)
+    terminal.type("START")
+    assert terminal.wait_for(r"Features this run started with:", 30), terminal.text()
+    terminal.interrupt()
+    assert terminal.finish() == 0, terminal.text()
+    text = terminal.text()
+    assert ("rule_observations_not_recorded=6 (2 waiting in memory at the stop, never written; 4 dropped at the "
+            "queue's bound; none of them is recorded anywhere)") in text, text
+    assert ("  4 dropped: 3 while incident records could not be written from 06:00:00 UTC to 06:00:30 UTC, observed "
+            "from 06:00:04 UTC to 06:16:43 UTC; 1 while they could not be written from 07:00:00 UTC to the stop, "
+            "observed at 07:00:09 UTC; and 1 earlier interruption(s) not listed") in text, text
+    assert "visit" not in text.split("rule_observations_not_recorded=")[1].split("OBS_exit")[0]
+    (observation,) = launch.observations()
+    assert "rule_observations_not_recorded=6" in (observation / "launch.txt").read_text().splitlines()
+    # nothing lost: nothing said
+    launch.fixture("shutdown.json", json.dumps({"stopped": {"capture": True}, "all_stopped": True,
+                                                "signals_not_recorded": 0}))
+    terminal = Terminal(launch)
+    to_the_start_prompt(terminal)
+    terminal.type("START")
+    assert terminal.wait_for(r"Features this run started with:", 30), terminal.text()
+    terminal.interrupt()
+    assert terminal.finish() == 0 and "rule_observations_not_recorded" not in terminal.text()
 
 
 def until_file(path: Path, text: str, seconds: float = 20.0) -> None:

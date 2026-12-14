@@ -628,8 +628,18 @@ class DemoRuntime:
 
         def record() -> dict[str, Any]:
             stopped.update(dict.fromkeys(failed, False))  # a part that raised, whatever a later call of it returned
-            return {"stopped": stopped, "all_stopped": all(stopped.values()),
-                    "signals_not_recorded": len(self._pending) + self.counters["signals_dropped"]}
+            pending, dropped = len(self._pending), self.counters["signals_dropped"]
+            summary = {"stopped": stopped, "all_stopped": all(stopped.values()), "signals_not_recorded": pending + dropped}
+            if pending or dropped:  # beta.2 S9: said apart, only when something was not recorded
+                recording = self._recording.view()["recording"]
+                gaps = [*recording["loss_gaps"]]
+                if recording["failing"] and recording["failing"]["lost"]:  # still failing at the stop: not ended
+                    gaps.append(write_health.loss_gap(recording["failing"]))
+                summary.update({
+                    "signals_pending_at_stop": pending,  # waited in memory to the end: not written, and now gone
+                    "signals_dropped": dropped,  # found the queue full: never held
+                    "signal_loss_gaps": gaps, "signal_loss_gaps_omitted": recording["loss_gaps_omitted"]})
+            return summary
 
         self._state = RuntimeState.STOPPING
         attempt("status", lambda: self._refresh_status(force=True))
@@ -1059,7 +1069,7 @@ class DemoRuntime:
     def _enqueue(self, signal: IncidentSignal, enrich: FrameKey | None, source: FrameKey | None = None) -> None:
         if len(self._pending) >= MAX_PENDING_SIGNALS:
             self.counters["signals_dropped"] += 1
-            self._recording.observation_lost()
+            self._recording.observation_lost(signal.observed_utc)  # beta.2 S9: its own time, for the span shown
             return
         self._pending.append((signal, enrich, self._shot(source)))
 

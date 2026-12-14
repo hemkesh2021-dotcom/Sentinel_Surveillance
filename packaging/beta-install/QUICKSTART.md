@@ -270,8 +270,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod44628c5-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod44628c5-r10.tar.gz && cd sentinel-personal-beta-949da67-mod44628c5-r10
+sha256sum -c sentinel-personal-beta-949da67-mod0f43fe4-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod0f43fe4-r10.tar.gz && cd sentinel-personal-beta-949da67-mod0f43fe4-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -740,6 +740,14 @@ do not account for (none of their lines in the audit log, or a permission in the
 `status=guard_stop`, `ended_by=the guard`, `OBS_exit=1`: the memory guard ended the run safely. With the route, the
 run's folder also keeps the record it used (`device-artifacts.json`) and `launch.txt` reads
 `resource_validation=pending`: a run that ends cleanly is an observation, not a validation of your device.
+
+If the incident database could not be written for a while, rule observations wait in memory (at most 256) and are
+written once it can be; beyond that, further ones are dropped. The dashboard's incidents panel says how many waited
+and how many were dropped, and for each interruption that dropped some, when and the span of their observation
+times, for the rest of the run. The closing then reads, for example, `rule_observations_not_recorded=6 (2 waiting in
+memory at the stop, never written; 4 dropped at the queue's bound; ...)`, with the same times; `launch.txt` records
+the count. Those observations are not recorded anywhere, and the count is of entries and exits, not of visits. What
+waits in memory is lost if the process stops abruptly (a power cut): nothing recovers it.
 
 ## 10. Operating limits (the accepted build's, unchanged)
 

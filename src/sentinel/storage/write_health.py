@@ -36,9 +36,13 @@ while the database cannot be written, or read.
   it: retries come once a second while observations wait, the probe every PROBE_FAILING_S otherwise); how many
   observations waited past the step that queued them, at a failed attempt or behind one in the wait before its retry,
   and were recorded late (with their own observation times; one stored in its own step is not late); how many
-  were lost at the queue's bound (their content is not recorded anywhere); how many enrichments were not stored. The
+  were lost at the queue's bound (their content is not recorded anywhere) and, beta.2 S9, the span of those lost
+  observations' own observation times (the earliest and the latest); how many enrichments were not stored. The
   latest interruption and the run's totals stay in the status until the runtime stops, so a status that reads ok
-  again never implies that nothing happened. Bounded: one open interruption, the latest ended one, and counters.
+  again never implies that nothing happened, and every interruption that lost observations stays listed with its own
+  count and span (``loss_gaps``), so a later interruption that lost none does not hide it. What waits in memory to be
+  written is never counted as lost: it is the runtime's queue (``pending_signals``), said apart. Bounded: one open
+  interruption, the latest ended one, at most MAX_LOSS_GAPS lossy ones (and how many older were left out), counters.
 
 The operator's words for all of it (``reasons`` for the status's degraded list, ``page_notes`` for the dashboard) are
 built here from the status alone: numbers, times and fixed labels, as of the runtime's last report.
@@ -68,6 +72,9 @@ VOLUME_CHECK_S = 5.0  # the volume's free space is read at most this often
 # (6.9 ms), and about one and a half frames at 15 frames per second, so a held lock costs the loop at most that, once
 # per PROBE_FAILING_S. A starting value, not a measured choice.
 PROBE_BUSY_TIMEOUT_MS = 100
+# Beta.2 S9: the interruptions that lost observations, kept for the status and the dashboard (the most recent; a count
+# says how many older ones were left out). Each is a few numbers and times.
+MAX_LOSS_GAPS = 8
 
 OBSERVATION, ANNOTATION, PROBE = "observation", "annotation", "probe"
 KINDS = (OBSERVATION, ANNOTATION, PROBE)  # what a write was for
@@ -225,6 +232,17 @@ class _Interruption:
     attempts: int = 0
     lost: int = 0
     annotations_lost: int = 0
+    # beta.2 S9: the earliest and the latest observation time of those lost (their own times, as observed)
+    lost_first_observed: datetime | None = None
+    lost_last_observed: datetime | None = None
+
+
+def _widen(first: datetime | None, last: datetime | None, observed: datetime | None
+           ) -> tuple[datetime | None, datetime | None]:
+    if observed is None:
+        return first, last
+    return (observed if first is None or observed < first else first,
+            observed if last is None or observed > last else last)
 
 
 class RecordingHealth:
@@ -254,6 +272,9 @@ class RecordingHealth:
         self._ended: dict[str, Any] | None = None  # the latest ended interruption, as the status shows it
         self._interruptions = 0
         self._totals = {"interrupted_ms": 0, "recorded_late": 0, "lost": 0, "annotations_lost": 0}
+        self._lost_span: tuple[datetime | None, datetime | None] = (None, None)  # the run's, over every loss
+        self._loss_gaps: list[dict[str, Any]] = []  # S9: the ended interruptions that lost observations, oldest first
+        self._loss_gaps_omitted = 0
         self._delayed = 0  # observations at the head of the runtime's queue delayed by a failed record() or its wait
         self._probes: dict[str, Any] = {"runs": 0, "failures": 0, "last_ms": None, "max_ms": None}
 
@@ -276,10 +297,14 @@ class RecordingHealth:
         is enough."""
         self._delayed = max(self._delayed, waiting)
 
-    def observation_lost(self) -> None:
-        """A new observation was dropped at the queue's bound: nothing of it is recorded but this count."""
+    def observation_lost(self, observed_utc: datetime | None = None) -> None:
+        """A new observation was dropped at the queue's bound: nothing of it is recorded but this count and, beta.2 S9,
+        its own observation time (``observed_utc``), which widens the span of the lost ones."""
+        self._lost_span = _widen(*self._lost_span, observed_utc)
         if self._open is not None:
             self._open.lost += 1
+            self._open.lost_first_observed, self._open.lost_last_observed = _widen(
+                self._open.lost_first_observed, self._open.lost_last_observed, observed_utc)
         else:  # the queue is full only while records fail; kept for the count's sake
             self._totals["lost"] += 1
 
@@ -359,10 +384,15 @@ class RecordingHealth:
                     "last_failure_utc": _iso(current.last_failure_utc),
                     "last_commit_before_utc": _iso(current.last_commit_before_utc),
                     "unverified_before_ms": current.unverified_before_ms,
-                    "lost": current.lost, "annotations_lost": current.annotations_lost},
+                    "lost": current.lost, "annotations_lost": current.annotations_lost,
+                    "lost_first_observed_utc": _iso(current.lost_first_observed),
+                    "lost_last_observed_utc": _iso(current.lost_last_observed)},
                 "interruptions": self._interruptions,
                 "last_interruption": None if self._ended is None else dict(self._ended),
-                "totals": dict(self._totals),
+                "loss_gaps": [dict(gap) for gap in self._loss_gaps],
+                "loss_gaps_omitted": self._loss_gaps_omitted,
+                "totals": {**self._totals, "lost_first_observed_utc": _iso(self._lost_span[0]),
+                           "lost_last_observed_utc": _iso(self._lost_span[1])},
             },
             "volume": None if volume is None else {**volume, "low_on": list(volume["low_on"])},
         }
@@ -394,12 +424,29 @@ class RecordingHealth:
                 "resumed_by": kind, "attempts": ended.attempts, "last_failure_utc": _iso(ended.last_failure_utc),
                 "last_commit_before_utc": _iso(ended.last_commit_before_utc),
                 "unverified_before_ms": ended.unverified_before_ms,
-                "recorded_late": 0, "lost": ended.lost, "annotations_lost": ended.annotations_lost}
+                "recorded_late": 0, "lost": ended.lost, "annotations_lost": ended.annotations_lost,
+                "lost_first_observed_utc": _iso(ended.lost_first_observed),
+                "lost_last_observed_utc": _iso(ended.lost_last_observed)}
+            if ended.lost:  # S9: kept listed, whatever later interruptions do (bounded)
+                self._loss_gaps.append(loss_gap(self._ended))
+                if len(self._loss_gaps) > MAX_LOSS_GAPS:
+                    del self._loss_gaps[0]
+                    self._loss_gaps_omitted += 1
             self._totals["interrupted_ms"] += self._ended["interrupted_ms"]
             self._totals["lost"] += ended.lost
             self._totals["annotations_lost"] += ended.annotations_lost
         self._last_commit = (now, utc, kind)
         self._last_outcome_ns = now
+
+
+def loss_gap(interruption: Mapping[str, Any]) -> dict[str, Any]:
+    """Beta.2 S9: an interruption that lost observations, as the status lists it: when writes failed (from its first
+    failed write to the write that ended it; None while it is still open), how many were lost and the span of their
+    own observation times."""
+    return {"began_utc": interruption.get("began_utc") or interruption.get("since_utc"),
+            "resumed_utc": interruption.get("resumed_utc"), "lost": interruption["lost"],
+            "lost_first_observed_utc": interruption["lost_first_observed_utc"],
+            "lost_last_observed_utc": interruption["lost_last_observed_utc"]}
 
 
 def _ms(ns: int) -> int:
@@ -474,8 +521,9 @@ def page_notes(incidents: Mapping[str, Any]) -> list[tuple[str, str]]:
     failing, ended, totals = recording.get("failing"), recording.get("last_interruption"), recording.get("totals") or {}
     if failing:
         waiting, probe = incidents.get("pending_signals") or 0, recording.get("probe")
-        if waiting:
-            retried = f"{waiting} rule observation(s) wait in memory and are retried once a second; "
+        if waiting:  # beta.2 S9: waiting is not lost, and the two are said apart
+            retried = (f"{waiting} rule observation(s) wait in memory, not yet written: they are retried once a second "
+                       "and are lost if the process stops before they are written; ")
         elif probe:
             retried = (f"No rule observation waits to be recorded; the write check repeats every "
                        f"{probe['failing_s']:g} s to find when writes work again; ")
@@ -486,8 +534,8 @@ def page_notes(incidents: Mapping[str, Any]) -> list[tuple[str, str]]:
             f"At the runtime's last report, incident records could not be written: {failing['attempts']} write "
             f"attempt(s) failed, the first at {_clock(failing['since_utc'])}, {_seconds(failing['for_ms'])} before "
             f"that report; the latest because {CAUSE_TEXT.get(failing['cause'], failing['cause'])}. " + retried
-            + (f"{failing['lost']} rule observation(s) were lost at the queue's bound and are not recorded anywhere; "
-               if failing["lost"] else "")
+            + (f"{failing['lost']} further rule observation(s) found the queue full and were dropped: they are not "
+               f"recorded anywhere{_observed(failing)}; " if failing["lost"] else "")
             + (f"{failing['annotations_lost']} scene annotation(s) were not stored; " if failing["annotations_lost"]
                else "")
             + _before(failing["last_commit_before_utc"], failing["unverified_before_ms"], failing["since_utc"]))))
@@ -499,9 +547,20 @@ def page_notes(incidents: Mapping[str, Any]) -> list[tuple[str, str]]:
             f"{_clock(ended['last_failure_utc'])}, so writes may have worked again at any time after that; "
             f"{CAUSE_TEXT.get(ended['cause'], ended['cause'])}). In that interval {ended['recorded_late']} rule "
             f"observation(s) waited and were recorded late, with their own observation times; {ended['lost']} were "
-            f"lost and are not recorded anywhere; {ended['annotations_lost']} scene annotation(s) were not stored. "
+            f"lost and are not recorded anywhere{_observed(ended)}; {ended['annotations_lost']} scene annotation(s) "
+            "were not stored. "
             + _capital(_before(ended["last_commit_before_utc"], ended["unverified_before_ms"], ended["began_utc"]))
             + " A time without records is not a time in which nothing happened.")))
+    gaps, omitted = recording.get("loss_gaps") or [], recording.get("loss_gaps_omitted") or 0
+    if gaps:  # beta.2 S9: every interruption that lost observations, kept for the rest of the run
+        listed = "; ".join(f"writes failing from {_clock(gap['began_utc'])} to {_clock(gap['resumed_utc'])}: "
+                           f"{gap['lost']} lost{_observed(gap, ', observed from')}" for gap in gaps)
+        notes.append(("warn", (
+            f"Rule observations lost in this run, not recorded anywhere (the queue was full while incident records "
+            f"could not be written): {listed}"
+            + (f"; and {omitted} earlier interruption(s) not listed here" if omitted else "")
+            + ". Each lost observation is an entry or an exit; which visits they belonged to is not known from these "
+              "counts.")))
     if (recording.get("interruptions") or 0) > 1:
         notes.append(("note", (
             f"In this run, {recording['interruptions']} interruptions of recording ended, "
@@ -522,6 +581,14 @@ def page_notes(incidents: Mapping[str, Any]) -> list[tuple[str, str]]:
     if isinstance(volume, Mapping):
         notes.append(_volume_note(volume))
     return notes
+
+
+def _observed(record: Mapping[str, Any], words: str = " (observed from") -> str:
+    """Beta.2 S9: the span of the lost observations' own times, as " (observed from A to B)", or nothing."""
+    first, last = record.get("lost_first_observed_utc"), record.get("lost_last_observed_utc")
+    if not first or not last:
+        return ""
+    return f"{words} {_clock(first)} to {_clock(last)}" + (")" if words.startswith(" (") else "")
 
 
 def _before(last_commit_utc: str | None, unverified_ms: int, since_utc: str) -> str:

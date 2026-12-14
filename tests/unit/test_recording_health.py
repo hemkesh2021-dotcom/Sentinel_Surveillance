@@ -370,7 +370,8 @@ def test_the_panel_says_what_is_retried_only_when_something_waits_and_when_the_v
             "again;") in panel
     for _ in range(8):
         h.frame()
-    assert "1 rule observation(s) wait in memory and are retried once a second;" in page(h)[1]
+    assert ("1 rule observation(s) wait in memory, not yet written: they are retried once a second and are lost if "
+            "the process stops before they are written;") in page(h)[1]
     notes = wh().page_notes({"recording": {"state": "unverified"},
                              "volume": {"state": "read_only", "checked_utc": "2026-10-04T06:00:00+00:00"}})
     assert notes[-1] == ("warn", "The incident database's volume was read-only when last read, at 06:00:00.000 UTC: "
@@ -460,7 +461,11 @@ def test_when_writes_work_again_the_status_says_so_with_the_measured_interval_an
     assert (ended["recorded_late"], ended["lost"], ended["annotations_lost"]) == (1, 1, 0)
     assert ended["attempts"] == failing["attempts"] and ended["unverified_before_ms"] >= 10_000  # nothing written
     assert recording["totals"] == {"interrupted_ms": ended["interrupted_ms"], "recorded_late": 1, "lost": 1,
-                                   "annotations_lost": 0}
+                                   "annotations_lost": 0,  # beta.2 S9: and the span of the lost one's own time
+                                   "lost_first_observed_utc": ended["lost_first_observed_utc"],
+                                   "lost_last_observed_utc": ended["lost_last_observed_utc"]}
+    assert ended["lost_first_observed_utc"] == ended["lost_last_observed_utc"] is not None
+    assert [gap["lost"] for gap in recording["loss_gaps"]] == [1]
     assert "1 rule observation(s) lost: not recorded" in status["degraded"]
     assert not any(r.startswith("incident records cannot be written") for r in status["degraded"])
     assert "Recording resumed at" in panel and "(a rule observation committed)" in panel

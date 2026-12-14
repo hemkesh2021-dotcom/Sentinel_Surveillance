@@ -356,7 +356,11 @@ WRITE_CAUSES = vocab("read_only", "full", "permission_denied", "io_error", "lock
                      "database_error", "os_error", "other")  # write_health.CAUSES
 INTERRUPTION = {"cause": WRITE_CAUSES, "first": WRITE_KINDS, "attempts": INT, "last_failure_utc": maybe(ISO),
                 "last_commit_before_utc": maybe(ISO), "unverified_before_ms": INT, "lost": INT,
-                "annotations_lost": INT}
+                "annotations_lost": INT,
+                # beta.2 S9: the span of the lost observations' own times
+                "lost_first_observed_utc": maybe(ISO), "lost_last_observed_utc": maybe(ISO)}
+LOSS_GAP = {"began_utc": ISO, "resumed_utc": maybe(ISO), "lost": INT, "lost_first_observed_utc": maybe(ISO),
+            "lost_last_observed_utc": maybe(ISO)}  # beta.2 S9: write_health.loss_gap
 RECORDING_STATUS = {
     "recording.state": vocab("unverified", "ok", "failing"), "recording.last_commit_utc": maybe(ISO),
     "recording.last_commit_kind": maybe(WRITE_KINDS), "recording.probe": NULL,
@@ -371,6 +375,8 @@ RECORDING_STATUS = {
     "recording.last_interruption.interrupted_ms": INT, "recording.last_interruption.resumed_by": WRITE_KINDS,
     "recording.last_interruption.recorded_late": INT,
     **{f"recording.totals.{k}": INT for k in ("interrupted_ms", "recorded_late", "lost", "annotations_lost")},
+    **{f"recording.totals.{k}": maybe(ISO) for k in ("lost_first_observed_utc", "lost_last_observed_utc")},
+    **{f"recording.loss_gaps[].{k}": v for k, v in LOSS_GAP.items()}, "recording.loss_gaps_omitted": INT,
     "volume": NULL, "volume.state": vocab("ok", "low", "read_only", "unknown"),  # write_health.VOLUME_STATES
     "volume.low_on[]": vocab("space", "inodes"), "volume.read_only": maybe(BOOL), "volume.checked_utc": ISO,
     **{f"volume.{k}": COUNT for k in ("free_bytes", "total_bytes", "free_inodes", "total_inodes")},
@@ -780,6 +786,9 @@ RUN = JsonProfile({
     "run": vocab("starting", "stopped"), **nest("startup", STARTUP),
     **STATUS_LINE, **IDENTITY_RECORDS, **FEATURE_RECORDS, **TRACKING_RECORDS,
     "shutdown.stopped.*": BOOL, "shutdown.all_stopped": BOOL, "shutdown.signals_not_recorded": INT,
+    # beta.2 S9: said apart only when something was not recorded
+    "shutdown.signals_pending_at_stop": INT, "shutdown.signals_dropped": INT,
+    **{f"shutdown.signal_loss_gaps[].{k}": v for k, v in LOSS_GAP.items()}, "shutdown.signal_loss_gaps_omitted": INT,
     "database_closed": BOOL, **nest("status", STATUS_LINE),
 }, keys={**{f"startup.{k}": v for k, v in STARTUP_KEYS.items()}, "shutdown.stopped": STOPPED_PARTS,
          **TRACKING_KEYS}, lines=True)

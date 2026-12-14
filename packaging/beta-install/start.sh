@@ -629,6 +629,60 @@ echo "ended_by=$ENDED_BY"
 echo "runtime_after_guard=$RESIDUE"
 echo "enrollment=$ENROLL"
 case "$ENROLL" in changed_by_identity_commands*) echo "  an identity command (identity.sh) changed the enrollment during this run, as QUICKSTART allows; the run followed it" ;; esac
+# beta.2 S9: the rule observations the runtime could not record, from its own stop line (guard/run.jsonl): those still
+# waiting in memory at the stop apart from those dropped at the queue's bound, and when; counted, never turned into
+# visits. Nothing is said when nothing was lost (or when the runtime wrote no stop line: then nothing is known).
+NOT_RECORDED="$(python3 -I -B - "$OBS/guard/run.jsonl" <<'PY'
+import json, sys
+from datetime import datetime, timezone
+
+def clock(stamp):
+    try:
+        when = datetime.fromisoformat(stamp)
+    except (TypeError, ValueError):
+        return "an unknown time"
+    if when.tzinfo is not None:
+        when = when.astimezone(timezone.utc)
+    return when.strftime("%H:%M:%S UTC")
+
+stop = None
+try:
+    with open(sys.argv[1], errors="replace") as lines:
+        for line in lines:
+            try:
+                item = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(item, dict) and item.get("run") == "stopped" and isinstance(item.get("shutdown"), dict):
+                stop = item["shutdown"]
+except OSError:
+    sys.exit()
+total = (stop or {}).get("signals_not_recorded")
+if not isinstance(total, int) or isinstance(total, bool) or total <= 0:
+    sys.exit()
+pending, dropped = stop.get("signals_pending_at_stop"), stop.get("signals_dropped")
+if isinstance(pending, int) and isinstance(dropped, int):
+    print(f"rule_observations_not_recorded={total} ({pending} waiting in memory at the stop, never written; "
+          f"{dropped} dropped at the queue's bound; none of them is recorded anywhere)")
+else:  # an earlier build's stop line: the total only
+    print(f"rule_observations_not_recorded={total} (none of them is recorded anywhere)")
+parts = []
+for gap in stop.get("signal_loss_gaps") or []:
+    if not isinstance(gap, dict):
+        continue
+    first, last = gap.get("lost_first_observed_utc"), gap.get("lost_last_observed_utc")
+    observed = ("" if not first else f", observed at {clock(first)}" if first == last
+                else f", observed from {clock(first)} to {clock(last)}")
+    what = "incident records could not be written" if not parts else "they could not be written"
+    until = clock(gap.get("resumed_utc")) if gap.get("resumed_utc") else "the stop"
+    parts.append(f"{gap.get('lost')} while {what} from {clock(gap.get('began_utc'))} to {until}{observed}")
+omitted = stop.get("signal_loss_gaps_omitted") or 0
+if parts:
+    print(f"  {dropped} dropped: " + "; ".join(parts)
+          + (f"; and {omitted} earlier interruption(s) not listed" if omitted else ""))
+PY
+)"
+[ -z "$NOT_RECORDED" ] || echo "$NOT_RECORDED"
 [ -z "$DEVICE_RECORD" ] || echo "route=device artifacts (experimental validation run on this device's own files; resource_validation=pending: this run measured and validated nothing)"
 if [ "$RUN_FACE" = 1 ]; then
   echo "records: $OBS (per-face numbers from the run are in guard/run.jsonl; a validation run: its incidents are listed only by a later launch with face recognition or visual chat, never in core monitoring's history; no pictures; delete the folder when you no longer need it)"
@@ -638,6 +692,7 @@ else
   echo "records: $OBS (the incidents of this run are in db/sentinel.db, and the next core monitoring launch's dashboard lists them under Earlier runs; no pictures; delete the folder when you no longer need it)"
 fi
 { echo "$RESULT"; echo "ended_by=$ENDED_BY"; echo "runtime_after_guard=$RESIDUE"; echo "enrollment=${ENROLL%% *}"; echo "guard_exit=$GX"; } >> "$OBS/launch.txt"
+[ -z "$NOT_RECORDED" ] || { NOT_RECORDED_LINE="${NOT_RECORDED%%$'\n'*}"; echo "${NOT_RECORDED_LINE%% *}" >> "$OBS/launch.txt"; }
 case "$ENROLL" in changed_by_identity_commands*) ENROLL_SAID="${ENROLL#*(}"; echo "enrollment_commands=${ENROLL_SAID%)}" >> "$OBS/launch.txt" ;; esac
 [ "$ENROLL" != CHANGED ] || CODE=1
 # what the separate headless step recorded: a desktop it stopped (or asked to stop: an interrupted stop or one

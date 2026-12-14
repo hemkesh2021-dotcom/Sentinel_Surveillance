@@ -169,7 +169,11 @@ _RECORDING_HEALTH = (
     "healthy and every 5 s while writes fail, waiting at most 100 ms for another writer; and the free space and file "
     "entries of the database's volume, low under 1 GB or 1,000 entries. When writes work again it states the "
     "measured interval, how many observations were recorded late and how many were lost, and that a time without "
-    "records is not a time in which nothing happened")
+    "records is not a time in which nothing happened. Beta.2 S9: observations dropped at the queue's bound are said "
+    "apart from those waiting to be written, with the span of their own observation times for each interruption that "
+    "lost some, every such interruption listed for the rest of the run (at most 8, and how many older ones were left "
+    "out), in the status, on the dashboard, in the runtime's stop line and in the launcher's closing; counted, never "
+    "turned into a number of visits")
 _RECORDING_RUN_WITH = (
     "synthetic tests on the reference device only: real read-only and full volumes (a tmpfs in an unprivileged user "
     "and mount namespace), SQLite's real read-only and full errors, temporary databases, and the runtime loop on a "
@@ -560,7 +564,11 @@ PACKAGE_FILES_CHANGED = {
                 "changed during a launch with face recognition by the identity commands alone (revoke, purge, enroll: "
                 "the audit log grew by their lines only, and no permission in the identity folder changed) is said as "
                 "such and leaves a clean run's exit at 0; any other change is still CHANGED and fails it. The closing reminder of a desktop stopped by the headless "
-                "step counts an interrupted stop too, and is said only while the desktop is not running",
+                "step counts an interrupted stop too, and is said only while the desktop is not running. Beta.2 S9: "
+                "the closing says, from the runtime's own stop line, how many rule observations were not recorded "
+                "(those waiting in memory at the stop apart from those dropped at the queue's bound, and for each "
+                "interruption that lost some, when and the span of their observation times); launch.txt records the "
+                "count",
     "check.sh": "its description only: what the check covers for each feature (start.sh makes the checks), and "
                 "the option --zone-overlay",
     "configure.sh": "its description only: paths are shown by the feature that needs them (lib/beta.py)",
