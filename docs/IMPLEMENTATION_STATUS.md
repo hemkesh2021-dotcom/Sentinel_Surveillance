@@ -1,6 +1,6 @@
 # Sentinel v2 — implementation status
 
-## Beta.2 fix handoff — 2026-11-22 to 2026-12-03 (Claude Code)
+## Beta.2 fix handoff — 2026-11-22 to 2026-12-15 (Claude Code)
 
 Branch `codex/beta2-core`, base `2f99eec44b887b554a4cb4442c654d8e9c77bddf` (public `master`; its `src/` and
 `packaging/` equal the tag `v2.0.0-beta.1`, `59be406`). Source of the work: the beta.2 fix handoff and release plan
@@ -11,7 +11,7 @@ system was touched; nothing is pushed, tagged, built for release or published.**
 Selected packages, in the order committed: (1) S1/T2, a model-only smoke warning stays local; (2) E22 with S3, a
 zone edit opens a linked successor incident; (3) P1/E26/O2/O1, enrollment-free core monitoring; (4) the
 follow-ups from two independent reviews of those three commits, one commit per area; (5) the release plan's phase
-2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29); (12) stage 2: O2, a launch that fits around the operator's work, and R7, validation runs kept out of monitoring history (2026-11-30); (13) stage 3: S3, the zones shown where the rule uses them and an optional zone editor on the dashboard (2026-12-02); (14) stage 4: S3's two drawing details (a held frame, a zone moved whole), one independent review of E1, E16, O2, R7 and S3 together with its repairs, and the full suites (2026-12-02); (15) the overview comparison's two undercounts of the operator's work (2026-12-03); (16) Codex's E16 and R7 repairs (branch `codex/fable-beta2-dec03`), reviewed and integrated, with the release checks (2026-12-03). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
+2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29); (12) stage 2: O2, a launch that fits around the operator's work, and R7, validation runs kept out of monitoring history (2026-11-30); (13) stage 3: S3, the zones shown where the rule uses them and an optional zone editor on the dashboard (2026-12-02); (14) stage 4: S3's two drawing details (a held frame, a zone moved whole), one independent review of E1, E16, O2, R7 and S3 together with its repairs, and the full suites (2026-12-02); (15) the overview comparison's two undercounts of the operator's work (2026-12-03); (16) Codex's E16 and R7 repairs (branch `codex/fable-beta2-dec03`), reviewed and integrated, with the release checks (2026-12-03); (17) S9's lost rule observations made visible with their time span, entry 16's two follow-ups repaired (R7, E16), and two costed storage options for durable replay (2026-12-14 and 15). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
 be wrong is marked *Corrected*, and entry 4 says what changed. Hardware checks and the next task are at the end.
 
 ### 1. S1/T2: a scene-model-only smoke warning stays on the device
@@ -2305,6 +2305,111 @@ Counts after this entry (the register rebuilt): no status changed; of the 105 ID
 so needs a new build of the package); whether integrated commits from another agent keep their own one-line messages
 (kept here, with this entry as their record).
 
+### 17. S9 made visible, R7's and E16's follow-ups repaired, and the storage options for durable replay (four commits)
+
+**Request (the maintainer, 2026-12-14).** From `b34ef38` (tested parent `e22b203`): three fixes in order, each
+reproduced first by a failing regression, fixed at its cause, tested and committed on its own; then two costed
+storage options for durable replay with a recommendation; then, on one clean final code commit, both full suites,
+the package checks, the labelled replays and the seven-check verifier on Python 3.10 and 3.12, each exit code
+checked. Synthetic fixtures only; no camera, model, notification, sudo, push or publication; one writer; the disk
+monitor and the 12,388,792,320-byte reserve kept. Durable replay, retention, deletion, release scope and deferrals are
+left for the maintainer; no fix is marked verified on part of its acceptance.
+
+**S9, lost observations made visible (`e793d56`).** *Reproduced* on `b34ef38` through the runtime's own queue with a
+real SQLite write lock (another connection holding `BEGIN IMMEDIATE`, the writer's busy timeout at zero) and
+synthetic zone observations: the reference run of Dec 3, 262 submitted, 259 recorded, 3 lost (an exit of a case on
+disk, then both observations of another visit, which has no case at all). The status and the dashboard gave the count
+only; an interruption that lost observations was replaced by the next one's note; the stop summary added waiting and
+dropped into one number. *Now:*
+- each interruption of recording keeps how many observations it dropped at the queue's bound and the earliest and
+  latest of their own observation times; every interruption that lost some stays listed for the rest of the run, at
+  most 8 (and how many older ones were left out), so a later interruption that loses none no longer hides it;
+- the dashboard's incidents panel says those still waiting in memory to be written (retried once a second, lost if
+  the process stops first) apart from those dropped, with their span, and keeps a warning listing every lossy
+  interruption after recording resumes; the degraded list says the lost count as before;
+- the runtime's stop line breaks `signals_not_recorded` down (`signals_pending_at_stop`, `signals_dropped`,
+  `signal_loss_gaps`), only when something was not recorded, and the launcher's closing says it
+  (`rule_observations_not_recorded=N (...)`, with the times), `launch.txt` recording the count;
+- the strict evidence profile declares the new fields. Counted, never turned into a number of visits; nothing claims
+  that what waited survives an abrupt stop. *Not built:* the durable queue (S9 stays partial; section below).
+
+*Tests* (`tests/unit/test_signal_loss_visible.py`, 9, and the launcher's closing): the reference run, with the span
+and the warning kept after recovery and on the rendered panel; the bound (255, 256, 257 queued: waiting is not lost,
+the first beyond it is dropped with its time); two separated lossy outages and a third without loss; the bounded list
+(11 lossy interruptions: 8 listed, 3 left out, said); a retry after a lost acknowledgement (in order, one record, a
+duplicate counted); an abrupt exit below the bound (a separate process exits with two waiting: they are not in the
+database, and the next run starts with nothing pending, nothing counted and nothing claimed); and the status and stop
+line against the strict evidence profile. Failing first on `b34ef38`: the first 8 (the lost-acknowledgement and
+abrupt-exit ones only on the new fields; the profile test was written with the change), and the launcher's closing
+test.
+
+**R7, a cached "not read" (`498bee7`).** Entry 16's follow-up (b): the earlier-runs view was cached by each
+database's size and modification time, which a permission or owner change leaves as they were. A run shown as not
+read stayed so after access returned, and a run that became unreadable went on showing the cases read before. The
+signature now holds each database's (and its WAL's) change time too. *Tests:* permission changes both ways once the
+view has settled, waiting past the filesystem's timestamp granularity, size and modification time checked unchanged
+and the change time checked changed; validation runs never listed or opened; at most 20 runs opened, an older one
+counted only; no case listed twice. Failing first on `e793d56`: 3 of 3.
+
+**E16, a data directory that can be written but not read (`07de3a7`).** Entry 16's follow-up (a): the sync that
+makes the copies' folder entry durable opens the data directory, which fails when it can be written and searched but
+not read (mode 0300). The open had already made the copies' folder, then refused with `permission_denied`, as if no
+verified backup could be made. Now the open checks first and refuses as `data_directory_not_readable` before
+anything is made, saying to give one's own user read permission (the acknowledging command names the directory);
+nothing changes. The sync and the copy's verification are kept. *Test,* in a disposable 0300 directory (no real
+permission is changed, no copy overwritten): refused by `sentinel incident ack` and `sentinel run` with nothing made
+and the database as it was; once it can be read, the retry copies, verifies, syncs and migrates, the record that was
+only in the write-ahead log included, and the copy is read by the released beta.1. Failing first on `498bee7`.
+
+**Durable replay and storage (`83f3e1f`, `docs/S9_R5_STORAGE_OPTIONS.md`).** Two costed options from the Dec 14
+Jetson measurements (measured figures kept apart from estimates): A, a spool in its own small SQLite database per
+launch (an extra ~1 ms commit per observation, a ~4.2 MB WAL peak, bounded at e.g. 16 MiB; covers a locked or
+unopenable store and an abrupt stop, not a full or read-only volume); B, a preallocated append-only ring journal
+(also survives a full volume if preallocated extents can be written there, which is not measured; a new on-disk
+format and 16 MiB reserved per launch). Recommended for the 8 GB board: A, with the disk-full case kept visible (S9)
+and covered by R5's retention and the existing volume warning. Not decided or built: either option, its bound, one
+spool per launch or per installation, R5's retention.
+
+**Package bookkeeping.** Revision 10, in development, not released. Still thirty-two changed application files
+declared; the reasons of the recording health (`storage/write_health.py`, `demo_runtime.py`), the earlier-runs
+reading (`status_page.py`) and the copy before an upgrade extended; `start.sh` and `QUICKSTART.md` too. The guide's
+mark becomes `modae43f1a` (checked against the code at `83f3e1f`); the archive built by Codex for entry 16
+(`mod44628c5`) no longer matches the code, and no new archive was built.
+
+**Verification.**
+
+| Check | Code | Result | Log (private, `fix8/logs/`) |
+|---|---|---|---|
+| S9's regressions | `b34ef38` + the tests | **8 failed**; the launcher's closing test **1 failed** (and the existing launch test passed) | `b5-s9-fails.txt`, `b5-s9-launch-fails.txt` |
+| S9's module with the runtime, recording-health, status-page and related modules | the S9 tree | **239 passed, 2 skipped** (browser tests run without the Chromium pin) | `b5-s9-c.txt` |
+| S9: launcher, package review, release; core with the S9 module | the S9 tree | **195 passed**; **66 passed** | `b5-s9-pkg.txt`, `b5-s9-core.txt` |
+| R7's regressions | `e793d56` + the tests (clean clone) | **3 failed** | `b5-r7-fails2.txt` |
+| R7: earlier runs, history, upgrade; review, release, earlier runs | the R7 tree | **63 passed, 1 skipped** (browser, no pin); **107 passed, 1 skipped** | `b5-r7-b.txt`, `b5-r7-pkg.txt` |
+| E16's regression | `498bee7` + the test | **1 failed** (`permission_denied`) | `b5-e16-fails.txt` |
+| E16: upgrade and acknowledgement; review, release, core, upgrade | the E16 tree | **53 passed**; **176 passed** | `b5-e16-a.txt`, `b5-e16-pkg.txt` |
+| Full suite, Python 3.10.14, clean clone | `83f3e1f` | **4,964 passed, 10 skipped**, 0 failed (1:14:33); exit 0 | `s4-full-py310-83f3e1f.txt` |
+| As CI, package check, Python 3.10.14 | `83f3e1f` | **281 passed, 49 skipped** (0:12:15); exit 0 | `s4-ci-py310-83f3e1f.txt` |
+| Full suite, Python 3.12.3, clean clone | `83f3e1f` | **stopped, not complete** (exit 143): the disk guard stopped it 32 MiB above the reserve after 1,626 results (about a third), 1,624 passed and 2 skipped, none failed | `s4-full-py312-83f3e1f.txt` |
+| As CI, package check, Python 3.12.3 | `83f3e1f` | **not run** (exit 143): stopped at its start, free space still within 32 MiB of the reserve | `s4-ci-py312-83f3e1f.txt` |
+| Labelled replays (`--require-success`) | `83f3e1f` | on Python 3.10.14 and 3.12.3: the criterion **met** (each exit 0); the results identical between the interpreters and to entry 16's | `replays-83f3e1f-py*.txt` |
+| The seven-check operator-workload verifier | `83f3e1f` | on Python 3.10.14 and 3.12.3: **7 of 7** agree, no mismatching case (each exit 0) | `verifier-83f3e1f-py*.txt` |
+
+*Skips.* The full suite (3.10): 10, optional libraries the portable environments do not install: `torch` (1), `numpy` (5), `cv2` (4). The CI-style check (3.10): 49, `build-llama.sh` stops where the CUDA 12.6 compiler's path does not exist. The stopped 3.12 run: 2 before the stop (pytest was stopped before printing their reasons). The guide's mark was checked against the clone at `83f3e1f` (`modae43f1a`, thirty-two files). **Disk:** free space was 579,569,664 B above the reserve when the batch began and 384,464,896 B when these runs began. Lowest during the 3.10 full suite: 12,718,243,840 B (329 MB above); during its CI-style check, 335 MB above. At 01:25:06 on 2026-12-15 the Claude Code updater wrote a new version (2.1.347, 335,341,208 B) into `~/.local/share/claude/versions/`, and the 3.12 suite's monitor stopped it at 12,398,223,360 B (9.4 MB above the reserve); the run's own temporary folder had used at most 7.4 MB. Afterwards free space was 12,400,910,336 B (12.1 MB above the reserve), below the 64 MiB a run needs to start, so the 3.12 checks were not repeated. Two older Claude Code versions that nothing runs (2.1.334 and 2.1.335, about 803 MB) were not removed: entry 16's approval covered 2.1.331 to 2.1.333 only. The second NVMe disk was not used: the guard watches the root filesystem, and the runs' practice is unchanged.
+
+**Limits, as they are.** S9: what waits in memory is still lost at an abrupt stop, and observations beyond the 256
+slots during a long interruption are still dropped: they are now counted and shown with their time span, not kept.
+R7: a permission change in the same filesystem timestamp tick (a few milliseconds here) as the database's previous
+change leaves its change time as it was, so a view cached between the two is not read again until the next change;
+the tests wait past the tick. A change to the run folder's own permissions shows only when it makes the database
+impossible to examine. E16: a data directory whose sync fails for a reason other than permission still refuses with that cause.
+Nothing here ran on a device with a camera.
+
+**Counts after this entry** (the register rebuilt): S9 moves from open to partial (its visibility done; the durable queue and its replay not built); R7 and E16 stay partial; R5 stays open. Of the 105 IDs: 12 verified, 25 partial, 40 open, 13 awaiting measurement, 6 owner skips, 3 owner deferrals, 2 deferred to a delegated review, 1 scope decision, 3 dropped proposals. Of the 24 fixes selected for beta.2: 11 verified, 9 partial, 1 awaiting measurement, 3 open (O3, R8, E9).
+
+**Owner decisions from this entry** (recorded, not taken): durable replay (option A or B, its bound, one spool per
+launch or per installation, which run's store a replayed observation belongs to); R5's retention and deletion;
+whether lost observations should change the launcher's exit code (they do not now); release scope and deferrals.
+
 **Decisions left open (maintainer's), from all entries.**
 
 - *Core's memory figure* (entry 3). No run of core monitoring alone has been measured. The launcher uses the guard's
@@ -2335,7 +2440,8 @@ so needs a new build of the package); whether integrated commits from another ag
 - *The reference device's disk* (entries 7 to 9): 12.8 GB free of 124 GB on 2026-11-27, within about 0.4 GB of the
   snapshot store's reserve. Below 12.39 GB free a launch with `--snapshots` saves no pictures; a full test session that keeps
   its temporary folders crosses that margin (the test no longer depends on it, entry 8). R6's database-volume warning
-  (1 GB) sits far below that reserve.
+  (1 GB) sits far below that reserve. On 2026-12-15 (entry 17) free space was 12.1 MB above it after a Claude Code
+  update during the final checks (335 MB; another, 328 MB, had arrived on 2026-12-14), and a full suite could not finish.
 - *Entry 8's:* listed at the end of entry 8 (S11's notification and timings, R6's levels and cadence, R10's
   migration form and counters, T3's browser pin and push, X1's release-page pointer, the integrated commits' author
   line, and which implementation steps the release condition requires).
@@ -2358,7 +2464,10 @@ so needs a new build of the package); whether integrated commits from another ag
   moved as a whole and a held still, are built in entry 14).
 - *Entry 16's:* listed at the end of entry 16 (two follow-ups from its review, each changing packaged code: an
   upgrade refused in a data directory that can be written but not read; a cached "not read" earlier run kept after its
-  permissions are fixed).
+  permissions are fixed; both repaired in entry 17).
+- *Entry 17's:* listed at the end of entry 17 (durable replay: option A or B of `docs/S9_R5_STORAGE_OPTIONS.md`, its
+  bound, one spool per launch or per installation, which run's store a replayed observation belongs to; R5's retention
+  and deletion; whether lost observations should change the launcher's exit code).
 - *Entry 14's:* listed at the end of entry 14 (the held frame's preview from the boxes the page sends back; an
   enrollment changed by the identity commands during a face launch no longer failing its exit; the headless step's
   restore never acting on a changing or unreadable desktop).
@@ -2415,14 +2524,19 @@ so needs a new build of the package); whether integrated commits from another ag
 14. Entry 14's on a device: STOP-DESKTOP interrupted on the real systemd (a Ctrl-C, an SSH session dropped), then
     `--restore`; `identity.sh revoke` during a launch with face recognition, then the closing's `enrollment=` line
     and `OBS_exit`; `sentinel incident ack` on a beta.1 run's folder refused for its incident (the copy named).
+15. Entry 17's on a device (with check 8): recording interrupted under a running launch long enough for more than
+    256 rule observations to wait (a locked or failing store); the dashboard's warning with the lost count and its
+    times, kept after recording resumes; then the stop line and the closing's `rule_observations_not_recorded=` line.
 
 **Next concrete task.** Offline, and the maintainer's first: which of the review's implementation steps 2 and 3 the
 release condition requires (they set the denominator of 24 in-scope fixes; asked after entry 10, still undecided), and
 the owner questions of entries 8 to 13 and of the register (`register/owner-questions.txt`, private). Then the in-scope
 fixes not yet verified, one commit each with a test that fails first, and both full suites on the last commit (the last
-full suites are entry 16's, on `e22b203`): E2 and
+full suites are entry 16's, on `e22b203`; entry 17's on `83f3e1f` passed under Python 3.10.14, and its Python 3.12.3
+suites were stopped by the disk reserve): E2 and
 E16 (entry 11 lists what E16 does not build: a restore command, replaying later operations, pruning; with O3/E2's staged
-versions and lifecycle lock); open O3, R8, S9 and E9. O2's remaining parts are a device run of the new flow and the
+versions and lifecycle lock); open O3, R8 and E9; S9's durable queue and its replay after an abrupt stop (partial since
+entry 17, which makes the losses visible; the options are in `docs/S9_R5_STORAGE_OPTIONS.md`, for the maintainer). O2's remaining parts are a device run of the new flow and the
 supervised comparison that could validate a lighter profile (checks 3 and 12); R7's are R5's case retention and a
 storage budget. S3 is verified offline (entries 13 and 14; its device check is 13). E1 is verified offline (entry 11, and entry 14's review found no path on which a revoked name reappears; its device check is 11). P1 and E26 lack only device evidence (entries
 9 and 10), X1 only the maintainer's pointer on the public release entry, T3 only the push that lets its hosted job run,
