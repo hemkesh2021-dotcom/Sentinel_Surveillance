@@ -195,9 +195,12 @@ def _incident_ack(args: argparse.Namespace, clock: Clock, out: TextIO) -> int:
         return refuse("database_busy (a Sentinel runtime or another command owns the database; stop monitoring "
                       "first, then acknowledge, then start it again)")
     except UpgradeBackupFailed as exc:  # E16: an earlier build's database is never migrated without a verified copy
+        todo = ("; the data directory can be written but not read, so the copy cannot be made durable: give your own "
+                f"user read permission on it (chmod u+r {args.data_dir}) and run the command again"
+                if exc.cause == "data_directory_not_readable" else "")
         return refuse(f"upgrade_backup_failed:{exc.cause} (this database was written by an earlier Sentinel, schema "
                       f"{exc.version}; it is upgraded only after a verified backup of it is in place, and none could "
-                      "be made; nothing was changed)")
+                      f"be made{todo}; nothing was changed)")
     except (DatabaseError, sqlite3.Error) as exc:
         return refuse(f"database_unusable:{type(exc).__name__}")
     upgrade = database.upgrade

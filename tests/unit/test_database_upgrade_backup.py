@@ -501,6 +501,45 @@ def test_when_the_copy_cannot_be_made_or_verified_nothing_is_migrated(tmp_path, 
         assert backup.verify(upgrade.backup.record) and incidents(upgrade.backup.path, file_alone=True) == STORE
 
 
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="file permissions do not bind root")
+def test_a_data_directory_that_can_be_written_but_not_read_is_refused_first_and_upgraded_once_it_can(
+        wal_store, beta1_code, tmp_path, capsys) -> None:
+    """Entry 16's follow-up (a). The copy's folder entry is made durable by a sync of the data directory, which needs
+    to open it for reading. In a data directory that can be written and searched but not read (mode 0300; a
+    disposable one here) that sync fails: the open made the copies' folder first and then refused with
+    "permission_denied", as if a verified backup could not be made. Now it is refused before anything is made, with
+    what to do; nothing is changed. Once the directory can be read, the next attempt copies, verifies, syncs and
+    migrates, the record still only in the write-ahead log included."""
+    folder = wal_store.parent
+    before = digest(wal_store)
+    folder.chmod(0o300)
+    try:
+        with pytest.raises(UpgradeBackupFailed) as refused:
+            upgraded(wal_store)
+        assert refused.value.cause == "data_directory_not_readable"
+        assert "read permission" in str(refused.value) and "the database was not changed" in str(refused.value)
+        assert cli.main(["incident", "ack", "inc-door-queued", "--data-dir", str(folder)]) == 1
+        said = capsys.readouterr().err
+        assert "incident ack: upgrade_backup_failed:data_directory_not_readable" in said, said
+        assert f"chmod u+r {folder}" in said and "nothing was changed" in said, said
+        with pytest.raises(StartupRefused, match="data_directory_not_readable.*read permission"):
+            run_started_on(folder)
+        assert not os.path.lexists(folder / "upgrade-backups")  # refused before anything was made
+    finally:
+        folder.chmod(0o700)
+    assert schema(wal_store) == 3 and digest(wal_store) == before and incidents(wal_store) == [*STORE, IN_THE_WAL]
+    upgrade = upgraded(wal_store)  # access returned: the retry
+    assert upgrade is not None and not upgrade.backup.reused and schema(wal_store) == SCHEMA_VERSION
+    copy = backup.verify(upgrade.backup.record)
+    assert incidents(copy.path, file_alone=True) == [*STORE, IN_THE_WAL]  # the record that was only in the log
+    restored = tmp_path / "restored-after-access" / "sentinel.db"
+    restored.parent.mkdir()
+    shutil.copy2(copy.path, restored)
+    read = beta1(beta1_code, "list", restored)
+    assert read["schema"] == 3 and [incident for incident, _ in read["incidents"]] == [*STORE, IN_THE_WAL]
+
+
 # ---------------------------------------------------------------- an interrupted migration
 
 def test_interrupted_backup_publication_retries_without_space_for_a_second_image(

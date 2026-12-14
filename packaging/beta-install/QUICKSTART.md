@@ -72,19 +72,20 @@ package itself that changed since revision 9. Everything else under `app/` equal
   about alerts covers this run only and says so (`chat_evidence.py`).
 - A copy before an upgrade (revision 10; in `storage/backup.py`, a new file, `storage/database.py`, `cli.py` and
   `demo_runtime.py`): an incident database written by an earlier Sentinel (v2.0.0-beta.1 wrote schema 3) is upgraded
-  by the first later Sentinel that writes to it: `sentinel incident ack` on an earlier run's folder, or
-  `sentinel run` on a data directory that was kept. beta.1 does not write an upgraded database, so before anything is
-  upgraded a copy of the database as it is, committed records still in its log included, is made and verified
-  (SQLite's integrity and cross-link checks, and its content against the database's) and kept beside it in
-  `upgrade-backups/`, readable by you only; the command names it, also when it then stops (an acknowledgement
-  refused for its incident, a run refused or interrupted while it starts). Without a verified copy nothing is
-  upgraded, and the command says why. To go back to the earlier Sentinel with those records, copy the `.backup` file
-  into a new, empty folder as `sentinel.db` and use that folder; records written after the upgrade are not in the
-  copy. If an earlier upgrade was interrupted, the command names that earlier copy too: the one of schema 3 is the
-  one beta.1 opens. A copy is
-  never listed under Earlier runs, and lies inside its run's records folder, which `uninstall.sh --delete-data`
-  deletes whole. Shown on synthetic databases only, the released beta.1 code reading the restored copy; a launch from
-  this package starts each run with a new database, so only the acknowledging command meets an earlier one.
+  by the first later Sentinel that writes to it: `sentinel incident ack` on an earlier run's folder, or `sentinel run`
+  on a data directory that was kept. beta.1 does not write an upgraded database, so before anything is upgraded a copy
+  of the database as it is, committed records still in its log included, is made and verified (SQLite's integrity and
+  cross-link checks, and its content against the database's) and kept beside it in `upgrade-backups/`, readable by you
+  only; the command names it, also when it then stops (an acknowledgement refused for its incident, a run refused or
+  interrupted while it starts). Without a verified copy nothing is upgraded, and the command says why (a data
+  directory you can write but not read is refused before anything is made: give your user read permission on it and
+  run the command again). To go back to the earlier Sentinel with those records, copy the `.backup` file into a new,
+  empty folder as `sentinel.db` and use that folder; records written after the upgrade are not in the copy. If an
+  earlier upgrade was interrupted, the command names that earlier copy too: the one of schema 3 is the one beta.1
+  opens. A copy is never listed under Earlier runs, and lies inside its run's records folder, which `uninstall.sh
+  --delete-data` deletes whole. Shown on synthetic databases only, the released beta.1 code reading the restored copy;
+  a launch from this package starts each run with a new database, so only the acknowledging command meets an earlier
+  one.
 - An incident's opening observation (revision 10; in `status_page.py` and the dashboard's script): an incident's
   page and its preview on the dashboard show the observation that opened it, however many rows were added later.
   Before, a case with more rows than its page shows (50) named a later entry, with its time and reason, as the
@@ -270,8 +271,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod6b62af8-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod6b62af8-r10.tar.gz && cd sentinel-personal-beta-949da67-mod6b62af8-r10
+sha256sum -c sentinel-personal-beta-949da67-modae43f1a-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-modae43f1a-r10.tar.gz && cd sentinel-personal-beta-949da67-modae43f1a-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```

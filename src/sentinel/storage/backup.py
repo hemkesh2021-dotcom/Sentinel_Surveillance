@@ -64,6 +64,15 @@ RESTORE = ("Stop Sentinel. Copy this backup into a new, empty data directory as 
            "Records written after the upgrade are not in this copy.")
 
 
+# Beta.2 E16: what to do about a cause the operator can remove (without a path: the caller names the folder)
+GUIDANCE = {
+    "data_directory_not_readable": (
+        "the data directory can be written but not read, so the copy's entry in it cannot be made durable (a sync of "
+        "the directory needs to open it): give your own user read permission on the data directory (chmod u+r) and "
+        "run it again"),
+}
+
+
 class BackupFailed(Exception):
     """No verified copy could be made; ``cause`` is a fixed label (never a path). Nothing was migrated."""
 
@@ -137,6 +146,7 @@ def before_upgrade(
     database_path = Path(database_path)
     try:
         version = connection.execute("PRAGMA user_version").fetchone()[0]
+        _syncable(database_path.parent)  # before anything is made: the folder's entry must be made durable later
         directory = _private_directory(directory_of(database_path))
         _remove_unfinished(directory, database_path.name)
         content, rows = content_digest(connection)
@@ -219,6 +229,17 @@ def earlier(directory: str | os.PathLike[str], database: str, below: int) -> lis
 
 
 # ---------------------------------------------------------------- the parts
+
+
+def _syncable(directory: Path) -> None:
+    """Beta.2 E16: the data directory must be opened for the sync that makes the copies' folder entry durable. One
+    that can be written and searched but not read cannot be: refused here, before anything is made, as
+    ``data_directory_not_readable`` (GUIDANCE says what to do); never skipped. Other errors are left to the sync."""
+    try:
+        fd = os.open(directory, os.O_RDONLY)
+    except PermissionError:
+        raise BackupFailed("data_directory_not_readable") from None
+    os.close(fd)
 
 
 def _private_directory(directory: Path) -> Path:

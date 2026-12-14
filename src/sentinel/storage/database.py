@@ -240,9 +240,11 @@ class UpgradeBackupFailed(DatabaseError):
     migrated. ``cause`` is storage.backup's fixed label."""
 
     def __init__(self, version: int, cause: str) -> None:
+        self.guidance = backup.GUIDANCE.get(cause)  # beta.2 E16: what to do, for a cause the operator can remove
         super().__init__(
             f"the database (schema {version}) was not upgraded to schema {SCHEMA_VERSION}: a verified backup of it "
-            f"could not be made first ({cause}); the database was not changed")
+            f"could not be made first ({cause})" + (f"; {self.guidance}" if self.guidance else "")
+            + "; the database was not changed")
         self.version = version
         self.cause = cause
 

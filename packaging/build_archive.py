@@ -206,7 +206,9 @@ _UPGRADE_BACKUP = (
     "one beside it when the database changed meanwhile. A command that stops after the upgrade (an acknowledgement "
     "refused for its incident, a run refused or interrupted during its start) says that the database was upgraded "
     "and names the copy, and after an upgrade interrupted once some migrations had committed the earlier build's "
-    "copy is named too")
+    "copy is named too. A data directory that can be written but not read is refused before anything is made, "
+    "saying to give one's own user read permission on it: the copy's entry in it is made durable by a sync of the "
+    "directory, which is kept")
 _UPGRADE_BACKUP_RUN_WITH = (
     "synthetic tests on the reference device only: the store the released v2.0.0-beta.1 wrote, the released beta.1 "
     "code (the tag's, in its own process) writing to it and reading the restored copy, this build's process killed at "
