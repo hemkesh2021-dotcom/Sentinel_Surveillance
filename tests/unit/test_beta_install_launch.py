@@ -645,6 +645,51 @@ def test_a_dangling_link_as_the_pending_mark_still_refuses_monitoring(launch: La
     assert lock_free(launch)  # the refusal gave the lock back
 
 
+def features_summary(tmp: Path, startup: dict, launched: str = "core,face,chat") -> str:
+    """What lib/features.py prints for a run whose starting line holds ``startup`` (the shipped script, run as the
+    launcher runs it; no launch, no camera)."""
+    obs = tmp / "obs"
+    (obs / "guard").mkdir(parents=True, exist_ok=True)
+    (obs / "guard" / "run.jsonl").write_text(json.dumps({"run": "starting", "startup": startup}) + "\n")
+    done = subprocess.run([sys.executable, "-I", "-B", str(REPO / "packaging/beta-install/lib/features.py"), str(obs),
+                           launched], capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, said(done)
+    return "\n".join(line.strip() for line in done.stdout.splitlines())  # each line is printed indented
+
+
+RETENTION_MARKER = {"max_since_match_s": 300.0, "contradiction_votes": 10, "contradiction_span_s": 10.0,
+                    "min_face_width_fraction": 0.03, "conflict_votes": 2, "conflict_window_s": 30.0,
+                    "max_gap_s": 0.5, "overlap_iou": 0.3, "min_step_iou": 0.4}
+FACE_STARTUP = {"face": {"validation_run": True, "identities_enrolled": 1, "detection": "head_windows"}}
+
+
+def test_the_launch_summary_names_no_time_limit_for_a_name_that_follows_its_track(tmp_path: Path) -> None:
+    """Beta.2 owner trial. A face launch on the main stream follows a confirmed track with no further comparison and
+    no time bound, and its starting line says so (identity_track_once). The summary still told the operator that a
+    name "is kept ... for at most 300 s after its last match": the one sentence about how long a name stays was
+    wrong for every packaged face launch."""
+    followed = next(line for line in features_summary(tmp_path / "followed", {
+        **FACE_STARTUP, "identity_retention": RETENTION_MARKER, "identity_track_once": True}).splitlines()
+        if line.startswith("identity retention: "))
+    assert "at most" not in followed and "300" not in followed and "after its last match" not in followed
+    assert "EXPERIMENTAL" in followed and "unvalidated" in followed
+    for stated in ("no further face comparison", "no time limit", "continuously measured", "fresh match"):
+        assert stated in followed, (stated, followed)
+    # the time-bound rule (a run without the flag) is described as before, word for word
+    bounded = next(line for line in features_summary(tmp_path / "bounded", {
+        **FACE_STARTUP, "identity_retention": RETENTION_MARKER}).splitlines() if line.startswith("identity retention: "))
+    assert bounded == ("identity retention: on, EXPERIMENTAL (PROPOSED values, unvalidated): an established identity "
+                       "is kept on a continuously followed track for at most 300 s after its last match, and says "
+                       "'retained'")
+    # the flag counts only as true and only beside the marker: anything else is not read as the new rule
+    for startup in ({**FACE_STARTUP, "identity_retention": RETENTION_MARKER, "identity_track_once": "true"},
+                    {**FACE_STARTUP, "identity_retention": RETENTION_MARKER, "identity_track_once": False}):
+        assert bounded in features_summary(tmp_path / f"not-{len(str(startup))}", startup).splitlines()
+    off = features_summary(tmp_path / "off", {**FACE_STARTUP, "identity_track_once": True})
+    assert "identity retention: OFF (the run did not start with --identity-retention)" in off.splitlines()
+    assert "identity retention" not in features_summary(tmp_path / "core", {}, "core")  # nothing about names at all
+
+
 def test_the_offline_check_passes_without_credentials_sudo_camera_or_model(launch: Launch) -> None:
     result = launch.check()
     assert result.returncode == 0, said(result)

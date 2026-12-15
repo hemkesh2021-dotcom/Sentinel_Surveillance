@@ -730,6 +730,12 @@ CHANGED_SINCE_ACCEPTED["src/sentinel/ptz.py"] = (
     "a synthetic ONVIF device and loopback dashboard tests only. Physical movement has not been tested")
 PACKAGE_FILES_CHANGED["start.sh"] += ". Also manual positioning with a lock and a framing check"
 PACKAGE_FILES_CHANGED["QUICKSTART.md"] += ". Also manual positioning and continuous recognition behavior"
+CHANGED_SINCE_ACCEPTED["src/sentinel/cli.py"] = (
+    CHANGED_SINCE_ACCEPTED["src/sentinel/cli.py"][0] + ". Beta.2 owner trial: the help of --identity-retention says "
+    "that on the main stream the name follows the measured track with no time bound",
+    CHANGED_SINCE_ACCEPTED["src/sentinel/cli.py"][1])
+PACKAGE_FILES_CHANGED["lib/features.py"] += (". Beta.2 owner trial: a face launch whose names follow the measured "
+                                             "track says so and names no time limit")
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]

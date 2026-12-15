@@ -735,6 +735,9 @@ STARTUP = {  # the runtime's ``starting`` line (demo_runtime.assemble and cli)
     **LANDMARK_STARTUP,  # session 90, only in --face-landmark-diagnostic runs
     # part 28, only in --identity-retention runs: the top-level marker (assemble); the guard's summary does not keep it
     **{f"identity_retention.{k}": NUM for k in RETENTION_REPORTED},
+    # beta.2 owner trial, only in main-stream retention runs: the name follows the track and the marker's time bound
+    # is not in force (assemble writes it only then, as true)
+    "identity_track_once": TRUE,
     "status_page": maybe(LOOPBACK_URL),
     **nest("observation_queue", QUEUE_STARTUP),  # beta.2 S9: the durable queue, and earlier runs' at this start
     **OPTIONAL_STARTUP,

@@ -86,7 +86,14 @@ def main() -> int:
     say("feature controls: " + ("on (" + ", ".join(k for k, v in controls.items() if v) + "); the key is in db/control-key"
                                 if isinstance(controls, dict) else "UNAVAILABLE"))
     retention = startup.get("identity_retention")
-    if with_face:
+    if with_face and isinstance(retention, dict) and startup.get("identity_track_once") is True:
+        # beta.2 owner trial: the run's starting line says the time bound is not in force (main-stream face runs)
+        say("identity retention: on, EXPERIMENTAL (unvalidated; live retest pending): after a confirmed match the name "
+            "follows the continuously measured ByteTrack track with no further face comparison and no time limit. A "
+            "lost, crossed or ambiguous track, a new camera stream, turning recognition off or a change to enrollment "
+            "clears it, and a fresh match is then required. A track can be wrong: never use a displayed name to grant "
+            "access")
+    elif with_face:
         say("identity retention: " + (
             f"on, EXPERIMENTAL (PROPOSED values, unvalidated): an established identity is kept on a continuously followed "
             f"track for at most {retention.get('max_since_match_s'):g} s after its last match, and says 'retained'"

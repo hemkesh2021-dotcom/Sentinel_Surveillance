@@ -1801,6 +1801,55 @@ def test_a_retention_run_reports_the_monitors_values_that_decide_its_breaks_and_
     assembly.database.close()
 
 
+def test_the_starting_line_says_when_the_time_bound_is_replaced_by_the_followed_track(face_setup, tmp_path, monkeypatch) -> None:
+    """Beta.2 owner trial. On the main stream a retention run follows a confirmed track without a time bound (track
+    once), but its starting line carried only the retention marker, which states ``max_since_match_s``: the run's own
+    record named a bound that was not in force, and the launcher told the operator a name is kept "for at most 300 s
+    after its last match". The starting line now says so itself, beside the marker (which stays exact: the launcher's
+    admission check compares it), and the strict run profile declares the flag as exactly true."""
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "benchmarks/runner"))
+    import face_evidence
+
+    def starting_line(startup: dict, name: str) -> Path:
+        path = tmp_path / name / "run.jsonl"
+        path.parent.mkdir()
+        path.write_text(json.dumps({"run": "starting", "startup": {
+            "identity_retention": startup["identity_retention"],
+            **({"identity_track_once": startup["identity_track_once"]} if "identity_track_once" in startup else {})}}) + "\n")
+        return path
+
+    followed, _ = start(face_setup, capture=MAIN, backend_class=WindowBackend, face_extra={"retention": True})
+    assert followed.runtime.snapshot()["components"]["face"]["policy"].get("track_once") is True
+    assert followed.startup["identity_retention"] == RETENTION_NUMBERS  # the marker itself is unchanged
+    assert followed.startup.get("identity_track_once") is True
+    assert face_evidence.read(starting_line(followed.startup, "followed"), "f2").nonconforming == []
+    followed.database.close()
+    bounded, _ = start(face_setup, face_extra={"retention": True})  # the substream: the time bound holds, as before
+    assert "track_once" not in bounded.runtime.snapshot()["components"]["face"]["policy"]
+    assert "identity_track_once" not in bounded.startup
+    assert face_evidence.read(starting_line(bounded.startup, "bounded"), "f2").nonconforming == []
+    bounded.database.close()
+    plain, _ = start(face_setup, capture=MAIN, backend_class=WindowBackend)  # the main stream without retention
+    assert "identity_track_once" not in plain.startup and "identity_retention" not in plain.startup
+    plain.database.close()
+    for wrong in (False, 1, "true", None):  # written only when it holds, and then as true
+        line = starting_line({"identity_retention": RETENTION_NUMBERS, "identity_track_once": wrong}, f"wrong-{wrong!r}")
+        assert face_evidence.read(line, "f2").nonconforming == ["line 1: startup.identity_track_once"], wrong
+
+
+def test_the_retention_flags_help_says_where_the_time_bound_does_not_apply(capsys) -> None:
+    """Beta.2 owner trial: the flag's help named the time bound as the rule everywhere; on the main stream there is
+    none. Both are said, each for its stream."""
+    with pytest.raises(SystemExit) as shown:
+        main(["run", "--help"])
+    assert shown.value.code == 0
+    text = " ".join(capsys.readouterr().out.split())
+    start = text.rindex("--identity-retention")  # the option's own entry, after the usage line
+    entry = text[start:text.index("--tracking-diagnostic", start)]
+    assert "for at most identity.retention_max_since_match_s after its last successful match" in entry  # the substream
+    assert "main_single" in entry and "no time bound" in entry and "no further face comparison" in entry
+
+
 def test_route_b_accepts_retention_and_its_face_entry_stays_the_guards_exact_one(face_setup) -> None:
     plain, _ = start(face_setup, capture=MAIN, backend_class=WindowBackend)
     face = plain.startup["face"]

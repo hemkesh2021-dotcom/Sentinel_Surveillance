@@ -485,6 +485,9 @@ def main(
         "identity.retention_max_since_match_s after its last successful match (not the whole track), as an association "
         "shown apart from the raw face evidence; a break, ambiguous ownership, a new track life, the video no longer "
         "being live (a stall or a stream reconnect), sustained contradiction or a different enrolled identity ends it. "
+        "On the main stream (capture.stream_profile main_single; beta.2 owner trial, unvalidated) there is no time bound: "
+        "after confirmation the name follows the continuously measured track with no further face comparison, and a "
+        "break, a new stream, turning recognition off or a change to enrollment clears it. "
         "Thresholds and confirmations unchanged; no "
         "continuity rule, candidate, comparison, experiment or diagnostic with it",
     )

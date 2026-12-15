@@ -2618,6 +2618,11 @@ def assemble(
                 # marker in the runtime's own starting line (benchmarks/runner/face_check.read_records)
                 startup["identity_retention"] = reported_numbers(config.identity.retention_policy(),
                                                                  config.identity.continuity_policy())
+                if route_b:
+                    # Beta.2 owner trial: on the main stream the name follows the confirmed, measured track and the
+                    # marker's time bound (max_since_match_s) is not in force. The run's own record says so, beside
+                    # the marker (which stays exact: the launcher's admission check compares it).
+                    startup["identity_track_once"] = True
             if face_problem is None and gallery is not None:
                 face_problem, memory = memfree_problem(devices.meminfo, options.face.min_free_bytes)
                 startup["face_memory_before"] = memory
