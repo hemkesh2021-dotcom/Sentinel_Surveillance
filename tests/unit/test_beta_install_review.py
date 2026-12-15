@@ -624,6 +624,8 @@ ROW_ORDER = ("src/sentinel/face_rows.py",)  # beta.2 F2: the Recognition rows' o
 # beta.2 E1: a revocation takes effect during the run (the follower is a new file; the gallery gains its fingerprint)
 REVOCATION = ("src/sentinel/identity/follow.py", "src/sentinel/identity/gallery.py")
 UPGRADE_BACKUP = ("src/sentinel/storage/backup.py",)  # beta.2 E16: a verified copy before a migration (a new file)
+# beta.2 S9, durable replay: the queue of waiting observations and the recovery of earlier runs' queues (new files)
+DURABLE_QUEUE = ("src/sentinel/incidents/recovery.py", "src/sentinel/storage/spool.py")
 # beta.2 S3: the zones as the dashboard shows them (made in zone_overlay.py, kept in demo_runtime.py, served by
 # status_page.py and drawn by dashboard.js, named above); the stylesheet differs from the accepted one for the first time
 ZONE_VIEW = ("src/sentinel/web/dashboard.css",)
@@ -669,8 +671,8 @@ def test_the_package_ships_the_corrected_guard_and_names_it_as_changed() -> None
     version = members["VERSION"].decode().splitlines()
     changed = sorted([GUARD, *ROUTE, VERSION_FILE, PAGE_SCRIPT, *NOTIFY, *ZONE_TIMING, *ZONE_DIAGNOSTIC, *ZONE_ENTRIES,
                       *DETECTOR_HEALTH, *RECORDING_HEALTH, *OVERLAP, *RAW_CAPTURES, *ROW_ORDER, *REVOCATION,
-                      *UPGRADE_BACKUP, *ZONE_VIEW, "src/sentinel/config.py"])
-    assert sorted(build.CHANGED_SINCE_ACCEPTED) == changed and len(changed) == 32
+                      *UPGRADE_BACKUP, *ZONE_VIEW, *DURABLE_QUEUE, "src/sentinel/config.py"])
+    assert sorted(build.CHANGED_SINCE_ACCEPTED) == changed and len(changed) == 34
     mark = build.modification_mark({path: sha256(members[f"app/{path}"]) for path in changed})
     assert name == f"sentinel-personal-beta-949da67-mod{mark[:7]}-r0-worktree" and version[0] == name
     assert f"accepted_code_commit={build.ACCEPTED}" in version and f"modification_mark={mark}" in version
@@ -828,6 +830,41 @@ def test_the_package_names_the_recording_health_file_as_new_and_the_files_it_ext
     guide = " ".join(members["QUICKSTART.md"].decode().split())
     assert "**When incident records cannot be written.**" in guide
     assert "a time without records is not a time in which nothing happened" in guide
+
+
+def test_the_package_names_the_durable_queue_s_files_as_new_and_the_files_it_extends() -> None:
+    """Beta.2 S9, durable replay: the two new files are named as new, with what the queue does, what it does not
+    protect and what has run it; the files it changes say so; the guide tells a tester what waits where, the bounds,
+    and that nothing is protected before it is committed or on a volume that refuses writes."""
+    build = builder()
+    _, members = build.package_members(0, worktree=True)
+    version = members["VERSION"].decode().splitlines()
+    for path in DURABLE_QUEUE:
+        packaged = members[f"app/{path}"]
+        assert packaged == (REPO / path).read_bytes()
+        assert f"changed_file=app/{path} accepted_sha256=absent (a new file) packaged_sha256={sha256(packaged)}" in version
+        reason = next(line for line in version if line.startswith(f"changed_file_reason=app/{path}: "))
+        assert reason.startswith(f"changed_file_reason=app/{path}: a new file: the durable queue of waiting rule "
+                                 "observations (revision 10, beta.2 S9, durable replay)")
+        assert "no picture, frame, face data, credential, address or chat text" in reason
+        assert "a PROVISIONAL limit" in reason and "nothing is protected before it is committed" in reason
+        run_with = next(line for line in version if line.startswith(f"changed_file_run_with=app/{path}: "))
+        assert "real process restarts" in run_with and "a power cut, which was never produced" in run_with
+        assert "never a real full or read-only volume" in run_with
+    for extended in ("src/sentinel/demo_runtime.py", "src/sentinel/cli.py", "src/sentinel/incidents/service.py",
+                     "src/sentinel/storage/database.py", "src/sentinel/status_page.py",
+                     "src/sentinel/storage/write_health.py"):
+        reason = next(line for line in version if line.startswith(f"changed_file_reason=app/{extended}: "))
+        assert "the durable queue of waiting rule observations (revision 10, beta.2 S9, durable replay)" in reason, extended
+        run_with = next(line for line in version if line.startswith(f"changed_file_run_with=app/{extended}: "))
+        assert "real process restarts" in run_with, extended
+    guide = " ".join(members["QUICKSTART.md"].decode().split())
+    assert "committed to a small queue file beside the run's incident database (`db/observation-spool.db`)" in guide
+    assert "about 8,000 observations" in guide and "A launch that lost no write leaves no queue file." in guide
+    assert "Nothing is protected before it is committed to the queue file, or on a volume that refuses writes." in guide
+    launcher = next(line for line in version if line.startswith("package_file_reason=start.sh: ")
+                    or line.startswith("changed_package_file_reason=start.sh: ") or "start.sh" in line and "durable replay" in line)
+    assert "durable replay" in launcher
 
 
 def test_the_version_names_every_file_of_the_route_and_every_package_file_that_changed() -> None:

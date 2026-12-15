@@ -521,7 +521,14 @@ def page_notes(incidents: Mapping[str, Any]) -> list[tuple[str, str]]:
     failing, ended, totals = recording.get("failing"), recording.get("last_interruption"), recording.get("totals") or {}
     if failing:
         waiting, probe = incidents.get("pending_signals") or 0, recording.get("probe")
-        if waiting:  # beta.2 S9: waiting is not lost, and the two are said apart
+        queue = incidents.get("queue")
+        if waiting and isinstance(queue, Mapping):  # beta.2 S9, with a queue file: said by where each one waits
+            durable, memory = queue.get("waiting_durable") or 0, queue.get("waiting_memory_only") or 0
+            retried = (f"{waiting} rule observation(s) wait to be written and are retried once a second: {durable} "
+                       "are committed to the queue file beside the incident database and are recorded at the next "
+                       f"start if the process stops; {memory} wait in memory only and are lost if the process stops "
+                       "before they are written; ")
+        elif waiting:  # beta.2 S9: waiting is not lost, and the two are said apart
             retried = (f"{waiting} rule observation(s) wait in memory, not yet written: they are retried once a second "
                        "and are lost if the process stops before they are written; ")
         elif probe:

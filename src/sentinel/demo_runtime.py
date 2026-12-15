@@ -23,9 +23,22 @@ What the loop keeps:
   becomes an IncidentSignal and is acknowledged only after ``record()``
   returns. A failed ``record()`` keeps the signal, in order, and retries it at
   most once a second. ``record()`` deduplicates by observation ID, so a retry
-  after a commit whose return was lost changes nothing. At most
-  MAX_PENDING_SIGNALS wait. Beyond that, new signals are dropped, counted and
-  shown as lost durability: this is not a spool, and nothing pretends it is.
+  after a commit whose return was lost changes nothing.
+- **A durable queue before the record (beta.2 S9, storage.spool).** With a
+  queue (``sentinel run`` always opens one beside its incident database), an
+  observation is committed to it before its record is attempted and removed
+  only once the database holds it, so what waits survives an abrupt stop and
+  is recorded at the next start, in arrival order, into the same run's
+  database. One arrival order covers everything that waits: at most
+  MAX_PENDING_SIGNALS are held in memory, always the oldest (with the frame
+  each needs for its snapshot and enrichment); the rest wait in the queue
+  alone and are read back as the head drains, so nothing overtakes. While the
+  queue cannot take an observation (its bounds, a failing or full volume), the
+  observation waits in memory only, if a memory slot is free and nothing waits
+  behind the memory's part of the order; otherwise it is dropped, counted and
+  shown as lost, with its time. Without a queue (a caller that passes none)
+  the bounded memory is all there is, as before: beyond MAX_PENDING_SIGNALS
+  new signals are dropped, counted and shown as lost durability.
   Every write's outcome, an idle one-page write check and the database
   volume's headroom are kept in memory (storage.write_health, R6), so the
   status says that records cannot be written without reading the database,
@@ -103,6 +116,8 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import os
+import sqlite3
 import threading
 import time
 from collections import Counter, OrderedDict, deque
@@ -154,6 +169,7 @@ from .identity.vault import Secret, VaultError
 from .identity.worker import FaceWorker
 from .incidents.entries import presence_view
 from .incidents.health import signal_from_detector_health
+from .incidents import recovery
 from .incidents.service import AnnotationOutcome, IncidentService, RecordOutcome
 from .incidents.snapshots import (
     SNAPSHOT_DIR,
@@ -222,6 +238,16 @@ from .scene.llama_server import PROFILED_FLAGS, PROMPT_CACHE_FLAGS
 from .scene.models import FALLBACK_SCENE_MODEL_SET, ROLLBACK_SCENE_MODEL_SET, SceneModelSet, scene_model_set
 from .storage import write_health
 from .storage.database import Database, DatabaseError
+from .storage.spool import (
+    CONFLICT_WITH_STORE,
+    SPOOL_NAME,
+    ObservationSpool,
+    PutOutcome,
+    SpoolPolicy,
+    SpoolRefused,
+    SpoolUnusable,
+    run_of,
+)
 from .storage.write_health import RecordingHealth
 from .tracking.diagnostic import (
     DiagnosticBounds,
@@ -246,7 +272,21 @@ PENDING_DURABILITY = (
     f"rule observations waiting to be recorded are held in memory only (at most {MAX_PENDING_SIGNALS}); "
     "they are lost if the process stops abruptly: not a crash-safe spool"
 )
+# Beta.2 S9: the same limitation with the durable queue (storage.spool); the status says which one holds.
+QUEUE_DURABILITY = (
+    "rule observations are committed to a queue file beside the incident database before they are recorded, and "
+    "what waits there is recorded at the next start after an abrupt stop; while that file cannot take them (its "
+    f"limits, a full or read-only volume), at most {MAX_PENDING_SIGNALS} wait in memory only and are lost if the "
+    "process stops: no protection for an observation that is not yet committed, or on a volume that refuses writes"
+)
 RECORD_RETRY_NS = NS_PER_SECOND
+# Beta.2 S9: with a queue, what waits can be thousands of rows. One step records at most this many, within this
+# long, so that a long backlog never holds the loop (a frame every 66 ms at 15 frames per second); the stop's last
+# flush gets DRAIN_STOP_NS, and what it does not reach stays in the queue for the next start. Starting values.
+DRAIN_STEP_ROWS = 32
+DRAIN_STEP_NS = 20_000_000
+DRAIN_STOP_NS = 2 * NS_PER_SECOND
+REFILL_ROWS = 64  # how many waiting rows are read back from the queue at once
 RATE_WINDOW_NS = 10 * NS_PER_SECOND
 FACE_STOP_TIMEOUT_S = 2.0  # a DeepFace call cannot be interrupted; p99 989 ms in the replay profile
 # Shutdown steps with no part of their own; each appears in "stopped" (as false) only when it raised.
@@ -286,6 +326,19 @@ class _Shot:
     frame: FrameRef | None
     image: Any | None
     missing: str | None
+
+
+@dataclass
+class _Waiting:
+    """One observation waiting to be recorded, in arrival order (``seq``). ``durable``: committed to the queue file
+    (storage.spool); otherwise it exists in this process's memory only. ``enrich`` and ``shot``: the frame it may
+    ask the scene lane about and its snapshot source, known only to the process that observed it (never queued)."""
+
+    seq: int
+    signal: IncidentSignal
+    enrich: FrameKey | None
+    shot: _Shot | None
+    durable: bool
 
 
 class RuntimeState(str, Enum):
@@ -411,6 +464,10 @@ class DemoRuntime:
         zone_overlay: bool = False,
         zone_render: Renderer = render_zone_overlay,
         recording: RecordingHealth | None = None,
+        queue: ObservationSpool | None = None,
+        queue_problem: str | None = None,
+        queue_recovery: Mapping[str, Any] | None = None,
+        drain_timer: Callable[[], int] = time.perf_counter_ns,
     ) -> None:
         if tracker is None and detector_problem is None:
             detector_problem = "detector_not_configured"
@@ -518,7 +575,19 @@ class DemoRuntime:
             "live_view": self._preview is not None, "snapshots": snapshots is not None,
         }) if feature_controls else None
         self._frames: OrderedDict[FrameKey, FrameRef] = OrderedDict()
-        self._pending: deque[tuple[IncidentSignal, FrameKey | None, _Shot | None]] = deque()
+        # The observations waiting to be recorded that are held in memory: always the oldest of the arrival order,
+        # at most MAX_PENDING_SIGNALS. Beta.2 S9: with a queue, the rest wait in the queue file alone (_beyond()).
+        self._pending: deque[_Waiting] = deque()
+        self._queue = queue  # storage.spool; None: bounded memory only, as before
+        self._queue_problem = queue_problem if queue is None else None  # why this run has no queue (a fixed label)
+        self._queue_recovery = None if queue_recovery is None else dict(queue_recovery)  # earlier runs, at this start
+        self._queue_replay = 0 if queue is None else queue.found_at_open  # rows an earlier process of this run left
+        self._arrival = 0 if queue is None else queue.last_seq  # the latest arrival number given out
+        self._queue_replay_through = self._arrival  # arrivals up to it were left by an earlier process of this run
+        self._window_last = 0  # the largest arrival number that entered memory: the queue is read back above it
+        self._durable_held = 0  # of the entries in memory, those committed to the queue
+        self._drain_timer = drain_timer
+        self._drain_budget: list[int] | None = None  # one step's allowance [rows left, deadline]; None outside a step
         self._retry_at_ns = 0
         self._record_problem: str | None = None
         self._annotate_problem: str | None = None
@@ -554,7 +623,7 @@ class DemoRuntime:
     def _monitoring_backlog(self) -> bool:
         """Whether monitoring work waits (D75: the live view then encodes less): incident signals not yet recorded, or
         snapshots queued. Read from the encoder's thread; both reads are single, thread-safe operations."""
-        if self._pending:
+        if self._pending or self._beyond():
             return True
         return self._snapshots is not None and self._snapshots.status().get("queued", 0) > 0
 
@@ -628,8 +697,12 @@ class DemoRuntime:
 
         def record() -> dict[str, Any]:
             stopped.update(dict.fromkeys(failed, False))  # a part that raised, whatever a later call of it returned
-            pending, dropped = len(self._pending), self.counters["signals_dropped"]
+            # beta.2 S9: what waits in the queue file is not lost (the next start records it): said apart, below
+            pending, dropped = len(self._pending) - self._durable_held, self.counters["signals_dropped"]
             summary = {"stopped": stopped, "all_stopped": all(stopped.values()), "signals_not_recorded": pending + dropped}
+            if self._queue is not None or self._queue_problem is not None:  # only a run with a queue says it
+                summary["signals_queued_at_stop"] = self._durable_held + self._beyond()
+                summary["signals_kept_not_replayed"] = 0 if self._queue is None else self._queue.held
             if pending or dropped:  # beta.2 S9: said apart, only when something was not recorded
                 recording = self._recording.view()["recording"]
                 gaps = [*recording["loss_gaps"]]
@@ -692,6 +765,14 @@ class DemoRuntime:
     # ------------------------------------------------------------ one step
 
     def step(self, timeout_s: float | None = None) -> None:
+        if self._queue is not None:  # beta.2 S9: one allowance for all of this step's recording (_flush)
+            self._drain_budget = [DRAIN_STEP_ROWS, self._drain_timer() + DRAIN_STEP_NS]
+        try:
+            self._step(timeout_s)
+        finally:
+            self._drain_budget = None
+
+    def _step(self, timeout_s: float | None) -> None:
         self._apply_features()
         self._follow_gallery()
         captured = self._slot.take(self._tick_s if timeout_s is None else timeout_s)
@@ -722,9 +803,11 @@ class DemoRuntime:
                                                         windows=result.windows))
             for comparison in self._face.worker.drain_comparisons():  # D87: after their frames' production results
                 self._keep_record(self._core.on_face_comparison(comparison).record(self._identity_schema))
-        if self._pending:
+        if self._pending or self._beyond():
             self._handle(None)
-        self._recording.probe_if_due(waiting=len(self._pending))  # R6: only while nothing waits to be recorded
+        if self._queue is not None:
+            self._queue.check()  # beta.2 S9: a small write check of the queue's file while one is owed or in doubt
+        self._recording.probe_if_due(waiting=self._waiting())  # R6: only while nothing waits to be recorded
         self._observe_chat_gate()
         if self._chat is not None:  # part 28: held pictures and pinned frames end on time, whoever is or is not asking
             self._chat.expire_pictures()
@@ -1066,12 +1149,86 @@ class DemoRuntime:
             if result.outcome is AnnotationOutcome.ANNOTATED:  # the only outcome that wrote something
                 self._recording.annotation_stored()
 
+    def _waiting(self) -> int:
+        """How many observations wait to be recorded: those held in memory and those in the queue file alone."""
+        return len(self._pending) + self._beyond()
+
+    def _beyond(self) -> int:
+        """Beta.2 S9: the waiting observations that are in the queue file alone, behind the ones held in memory."""
+        return 0 if self._queue is None else max(self._queue.pending - self._durable_held, 0)
+
     def _enqueue(self, signal: IncidentSignal, enrich: FrameKey | None, source: FrameKey | None = None) -> None:
-        if len(self._pending) >= MAX_PENDING_SIGNALS:
+        """One arrival. Beta.2 S9: committed to the queue file first, when there is one and it takes it; it is then
+        held in memory too only as the next of the arrival order (a free slot, nothing waiting behind memory's part).
+        An observation the queue did not take waits in memory only on the same condition, and is otherwise lost."""
+        queue = self._queue
+        self._refill()  # older waiting rows first: memory always holds the head of the order
+        seq = self._arrival + 1
+        durable = False
+        if queue is not None:
+            try:
+                outcome = queue.put(signal, seq)
+            except SpoolRefused:
+                self.counters["queue_refusals"] += 1
+            else:
+                if outcome is PutOutcome.IDENTICAL:  # this observation is already waiting: nothing to add
+                    self.counters["signals_repeated"] += 1
+                    return
+                if outcome is PutOutcome.CONFLICT:  # its ID waits with other content: refused, never recorded
+                    self.counters["signals_conflicting"] += 1
+                    return
+                durable = True
+        self._arrival = seq
+        next_in_order = len(self._pending) < MAX_PENDING_SIGNALS and not self._beyond_others(durable)
+        if not next_in_order:
+            if durable:
+                return  # it waits in the queue file, and enters memory when the head has drained
             self.counters["signals_dropped"] += 1
             self._recording.observation_lost(signal.observed_utc)  # beta.2 S9: its own time, for the span shown
             return
-        self._pending.append((signal, enrich, self._shot(source)))
+        self._pending.append(_Waiting(seq, signal, enrich, self._shot(source), durable))
+        self._window_last = seq
+        self._durable_held += durable
+
+    def _beyond_others(self, just_queued: bool) -> int:
+        """The rows waiting in the queue file alone, not counting the arrival that was just committed to it."""
+        return max(self._beyond() - (1 if just_queued else 0), 0)
+
+    def _refill(self) -> None:
+        """Beta.2 S9: memory takes the next waiting rows from the queue file, in arrival order, while it has room.
+        A row read back has no frame of its own any more: it is recorded without a snapshot or an enrichment
+        request (never with a newer frame's)."""
+        queue = self._queue
+        while queue is not None and self._beyond() and len(self._pending) < MAX_PENDING_SIGNALS:
+            try:
+                rows = queue.read(self._window_last, min(MAX_PENDING_SIGNALS - len(self._pending), REFILL_ROWS))
+            except (sqlite3.Error, OSError):
+                self.counters["queue_read_failures"] += 1
+                return
+            if not rows:
+                return
+            for row in rows:
+                self._pending.append(_Waiting(row.seq, row.signal, None, None, True))
+                self._window_last = row.seq
+                self._durable_held += 1
+
+    def _promote(self) -> None:
+        """Beta.2 S9: observations that wait in memory only (the queue did not take them when they arrived) are
+        committed to the queue once it takes writes again, under their own arrival numbers, oldest first."""
+        queue = self._queue
+        if queue is None or self._durable_held == len(self._pending) or not queue.accepting():
+            return
+        for entry in self._pending:
+            if entry.durable:
+                continue
+            try:
+                outcome = queue.put(entry.signal, entry.seq)
+            except SpoolRefused:
+                return
+            if outcome is PutOutcome.QUEUED:
+                entry.durable = True
+                self._durable_held += 1
+                self.counters["signals_queued_late"] += 1
 
     def _shot(self, source: FrameKey | None) -> _Shot | None:
         """D70: the image of exactly ``source``, if still held and within the bound; else why not."""
@@ -1099,23 +1256,51 @@ class DemoRuntime:
     def _flush(self, *, force: bool = False) -> list[tuple[FrameRef, str]]:
         """Record waiting signals in order; returns enrichment requests for created incidents.
 
-        After a failure, the next attempt waits RECORD_RETRY_NS unless ``force``.
+        After a failure, the next attempt waits RECORD_RETRY_NS unless ``force``. Beta.2 S9: with a queue, a row is
+        removed from it only after ``record()`` returned for it, memory is topped up from it as the head drains, and
+        one step records at most DRAIN_STEP_ROWS within DRAIN_STEP_NS, over all its calls of this (a call outside a
+        step has that allowance to itself; ``force``, the stop's last flush: within DRAIN_STOP_NS, any number); what
+        is left waits for the next step, or for the next start.
         """
         enrich: list[tuple[FrameRef, str]] = []
         if not force and self._clock.monotonic_ns() < self._retry_at_ns:
-            self._recording.observations_held(len(self._pending))  # R6: they wait past their step: recorded late
+            self._recording.observations_held(self._waiting())  # R6: they wait past their step: recorded late
             return enrich
+        queue = self._queue
+        if not force and self._drain_budget is not None and self._drain_budget[0] <= 0:
+            return enrich  # this step's allowance is used up
+        self._promote()
+        self._refill()
+        budget = None  # [rows left, deadline]: this step's, or this call's own
+        if queue is not None:
+            budget = ([1 << 62, self._drain_timer() + DRAIN_STOP_NS] if force
+                      else self._drain_budget if self._drain_budget is not None
+                      else [DRAIN_STEP_ROWS, self._drain_timer() + DRAIN_STEP_NS])
         while self._pending:
-            signal, source, shot = self._pending[0]
+            entry = self._pending[0]
+            signal, source, shot = entry.signal, entry.enrich, entry.shot
             try:
                 result = self._incidents.record(signal)
             except Exception as exc:  # noqa: BLE001 - kept and retried; record() deduplicates
                 self.counters["record_failures"] += 1
                 self._record_problem = f"record_failed:{type(exc).__name__}"
                 self._retry_at_ns = self._clock.monotonic_ns() + RECORD_RETRY_NS
-                self._recording.observation_failed(exc, waiting=len(self._pending))
+                self._recording.observation_failed(exc, waiting=self._waiting())
                 break
             self._pending.popleft()  # acknowledged only now (D31)
+            # beta.2 S9: stored under this ID, but not this observation (never from this build's own retries: a
+            # reused ID). Nothing was written; the queued row is kept, out of the replay, and it is counted.
+            conflict = result.outcome is RecordOutcome.DUPLICATE and getattr(result, "same", None) is False
+            if entry.durable:
+                self._durable_held -= 1
+                if conflict:
+                    queue.hold(entry.seq, CONFLICT_WITH_STORE)  # type: ignore[union-attr]
+                else:
+                    queue.acknowledge(entry.seq)  # type: ignore[union-attr]
+                if self._queue_replay and entry.seq <= self._queue_replay_through:
+                    self.counters["signals_replayed"] += 1
+            if conflict:
+                self.counters["signals_conflicting"] += 1
             self._recording.observation_acknowledged(stored=result.outcome is not RecordOutcome.DUPLICATE)
             self._unpin(shot)
             self._record_problem = None
@@ -1132,6 +1317,12 @@ class DemoRuntime:
                     self.counters["enrichment_frame_gone"] += 1
                 else:
                     enrich.append((frame, result.incident_id))  # type: ignore[arg-type]
+            if not self._pending:
+                self._refill()
+            if budget is not None:
+                budget[0] -= 1
+                if self._pending and (budget[0] <= 0 or self._drain_timer() >= budget[1]):
+                    break  # the rest at the next step: a long backlog never holds the loop
         return enrich
 
     # ------------------------------------------------------------ status
@@ -1211,20 +1402,22 @@ class DemoRuntime:
             self._samples.popleft()
         capture = self._capture.status()
         recording = self._recording.view()  # R6: "recording" and "volume", measured here, never read from the database
+        waiting, queue = self._waiting(), self._queue_view()
         components = {
             "capture": self._capture_status(capture),
             "detector": self._detector_status(),
             "scene": self._scene_status(),
             "face": self._face_status(),
             "incidents": {
-                "state": ("degraded" if self._pending or self.counters["signals_dropped"]
-                          or write_health.degraded(recording) else "ok"),
-                "pending_signals": len(self._pending),
-                "pending_limit": MAX_PENDING_SIGNALS,
-                "durability": PENDING_DURABILITY,
+                "state": ("degraded" if waiting or self.counters["signals_dropped"]
+                          or write_health.degraded(recording) or queue_degraded(queue) else "ok"),
+                "pending_signals": waiting,  # every observation waiting to be recorded, wherever it waits
+                "pending_limit": MAX_PENDING_SIGNALS,  # of them, how many memory holds at most
+                "durability": PENDING_DURABILITY if self._queue is None else QUEUE_DURABILITY,
                 "signals_dropped": self.counters["signals_dropped"],
                 "problem": self._record_problem or write_health.problem(recording),
                 "annotation_problem": self._annotate_problem,
+                **({} if queue is None else {"queue": queue}),  # beta.2 S9: only a run with a queue says it
                 **recording,
             },
             "notifications": self._notification_status(),
@@ -1259,10 +1452,10 @@ class DemoRuntime:
             # Beta.2 incident analytics: what the zone rules hold now (the presences that entered and have not ended,
             # and the frame time decided up to), with how many observations still wait to be recorded. The status
             # page reads it with the stored cases (incidents.entries); it is not part of the status document.
-            "zone_presence": presence_view(*self._core.zone_presences(), unrecorded=len(self._pending)),
+            "zone_presence": presence_view(*self._core.zone_presences(), unrecorded=waiting),
             # Beta.2 S11: the detector-health period the rule follows, with its ID, likewise for the page only
             # (incidents.health.case_health); the status document carries components.detector.health instead
-            "detector_health": {**self._health.held(), "unrecorded": len(self._pending)},
+            "detector_health": {**self._health.held(), "unrecorded": waiting},
         }
         if self._controls is not None:  # D99: only with --feature-controls, as every new output key
             snapshot["features"] = self._features_view()
@@ -1273,6 +1466,30 @@ class DemoRuntime:
             self._occupants = occupants
             if self._page_reads is not None:  # under the swap's lock: a page read sees both or neither
                 self._page_reads.published(self._clock.mono().ns)
+
+    def _queue_view(self) -> dict[str, Any] | None:
+        """Beta.2 S9: the durable queue as the status says it (numbers and fixed labels), or None for a run without
+        one. What waits is said by where it waits: committed to the queue file (it survives an abrupt stop), or in
+        memory only (it does not). ``earlier_runs``: what this start recorded of earlier runs' queues, or left."""
+        queue = self._queue
+        if queue is None and self._queue_problem is None:
+            return None
+        file = None if queue is None else queue.view()
+        return {
+            "state": "unavailable" if file is None else file["state"],
+            "problem": self._queue_problem if file is None else file["problem"],
+            "waiting_durable": self._durable_held + self._beyond(),
+            "waiting_memory_only": len(self._pending) - self._durable_held,
+            "found_at_start": self._queue_replay, "replayed": self.counters["signals_replayed"],
+            "held": 0 if file is None else file["held"],
+            "repeated": self.counters["signals_repeated"], "conflicting": self.counters["signals_conflicting"],
+            "queued_late": self.counters["signals_queued_late"], "refused": self.counters["queue_refusals"],
+            "data_bytes": None if file is None else file["data_bytes"],
+            "log_bytes": None if file is None else file["log_bytes"],
+            "data_limit_bytes": None if file is None else file["data_limit_bytes"],
+            "log_limit_bytes": None if file is None else file["log_limit_bytes"],
+            "earlier_runs": self._queue_recovery,
+        }
 
     def _capture_status(self, status: CaptureStatus) -> dict[str, Any]:
         route_b = self._config.capture.stream_profile == STREAM_MAIN_SINGLE
@@ -1499,6 +1716,7 @@ def degradation(snapshot: Mapping[str, Any]) -> list[str]:
         reasons.append(f"{incidents['pending_signals']} rule observation(s) not yet recorded ({incidents['problem']})")
     if incidents["signals_dropped"]:
         reasons.append(f"{incidents['signals_dropped']} rule observation(s) lost: not recorded")
+    reasons.extend(queue_reasons(incidents.get("queue")))  # beta.2 S9: the durable queue, only when it has something to say
     reasons.extend(write_health.reasons(incidents))  # R6: writes failing, or the database's volume low or read-only
     notifications = components["notifications"]
     for channel, state in notifications["channels"].items():
@@ -1589,6 +1807,11 @@ class RunOptions:
     # run, or scene analysis with chat as a --chat-validation run; never beyond the features the record names. It
     # admits nothing and measures nothing (device_artifacts).
     device_artifacts: DeviceArtifacts | None = None
+    # Beta.2 S9: the durable queue's bounds (None: storage.spool's own), and the catalog of this run's own history
+    # (cli.earlier_runs_records; None: no earlier run is looked at), whose waiting observations this start records
+    # into their own runs' databases (incidents.recovery).
+    queue_policy: SpoolPolicy | None = None
+    earlier_runs: Any = None
 
 
 @dataclass(frozen=True)
@@ -1639,6 +1862,7 @@ class Devices:
     zone_render: Renderer = render_zone_overlay  # the zone diagnostic's drawer; cv2 is imported only when it runs
     # D74: a question on the scene worker (LlamaChatRequest), with the same three arguments as scene_request
     chat_request: Callable[[int, float, SceneModelSet], Any] | None = None
+    volume: Callable[[Path], Any] = os.statvfs  # beta.2 S9: the volume's free space, for the queue's reserve rule
 
 
 @dataclass
@@ -1646,13 +1870,50 @@ class Assembly:
     runtime: DemoRuntime
     database: Database
     startup: dict[str, Any] = field(default_factory=dict)
+    queue: ObservationSpool | None = None  # beta.2 S9: the durable queue beside the database (the loop's alone)
 
     def close(self, shutdown: Mapping[str, Any]) -> bool:
-        """Close the database unless a thread that uses it is still running."""
+        """Close the database unless a thread that uses it is still running. The queue is closed first, whatever
+        that says (only the loop used it, and the loop has ended): what waits in it stays for the next start, and an
+        empty one leaves no file."""
+        if self.queue is not None:
+            self.queue.close()
         if not shutdown["stopped"].get("outbox", True) or not shutdown["stopped"].get("snapshots", True):
             return False
         self.database.close()
         return True
+
+
+def queue_degraded(queue: Mapping[str, Any] | None) -> bool:
+    """Beta.2 S9: whether the durable queue makes the incidents component read degraded: it takes no new
+    observation, keeps rows it will never replay, or an earlier run's queue still holds something."""
+    if queue is None:
+        return False
+    earlier = queue.get("earlier_runs") or {}
+    return bool(queue["state"] != "accepting" or queue["held"] or queue["waiting_memory_only"]
+                or earlier.get("problem")
+                or any(run["state"] not in recovery.SETTLED for run in earlier.get("runs") or ()))
+
+
+def queue_reasons(queue: Mapping[str, Any] | None) -> list[str]:
+    """Beta.2 S9: why the durable queue is not fully working, as short fixed phrases with their numbers."""
+    if queue is None:
+        return []
+    found = []
+    if queue["state"] != "accepting":
+        found.append(f"observation queue {'unavailable' if queue['state'] == 'unavailable' else 'not taking new rows'} "
+                     f"({queue['problem']}): new rule observations wait in memory only")
+    if queue["waiting_memory_only"]:
+        found.append(f"{queue['waiting_memory_only']} waiting rule observation(s) are in memory only: lost if the "
+                     "process stops")
+    if queue["held"]:
+        found.append(f"{queue['held']} queued rule observation(s) kept and not recorded (not replayable)")
+    earlier = queue.get("earlier_runs") or {}
+    unfinished = [run for run in earlier.get("runs") or () if run["state"] not in recovery.SETTLED]
+    if unfinished or earlier.get("problem"):
+        found.append(f"{len(unfinished)} earlier run(s) still hold waiting rule observations "
+                     f"({earlier.get('remaining') or 0} waiting, {earlier.get('held') or 0} kept)")
+    return found
 
 
 def memfree_problem(meminfo: Callable[[], dict[str, int] | None], min_free_bytes: int) -> tuple[str | None, Any]:
@@ -2191,7 +2452,20 @@ def assemble(
         startup["database_upgrade"] = database.upgrade.report()
     server = None
     store = None
+    queue = None
     try:
+        # Beta.2 S9: the durable queue beside this run's database (its writer lock is held). A file there that is not
+        # this run's usable queue is left as it is, and the run keeps waiting observations in memory only, saying so.
+        queue_problem = None
+        try:
+            queue = ObservationSpool.open(options.data_dir / SPOOL_NAME, run=run_of(options.data_dir), clock=clock,
+                                          policy=options.queue_policy, statvfs=devices.volume,
+                                          parameters=recovery.service_parameters(config))
+        except SpoolUnusable as exc:
+            queue_problem = exc.label
+        startup["observation_queue"] = {"state": "unavailable" if queue is None else "open", "problem": queue_problem,
+                                        "found_at_start": 0 if queue is None else queue.found_at_open,
+                                        "earlier_runs": None}
         snapshots = None
         if options.snapshots is not None:  # D70: checked before any model loads
             store = SnapshotStore(database, options.data_dir / SNAPSHOT_DIR, clock, options.snapshots,
@@ -2400,6 +2674,17 @@ def assemble(
                 # 15 fps they last proportionally less (the measured rate and durations: the status, capture.stream)
                 "tracker_frame_counted": frame_counted_settings(tracker.confirm_detections, None)
                 if tracker is not None else None}
+        # Beta.2 S9: what earlier runs of this history left waiting is recorded into their own databases (bounded;
+        # never fatal). Last of all: nothing below refuses the launch, so what was recorded is always said, in this
+        # run's starting line and its status; a launch that is refused leaves those queues for one that starts.
+        earlier = None
+        if options.earlier_runs is not None:
+            try:
+                earlier = recovery.recover_earlier(options.earlier_runs, clock=clock)
+            except Exception as exc:  # noqa: BLE001 - a launch never fails for an earlier run's records
+                earlier = {"problem": f"recovery_failed:{type(exc).__name__}", "runs": [], "replayed": 0,
+                           "duplicates": 0, "held": 0, "remaining": 0}
+            startup["observation_queue"]["earlier_runs"] = earlier
         runtime = DemoRuntime(
             config, clock, capture=capture, slot=slot, incidents=incidents, outbox=outbox,
             tracker=tracker, detector_problem=detector_problem, scene=scene, scene_problem=scene_problem,
@@ -2414,6 +2699,7 @@ def assemble(
                       and devices.chat_request is not None else None),
             tracking_diagnostic=tracking,
             recording=write_health.monitor(database, clock),  # R6: the idle write check and the volume's headroom
+            queue=queue, queue_problem=queue_problem, queue_recovery=earlier,  # beta.2 S9
         )
         if runtime.preview is not None:  # only when enabled, as every new output key (evidence profiles are strict)
             startup["live_preview"] = runtime.preview.bounds()
@@ -2428,8 +2714,10 @@ def assemble(
             server.stop(10.0)
         if store is not None:
             store.close()
+        if queue is not None:
+            queue.close()  # what waits in it stays; an empty one leaves no file
         database.close()
         if "database_upgrade" in startup:  # beta.2 E16: the refusal or interruption carries it; the next start cannot
             exc.database_upgrade = startup["database_upgrade"]  # type: ignore[attr-defined]
         raise
-    return Assembly(runtime, database, startup)
+    return Assembly(runtime, database, startup, queue)

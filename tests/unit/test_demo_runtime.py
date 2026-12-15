@@ -192,10 +192,19 @@ class Harness:
                  snapshots: bool = False, chat: bool = False, chat_run: Any = None,
                  chat_admission: ChatAdmission = CHAT_ADMISSION, chat_validation: bool = False,
                  pressure: Any = lambda: 2_000_000_000, feature_controls: bool = False, zone_overlay: bool = False,
-                 zone_render: Any = None, recording: Any = None) -> None:
+                 zone_render: Any = None, recording: Any = None, queue: bool = False) -> None:
         self.clock = FakeClock(utc=T0)
         self.config = config or make_config()
         self.db = Database.open(tmp_path / "sentinel.db")
+        # Beta.2 S9: the durable queue beside the database, as `sentinel run` opens it (off: bounded memory only, as
+        # every test here that does not ask for it); the volume's free space is a given reading, never this machine's
+        self.queue = None
+        if queue:
+            from sentinel.storage.spool import SPOOL_NAME, ObservationSpool, run_of
+
+            self.queue = ObservationSpool.open(
+                tmp_path / SPOOL_NAME, run=run_of(tmp_path), clock=self.clock,
+                statvfs=lambda path: SimpleNamespace(f_bavail=10**7, f_blocks=2 * 10**7, f_frsize=4096, f_flag=0))
         self.slot = LatestFrame()
         self.capture = FakeCapture(self.clock, self.slot)
         self.backend = FakeBackend()
@@ -224,6 +233,7 @@ class Harness:
             **({"zone_render": zone_render} if zone_render is not None else {}),
             # R6: what `sentinel run` gives its runtime is write_health.monitor(database, clock); None: real outcomes only
             **({"recording": recording(self.db, self.clock)} if recording is not None else {}),
+            **({"queue": self.queue} if self.queue is not None else {}),
         )
         self.capture.connect()
 

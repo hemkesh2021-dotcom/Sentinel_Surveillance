@@ -271,8 +271,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-modae43f1a-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-modae43f1a-r10.tar.gz && cd sentinel-personal-beta-949da67-modae43f1a-r10
+sha256sum -c sentinel-personal-beta-949da67-mod42420c6-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod42420c6-r10.tar.gz && cd sentinel-personal-beta-949da67-mod42420c6-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -742,13 +742,23 @@ do not account for (none of their lines in the audit log, or a permission in the
 run's folder also keeps the record it used (`device-artifacts.json`) and `launch.txt` reads
 `resource_validation=pending`: a run that ends cleanly is an observation, not a validation of your device.
 
-If the incident database could not be written for a while, rule observations wait in memory (at most 256) and are
-written once it can be; beyond that, further ones are dropped. The dashboard's incidents panel says how many waited
-and how many were dropped, and for each interruption that dropped some, when and the span of their observation
-times, for the rest of the run. The closing then reads, for example, `rule_observations_not_recorded=6 (2 waiting in
-memory at the stop, never written; 4 dropped at the queue's bound; ...)`, with the same times; `launch.txt` records
-the count. Those observations are not recorded anywhere, and the count is of entries and exits, not of visits. What
-waits in memory is lost if the process stops abruptly (a power cut): nothing recovers it.
+Each rule observation is committed to a small queue file beside the run's incident database
+(`db/observation-spool.db`) before it is recorded, and removed once it is. If the incident database could not be
+written for a while, the observations wait there, in the order they arrived, and are written once it can be; if the
+run stops meanwhile, also abruptly (a power cut), the next launch of the same kind records them into that run's own
+records, with their own observation times, without a picture (the frame is gone) and without sending an alert for
+them; the dashboard and the closing say how many. A launch that lost no write leaves no queue file. The queue is
+bounded (16 MiB of data, about 8,000 observations, and a 4 MiB log), and takes no backlog while the volume's free
+space is within the reserve kept for snapshots. While it cannot take an observation (those bounds, a full or
+read-only volume, a damaged file at its place, which is left as it is), observations wait in memory only (at most
+256) and are lost if the process stops; beyond that, further ones are dropped. The dashboard's incidents panel says
+how many wait and where (committed to the queue file, or in memory only), how many were dropped, and for each
+interruption that dropped some, when and the span of their observation times, for the rest of the run. The closing
+then reads, for example, `rule_observations_not_recorded=6 (2 waiting in memory at the stop, never written; 4 dropped
+at the queue's bound; ...)`, with the same times, and `rule_observations_queued=5 (...)` for those committed to the
+queue file at the stop, which are not lost; `launch.txt` records each count. Observations not recorded are not
+recorded anywhere, and the count is of entries and exits, not of visits. Nothing is protected before it is committed
+to the queue file, or on a volume that refuses writes.
 
 ## 10. Operating limits (the accepted build's, unchanged)
 

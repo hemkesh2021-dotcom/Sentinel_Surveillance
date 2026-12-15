@@ -174,6 +174,34 @@ _RECORDING_HEALTH = (
     "lost some, every such interruption listed for the rest of the run (at most 8, and how many older ones were left "
     "out), in the status, on the dashboard, in the runtime's stop line and in the launcher's closing; counted, never "
     "turned into a number of visits")
+# Revision 10, beta.2 S9 durable replay (Option A of docs/S9_R5_STORAGE_OPTIONS.md, chosen by the maintainer).
+_DURABLE_QUEUE = (
+    "the durable queue of waiting rule observations (revision 10, beta.2 S9, durable replay): each rule observation "
+    "is committed to a small SQLite file beside the run's incident database (db/observation-spool.db: WAL, "
+    "synchronous FULL, the owner's alone) before its record is attempted, and removed only once the incident "
+    "database holds that very observation, so what waits while the database cannot be written, or when the process "
+    "stops abruptly, is recorded at the next start, in the order it arrived, into the same run's database, once. A "
+    "row holds the observation's ID, its run, its own times, its arrival number and the signal the record takes: no "
+    "picture, frame, face data, credential, address or chat text. One arrival order covers what waits: memory "
+    "holds its head (at most 256), the rest waits in the file alone and is read back as the head drains; one step "
+    "records at most 32 within 20 ms. The file is bounded three ways (16 MiB of data pages, a PROVISIONAL limit "
+    "that holds about 8,000 observations; a 4 MiB write-ahead log; and no backlog while the volume's free space is "
+    "within the snapshot store's reserve), and an empty one leaves no file. While it cannot take an observation, "
+    "the observation waits in memory only if a slot is free and nothing waits behind memory's part, and is "
+    "otherwise dropped and counted with its time, as before; nothing is protected before it is committed, or on a "
+    "volume that refuses writes. A reused ID is absorbed when identical and refused when it differs; a queued row "
+    "whose ID is recorded with other content is kept and never replayed. At a start, the queues that earlier runs "
+    "of the same history left (the latest 20 records folders, within 5 s) are recorded into those runs' own "
+    "databases, under each one's writer lock and only at this build's schema, with that run's own merge window and "
+    "notification policy; nothing is delivered for them by the recovering run, no picture or enrichment is "
+    "attached, and a queue that is busy, damaged, of another format, another run's or without its database is left "
+    "exactly as it is, and said")
+_DURABLE_QUEUE_RUN_WITH = (
+    "synthetic tests on the reference device only: real SQLite write locks, real process restarts with the process "
+    "ended at each point of an observation's way, injected failures of the queue's file (never a real full or "
+    "read-only volume), temporary stores in the launcher's layout, and the runtime loop on a fake clock; an "
+    "isolated measurement of the queue beside a real incident store with synthetic visits. A process ended at "
+    "once stands in for a power cut, which was never produced. No run with a camera or a model has used it")
 _RECORDING_RUN_WITH = (
     "synthetic tests on the reference device only: real read-only and full volumes (a tmpfs in an unprivileged user "
     "and mount namespace), SQLite's real read-only and full errors, temporary databases, and the runtime loop on a "
@@ -503,6 +531,36 @@ PREVIOUS_PACKAGE_NAME = "sentinel-personal-beta-949da67-mod960fcc3-r9"
 REAL_EVIDENCE_PACKAGE_COMMIT = "34809141654f4d7729e72cb6a5ce0eb6fadf1125"
 REAL_EVIDENCE_PACKAGE_NAME = "sentinel-personal-beta-949da67-mod79c18d4-r5"
 # Revision 10, enrollment-free core monitoring (beta.2 P1/E26/O2/O1): the same statement for each launcher file.
+# Beta.2 S9, durable replay: each changed file's own part of it, added to its reason and to what it was run with
+for _path, _part in (
+    ("src/sentinel/demo_runtime.py",
+     "this file commits each observation to the queue before its record, keeps memory to the head of the arrival "
+     "order, removes a row once it is recorded, publishes the queue's state in the status and the stop summary, and "
+     "opens the queue and the recovery of earlier runs when a run is assembled"),
+    ("src/sentinel/cli.py",
+     "this file gives the run the catalog of its own history's earlier runs (the one its dashboard lists), whose "
+     "queues the start records"),
+    ("src/sentinel/incidents/service.py",
+     "this file says, for an observation found already stored, whether what is stored under its ID is that "
+     "observation (its evidence row equals it), read inside the same transaction; nothing else of a record changes"),
+    ("src/sentinel/storage/database.py",
+     "this file can open a database without upgrading it (a database of any schema but this build's is then refused "
+     "as it is: no copy, no migration), which the recovery of an earlier run's queue uses"),
+    ("src/sentinel/status_page.py",
+     "this file shows the queue's notes and the earlier runs' recovery in the incidents panel, and says where what "
+     "waits is (committed to the queue file, or in memory only)"),
+    ("src/sentinel/storage/write_health.py",
+     "this file words what waits by where it waits when the run has a queue"),
+):
+    _reason, _run_with = CHANGED_SINCE_ACCEPTED[_path]
+    CHANGED_SINCE_ACCEPTED[_path] = (f"{_reason}. Also {_DURABLE_QUEUE}; {_part}",
+                                     f"{_run_with}. {_DURABLE_QUEUE_RUN_WITH}")
+CHANGED_SINCE_ACCEPTED["src/sentinel/storage/spool.py"] = (
+    "a new file: " + _DURABLE_QUEUE + ". This file is the queue's file: its format, its three bounds, the reused "
+    "ID's rule, the rows kept out of the replay, and its words for the dashboard", _DURABLE_QUEUE_RUN_WITH)
+CHANGED_SINCE_ACCEPTED["src/sentinel/incidents/recovery.py"] = (
+    "a new file: " + _DURABLE_QUEUE + ". This file is the recovery of earlier runs' queues at a start, and its words "
+    "for the dashboard", _DURABLE_QUEUE_RUN_WITH)
 _CORE_RUN_WITH = ("offline only: the package's tests with temporary directories, synthetic files and stand-ins for the "
                   "runtime, the memory guard and the camera. No launch, on any device, has used it")
 PACKAGE_FILES_CHANGED = {
@@ -534,7 +592,9 @@ PACKAGE_FILES_CHANGED = {
                  "earlier runs' incidents; zone timing while a person is measured out of a zone; the opt-in zone "
                  "diagnostic with its holds; a zone rule's case states its entries on the dashboard. The reporting "
                  "section links to the security policy included in the package. The steps table names uninstall's "
-                 "second data choice, --delete-data",
+                 "second data choice, --delete-data. Section 9 describes the durable queue of waiting rule "
+                 "observations (beta.2 S9): what it protects, its bounds, the fallback to memory, and what the "
+                 "dashboard and the closing say",
     "start.sh": "a launch starts what the configuration enables: core monitoring always, face recognition and "
                 "visual chat each only with its adapter. Core monitoring needs the detector engine alone: no "
                 "enrollment, passphrase, face weights, llama.cpp build or scene model is looked for, and the guard "
@@ -571,7 +631,10 @@ PACKAGE_FILES_CHANGED = {
                 "the closing says, from the runtime's own stop line, how many rule observations were not recorded "
                 "(those waiting in memory at the stop apart from those dropped at the queue's bound, and for each "
                 "interruption that lost some, when and the span of their observation times); launch.txt records the "
-                "count",
+                "count. Beta.2 S9, durable replay: the closing also says, from the runtime's own starting and stop "
+                "lines, how many observations stayed committed to the run's queue file at the stop (not lost), rows "
+                "kept and never replayed, a run that had no queue, and what the start recorded of earlier runs' "
+                "queues or left in them; launch.txt records each count",
     "check.sh": "its description only: what the check covers for each feature (start.sh makes the checks), and "
                 "the option --zone-overlay",
     "configure.sh": "its description only: paths are shown by the feature that needs them (lib/beta.py)",

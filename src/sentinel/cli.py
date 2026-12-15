@@ -1025,9 +1025,15 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
             ready_timeout_s=args.scene_ready_timeout_s, min_free_bytes=round(args.scene_min_free_gb * GB),
             model_set=chosen.key,
         )
+    runs = None
+    if args.earlier_runs is not None:  # beta.2 phase 2: the layout was checked above
+        # review R7: a run with face recognition or visual chat (their validation runs) lists validation runs only
+        runs = earlier_runs_records(args.data_dir.expanduser(),
+                                    validation=bool(args.face_validation or args.chat_validation))
     options = RunOptions(
         data_dir=args.data_dir.expanduser(), engine=args.engine, min_free_bytes=round(args.min_free_gb * GB), scene=scene,
         face=face,
+        earlier_runs=runs,  # beta.2 S9: what those runs left waiting is recorded into their own databases at this start
         memory_policy=policy_from_flags(workload_thp_disable=args.workload_thp_disable,
                                         post_load_release=args.post_load_release),
         live_preview=args.live_preview,
@@ -1069,10 +1075,6 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
             runtime = holder.get("runtime")
             return None if runtime is None else runtime.zone_view
 
-        runs = None
-        if args.earlier_runs is not None:  # beta.2 phase 2: the layout was checked above
-            # review R7: a run with face recognition or visual chat (their validation runs) lists validation runs only
-            runs = earlier_runs_records(options.data_dir, validation=bool(args.face_validation or args.chat_validation))
         try:
             page = StatusServer(args.status_port, snapshot, options.data_dir / DATABASE_NAME,
                                 preview=preview if args.live_preview else None, chat=chat if args.chat else None,

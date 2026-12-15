@@ -12,7 +12,10 @@ transaction:
 
 Only after it returns may the caller acknowledge the observation. If the
 process dies after COMMIT but before that, the retried observation is a
-duplicate and creates nothing new.
+duplicate and creates nothing new. A duplicate also says whether what is
+stored under that ID is this observation (``RecordResult.same``, beta.2 S9):
+the durable queue removes a replayed observation only when it is, and keeps
+one whose ID is stored with other content.
 
 Correlation: an ENTERED observation joins the latest incident with the same
 camera, rule kind and zone when that incident is unresolved, was opened under
@@ -126,6 +129,10 @@ class RecordResult:
     incident_id: str | None
     revision: int | None
     outbox_ids: tuple[int, ...] = ()
+    # Beta.2 S9, for a DUPLICATE only: whether what is stored under this observation ID is this observation (its
+    # evidence row equals it; for an end whose episode never reached an incident, of which only the ID is stored:
+    # that it is such an end). None for every other outcome.
+    same: bool | None = None
 
 
 class AnnotationOutcome(str, Enum):
@@ -248,13 +255,27 @@ class IncidentService:
             ).fetchone()
             if seen is not None:
                 revision = None if seen[0] is None else self._load(c, seen[0]).revision
-                return RecordResult(RecordOutcome.DUPLICATE, seen[0], revision)
+                return RecordResult(RecordOutcome.DUPLICATE, seen[0], revision, same=self._same(c, signal, seen[0]))
             if signal.phase is SignalPhase.ENDED:
                 return self._note_end(c, signal, now)
             incident = self._correlated(c, signal)
             if incident is None:
                 return self._create(c, signal, now)
             return self._join(c, incident, signal, now)
+
+    @staticmethod
+    def _same(c: sqlite3.Connection, signal: IncidentSignal, incident_id: str | None) -> bool:
+        """Beta.2 S9: whether the observation stored under ``signal``'s ID is ``signal`` (read only)."""
+        if incident_id is None:  # stored as an end that reached no incident: its ID alone, and no evidence
+            return signal.phase is SignalPhase.ENDED
+        row = c.execute(
+            """SELECT kind, phase, severity, observed_utc, reason, payload FROM incident_evidence
+               WHERE episode_id = ? AND observation_id = ?""",
+            (signal.episode_id, signal.observation_id),
+        ).fetchone()
+        return row is not None and tuple(row) == (
+            signal.kind, signal.phase.value, signal.severity.value, utc_text(signal.observed_utc), signal.reason,
+            signal.payload)
 
     def _create(self, c: sqlite3.Connection, signal: IncidentSignal, now: datetime) -> RecordResult:
         incident_id = self._new_id(now)

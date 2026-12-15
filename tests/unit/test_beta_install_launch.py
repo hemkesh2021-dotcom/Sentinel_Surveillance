@@ -113,10 +113,14 @@ os.replace(path + ".tmp", path)
 if not url:
     print("run: rtsp_url_missing", file=sys.stderr)
     sys.exit(1)
-print(json.dumps({"run": "starting", "startup": {"face": {"validation_run": True, "identities_enrolled": 1, "detection": "head_windows"},
-                                                 "scene_server": {"state": "ready", "layers": "25/25", "vision_on_gpu": True},
-                                                 "chat": {"state": "available", "reason": "a stand-in"}, "live_preview": {},
-                                                 "feature_controls": {"face": True}}}), flush=True)
+startup = {"face": {"validation_run": True, "identities_enrolled": 1, "detection": "head_windows"},
+           "scene_server": {"state": "ready", "layers": "25/25", "vision_on_gpu": True},
+           "chat": {"state": "available", "reason": "a stand-in"}, "live_preview": {}, "feature_controls": {"face": True}}
+queue = os.path.join(os.environ["FIXTURE"], "startup-queue.json")  # beta.2 S9: a starting line's queue entry, if given
+if os.path.exists(queue):
+    with open(queue) as given:
+        startup["observation_queue"] = json.load(given)
+print(json.dumps({"run": "starting", "startup": startup}), flush=True)
 while not stop["now"]:
     time.sleep(0.05)
 summary = os.path.join(os.environ["FIXTURE"], "shutdown.json")  # beta.2 S9: a stop summary given by the test
@@ -916,6 +920,47 @@ def test_the_closing_says_which_rule_observations_were_not_recorded_apart_and_wh
     assert terminal.wait_for(r"Features this run started with:", 30), terminal.text()
     terminal.interrupt()
     assert terminal.finish() == 0 and "rule_observations_not_recorded" not in terminal.text()
+    assert "rule_observations_queued" not in terminal.text() and "earlier_runs_" not in terminal.text()
+
+
+def test_the_closing_says_what_stayed_queued_and_what_was_recorded_for_earlier_runs(launch: Launch) -> None:
+    """Beta.2 S9, durable replay: observations committed to the run's queue file at the stop are not lost, and the
+    closing says so apart from those that are; it also says rows kept and never replayed, and what this start
+    recorded of earlier runs' queues or left in them. launch.txt records each count."""
+    launch.fixture("shutdown.json", json.dumps({
+        "stopped": {"capture": True}, "all_stopped": True, "signals_not_recorded": 2, "signals_pending_at_stop": 2,
+        "signals_dropped": 0, "signal_loss_gaps": [], "signal_loss_gaps_omitted": 0, "signals_queued_at_stop": 5,
+        "signals_kept_not_replayed": 1}))
+    launch.fixture("startup-queue.json", json.dumps({
+        "state": "open", "problem": None, "found_at_start": 0, "earlier_runs": {
+            "runs_looked_at": 2, "older_runs_not_looked_at": 0, "budget_s": 5.0, "replayed": 3, "duplicates": 1,
+            "held": 0, "remaining": 2, "runs": [
+                {"run": "obs-20261201T000000Z", "state": "recovered", "problem": None, "replayed": 3, "duplicates": 1,
+                 "held": 0, "remaining": 0},
+                {"run": "obs-20261202T000000Z", "state": "busy", "problem": None, "replayed": 0, "duplicates": 0,
+                 "held": 0, "remaining": 2}]}}))
+    terminal = Terminal(launch)
+    to_the_start_prompt(terminal)
+    terminal.type("START")
+    assert terminal.wait_for(r"Features this run started with:", 30), terminal.text()
+    terminal.interrupt()
+    assert terminal.finish() == 0, terminal.text()
+    text = terminal.text()
+    assert ("rule_observations_not_recorded=2 (2 waiting in memory at the stop, never written; 0 dropped at the "
+            "queue's bound; none of them is recorded anywhere)") in text, text
+    assert ("rule_observations_queued=5 (committed to this run's queue file at the stop: not lost; the next launch of "
+            "this kind records them into this run's records, in the order they arrived)") in text, text
+    assert "rule_observations_kept_not_replayed=1 (in this run's queue file" in text
+    assert ("earlier_runs_observations_recorded=3 (rule observations that earlier runs had left waiting, recorded at "
+            "this start into those runs' own records)") in text
+    assert ("earlier_runs_queues_left=1 (obs-20261202T000000Z: busy; kept as they are, and the next launch of this "
+            "kind looks again)") in text
+    (observation,) = launch.observations()
+    lines = (observation / "launch.txt").read_text().splitlines()
+    for expected in ("rule_observations_not_recorded=2", "rule_observations_queued=5",
+                     "rule_observations_kept_not_replayed=1", "earlier_runs_observations_recorded=3",
+                     "earlier_runs_queues_left=1"):
+        assert expected in lines, (expected, lines)
 
 
 def until_file(path: Path, text: str, seconds: float = 20.0) -> None:

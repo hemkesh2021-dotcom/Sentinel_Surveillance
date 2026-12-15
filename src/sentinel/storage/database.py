@@ -235,6 +235,17 @@ class MissingDatabase(DatabaseError):
     """No database at the path, and the caller may not create one."""
 
 
+class OtherSchema(DatabaseError):
+    """The database holds another schema than this build's, and the caller asked that it not be upgraded (beta.2 S9:
+    recovering an earlier run's waiting observations never upgrades that run's records by the way). Nothing was
+    changed. ``version`` is the schema found."""
+
+    def __init__(self, version: int) -> None:
+        super().__init__(f"the database holds schema {version}, not this build's ({SCHEMA_VERSION}); it was not "
+                         "upgraded and not changed")
+        self.version = version
+
+
 class UpgradeBackupFailed(DatabaseError):
     """Beta.2 E16: the database holds an earlier schema and no verified copy of it could be made first, so it was not
     migrated. ``cause`` is storage.backup's fixed label."""
@@ -340,10 +351,12 @@ class Database:
         self._lock = threading.RLock()
 
     @classmethod
-    def open(cls, path: str | os.PathLike[str], *, create: bool = True) -> Database:
+    def open(cls, path: str | os.PathLike[str], *, create: bool = True, upgrade: bool = True) -> Database:
         """Take the writer lock and open ``path``; with ``create=False`` (operator commands) an absent database is
         refused, and neither it nor its directory is created. A database of an earlier schema is copied and the copy
-        verified before it is migrated (beta.2 E16; ``UpgradeBackupFailed`` when that cannot be done)."""
+        verified before it is migrated (beta.2 E16; ``UpgradeBackupFailed`` when that cannot be done). With
+        ``upgrade=False`` (beta.2 S9) a database of any schema but this build's is refused as it is
+        (``OtherSchema``): no copy, no migration, and its journal mode is not touched."""
         path = Path(path)
         if create:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -358,6 +371,10 @@ class Database:
                 connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=rw", uri=True, isolation_level=None,
                                              check_same_thread=False)
             _configure(connection)
+            if not upgrade:  # before anything of the file is set: only this build's own schema is opened
+                found = connection.execute("PRAGMA user_version").fetchone()[0]
+                if found != SCHEMA_VERSION:
+                    raise OtherSchema(found)
             mode = connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]
             if mode.lower() != "wal":
                 raise DatabaseError(f"cannot enable WAL mode (got {mode!r}); is the database on local storage?")

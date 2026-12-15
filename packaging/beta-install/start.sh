@@ -683,6 +683,61 @@ if parts:
 PY
 )"
 [ -z "$NOT_RECORDED" ] || echo "$NOT_RECORDED"
+# beta.2 S9, durable replay: from the runtime's own starting and stop lines, what stayed committed to this run's
+# queue file at the stop (not lost: the next launch of this kind records it into this run's records), rows kept and
+# never replayed, a run that had no queue, and what this start recorded of earlier runs' queues or left in them.
+# Nothing is said when there is nothing of it.
+QUEUE_SAID="$(python3 -I -B - "$OBS/guard/run.jsonl" <<'PY'
+import json, sys
+
+start = stop = None
+try:
+    with open(sys.argv[1], errors="replace") as lines:
+        for line in lines:
+            try:
+                item = json.loads(line)
+            except ValueError:
+                continue
+            if not isinstance(item, dict):
+                continue
+            if item.get("run") == "starting" and isinstance(item.get("startup"), dict):
+                start = item["startup"]
+            if item.get("run") == "stopped" and isinstance(item.get("shutdown"), dict):
+                stop = item["shutdown"]
+except OSError:
+    sys.exit()
+
+def count(value):
+    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+
+queued = count((stop or {}).get("signals_queued_at_stop"))
+kept = count((stop or {}).get("signals_kept_not_replayed"))
+if queued:
+    print(f"rule_observations_queued={queued} (committed to this run's queue file at the stop: not lost; the next "
+          "launch of this kind records them into this run's records, in the order they arrived)")
+if kept:
+    print(f"rule_observations_kept_not_replayed={kept} (in this run's queue file: an ID already recorded with other "
+          "content, or a row that could not be read; never replayed)")
+queue = (start or {}).get("observation_queue")
+if isinstance(queue, dict):
+    if queue.get("state") == "unavailable":
+        print(f"observation_queue=unavailable ({queue.get('problem')}: the file at its place was left as it is; "
+              "waiting observations were held in memory only)")
+    earlier = queue.get("earlier_runs")
+    if isinstance(earlier, dict):
+        recorded = count(earlier.get("replayed"))
+        if recorded:
+            print(f"earlier_runs_observations_recorded={recorded} (rule observations that earlier runs had left "
+                  "waiting, recorded at this start into those runs' own records)")
+        left = [run for run in earlier.get("runs") or []
+                if isinstance(run, dict) and run.get("state") not in ("recovered", "rows_kept")]
+        if left:
+            print(f"earlier_runs_queues_left={len(left)} ("
+                  + "; ".join(f"{run.get('run')}: {run.get('state')}" for run in left[:8])
+                  + "; kept as they are, and the next launch of this kind looks again)")
+PY
+)"
+[ -z "$QUEUE_SAID" ] || echo "$QUEUE_SAID"
 [ -z "$DEVICE_RECORD" ] || echo "route=device artifacts (experimental validation run on this device's own files; resource_validation=pending: this run measured and validated nothing)"
 if [ "$RUN_FACE" = 1 ]; then
   echo "records: $OBS (per-face numbers from the run are in guard/run.jsonl; a validation run: its incidents are listed only by a later launch with face recognition or visual chat, never in core monitoring's history; no pictures; delete the folder when you no longer need it)"
@@ -693,6 +748,7 @@ else
 fi
 { echo "$RESULT"; echo "ended_by=$ENDED_BY"; echo "runtime_after_guard=$RESIDUE"; echo "enrollment=${ENROLL%% *}"; echo "guard_exit=$GX"; } >> "$OBS/launch.txt"
 [ -z "$NOT_RECORDED" ] || { NOT_RECORDED_LINE="${NOT_RECORDED%%$'\n'*}"; echo "${NOT_RECORDED_LINE%% *}" >> "$OBS/launch.txt"; }
+[ -z "$QUEUE_SAID" ] || while IFS= read -r QUEUE_LINE; do echo "${QUEUE_LINE%% *}" >> "$OBS/launch.txt"; done <<< "$QUEUE_SAID"
 case "$ENROLL" in changed_by_identity_commands*) ENROLL_SAID="${ENROLL#*(}"; echo "enrollment_commands=${ENROLL_SAID%)}" >> "$OBS/launch.txt" ;; esac
 [ "$ENROLL" != CHANGED ] || CODE=1
 # what the separate headless step recorded: a desktop it stopped (or asked to stop: an interrupted stop or one

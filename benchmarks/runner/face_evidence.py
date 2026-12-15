@@ -256,7 +256,12 @@ LISTENER = {"port": INT, "family": vocab("tcp", "tcp6"), "scope": vocab("loopbac
 
 PENDING_DURABILITY = template(
     r"rule observations waiting to be recorded are held in memory only \(at most (\d+)\); "
-    r"they are lost if the process stops abruptly: not a crash-safe spool")
+    r"they are lost if the process stops abruptly: not a crash-safe spool",
+    # beta.2 S9, a run with the durable queue (demo_runtime.QUEUE_DURABILITY)
+    r"rule observations are committed to a queue file beside the incident database before they are recorded, and "
+    r"what waits there is recorded at the next start after an abrupt stop; while that file cannot take them \(its "
+    r"limits, a full or read-only volume\), at most (\d+) wait in memory only and are lost if the "
+    r"process stops: no protection for an observation that is not yet committed, or on a volume that refuses writes")
 OCCUPANCY_REASON = template(r"no fresh video \((.+)\)", r"person detector (.+)",
                             fixed("detector has not processed a recent frame"),
                             r"(\d+) confirmed person\(s\) on fresh video", fixed("nobody detected on fresh video"))
@@ -277,7 +282,13 @@ DEGRADED = template(r"capture (\S+)(?: \((.+)\))?", r"video (\S+)", r"detector u
                     r"incident database volume low on inodes: (\d+) free \(warning below (\d+)\)",
                     r"incident database volume: free space could not be read \((.+)\)",
                     # status_page.build_status when its read of the database failed (status_page._unavailable)
-                    r"incident database unavailable \(database_unreadable:([A-Za-z0-9_]+)\)")
+                    r"incident database unavailable \(database_unreadable:([A-Za-z0-9_]+)\)",
+                    # beta.2 S9, durable replay: demo_runtime.queue_reasons
+                    r"observation queue (unavailable|not taking new rows) \(([a-z_:]+)\): new rule observations "
+                    r"wait in memory only",
+                    r"(\d+) waiting rule observation\(s\) are in memory only: lost if the process stops",
+                    r"(\d+) queued rule observation\(s\) kept and not recorded \(not replayable\)",
+                    r"(\d+) earlier run\(s\) still hold waiting rule observations \((\d+) waiting, (\d+) kept\)")
 TRANSITION_REASON = template(*(fixed(t) for t in (
     *VOTE_NOTES, "no face visible", "face ownership ambiguous", *OWNERSHIP, NOT_ANALYSED_NOTE, "no face observed yet",
     "consistent faces matched nobody", "contradictory face evidence", "track no longer current", *NOT_CARRIED,
@@ -661,6 +672,37 @@ THP_SCOPE = {f"{checkpoint}.{process}": COUNT for checkpoint in ("before_launch"
              for process in ("runtime", "scene_server")}
 SCENE_SERVER = {"": NULL, "state": SERVER, "problem": maybe(TEXT), "layers": maybe(LAYERS),
                 "vision_on_gpu": maybe(BOOL)}
+# Beta.2 S9, durable replay: the queue of waiting observations (storage.spool) and what a start recorded of earlier
+# runs' queues (incidents.recovery), in the starting line and in the status's incidents component: numbers and fixed
+# labels (a test compares each vocabulary with its constants)
+QUEUE_PROBLEMS = ("queue_full", "log_held_by_a_reader", "volume_at_reserve", "volume_read_only", "waiting_to_retry",
+                  "not_a_plain_file",
+                  "not_an_observation_queue", "written_by_another_format", "damaged", "belongs_to_another_run")
+QUEUE_PROBLEM = maybe(template(r"unavailable:([a-z_]+)", *(fixed(label) for label in QUEUE_PROBLEMS)))
+RECOVERY_STATES = ("recovered", "rows_kept", "incomplete", "busy", "store_missing", "store_unusable", "other_schema",
+                   "queue_unusable", "not_reached")
+RECOVERY_PROBLEM = maybe(template(
+    fixed("budget"), r"store_refused:([a-z_]+)", r"schema_(\d+)", fixed("database_error"),
+    r"unavailable:([a-z_]+)", *(fixed(label) for label in QUEUE_PROBLEMS),
+    *(fixed(cause) for cause in ("read_only", "full", "permission_denied", "io_error", "locked", "cannot_open",
+                                 "corrupt", "os_error", "other"))))
+RECORDS_FOLDER = form(r"obs-\d{8}T\d{6}Z")  # the launcher's records folders (status_page.RUN_NAME)
+EARLIER_QUEUES = {
+    "": NULL, "problem": maybe(template(r"recovery_failed:([A-Za-z0-9_]+)")),
+    "runs_looked_at": INT, "older_runs_not_looked_at": INT, "budget_s": NUM,
+    **{k: INT for k in ("replayed", "duplicates", "held", "remaining")},
+    "runs[].run": RECORDS_FOLDER, "runs[].state": vocab(*RECOVERY_STATES), "runs[].problem": RECOVERY_PROBLEM,
+    **{f"runs[].{k}": INT for k in ("replayed", "duplicates", "held", "remaining")},
+}
+QUEUE_STATUS = {
+    "state": vocab("accepting", "refusing", "unavailable"), "problem": QUEUE_PROBLEM,
+    **{k: INT for k in ("waiting_durable", "waiting_memory_only", "found_at_start", "replayed", "held", "repeated",
+                        "conflicting", "queued_late", "refused")},
+    **{k: COUNT for k in ("data_bytes", "log_bytes", "data_limit_bytes", "log_limit_bytes")},
+    **nest("earlier_runs", EARLIER_QUEUES),
+}
+QUEUE_STARTUP = {"state": vocab("open", "unavailable"), "problem": QUEUE_PROBLEM, "found_at_start": INT,
+                 **nest("earlier_runs", EARLIER_QUEUES)}
 STARTUP = {  # the runtime's ``starting`` line (demo_runtime.assemble and cli)
     "memory_policy.thp": THP, "memory_policy.model_file_release": RELEASE,
     **nest("thp_scope", THP_SCOPE),
@@ -688,6 +730,7 @@ STARTUP = {  # the runtime's ``starting`` line (demo_runtime.assemble and cli)
     # part 28, only in --identity-retention runs: the top-level marker (assemble); the guard's summary does not keep it
     **{f"identity_retention.{k}": NUM for k in RETENTION_REPORTED},
     "status_page": maybe(LOOPBACK_URL),
+    **nest("observation_queue", QUEUE_STARTUP),  # beta.2 S9: the durable queue, and earlier runs' at this start
     **OPTIONAL_STARTUP,
 }
 STARTUP_KEYS = {"scene_memory_before": MEMFREE_KEYS, "detector_memory_before": MEMFREE_KEYS,
@@ -789,6 +832,8 @@ RUN = JsonProfile({
     # beta.2 S9: said apart only when something was not recorded
     "shutdown.signals_pending_at_stop": INT, "shutdown.signals_dropped": INT,
     **{f"shutdown.signal_loss_gaps[].{k}": v for k, v in LOSS_GAP.items()}, "shutdown.signal_loss_gaps_omitted": INT,
+    # beta.2 S9, durable replay (a run with the queue): what stays committed for the next start, and what is kept
+    "shutdown.signals_queued_at_stop": INT, "shutdown.signals_kept_not_replayed": INT,
     "database_closed": BOOL, **nest("status", STATUS_LINE),
 }, keys={**{f"startup.{k}": v for k, v in STARTUP_KEYS.items()}, "shutdown.stopped": STOPPED_PARTS,
          **TRACKING_KEYS}, lines=True)
@@ -893,6 +938,11 @@ STATUS = JsonProfile({  # demo_runtime.DemoRuntime.snapshot through status_page.
     "runtime.camera_id": TEXT, "runtime.state": RUNTIME, "runtime.updated_utc": ISO, "runtime.status_age_s": SECONDS,
     "runtime.shutdown": NULL, "runtime.shutdown.stopped.*": BOOL, "runtime.shutdown.all_stopped": BOOL,
     "runtime.shutdown.signals_not_recorded": INT,
+    # beta.2 S9: the breakdown, only when something was not recorded; and, with the queue, what stays committed
+    "runtime.shutdown.signals_pending_at_stop": INT, "runtime.shutdown.signals_dropped": INT,
+    **{f"runtime.shutdown.signal_loss_gaps[].{k}": v for k, v in LOSS_GAP.items()},
+    "runtime.shutdown.signal_loss_gaps_omitted": INT,
+    "runtime.shutdown.signals_queued_at_stop": INT, "runtime.shutdown.signals_kept_not_replayed": INT,
     "live": NULL, "live.sequence": INT, "live.video": VIDEO, "live.last_frame_age_ms": COUNT,
     "live.detector": CAPABILITY, "live.face_recognition": CAPABILITY, "live.scene_analysis": CAPABILITY,
     "live.occupancy": OCCUPANCY, "live.occupancy_reason": OCCUPANCY_REASON, "live.people": INT,
@@ -967,6 +1017,7 @@ STATUS = JsonProfile({  # demo_runtime.DemoRuntime.snapshot through status_page.
     "components.incidents.annotation_problem": maybe(TEXT), "components.incidents.durability": PENDING_DURABILITY,
     **{f"components.incidents.{k}": INT for k in ("pending_limit", "pending_signals", "signals_dropped")},
     **nest("components.incidents", RECORDING_STATUS),  # beta.2 R6: whether incident records can be written
+    **nest("components.incidents.queue", QUEUE_STATUS),  # beta.2 S9: the durable queue (a run that has one)
     "components.notifications.min_severity": SEVERITY, "components.notifications.channels.*.state": CAPABILITY,
     "components.notifications.channels.*.problem": maybe(TEXT), "components.notifications.worker.state": WORKER,
     "components.notifications.worker.passes": INT, "components.notifications.worker.problem": maybe(TEXT),
