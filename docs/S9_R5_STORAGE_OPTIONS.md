@@ -1,7 +1,10 @@
 # S9 and R5: durable replay of rule observations, and the storage it needs (design note)
 
-Status: a design for the maintainer's decision, 2026-12-14. Nothing here is built. Building durable replay, and
-deciding retention, deletion, release scope and deferrals, stay with the maintainer. Everything below is either
+Status: sections 1 to 6 are the design as written for the maintainer's decision on 2026-12-14, kept as they were
+(two of their estimates are corrected by measurement in section 7). **Decision, 2026-12-15: Option A**, one SQLite
+queue per launch, replayed into that launch's own incident store, with 16 MiB of data pages per queue as a
+*provisional* test limit. It is built (status entry 18); section 7 records what was measured for it and what is
+still open. Retention, deletion, cloud archiving and release scope stay undecided. Everything below is either
 **measured** (with its source) or an **estimate** (with its inputs); the two are never mixed in one figure.
 
 ## 1. The problem, as the code stands at `498bee7`
@@ -146,3 +149,83 @@ history grows ~3.5 MB a day, ~106 MB in 30 days and ~319 MB in 90, a significant
 commit cost and WAL peak on the device under a 1-visit-per-second burst; for Option B only, writing into a
 preallocated file on a full ext4 volume as an unprivileged user; and a reader held open by the dashboard during an
 outage (the measured 9.8 MB WAL for 200 observations shows the WAL grows without bound while a reader pins it).
+
+## 7. Option A as built: measurements and what they change (2026-12-15)
+
+All figures in this section are **synthetic measurements on the reference device** (Orin Nano Super, its NVMe root
+volume, Python 3.12.3, SQLite 3.45.1): an isolated prototype of the queue beside a real incident store, fed zone
+observations as the rule makes them (entry and exit of a visit), through `IncidentService.record`. Nothing live: no
+camera, no model, no real event rate, no power cut. The queue's settings as built: 4,096-byte pages, WAL,
+`synchronous=FULL`, `auto_vacuum=INCREMENTAL`, a checkpoint every 64 pages, the log cut back to 1 MiB when it can be
+reset, `max_page_count` 4,096 (16 MiB).
+
+**Cost per observation** (one insert commit before the record, one removal commit after it). Unpaced, 600
+observations, median / 99th percentile / maximum in ms:
+
+| | Queue insert | `record()` | Queue removal | All three, median |
+|---|---:|---:|---:|---:|
+| Checkpoint every 64 pages (built) | 0.36 / 0.84 / 0.93 | 0.60 / 1.19 / 2.74 | 0.28 / 0.75 / 1.35 | 1.24 |
+| Checkpoint every 1,000 pages | 0.65 / 1.05 / 1.80 | 0.61 / 1.19 / 2.88 | 0.58 / 0.91 / 1.25 | 1.84 |
+| 64 pages, removal batched into the next insert | 0.36 / 0.77 / 1.34 | 0.56 / 1.37 / 2.68 | none | 0.92 |
+
+Paced at one visit a second (two observations a second, 240 observations): insert 0.82 / 2.95 / 3.93, `record()`
+1.66 / 3.48 / 4.24, removal 0.39 / 1.59 / 1.94 (commits are slower when the device idles between them). The queue
+adds about 0.64 ms to an unpaced observation and about 1.2 ms to a paced one, on the loop's thread. Built with the
+removal as its own commit (simpler: a row leaves the file as soon as its record is known); batching it would save
+about 0.3 ms.
+
+**Disk, one launch.** The queue's files while a run is healthy: 20,480 B of data, a log of at most 267,832 B and
+32,768 B of shared memory, 321,080 B in all (with the default 1,000-page checkpoint the log alone reached
+4,124,152 B). At a clean close with nothing waiting the queue is removed: a clean launch's data directory is the
+incident store alone (139,264 B after 10 visits; keeping the empty queue would add 20,480 B to each launch). A run
+stopped abruptly with two observations waiting left 90,456 B of queue files (data 4,096, log 53,592, shared memory
+32,768).
+
+**Capacity of the provisional limit: about 8,000 observations, not 13,900.** A queued observation takes 2,095 B of
+data pages (its signal is 1,250 to 1,320 B of JSON; with its ID, times and digest it is too large for three rows to
+share a 4,096-byte page). The limit refused the 8,033rd insert, at 16,777,216 B, with a log of 296,672 B. Section 3
+estimated 1.2 KB and about 13,900 observations: **that estimate was 42 % too high.** At the section's assumed rates
+(estimates): 8,032 observations are about 40 days of a quiet doorway, 4 days of a busy one, 11 h of one visit every
+10 s and 67 min of one visit a second. Compressing the signal, or dropping the columns that repeat it, would raise
+the capacity; neither is built.
+
+**Replay.** With the incident store writable again, a backlog is recorded at 950 rows/s (2,000 rows) and 727 rows/s
+(8,032 rows) when nothing else runs (read, `record()`, removal). The runtime does not replay at that rate: one step
+of the loop records at most 32 rows within 20 ms, so that frames keep being processed; at 15 steps a second that is
+at most about 480 rows/s. After the drain the file returned to 20,480 B (the built module; the prototype's own
+vacuum call was wrong and left it at 16.8 MB).
+
+**Memory.** The process's resident set stayed flat while 8,032 rows were queued and replayed (59.6 MB before,
+59.95 MB after). The 256 observations memory holds at most are 619,042 B of Python objects (2,418 B each).
+
+**A reader held open, and why the page limit bounds neither log.** With a read transaction held on the *incident
+store*, its log grew to 7,811,552 B in 240 observations (32.5 KB per observation), as measured on Dec 14; the queue
+was unaffected. With a read transaction held on the *queue*, the queue's log grew to 3,984,072 B in 240
+observations (16.6 KB per observation, about 120 MB an hour at one visit a second) while its data stayed 12,288 B:
+`max_page_count` bounds the data pages only. The queue therefore has its own log bound (4 MiB, a starting value):
+over it, and while the log cannot be reset, nothing is written to the queue (new observations wait in memory only,
+removals are remembered) and the reset is tried again once a second. Nothing of Sentinel reads the queue while its
+owner runs; this is for a foreign tool. The incident store's log has no such bound (unchanged; R6's volume warning
+is what covers it).
+
+**Disk, all launches together.** Each queue is bounded by itself: at most 16 MiB of data, 4 MiB of log and 32 KiB
+of shared memory, about 20 MiB. There is no separate total across launch folders: only a launch that ended with
+observations waiting keeps a queue file, the next launch of its kind empties and removes it, and a queue takes no
+backlog while the volume's free space is within the snapshot store's reserve (the greater of 1 GB and 10 % of the
+volume), which is the bound they share. Below the reserve a queue still holds its working size (at most 16 waiting
+rows; about 0.3 MB of files with its log). An owner decision: whether it should instead take nothing at all there
+(on this device, which often sits within a few hundred MB of its reserve, that would leave many runs without the
+queue).
+
+**A device finding from the measurement.** During the first run's fill phase the kernel logged four NVMe events
+30 s apart (`nvme nvme0: I/O ... timeout, completion polled`, 12:55:30 to 12:57:03 IST) and one queue insert took
+30,251 ms: the driver's 30 s timeout after a missed completion, not the queue (the repeat filled 8,032 rows in
+4.62 s with a 1.9 ms maximum). Four such events since boot, all in those two minutes. Any commit on this device
+can stall that long, the incident store's own too; with the queue an observation makes three commits where it made
+one.
+
+**Still estimates, or not measured at all (deferred to live sessions):** the real event rate at the doorway; how
+long real interruptions last; the queue under a camera's load beside the detector; a real power cut (a process
+ended at once stands in for it: what `synchronous=FULL` promises for a committed row was not tested by cutting
+power); a really full or read-only volume (failures are injected; the namespace volumes of R6 were not used here);
+the page cache's effect on the first commit after hours without one.
