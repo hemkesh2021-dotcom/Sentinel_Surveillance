@@ -375,7 +375,8 @@ class EdgeCore:
         # its breaks the same way, but the raw votes keep the plain expiry (identity_policy above; not --face-continuity):
         # what it adds is the established association above the votes (identity.retention).
         monitored = continuity if continuity is not None else (None if retention is None else identity.continuity_policy())
-        self._continuity = None if monitored is None else ContinuityMonitor(monitored)
+        self._continuity = None if monitored is None else ContinuityMonitor(
+            monitored, require_measurements=bool(retention and retention.track_once))
         self._retention = None if retention is None else RetentionLedger(retention)
         self._new_breaks: list[Break] = []
         # Part 28: which tracks broke on the previous processed frame, and why. A sustained break (beta.2: a crossing that

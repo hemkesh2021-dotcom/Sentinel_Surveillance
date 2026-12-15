@@ -40,12 +40,13 @@ import threading
 import time
 from collections import Counter, deque
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
-from ..contracts import FrameRef, TrackObservation
+from ..contracts import FrameRef, TrackKey, TrackObservation
 from ..media.clock import NS_PER_SECOND, Clock
 from .comparison import ComparisonOutcome, Disposition, FullScaleComparator, comparison_targets
+from .window_stage import DEFAULT_MAX_WINDOWS
 
 LATENCIES_KEPT = 600
 COMPARISON_OUTBOX = 32  # outcomes waiting for the loop (it takes them every step)
@@ -120,7 +121,8 @@ class FaceWorker:
 
     # ------------------------------------------------------------ loop thread
 
-    def consider(self, frame: FrameRef, persons: Sequence[TrackObservation], image: Any) -> str | None:
+    def consider(self, frame: FrameRef, persons: Sequence[TrackObservation], image: Any, *,
+                 tracked: frozenset[TrackKey] = frozenset()) -> str | None:
         """Called for each processed live frame. None if it is not a tick; otherwise TICK_OFFERED,
         TICK_SKIPPED_NO_PERSON, TICK_STOPPING or (route B) TICK_PREPARE_FAILED."""
         if self._next_tick_ns is not None and frame.ingest_mono_ns < self._next_tick_ns:
@@ -134,11 +136,20 @@ class FaceWorker:
             if self._stopping:
                 return TICK_STOPPING
         persons = tuple(persons)
+        targets = tuple(p for p in persons if p.key not in tracked)
+        if not targets:
+            self.discard_pending()
+            return None
         if self._prepare is None:
             part = self._copy(image)
         else:
             try:
-                part = self._prepare(frame, persons, image)
+                # Keep neighbouring crops for edge suppression. A tracked face cut by an unresolved
+                # person's crop otherwise blocks its clear neighbour as an unexplained detection.
+                cover = persons if len(persons) <= DEFAULT_MAX_WINDOWS else targets
+                part = self._prepare(frame, cover, image)
+                if tracked:
+                    part = replace(part, tracked=tuple(p for p in persons if p.key in tracked))
             except Exception as exc:  # noqa: BLE001 - counted by class; nothing is offered, monitoring continues
                 with self._condition:
                     self.counters["prepare_errors"] += 1

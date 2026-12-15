@@ -90,7 +90,7 @@ from types import SimpleNamespace
 from typing import Any
 
 from ..contracts import FrameKey, NormalizedBox
-from .association import FaceObservation
+from .association import FaceObservation, Ownership, associate
 from .gallery import FaceCompatibility, unit
 from .landmarks import Landmarks, from_row
 from .window_stage import (
@@ -597,6 +597,25 @@ class LegacyDeepFaceBackend:
             rows.append(candidate_rows(found))
         detect_ms = (time.perf_counter() - started) * 1000
         selection = select(rows, images, YUNET_THRESHOLD)
+        # A neighbour's window can still include a tracked face. Keep its box for the joint ownership
+        # decision, but never send its pixels through the recognition model again.
+        withheld: list[FaceObservation] = []
+        if images.tracked:
+            eligible = []
+            for w, r in selection.kept:
+                row = rows[w][r]
+                box = box_to_frame(images.windows[w], row, images.width, images.height)
+                if box is None:
+                    continue
+                candidate = FaceObservation(frame=frame, box=box, quality=row.score)
+                ownership = associate(images.tracked, (candidate,), images.geometry)
+                if ownership.face_ownership[0] is Ownership.NO_PERSON:
+                    eligible.append((w, r))
+                else:
+                    withheld.append(candidate)
+            skipped = set(selection.not_analysed).union(p.key for p in images.tracked)
+            selection = dataclasses.replace(selection, kept=tuple(eligible),
+                                            not_analysed=tuple(sorted(skipped, key=lambda k: k.track_id)))
         below = [(row.score, box) for window, window_rows in zip(images.windows, rows, strict=True)
                  for row in window_rows if row.score < YUNET_THRESHOLD
                  for box in (box_to_frame(window, row, images.width, images.height),) if box is not None]
@@ -619,6 +638,10 @@ class LegacyDeepFaceBackend:
                         window.to_frame(*raw.right_eye), window.to_frame(*raw.left_eye)))
             embed_ms = (time.perf_counter() - started) * 1000
         run = to_face_run(frame, images.width, images.height, items, geometry)
+        if withheld:
+            run = dataclasses.replace(run, faces=run.faces + tuple(withheld),
+                                      geometry=run.geometry + (None,) * len(withheld),
+                                      detected=run.detected + len(withheld))
         return dataclasses.replace(run, detection=CandidateDetection(
             max(below, key=lambda c: c[0]) if below else None, detect_ms, embed_ms),
             windows=window_numbers(images, selection))

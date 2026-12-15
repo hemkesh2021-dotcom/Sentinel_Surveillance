@@ -588,6 +588,30 @@ def two_windows():
     return frame, persons, prepare(frame, persons, Picture(W, H), resize=fake_resize)
 
 
+def test_track_once_no_biometric_work_after_confirmation():
+    frame, persons, _ = two_windows()
+    worker = FaceWorker(lambda *_: None, FakeClock(),
+                        prepare=lambda f, pp, pic: prepare(f, pp, pic, resize=fake_resize))
+    assert worker.consider(frame, persons, Picture(W, H), tracked=frozenset(p.key for p in persons)) is None
+    assert not worker.status()["waiting"]
+    assert worker.status()["counters"].get("offered", 0) == 0
+
+
+def test_mixed_window_skips_known_embedding_but_keeps_face_for_ownership(tmp_path):
+    from dataclasses import replace
+    runtime = Runtime()
+    made = loaded(tmp_path, runtime)
+    frame, persons, images = two_windows()
+    far = next(w for w, owners in zip(images.windows, images.owners) if persons[0].key in owners)
+    fx, fy = 1060.6 - far.x, 410.2 - far.y
+    row = [fx, fy, 40.0, 48.0, fx+12, fy+18, fx+28, fy+18, 0, 0, 0, 0, 0, 0, 0.953]
+    runtime.detector.per_call = [[row] if w is far else [] for w in images.windows]
+    run = made.window_faces(frame.key, replace(images, tracked=(persons[0],)))
+    assert run.detection.embed_ms is None
+    assert len(run.faces) == 1 and run.faces[0].embedding is None
+    assert persons[0].key in run.windows.not_analysed
+
+
 def test_a_frame_without_a_face_at_the_threshold_is_never_embedded(tmp_path) -> None:
     runtime = Runtime()
     made = loaded(tmp_path, runtime)

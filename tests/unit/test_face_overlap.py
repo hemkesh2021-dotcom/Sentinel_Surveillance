@@ -56,6 +56,21 @@ def a_row_labels(run, rows: str = "rows") -> list[tuple[float, str | None]]:
             for step in run.steps if "A" in step.truth.values()]
 
 
+@pytest.mark.parametrize("name", sorted(SCENES))
+def test_tracked_names_do_not_jump_to_other_people(name, tmp_path):
+    spec = SCENES[name]
+    run = run_scene(spec, tmp_path, track_once=True)
+    live = score(spec, run)
+    assert live.first_match_s is not None, live.numbers()
+    assert live.wrong_label_s == 0, live.numbers()
+    assert score(spec, run, rows="status_rows").wrong_label_s == 0
+    if name == "clear_faces_overlapping_bodies":
+        rows = [p for r in run.records if r.get("identity") == "result" for p in r["persons"]]
+        assert len([p for p in rows if p["track_id"] == 1 and p["label"] == "match"]) == 2
+        assert len([p for p in rows if p["track_id"] == 2 and p["label"] == "unknown"]) >= 5
+        assert live.a_unlabelled_after_first_s == 0
+
+
 def test_the_layout_overlaps_bodies_by_more_than_half_with_each_face_clearly_owned(tmp_path: Path) -> None:
     assert 0.54 <= body_overlap() <= 0.6
     run = run_scene(SCENES["clear_faces_overlapping_bodies"], tmp_path)

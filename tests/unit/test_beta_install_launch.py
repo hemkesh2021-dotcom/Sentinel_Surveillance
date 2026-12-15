@@ -486,6 +486,18 @@ def sha256_of(path: Path) -> str:
 
 # ---------------------------------------------------------------- the offline check
 
+def test_camera_moved_requires_alignment_before_opening_the_camera(launch: Launch) -> None:
+    (launch.data / "config" / "ptz-position-pending").write_text("pending")
+    result = launch.run("start.sh", package=launch.installed, stdin="START\n")
+    assert result.returncode != 0 and "--position" in result.stdout
+    assert launch.observations() == [] and not (launch.tmp / "runtime.json").exists()
+
+
+def test_positioning_cannot_be_entered_by_a_package_check(launch: Launch) -> None:
+    result = launch.run("start.sh", "--check", "--position", package=launch.installed)
+    assert result.returncode == 2 and not launch.observations()
+
+
 def test_the_offline_check_passes_without_credentials_sudo_camera_or_model(launch: Launch) -> None:
     result = launch.check()
     assert result.returncode == 0, said(result)
@@ -493,22 +505,40 @@ def test_the_offline_check_passes_without_credentials_sudo_camera_or_model(launc
     assert "BETA_CHECK=passed (no credentials asked, no sudo, the camera was not opened, no model was loaded)" in result.stdout
     assert re.search(r"^package=sentinel-personal-beta-949da67-mod[0-9a-f]{7}-r0-worktree$", result.stdout, re.M)
     # How many application files changed is taken from the list that the package review verifies against git
-    # (test_beta_install_review.CHANGED_APPLICATION_FILES), not from a figure kept here: this assertion said 32
-    # after the list had grown to 34. The installed package must also name exactly those files as changed, each
-    # with the accepted checksum (or "absent") and the packaged one, and say what it is not.
+    # (test_beta_install_review.CHANGED_APPLICATION_FILES): never a figure kept here (one was, and went stale), and
+    # never the package's own count of its own lines. What the number stands for is checked on the INSTALLED package:
+    # it names exactly those files as changed; each line's accepted checksum is git's own for the accepted commit
+    # (or "absent"), and its packaged checksum is the installed file's; compared with the accepted commit in git,
+    # exactly those files differ and every other installed application file is the accepted one; and the mark made
+    # from the installed files is the one the package states and carries in its name.
     if str(Path(__file__).parent) not in sys.path:  # the review's module, beside this one
         sys.path.insert(0, str(Path(__file__).parent))
+    import beta_install_fixture
     from test_beta_install_review import CHANGED_APPLICATION_FILES
 
+    build = beta_install_fixture.build_archive
     assert re.search(rf"^application=the accepted code with {len(CHANGED_APPLICATION_FILES)} file\(s\) changed or added "
                      r"after acceptance \(below\); this is NOT the unchanged accepted build$", result.stdout, re.M)
     version = (launch.installed / "VERSION").read_text().splitlines()
-    named = [re.fullmatch(r"changed_file=app/(\S+) accepted_sha256=(?:[0-9a-f]{64}|absent \(a new file\)) "
+    named = [re.fullmatch(r"changed_file=app/(\S+) accepted_sha256=([0-9a-f]{64}|absent \(a new file\)) "
                           r"packaged_sha256=([0-9a-f]{64})", line) for line in version
              if line.startswith("changed_file=app/")]
     assert all(named) and sorted(match.group(1) for match in named) == list(CHANGED_APPLICATION_FILES)
-    for match in named:  # ... and the checksum it states is the installed file's own
-        assert sha256_of(launch.installed / "app" / match.group(1)) == match.group(2), match.group(1)
+    accepted = build.blobs(build.ACCEPTED, build.APP_TREE, *build.GUARD_FILES)
+    for match in named:
+        path, stated_accepted, stated_packaged = match.groups()
+        assert sha256_of(launch.installed / "app" / path) == stated_packaged, path  # the installed file's own
+        assert (launch.installed / "app" / path).read_bytes() == (REPO / path).read_bytes(), path  # this checkout's
+        assert stated_accepted == (hashlib.sha256(build.git("show", f"{build.ACCEPTED}:{path}")).hexdigest()
+                                   if path in accepted else "absent (a new file)"), path
+    application = {str(item.relative_to(launch.installed / "app")): item.read_bytes()
+                   for item in (launch.installed / "app").rglob("*")
+                   if item.is_file() and "__pycache__" not in item.parts}
+    assert build.differing(accepted, application) == list(CHANGED_APPLICATION_FILES)
+    mark = build.modification_mark({path: sha256_of(launch.installed / "app" / path)
+                                    for path in CHANGED_APPLICATION_FILES})
+    assert f"modification_mark={mark}" in version
+    assert f"package=sentinel-personal-beta-949da67-mod{mark[:7]}-r0-worktree" in result.stdout.splitlines()
     assert "BETA_CHECK_ROUTE" not in result.stdout and "artifact_verification" not in result.stdout  # the default path
     assert launch.observations() == [] and not (launch.tmp / "runtime.json").exists()  # nothing was launched or recorded
     assert not any(call.startswith("sudo") for call in launch.calls())

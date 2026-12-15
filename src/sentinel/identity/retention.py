@@ -137,6 +137,7 @@ class RetentionPolicy:
     min_face_width_fraction: float = 0.03  # of the frame's width: a narrower non-matching face is degraded evidence
     conflict_votes: int = 2  # consecutive votes for one different enrolled identity that end it at once...
     conflict_window_ns: int = 30 * NS_PER_SECOND  # ...if all are younger than this when the last is applied
+    track_once: bool = False  # packaged, measured ByteTrack frames only
 
     def __post_init__(self) -> None:
         if not 0 < self.max_since_match_ns <= MAX_RETENTION_NS:
@@ -180,7 +181,7 @@ class TrackAssociation(Contract):
     contradiction_limit: PositiveInt
     conflicts: NonNegativeInt  # consecutive votes for one different enrolled identity, those the raw rule still counts
     conflict_limit: PositiveInt
-    max_since_match_ms: NonNegativeInt  # the bound
+    max_since_match_ms: NonNegativeInt | None  # None when only uninterrupted measurements carry a name
 
 
 class AssociationEnded(Contract):
@@ -323,7 +324,7 @@ class RetentionLedger:
                 self._end(key, self._gone_reason(key, live), now.ns, now.ns, remember=False)
             elif lives[key] != entry.life_ns:
                 self._end(key, EndReason.NEW_TRACK_LIFE, now.ns, now.ns, remember=False)
-            elif now.ns - entry.last_match_ns >= self._policy.max_since_match_ns:
+            elif not self._policy.track_once and now.ns - entry.last_match_ns >= self._policy.max_since_match_ns:
                 self._end(key, EndReason.MAX_SINCE_MATCH, now.ns, now.ns)
         for key in [k for k, ended in self._ended.items() if k not in lives or ended.life_ns != lives[k]]:
             del self._ended[key]  # kept per current track and life only
@@ -414,5 +415,5 @@ class RetentionLedger:
             contradiction_limit=self._policy.contradiction_votes,
             conflicts=len(self._still_current(entry.conflict_times, now.ns)),
             conflict_limit=self._policy.conflict_votes,
-            max_since_match_ms=self._policy.max_since_match_ns // NS_PER_MS,
+            max_since_match_ms=None if self._policy.track_once else self._policy.max_since_match_ns // NS_PER_MS,
         )

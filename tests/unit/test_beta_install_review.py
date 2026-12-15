@@ -626,6 +626,12 @@ REVOCATION = ("src/sentinel/identity/follow.py", "src/sentinel/identity/gallery.
 UPGRADE_BACKUP = ("src/sentinel/storage/backup.py",)  # beta.2 E16: a verified copy before a migration (a new file)
 # beta.2 S9, durable replay: the queue of waiting observations and the recovery of earlier runs' queues (new files)
 DURABLE_QUEUE = ("src/sentinel/incidents/recovery.py", "src/sentinel/storage/spool.py")
+# beta.2 owner trial: manual camera positioning outside a monitoring session (ptz.py, a new file), and a confirmed
+# ByteTrack association followed without repeat face comparisons (these three differ from the accepted code for the
+# first time; the rule's other files, demo_runtime.py, runtime.py, status_page.py, identity/continuity.py and
+# identity/retention.py, are named above)
+POSITION_AND_TRACK = ("src/sentinel/identity/legacy_deepface.py", "src/sentinel/identity/worker.py",
+                      "src/sentinel/identity/window_stage.py", "src/sentinel/ptz.py")
 # beta.2 S3: the zones as the dashboard shows them (made in zone_overlay.py, kept in demo_runtime.py, served by
 # status_page.py and drawn by dashboard.js, named above); the stylesheet differs from the accepted one for the first time
 ZONE_VIEW = ("src/sentinel/web/dashboard.css",)
@@ -637,7 +643,7 @@ ZONE_VIEW = ("src/sentinel/web/dashboard.css",)
 CHANGED_APPLICATION_FILES = tuple(sorted([
     GUARD, *ROUTE, VERSION_FILE, PAGE_SCRIPT, *NOTIFY, *ZONE_TIMING, *ZONE_DIAGNOSTIC, *ZONE_ENTRIES, *DETECTOR_HEALTH,
     *RECORDING_HEALTH, *OVERLAP, *RAW_CAPTURES, *ROW_ORDER, *REVOCATION, *UPGRADE_BACKUP, *ZONE_VIEW, *DURABLE_QUEUE,
-    "src/sentinel/config.py"]))
+    *POSITION_AND_TRACK, "src/sentinel/config.py"]))
 NEW_PACKAGE_FILES: tuple = ("lib/launch_gate.py",  # since revision 9: the read-only reading of the guard's start conditions
                             "manifest/profiles.json", "prepare-headless.sh")  # beta.2 O2: lighter profiles; headless step
 REMOVED_PACKAGE_FILES: tuple = ("lib/hostprep.py",)  # beta.2 O2: the list of programs closed by name
@@ -678,8 +684,8 @@ def test_the_package_ships_the_corrected_guard_and_names_it_as_changed() -> None
     assert b"PR_SET_CHILD_SUBREAPER" in packaged and b"llama_server_unresolved" in packaged
     assert b"backend.kill(pid, signum)" in accepted and b"backend.kill(" not in packaged  # the cleanup by name is gone
     version = members["VERSION"].decode().splitlines()
-    changed = list(CHANGED_APPLICATION_FILES)
-    assert sorted(build.CHANGED_SINCE_ACCEPTED) == changed and len(changed) == 34 == len(set(changed))
+    changed = list(CHANGED_APPLICATION_FILES)  # the list itself is the expectation: no count is stated anywhere
+    assert sorted(build.CHANGED_SINCE_ACCEPTED) == changed and len(changed) == len(set(changed))
     mark = build.modification_mark({path: sha256(members[f"app/{path}"]) for path in changed})
     assert name == f"sentinel-personal-beta-949da67-mod{mark[:7]}-r0-worktree" and version[0] == name
     assert f"accepted_code_commit={build.ACCEPTED}" in version and f"modification_mark={mark}" in version

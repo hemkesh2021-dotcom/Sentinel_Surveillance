@@ -1575,6 +1575,9 @@ def _association_text(association: Mapping[str, Any], retention: object, state: 
         evidence += _matched_but(association, state, basis, fresh_window_s)
     evidence_age = _seconds_text(association.get("evidence_age_ms"))
     bound_ms = association.get("max_since_match_ms")
+    if "max_since_match_ms" in association and bound_ms is None:
+        return ("Tracked by ByteTrack since the last confirmed match. Face comparisons pause while "
+                "the same person is followed continuously. A break requires fresh recognition.")
     minutes = _number(bound_ms / 60_000) if isinstance(bound_ms, int) and not isinstance(bound_ms, bool) else None
     bound = f"{minutes} min" if minutes else "–"
     span = _number(retention.get("contradiction_span_s")) if isinstance(retention, Mapping) else None
@@ -1819,6 +1822,11 @@ def _retention_paragraph(retention: Mapping[str, Any] | None, policy: Mapping[st
     """Part 28: the track-retention rule, explained apart from raw face recognition, with its limitation stated."""
     if retention is None:
         return ""
+    if policy.get("track_once") is True:
+        return ("<p><strong>ByteTrack · experimental.</strong> After a confirmed match, "
+                "the name follows the continuously measured person without repeated face comparisons. "
+                "Other people can still be recognized. A lost or ambiguous track, a stream change or a "
+                "change to enrollment clears the association. A fresh match is required to show it again.</p>")
     seconds = retention.get("max_since_match_s")
     minutes = _number(seconds / 60) if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) else None
     width = retention.get("min_face_width_fraction")

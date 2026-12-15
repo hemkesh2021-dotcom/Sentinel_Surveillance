@@ -123,7 +123,7 @@ import time
 from collections import Counter, OrderedDict, deque
 from datetime import datetime, timezone
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any, Protocol
@@ -1018,7 +1018,15 @@ class DemoRuntime:
             if self._face is not None and self._face_on and self._gallery_problem is None:
                 # route B: the decoded picture the working copy was made from (the worker copies its windows only)
                 picture = captured.image if captured.full is None else captured.full
-                tick = self._face.worker.consider(frame, result.persons, picture)  # copies it if offered
+                if self._face.retention is not None and self._face.retention.track_once:
+                    # The core has already applied this frame's loss/jump/crossing, epoch and gallery changes.
+                    held = {(p.stream_epoch, p.track_id) for p in output.state.people
+                            if p.association is not None and p.status is TrackStatus.CONFIRMED and not p.predicted}
+                    tracked = frozenset(p.key for p in result.persons if not p.predicted and
+                                        (p.key.stream_epoch, p.track_id) in held)
+                    tick = self._face.worker.consider(frame, result.persons, picture, tracked=tracked)
+                else:
+                    tick = self._face.worker.consider(frame, result.persons, picture)
                 if tick is not None:
                     self._keep_record(tick_record(frame, result.persons, tick, self._identity_schema))
             return output
@@ -1570,6 +1578,7 @@ class DemoRuntime:
             "identities_enrolled": self._face.identities,
             # D95: the rule the page explains, as configured (numbers only; nothing here changes it)
             "policy": {"confirmations": self._config.identity.confirmations,
+                       **({"track_once": True} if self._face.retention and self._face.retention.track_once else {}),
                        "vote_ttl_s": self._config.identity.vote_ttl_s,
                        "fresh_window_s": self._config.identity.face_result_max_age_s,
                        **({"continuity": self._face.continuity.numbers()} if self._face.continuity is not None
@@ -2643,7 +2652,8 @@ def assemble(
                                                                            image, row),
                         AssociationGeometry(config.identity.head_fraction, config.identity.min_face_inside),
                         ComparisonPolicy(max_frame_age_ns=config.identity.face_result_max_age_ns))
-                windows = (WindowSettings(head_fraction=config.identity.head_fraction) if route_b else None)
+                windows = (WindowSettings(head_fraction=config.identity.head_fraction,
+                                          min_inside=config.identity.min_face_inside) if route_b else None)
                 if windows is None:
                     worker = FaceWorker(
                         lambda frame, image: backend.faces(frame.key, frame.native_width, frame.native_height, image),
@@ -2671,7 +2681,8 @@ def assemble(
                                    config.identity.continuity_policy() if options.face.continuity else None,
                                    options.face.landmark_diagnostic, windows,
                                    lives=route_b and shadow is not None,
-                                   retention=config.identity.retention_policy() if options.face.retention else None,
+                                   retention=(replace(config.identity.retention_policy(), track_once=route_b)
+                                              if options.face.retention else None),
                                    gallery=follower)
             startup["face_problem"] = face_problem
 

@@ -71,7 +71,8 @@ trap 'stop_now "interrupted before the camera was opened; nothing was started"' 
 trap 'stop_now "the terminal was lost before the camera was opened; nothing was started"' HUP
 
 MODE=launch; DEVICE_RECORD=""; ZONE_OVERLAY=0
-USAGE="usage: bash start.sh [--check] [--device-artifacts FILE] [--zone-overlay]"
+USAGE="usage: bash start.sh [--check] [--device-artifacts FILE] [--zone-overlay] or bash start.sh --position"
+if [ "$#" = 1 ] && [ "$1" = --position ]; then MODE=position; shift; fi
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) MODE=check; shift ;;
@@ -95,6 +96,21 @@ beta_local_env "$PKG"
 [ -x "$RT_PY" ] || stop_now "the Python environment is not there ($VENV). Run: bash $PKG/setup-env.sh"
 [ -e "$L4T_LIBCUDA" ] || stop_now "the L4T CUDA driver library is not at $L4T_LIBCUDA (bash $PKG/preflight.sh explains)"
 [ -f "$CONFIG" ] || stop_now "your configuration is not at $CONFIG. Run install.sh again from the extracted archive: it writes the file when it is missing"
+
+# Keep this installation's monitoring and camera positioning mutually exclusive. Lock the existing directory
+# so an interrupted run never leaves behind a stale lock file. A view change survives an interrupted setup.
+if [ "$MODE" != check ]; then
+  exec 8<"$DATA_DIR/config" || stop_now "cannot open the installation's configuration directory"
+  flock -n 8 || stop_now "this installation is already monitoring or positioning the camera"
+  if [ "$MODE" = position ]; then
+    cd "$APP" || stop_now "cannot find the verified application"
+    exec env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src "$RT_PY" -m sentinel.ptz "$DATA_DIR/config"
+    stop_now "could not start manual positioning"
+  fi
+  if [ -e "$DATA_DIR/config/ptz-position-pending" ] || [ -L "$DATA_DIR/config/ptz-position-pending" ]; then
+    stop_now "confirm the original camera view with bash start.sh --position before starting monitoring"
+  fi
+fi
 
 # ---- what this launch starts: what the configuration enables, as the runtime itself reads the file ----
 cd "$APP" || stop_now "the package's application tree is not at $APP"

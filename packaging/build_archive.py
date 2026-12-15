@@ -716,6 +716,20 @@ PACKAGE_FILES_CHANGED = {
     "lib/hostprep.py": "removed (beta.2 O2): the accepted launcher's list of programs closed by name, and the refusal "
                        "while one of them ran, are no longer part of any launch",
 }
+_TRACK_ONCE = ("beta.2: after confirmation, use the continuous measured ByteTrack association, suppress repeated "
+               "face comparisons and revoke the name on a continuity break")
+_TRACK_TEST = "synthetic overlap, crossing, interruption and enrollment-change tests only. Live retest pending"
+for _component in ("demo_runtime", "runtime", "status_page", "identity/continuity", "identity/retention",
+                   "identity/legacy_deepface", "identity/worker", "identity/window_stage"):
+    _filename = "src/sentinel/" + _component + ".py"
+    _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED.get(_filename, ("", ""))
+    CHANGED_SINCE_ACCEPTED[_filename] = ((_old_reason + ". " if _old_reason else "") + _TRACK_ONCE,
+                                        (_old_tests + ". " if _old_tests else "") + _TRACK_TEST)
+CHANGED_SINCE_ACCEPTED["src/sentinel/ptz.py"] = (
+    "new file: experimental manual camera positioning outside a monitoring session",
+    "a synthetic ONVIF device and loopback dashboard tests only. Physical movement has not been tested")
+PACKAGE_FILES_CHANGED["start.sh"] += ". Also manual positioning with a lock and a framing check"
+PACKAGE_FILES_CHANGED["QUICKSTART.md"] += ". Also manual positioning and continuous recognition behavior"
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]
