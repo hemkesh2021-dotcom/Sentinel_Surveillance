@@ -629,6 +629,15 @@ DURABLE_QUEUE = ("src/sentinel/incidents/recovery.py", "src/sentinel/storage/spo
 # beta.2 S3: the zones as the dashboard shows them (made in zone_overlay.py, kept in demo_runtime.py, served by
 # status_page.py and drawn by dashboard.js, named above); the stylesheet differs from the accepted one for the first time
 ZONE_VIEW = ("src/sentinel/web/dashboard.css",)
+# Every application file that differs from the accepted commit, by name: the list the package must disclose. It is
+# written here by hand, group by group, and test_the_package_ships_the_corrected_guard_and_names_it_as_changed checks
+# it three ways: against git (what really differs from the accepted commit), against the builder's own table, and
+# against the package's VERSION. A test elsewhere that states how many files changed takes the number from this list
+# (the launcher's offline check), never from the package's own claim and never as a figure of its own.
+CHANGED_APPLICATION_FILES = tuple(sorted([
+    GUARD, *ROUTE, VERSION_FILE, PAGE_SCRIPT, *NOTIFY, *ZONE_TIMING, *ZONE_DIAGNOSTIC, *ZONE_ENTRIES, *DETECTOR_HEALTH,
+    *RECORDING_HEALTH, *OVERLAP, *RAW_CAPTURES, *ROW_ORDER, *REVOCATION, *UPGRADE_BACKUP, *ZONE_VIEW, *DURABLE_QUEUE,
+    "src/sentinel/config.py"]))
 NEW_PACKAGE_FILES: tuple = ("lib/launch_gate.py",  # since revision 9: the read-only reading of the guard's start conditions
                             "manifest/profiles.json", "prepare-headless.sh")  # beta.2 O2: lighter profiles; headless step
 REMOVED_PACKAGE_FILES: tuple = ("lib/hostprep.py",)  # beta.2 O2: the list of programs closed by name
@@ -669,10 +678,8 @@ def test_the_package_ships_the_corrected_guard_and_names_it_as_changed() -> None
     assert b"PR_SET_CHILD_SUBREAPER" in packaged and b"llama_server_unresolved" in packaged
     assert b"backend.kill(pid, signum)" in accepted and b"backend.kill(" not in packaged  # the cleanup by name is gone
     version = members["VERSION"].decode().splitlines()
-    changed = sorted([GUARD, *ROUTE, VERSION_FILE, PAGE_SCRIPT, *NOTIFY, *ZONE_TIMING, *ZONE_DIAGNOSTIC, *ZONE_ENTRIES,
-                      *DETECTOR_HEALTH, *RECORDING_HEALTH, *OVERLAP, *RAW_CAPTURES, *ROW_ORDER, *REVOCATION,
-                      *UPGRADE_BACKUP, *ZONE_VIEW, *DURABLE_QUEUE, "src/sentinel/config.py"])
-    assert sorted(build.CHANGED_SINCE_ACCEPTED) == changed and len(changed) == 34
+    changed = list(CHANGED_APPLICATION_FILES)
+    assert sorted(build.CHANGED_SINCE_ACCEPTED) == changed and len(changed) == 34 == len(set(changed))
     mark = build.modification_mark({path: sha256(members[f"app/{path}"]) for path in changed})
     assert name == f"sentinel-personal-beta-949da67-mod{mark[:7]}-r0-worktree" and version[0] == name
     assert f"accepted_code_commit={build.ACCEPTED}" in version and f"modification_mark={mark}" in version

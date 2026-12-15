@@ -480,6 +480,10 @@ def sha(text: str) -> str:
     return hashlib.sha256(text.encode()).hexdigest()
 
 
+def sha256_of(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
 # ---------------------------------------------------------------- the offline check
 
 def test_the_offline_check_passes_without_credentials_sudo_camera_or_model(launch: Launch) -> None:
@@ -488,8 +492,23 @@ def test_the_offline_check_passes_without_credentials_sudo_camera_or_model(launc
     assert "admission_check=as_expected" in result.stdout and "command_line_check=run: rtsp_url_missing" in result.stdout
     assert "BETA_CHECK=passed (no credentials asked, no sudo, the camera was not opened, no model was loaded)" in result.stdout
     assert re.search(r"^package=sentinel-personal-beta-949da67-mod[0-9a-f]{7}-r0-worktree$", result.stdout, re.M)
-    assert re.search(r"^application=the accepted code with 32 file\(s\) changed or added after acceptance \(below\); "
-                     r"this is NOT the unchanged accepted build$", result.stdout, re.M)
+    # How many application files changed is taken from the list that the package review verifies against git
+    # (test_beta_install_review.CHANGED_APPLICATION_FILES), not from a figure kept here: this assertion said 32
+    # after the list had grown to 34. The installed package must also name exactly those files as changed, each
+    # with the accepted checksum (or "absent") and the packaged one, and say what it is not.
+    if str(Path(__file__).parent) not in sys.path:  # the review's module, beside this one
+        sys.path.insert(0, str(Path(__file__).parent))
+    from test_beta_install_review import CHANGED_APPLICATION_FILES
+
+    assert re.search(rf"^application=the accepted code with {len(CHANGED_APPLICATION_FILES)} file\(s\) changed or added "
+                     r"after acceptance \(below\); this is NOT the unchanged accepted build$", result.stdout, re.M)
+    version = (launch.installed / "VERSION").read_text().splitlines()
+    named = [re.fullmatch(r"changed_file=app/(\S+) accepted_sha256=(?:[0-9a-f]{64}|absent \(a new file\)) "
+                          r"packaged_sha256=([0-9a-f]{64})", line) for line in version
+             if line.startswith("changed_file=app/")]
+    assert all(named) and sorted(match.group(1) for match in named) == list(CHANGED_APPLICATION_FILES)
+    for match in named:  # ... and the checksum it states is the installed file's own
+        assert sha256_of(launch.installed / "app" / match.group(1)) == match.group(2), match.group(1)
     assert "BETA_CHECK_ROUTE" not in result.stdout and "artifact_verification" not in result.stdout  # the default path
     assert launch.observations() == [] and not (launch.tmp / "runtime.json").exists()  # nothing was launched or recorded
     assert not any(call.startswith("sudo") for call in launch.calls())
