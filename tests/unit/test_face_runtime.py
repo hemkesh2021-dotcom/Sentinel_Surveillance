@@ -1807,6 +1807,10 @@ def test_route_b_accepts_retention_and_its_face_entry_stays_the_guards_exact_one
     plain.database.close()
     assembly, _ = start(face_setup, capture=MAIN, backend_class=WindowBackend, face_extra={"retention": True})
     assert assembly.startup["face"] == face and assembly.startup["identity_retention"] == RETENTION_NUMBERS
+    from sentinel.status_page import _retention_paragraph
+    policy = assembly.runtime.snapshot()["components"]["face"]["policy"]
+    explanation = _retention_paragraph(policy["retention"], policy)
+    assert "ByteTrack" in explanation and "at most 5 min" not in explanation
     assembly.database.close()
 
 

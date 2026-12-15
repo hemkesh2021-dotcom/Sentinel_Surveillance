@@ -166,8 +166,11 @@ class ContinuityMonitor:
                 if side:
                     self._sides[pair] = side
                 overlap = iou(a.box, b.box)
-                if self._require_measurements and overlap >= 0.90:
-                    # Near-coincident detections cannot support a biometric carry across a crossing.
+                if (self._require_measurements and overlap >= 0.90
+                        and (a.key not in previous or b.key not in previous
+                             or iou(previous[a.key], previous[b.key]) < 0.90)):
+                    # Drop carry on entering near-coincidence. Stable overlap must still allow
+                    # fresh, unambiguous faces to earn the name. A swap below still breaks it.
                     causes.setdefault(a.key, Cause.CROSSING)
                     causes.setdefault(b.key, Cause.CROSSING)
                 if overlap < policy.overlap_iou:

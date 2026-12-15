@@ -1822,6 +1822,11 @@ def _retention_paragraph(retention: Mapping[str, Any] | None, policy: Mapping[st
     """Part 28: the track-retention rule, explained apart from raw face recognition, with its limitation stated."""
     if retention is None:
         return ""
+    if policy.get("track_once") is True:
+        return ("<p><strong>ByteTrack · experimental.</strong> After a confirmed match, "
+                "the name follows the continuously measured person without repeated face comparisons. "
+                "Other people can still be recognized. A lost or ambiguous track, a stream change or a "
+                "change to enrollment clears the association. A fresh match is required to show it again.</p>")
     seconds = retention.get("max_since_match_s")
     minutes = _number(seconds / 60) if isinstance(seconds, (int, float)) and not isinstance(seconds, bool) else None
     width = retention.get("min_face_width_fraction")

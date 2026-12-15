@@ -46,6 +46,7 @@ from typing import Any
 from ..contracts import FrameRef, TrackKey, TrackObservation
 from ..media.clock import NS_PER_SECOND, Clock
 from .comparison import ComparisonOutcome, Disposition, FullScaleComparator, comparison_targets
+from .window_stage import DEFAULT_MAX_WINDOWS
 
 LATENCIES_KEPT = 600
 COMPARISON_OUTBOX = 32  # outcomes waiting for the loop (it takes them every step)
@@ -145,7 +146,6 @@ class FaceWorker:
             try:
                 # Keep neighbouring crops for edge suppression. A tracked face cut by an unresolved
                 # person's crop otherwise blocks its clear neighbour as an unexplained detection.
-                from .window_stage import DEFAULT_MAX_WINDOWS
                 cover = persons if len(persons) <= DEFAULT_MAX_WINDOWS else targets
                 part = self._prepare(frame, cover, image)
                 if tracked:

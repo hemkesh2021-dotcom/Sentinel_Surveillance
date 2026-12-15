@@ -839,3 +839,15 @@ def test_track_once_cannot_bridge_a_capture_pause_or_revocation():
     room.frame((1, SEAT))
     assert room.person(1).association is None
     assert room.person(1).identity_id is None
+
+
+def test_track_once_stable_heavy_body_overlap_still_allows_exclusively_owned_faces():
+    from dataclasses import replace
+    room = Room(retention=replace(POLICY, track_once=True))
+    # Wide, overlapping person boxes, but the face stays exclusively in A's head region.
+    people = ((1, (10., 40., 580., 460.)), (2, (36., 40., 606., 460.)))
+    head = NormalizedBox(x1=11/640, x2=35/640, y1=0.12, y2=0.20)
+    room.frames(3, *people, face=MATCH, faces_at=head)
+    assert room.person(1).association.identity_id == ENROLLED
+    assert room.person(2).association is None
+    assert room.person(2).identity_id is None

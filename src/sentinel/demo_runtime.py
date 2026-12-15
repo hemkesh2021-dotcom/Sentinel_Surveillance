@@ -1578,6 +1578,7 @@ class DemoRuntime:
             "identities_enrolled": self._face.identities,
             # D95: the rule the page explains, as configured (numbers only; nothing here changes it)
             "policy": {"confirmations": self._config.identity.confirmations,
+                       **({"track_once": True} if self._face.retention and self._face.retention.track_once else {}),
                        "vote_ttl_s": self._config.identity.vote_ttl_s,
                        "fresh_window_s": self._config.identity.face_result_max_age_s,
                        **({"continuity": self._face.continuity.numbers()} if self._face.continuity is not None
