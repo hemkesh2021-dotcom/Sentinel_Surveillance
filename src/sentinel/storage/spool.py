@@ -461,8 +461,9 @@ class ObservationSpool:
     # ------------------------------------------------------------ intake
 
     def put(self, signal: IncidentSignal, seq: int) -> PutOutcome:
-        """Commit ``signal`` as arrival ``seq`` (greater than every earlier one). Raises ``SpoolRefused``; then
-        nothing was written and nothing queued changed."""
+        """Commit ``signal`` under its arrival number ``seq`` (the owner's: unique, and the order rows are read back
+        in; an observation that waited in memory first is committed later under the number it arrived with). Raises
+        ``SpoolRefused``; then nothing was written and nothing queued changed."""
         self._admit()
         text = signal.model_dump_json()
         digest = digest_of(text)

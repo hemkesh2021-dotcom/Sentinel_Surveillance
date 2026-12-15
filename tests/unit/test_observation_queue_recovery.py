@@ -503,6 +503,33 @@ def test_a_launch_that_ends_before_its_starting_line_still_says_what_it_recorded
     assert cli.earlier_runs_sentence(None) is None
 
 
+def test_the_command_says_it_when_a_start_is_interrupted_after_the_recovery(tmp_path, monkeypatch, capsys) -> None:
+    """The same through ``sentinel run`` itself: interrupted after the recovery, it ends with exit 130 and says, on
+    its error stream, what it had recorded for earlier runs."""
+    from test_demo_runtime import ThreadedSource, fake_devices, free_port
+
+    from sentinel import demo_runtime
+    from sentinel.cli import main
+
+    left_waiting(tmp_path, A, [*visit(1, 40)])
+    record_of_launch(tmp_path / NEW, "monitoring")
+    config = tmp_path / "config.yaml"
+    config.write_text("config_version: 1\ncamera: {id: cam-1}\n")
+
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(demo_runtime, "DemoRuntime", interrupted)
+    code = main(["run", str(config), "--data-dir", str(tmp_path / NEW / "db"), "--engine", "x",
+                 "--status-port", str(free_port()), "--earlier-runs", str(tmp_path)],
+                devices=fake_devices(ThreadedSource()))
+    said = capsys.readouterr().err
+    assert code == 130 and "run: interrupted during startup" in said
+    assert (f"run: 2 rule observation(s) that earlier runs had left waiting were recorded into those runs' own "
+            f"records at this start ({A}: 2 recorded, 0 found already recorded)") in said
+    assert not (tmp_path / NEW / "db" / QUEUE).exists()  # the interrupted start's own empty queue is gone
+
+
 def test_a_database_held_exclusively_by_another_program_does_not_hold_the_start(tmp_path) -> None:
     """Review (run isolation): the budget did not cover opening an earlier run's database. A program that holds it
     exclusively (not Sentinel's writer lock: a tool with its own) made each of the open's statements wait the
