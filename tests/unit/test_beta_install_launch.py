@@ -19,6 +19,7 @@ A pass here says the launcher's own logic behaves as written with stand-ins. It 
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -496,6 +497,152 @@ def test_camera_moved_requires_alignment_before_opening_the_camera(launch: Launc
 def test_positioning_cannot_be_entered_by_a_package_check(launch: Launch) -> None:
     result = launch.run("start.sh", "--check", "--position", package=launch.installed)
     assert result.returncode == 2 and not launch.observations()
+
+
+# ---------------------------------------------------------------- the installation's lock (beta.2 owner trial)
+
+LOCKED = "this installation is already monitoring or positioning the camera"
+# One more use of the stand-in interpreter: positioning (`-m sentinel.ptz <the installation's configuration folder>`).
+# It records where it runs, what it was given and whether the launcher's lock descriptor reached it, then stays until
+# the test ends it, as the real program stays while the operator positions the camera. No device, no network.
+POSITIONING = r'''if [ "$1" = -m ] && [ "$2" = sentinel.ptz ]; then
+  { printf '%s\n' "cwd=$PWD" "pythonpath=$PYTHONPATH" "folder=$3" "arguments=$#"
+    [ ! -e "/proc/$$/fd/8" ] || echo "lock_descriptor=open"; } > "$FIXTURE/position.txt.tmp"
+  mv "$FIXTURE/position.txt.tmp" "$FIXTURE/position.txt"
+  while [ ! -e "$FIXTURE/position.end" ]; do sleep 0.05; done
+  exit 0
+fi
+'''
+
+
+def with_positioning_stand_in(launch: Launch) -> None:
+    shebang, rest = INTERPRETER.split("\n", 1)
+    launch.script(launch.prefix / "venv/bin/python", f"{shebang}\n{POSITIONING}{rest}")
+
+
+def lock_free(launch: Launch) -> bool:
+    """Whether a launcher of this installation could take its lock now (taken as start.sh takes it, and given back)."""
+    descriptor = os.open(launch.data, os.O_RDONLY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    finally:
+        os.close(descriptor)
+    return True
+
+
+def test_neither_monitoring_nor_positioning_starts_while_this_installations_lock_is_held(launch: Launch) -> None:
+    with_positioning_stand_in(launch)
+    assert lock_free(launch)
+    held = os.open(launch.data, os.O_RDONLY)  # as a launcher that is monitoring or positioning holds it
+    try:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        monitoring = launch.run("start.sh", package=launch.installed, stdin="START\n")
+        assert monitoring.returncode != 0 and LOCKED in monitoring.stdout, said(monitoring)
+        positioning = launch.run("start.sh", "--position", package=launch.installed)
+        assert positioning.returncode != 0 and LOCKED in positioning.stdout, said(positioning)
+        assert not (launch.tmp / "position.txt").exists()  # the positioning program was never started
+        assert launch.observations() == [] and not (launch.tmp / "runtime.json").exists()
+        assert not os.path.lexists(launch.data / "config" / "ptz-position-pending")
+        checked = launch.check()  # the offline check opens no camera, moves nothing and takes no lock
+        assert checked.returncode == 0 and LOCKED not in checked.stdout, said(checked)
+    finally:
+        os.close(held)
+    assert lock_free(launch)
+
+
+def test_positioning_keeps_this_installations_lock_until_it_ends(launch: Launch) -> None:
+    with_positioning_stand_in(launch)
+    position = subprocess.Popen(["bash", str(launch.installed / "start.sh"), "--position"], env=launch.env,
+                                cwd=launch.tmp, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True)
+    try:
+        deadline = time.monotonic() + 60
+        while not (launch.tmp / "position.txt").exists() and position.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.05)
+        assert (launch.tmp / "position.txt").exists(), position.communicate(timeout=30)[0]
+        given = dict(line.split("=", 1) for line in (launch.tmp / "position.txt").read_text().splitlines())
+        # the verified application of this installation, its configuration folder and nothing else
+        assert os.path.realpath(given["cwd"]) == os.path.realpath(launch.installed / "app")
+        assert given["pythonpath"] == "src" and given["arguments"] == "3"
+        assert os.path.realpath(given["folder"]) == os.path.realpath(launch.data / "config")
+        assert given.get("lock_descriptor") == "open"  # the launcher became this program: the lock is its own now
+        assert not lock_free(launch)
+        monitoring = launch.run("start.sh", package=launch.installed, stdin="START\n")
+        assert monitoring.returncode != 0 and LOCKED in monitoring.stdout, said(monitoring)
+        again = launch.run("start.sh", "--position", package=launch.installed)
+        assert again.returncode != 0 and LOCKED in again.stdout, said(again)
+        assert launch.observations() == [] and not (launch.tmp / "runtime.json").exists()
+        assert not lock_free(launch)  # refusing the two changed nothing
+    finally:
+        (launch.tmp / "position.end").write_text("")
+        output = position.communicate(timeout=30)[0]
+    assert position.returncode == 0, output
+    assert lock_free(launch)  # given back with the program's end, with no file left to remove
+
+
+def test_a_run_keeps_this_installations_lock_from_its_prompts_to_its_end(launch: Launch) -> None:
+    with_positioning_stand_in(launch)
+    terminal = Terminal(launch)
+    to_the_start_prompt(terminal)
+    assert not lock_free(launch)  # from before the camera's address is asked for
+    terminal.type("START")
+    assert terminal.wait_for(r"Features this run started with:", 30), terminal.text()
+    assert (launch.tmp / "runtime.json").exists() and not lock_free(launch)
+    positioning = launch.run("start.sh", "--position", package=launch.installed)
+    assert positioning.returncode != 0 and LOCKED in positioning.stdout, said(positioning)
+    assert not (launch.tmp / "position.txt").exists()  # nothing that could move the camera was started
+    second = launch.run("start.sh", package=launch.installed, stdin="START\n")
+    assert second.returncode != 0 and LOCKED in second.stdout, said(second)
+    assert len(launch.observations()) == 1 and not lock_free(launch)
+    terminal.interrupt()
+    assert terminal.finish() == 0, terminal.text()
+    assert lock_free(launch)  # nothing the run started keeps it after the launcher has ended
+    assert len(launch.observations()) == 1
+
+
+# What the dashboard's zone editor does when the tester presses Save, as the installed runtime does it (config.py's
+# save_zones on this installation's configuration): every zone kept as it is, and one new zone drawn.
+SAVE_ZONES = r'''import sys
+from sentinel.config import load_with_zones, save_zones, zones_digest
+path = sys.argv[1]
+zones = load_with_zones(path).config.zones
+entries = [{"zone_id": zone.zone_id, "from": zone.zone_id} for zone in zones]
+entries.append({"zone_id": "Doorway", "from": None, "polygon": [[0.2, 0.2], [0.8, 0.2], [0.8, 0.8], [0.2, 0.8]]})
+print(save_zones(path, zones_digest(zones), entries, saved_utc="2026-12-16T00:00:00Z")["state"])
+'''
+
+
+def test_a_runs_lock_does_not_keep_its_runtime_from_saving_zones(launch: Launch) -> None:
+    """Found by the packaged zone-editor journey in a browser, shown here without one. The zone editor saves the next
+    launch's zones under an exclusive lock on the configuration's folder (config.save_zones: one writer at a time,
+    across runtimes), and waits for it. The launcher's own lock, new with manual positioning, was taken on that same
+    folder and held for the whole run: every Save on the dashboard of a packaged run then waited until the run
+    ended, and the page said "No answer from the device". The two locks are different objects now."""
+    (launch.data / "config").chmod(0o700)  # as install.sh makes it (this fixture's folder is revision 9's, made by hand)
+    terminal = Terminal(launch)
+    to_the_start_prompt(terminal)
+    assert not lock_free(launch)  # the run's lock is held: from here to the end of the run
+    try:
+        saved = subprocess.run([sys.executable, "-B", "-c", SAVE_ZONES, str(launch.data / "config/live.yaml")],
+                               cwd=launch.installed / "app", env={"PYTHONPATH": "src", "PATH": "/usr/bin:/bin"},
+                               capture_output=True, text=True, timeout=20)
+    except subprocess.TimeoutExpired:
+        raise AssertionError("saving zones waited for the run's lock (no answer in 20 s)") from None
+    finally:
+        terminal.type("")  # Enter at the START prompt: the camera is not opened
+        terminal.finish()
+    assert saved.returncode == 0 and saved.stdout.split() == ["saved"], said(saved)
+    assert "Doorway" in (launch.data / "config/live.zones.json").read_text() and lock_free(launch)
+
+
+def test_a_dangling_link_as_the_pending_mark_still_refuses_monitoring(launch: Launch) -> None:
+    (launch.data / "config" / "ptz-position-pending").symlink_to(launch.tmp / "nowhere")
+    result = launch.run("start.sh", package=launch.installed, stdin="START\n")
+    assert result.returncode != 0 and "--position" in result.stdout, said(result)
+    assert launch.observations() == [] and not (launch.tmp / "runtime.json").exists()
+    assert lock_free(launch)  # the refusal gave the lock back
 
 
 def test_the_offline_check_passes_without_credentials_sudo_camera_or_model(launch: Launch) -> None:

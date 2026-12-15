@@ -99,8 +99,10 @@ beta_local_env "$PKG"
 
 # Keep this installation's monitoring and camera positioning mutually exclusive. Lock the existing directory
 # so an interrupted run never leaves behind a stale lock file. A view change survives an interrupted setup.
+# The data directory itself, never its config folder: the runtime saves the dashboard's zones under its own
+# exclusive lock on that folder (config.save_zones) and would wait for this launcher's lock until the run ended.
 if [ "$MODE" != check ]; then
-  exec 8<"$DATA_DIR/config" || stop_now "cannot open the installation's configuration directory"
+  exec 8<"$DATA_DIR" || stop_now "cannot open the installation's data directory"
   flock -n 8 || stop_now "this installation is already monitoring or positioning the camera"
   if [ "$MODE" = position ]; then
     cd "$APP" || stop_now "cannot find the verified application"
