@@ -32,8 +32,19 @@ here: a signal carries none (identifiers, times, numbers and the rule's own sent
   leaves no file: a launch that never lost a write leaves nothing of this behind.
 - **Refusals change nothing already queued.** ``put`` raises ``SpoolRefused`` with a fixed reason and the caller
   falls back to its bounded memory. After a failure the file is not tried again for ``retry_s``.
-- **Never repaired, never overwritten.** A file that is not this queue's, is damaged, was written by another format,
-  or belongs to another run is left exactly as it is (``SpoolUnusable``, with a fixed label).
+- **What is owed is kept until a write commits it.** A removal (or the mark of a kept row) whose write failed, or
+  was not attempted while the log was over its bound, is remembered in memory and made with the next write here; it
+  is forgotten only once that write committed. A restart finds such a row and its record, the same observation.
+- **A row this build cannot read is not judged.** Its text does not match its digest, or is not a signal this build
+  reads (another build may have written it): it is set aside for this process, counted, and the file is not
+  changed, so a build that can read it still finds it waiting.
+- **Tied to its database, not only to its folder.** The queue keeps the ID of one observation its database holds
+  (``witness``). A database that does not hold it is another one (deleted and made again, or replaced): the queue
+  is not replayed into it.
+- **Never repaired, never overwritten, judged read only.** A file at the queue's place is examined through a
+  read-only connection first (``examine``). One that is not this queue's, is damaged, was written by another
+  format, belongs to another run or was filled for another database is never opened for writing: it, and its log,
+  stay byte for byte (``SpoolUnusable``, with a fixed label). A file that holds nothing at all is no one's data.
 
 Standard library only.
 """
@@ -77,8 +88,9 @@ REFUSED_READ_ONLY, REFUSED_WAIT = "volume_read_only", "waiting_to_retry"
 BOUNDS = (REFUSED_FULL, REFUSED_LOG, REFUSED_RESERVE, REFUSED_READ_ONLY)  # refusals by a bound, not by a failure
 CHECK_S = 5.0  # how often the file's own small write check runs while something is owed or in doubt
 # why a file is not used (fixed labels)
-NOT_A_FILE, NOT_THIS_QUEUE, OTHER_FORMAT, DAMAGED_FILE, OTHER_RUN = (
-    "not_a_plain_file", "not_an_observation_queue", "written_by_another_format", "damaged", "belongs_to_another_run")
+NOT_A_FILE, NOT_THIS_QUEUE, OTHER_FORMAT, DAMAGED_FILE, OTHER_RUN, OTHER_STORE = (
+    "not_a_plain_file", "not_an_observation_queue", "written_by_another_format", "damaged", "belongs_to_another_run",
+    "filled_for_another_database")
 
 
 # the operator's words for each label (the dashboard's and the launcher's)
@@ -94,6 +106,8 @@ REASON_TEXT = {
     OTHER_FORMAT: "the file at its place was written by another Sentinel version",
     DAMAGED_FILE: "the file at its place is damaged",
     OTHER_RUN: "the file at its place belongs to another run",
+    OTHER_STORE: "the file at its place was filled for another incident database (this one does not hold what that "
+                 "one recorded)",
     CONFLICT_WITH_STORE: "its ID is already recorded with other content",
     DAMAGED: "its row could not be read",
 }
@@ -255,7 +269,13 @@ class ObservationSpool:
         self._held = connection.execute(f"SELECT count(*) FROM pending WHERE state = '{HELD}'").fetchone()[0]
         self.last_seq: int = connection.execute("SELECT coalesce(max(seq), 0) FROM pending").fetchone()[0]
         self.found_at_open = self._pending  # rows an earlier process of this run left: recorded first, in order
-        self._deferred: set[int] = set()  # recorded, their removal not yet committed here (a failed or paused write)
+        # What is owed to the file, kept until a write commits it: removals of recorded rows, marks of kept rows, and
+        # (once per process) the witness, an observation the database is known to hold
+        self._deferred: set[int] = set()
+        self._owed_holds: dict[int, str] = {}
+        self._owed_witness: str | None = None
+        self._witnessed = False
+        self._set_aside: dict[int, str] = {}  # rows this build cannot read: in memory only, the file unchanged
         self._full = False
         self._problem: str | None = None  # why the latest write was refused or failed; None once one committed
         self._retry_at_ns = 0
@@ -269,27 +289,78 @@ class ObservationSpool:
     # ------------------------------------------------------------ opening
 
     @classmethod
-    def open(cls, path: str | os.PathLike[str], *, run: str, clock: Clock, policy: SpoolPolicy | None = None,
-             parameters: Mapping[str, str] | None = None, create: bool = True,
-             statvfs: Callable[[Path], Any] = os.statvfs) -> ObservationSpool:
-        """Open ``run``'s queue at ``path`` (the caller holds the incident database's writer lock). ``create``: make
-        it when there is none (0600); otherwise ``FileNotFoundError``. ``parameters``: what the owner records about
-        itself (``set_parameters``). Raises ``SpoolUnusable`` for a file that is not this run's usable queue: it is
-        left exactly as it was."""
+    def examine(cls, path: str | os.PathLike[str], run: str,
+                store_holds: Callable[[str], bool] | None = None) -> str | None:
+        """Judge the file at ``path`` without changing it, its log, or anything beside it: None when it is ``run``'s
+        usable queue, else why not (a fixed label, or ``unavailable:<cause>``). ``FileNotFoundError``: nothing is
+        there (no file, or a file that holds nothing at all). ``store_holds``: whether the incident database holds
+        an observation ID; with it, a queue whose witness that database does not hold is another database's."""
         path = Path(path)
-        policy = policy or SpoolPolicy()
-        new = False
         try:
             info = os.lstat(path)
         except FileNotFoundError:
+            raise
+        except OSError as exc:
+            return f"unavailable:{cause_of(exc)}"
+        if not stat.S_ISREG(info.st_mode):  # a link or anything else in its place is never followed
+            return NOT_A_FILE
+        if info.st_size == 0:
+            raise FileNotFoundError(path)
+        # read only: through the log when one is there (a run that stopped abruptly), and otherwise as a file that
+        # cannot change, which creates nothing beside it
+        logged = os.path.exists(f"{path}-wal")
+        try:
+            connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro" + ("" if logged else "&immutable=1"),
+                                         uri=True, isolation_level=None)
+        except (sqlite3.Error, OSError) as exc:
+            return f"unavailable:{cause_of(exc)}"
+        blank = False
+        try:
+            connection.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+            blank = cls._blank(connection)
+            if not blank:
+                cls._verify(connection, run)
+                witness = connection.execute("SELECT value FROM meta WHERE key = 'witness'").fetchone()
+                if witness is not None and store_holds is not None and not store_holds(witness[0]):
+                    return OTHER_STORE
+        except SpoolUnusable as exc:
+            return exc.label
+        except sqlite3.DatabaseError as exc:
+            return DAMAGED_FILE if type(exc) is sqlite3.DatabaseError else f"unavailable:{cause_of(exc)}"
+        except OSError as exc:
+            return f"unavailable:{cause_of(exc)}"
+        finally:
+            try:
+                connection.close()
+            except sqlite3.Error:
+                pass
+        if blank:
+            raise FileNotFoundError(path)
+        return None
+
+    @classmethod
+    def open(cls, path: str | os.PathLike[str], *, run: str, clock: Clock, policy: SpoolPolicy | None = None,
+             parameters: Mapping[str, str] | None = None, create: bool = True,
+             statvfs: Callable[[Path], Any] = os.statvfs,
+             store_holds: Callable[[str], bool] | None = None) -> ObservationSpool:
+        """Open ``run``'s queue at ``path`` (the caller holds the incident database's writer lock). ``create``: make
+        it when nothing is there (0600; a file that holds nothing at all becomes it); otherwise
+        ``FileNotFoundError``. ``parameters``: what the owner records about itself (``set_parameters``).
+        ``store_holds``: see ``examine``. Raises ``SpoolUnusable`` for a file that is not this run's usable queue:
+        it was judged read only and is left exactly as it was."""
+        path = Path(path)
+        policy = policy or SpoolPolicy()
+        try:
+            label = cls.examine(path, run, store_holds)
+        except FileNotFoundError:
             if not create:
                 raise
-            new = True
-        except OSError as exc:
-            raise SpoolUnusable(f"unavailable:{cause_of(exc)}") from None
+            blank = True
         else:
-            if not stat.S_ISREG(info.st_mode):  # a link or anything else in its place is never followed or replaced
-                raise SpoolUnusable(NOT_A_FILE)
+            if label is not None:
+                raise SpoolUnusable(label)
+            blank = False
+        new = blank and not os.path.lexists(path)
         connection = None
         try:
             if new:
@@ -298,16 +369,13 @@ class ObservationSpool:
                                          check_same_thread=False)
             connection.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
             connection.execute("PRAGMA foreign_keys = ON")
-            # A file that holds nothing (no bytes, or an SQLite header and no table: a creation that never
-            # committed) is no one's data: it becomes the queue. Anything else must be this run's queue already.
-            blank = new or cls._blank(connection)
             if blank:
                 connection.execute(f"PRAGMA page_size = {PAGE_BYTES}")
                 connection.execute("PRAGMA auto_vacuum = INCREMENTAL")  # before the first table: emptied pages return
                 if connection.execute("PRAGMA auto_vacuum").fetchone()[0] != 2:  # a header was already written
                     connection.execute("VACUUM")
             else:
-                cls._verify(connection, run)
+                cls._verify(connection, run, thorough=False)  # still the file that was examined
             mode = connection.execute("PRAGMA journal_mode = WAL").fetchone()[0]
             if mode.lower() != "wal":
                 raise SpoolUnusable("unavailable:wal_mode_refused")
@@ -362,13 +430,13 @@ class ObservationSpool:
                 and connection.execute("SELECT count(*) FROM sqlite_master").fetchone()[0] == 0)
 
     @staticmethod
-    def _verify(connection: sqlite3.Connection, run: str) -> None:
-        """An existing file: this queue's format, undamaged, and this run's. Read only: nothing is changed."""
+    def _verify(connection: sqlite3.Connection, run: str, *, thorough: bool = True) -> None:
+        """An existing file: this queue's format, undamaged (``thorough``), and this run's. Reads only."""
         if connection.execute("PRAGMA application_id").fetchone()[0] != APPLICATION_ID:
             raise SpoolUnusable(NOT_THIS_QUEUE)
         if connection.execute("PRAGMA user_version").fetchone()[0] != FORMAT:
             raise SpoolUnusable(OTHER_FORMAT)
-        if connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
+        if thorough and connection.execute("PRAGMA quick_check").fetchone()[0] != "ok":
             raise SpoolUnusable(DAMAGED_FILE)
         row = connection.execute("SELECT value FROM meta WHERE key = 'run'").fetchone()
         if row is None or row[0] != run:
@@ -400,7 +468,7 @@ class ObservationSpool:
         digest = digest_of(text)
         try:
             self._c.execute("BEGIN IMMEDIATE")
-            self._apply_deferred()
+            self._apply_owed()
             known = self._c.execute("SELECT digest, state FROM pending WHERE observation_id = ?",
                                     (signal.observation_id,)).fetchone()
             if known is None:
@@ -413,6 +481,7 @@ class ObservationSpool:
         except (sqlite3.Error, OSError) as exc:
             self._rollback()
             raise SpoolRefused(self._failed(exc)) from None
+        self._owed_done()
         self._committed()
         if known is not None:  # a kept row is never recorded: an arrival under its ID is refused, never absorbed
             return PutOutcome.IDENTICAL if known[0] == digest and known[1] == PENDING else PutOutcome.CONFLICT
@@ -447,6 +516,8 @@ class ObservationSpool:
 
     def _bound_reached(self) -> str | None:
         """Which of the queue's bounds refuses a new row now, or None."""
+        if self._full and not self._pending and not self._deferred:
+            self._full = False  # nothing waits whose removal would make room: the next insert finds out
         if self._full:
             return REFUSED_FULL
         if self._volume_refuses():
@@ -460,7 +531,7 @@ class ObservationSpool:
         failure of this file since which nothing was written to it. One small commit (the remembered removals, and
         one row of its own notes rewritten with the value it has) finds a file that works again without waiting for
         the next observation, which may be hours away. The loop calls it every step; mostly it does nothing."""
-        if self._closed or not (self._deferred or (self._problem or "").startswith("unavailable:")):
+        if self._closed or not (self._owes() or (self._problem or "").startswith("unavailable:")):
             return
         now = self._clock.monotonic_ns()
         if now < self._check_at_ns or now < self._retry_at_ns:
@@ -470,16 +541,17 @@ class ObservationSpool:
             return
         try:
             self._c.execute("BEGIN IMMEDIATE")
-            self._apply_deferred()
+            self._apply_owed()
             self._c.execute("UPDATE meta SET value = value WHERE key = 'run'")
             self._c.execute("COMMIT")
         except (sqlite3.Error, OSError) as exc:
             self._rollback()
             self._failed(exc)
             return
+        self._owed_done()
         self._committed()
         self._full = False
-        if not self._pending and not self._held:
+        if not self._pending:
             self._give_back()
 
     def _volume_refuses(self) -> bool:
@@ -530,68 +602,98 @@ class ObservationSpool:
 
     def read(self, after: int, limit: int) -> list[Queued]:
         """Up to ``limit`` waiting observations with an arrival number above ``after``, in arrival order. A row whose
-        text does not match its digest, or is not a signal this build reads, is set aside (kept, never replayed)."""
+        text does not match its digest, or is not a signal this build reads, is set aside for this process (counted
+        as kept, the file unchanged), and the reading goes on behind it."""
         found: list[Queued] = []
-        rows = self._c.execute(
-            f"SELECT seq, digest, signal FROM pending WHERE seq > ? AND state = '{PENDING}' ORDER BY seq LIMIT ?",
-            (after, limit)).fetchall()
-        for seq, digest, text in rows:
-            if seq in self._deferred:
-                continue
-            try:
-                if digest_of(text) != digest:
-                    raise ValueError("digest")
-                signal = IncidentSignal.model_validate_json(text)
-            except ValueError:
-                self.hold(seq, DAMAGED)
-                continue
-            found.append(Queued(seq, signal))
+        cursor = after
+        while len(found) < limit:
+            rows = self._c.execute(
+                f"SELECT seq, digest, signal FROM pending WHERE seq > ? AND state = '{PENDING}' ORDER BY seq LIMIT ?",
+                (cursor, limit)).fetchall()
+            if not rows:
+                break
+            for seq, digest, text in rows:
+                cursor = seq
+                if seq in self._deferred or seq in self._owed_holds or seq in self._set_aside:
+                    continue
+                try:
+                    if digest_of(text) != digest:
+                        raise ValueError("digest")
+                    signal = IncidentSignal.model_validate_json(text)
+                except ValueError:
+                    self._set_aside[seq] = DAMAGED
+                    self._pending -= 1
+                    continue
+                found.append(Queued(seq, signal))
+                if len(found) == limit:
+                    break
         return found
 
-    def acknowledge(self, seq: int) -> bool:
+    def acknowledge(self, seq: int, observation_id: str | None = None) -> bool:
         """The incident database holds arrival ``seq``: remove it. False when the removal could not be committed now;
         it is then remembered and committed with the next write here (a restart finds the row and its record, the
-        same observation: nothing is recorded twice)."""
+        same observation: nothing is recorded twice). ``observation_id``: the first one a process acknowledges is
+        kept as the queue's witness of its database."""
         self._deferred.add(seq)
         self._pending -= 1
         self._counts["acknowledged"] += 1
+        if observation_id is not None and not self._witnessed and self._owed_witness is None:
+            self._owed_witness = observation_id
+        return self._settle()
+
+    def hold(self, seq: int, problem: str) -> bool:
+        """Keep arrival ``seq`` out of the replay, for good (``problem``: a fixed label; for an ID the incident
+        database holds with other content). The row stays as it is, marked. Counted once, whatever its write does."""
+        if seq in self._owed_holds or seq in self._set_aside:
+            return False
+        self._pending -= 1
+        self._held += 1
+        self._owed_holds[seq] = problem
+        return self._settle()
+
+    def _settle(self) -> bool:
+        """Commit what is owed to the file now, unless a wait holds (after a failure, or while the log is over its
+        bound and cannot be reset). What could not be committed stays owed."""
         if self._clock.monotonic_ns() < self._retry_at_ns or not self._log_within_bound():
             return False
         try:
             self._c.execute("BEGIN IMMEDIATE")
-            self._apply_deferred()
+            self._apply_owed()
             self._c.execute("COMMIT")
         except (sqlite3.Error, OSError) as exc:
             self._rollback()
             self._failed(exc)
             return False
+        self._owed_done()
         self._committed()
         self._full = False  # rows went: there is room again
-        if not self._pending and not self._held:
+        if not self._pending:
             self._give_back()
         return True
 
-    def hold(self, seq: int, problem: str) -> bool:
-        """Keep arrival ``seq`` out of the replay, for good (``problem``: a fixed label). The row stays as it is."""
-        self._pending -= 1
-        self._held += 1
-        try:
-            self._c.execute("BEGIN IMMEDIATE")
-            self._c.execute(f"UPDATE pending SET state = '{HELD}', problem = ? WHERE seq = ?", (problem, seq))
-            self._c.execute("COMMIT")
-        except (sqlite3.Error, OSError) as exc:
-            self._rollback()
-            self._failed(exc)
-            return False
-        return True
+    def _owes(self) -> bool:
+        return bool(self._deferred or self._owed_holds or self._owed_witness)
 
-    def _apply_deferred(self) -> None:
+    def _apply_owed(self) -> None:
+        """Inside a transaction: the statements for everything owed. Nothing is forgotten here: only
+        ``_owed_done``, after the commit, does that (a failure at COMMIT rolls these statements back)."""
         if self._deferred:
             self._c.executemany("DELETE FROM pending WHERE seq = ?", [(seq,) for seq in sorted(self._deferred)])
-            self._deferred.clear()
+        if self._owed_holds:
+            self._c.executemany(f"UPDATE pending SET state = '{HELD}', problem = ? WHERE seq = ?",
+                                [(problem, seq) for seq, problem in sorted(self._owed_holds.items())])
+        if self._owed_witness is not None:
+            self._c.execute("INSERT INTO meta (key, value) VALUES ('witness', ?) ON CONFLICT (key) DO UPDATE SET "
+                            "value = excluded.value", (self._owed_witness,))
+
+    def _owed_done(self) -> None:
+        self._deferred.clear()
+        self._owed_holds.clear()
+        if self._owed_witness is not None:
+            self._owed_witness, self._witnessed = None, True
 
     def _give_back(self) -> None:
-        """An emptied queue returns its pages to the volume (they were kept for reuse while rows waited)."""
+        """A queue in which nothing waits returns its free pages to the volume (they were kept for reuse)."""
         try:
             if self._c.execute("PRAGMA page_count").fetchone()[0] > VACUUM_ABOVE_PAGES:
                 self._c.execute("PRAGMA incremental_vacuum").fetchall()
@@ -620,11 +722,13 @@ class ObservationSpool:
         return self._problem
 
     def _at_page_limit(self) -> bool:
-        """Whether "full" came from this file's own page limit (it is at it) and not from the volume."""
+        """Whether "full" came from this file's own page limit (its pages in use are at it) and not from the volume."""
         try:
-            return self._c.execute("PRAGMA page_count").fetchone()[0] >= self.policy.max_pages - 8
+            pages = self._c.execute("PRAGMA page_count").fetchone()[0]
+            free = self._c.execute("PRAGMA freelist_count").fetchone()[0]
         except sqlite3.Error:
             return False
+        return pages - free >= self.policy.max_pages - 8
 
     def _committed(self) -> None:
         self._problem = None
@@ -639,7 +743,8 @@ class ObservationSpool:
 
     @property
     def held(self) -> int:
-        return self._held
+        """Rows kept and never replayed by this process: marked so in the file, or set aside as unreadable."""
+        return self._held + len(self._set_aside)
 
     @property
     def problem(self) -> str | None:
@@ -663,7 +768,7 @@ class ObservationSpool:
         if self._problem in BOUNDS and self._clock.monotonic_ns() >= self._retry_at_ns:
             self._problem = self._bound_reached()  # a bound that no longer holds is no longer said
         return {"state": "accepting" if self._problem is None else "refusing", "problem": self._problem,
-                "pending": self._pending, "held": self._held, "found_at_open": self.found_at_open,
+                "pending": self._pending, "held": self.held, "found_at_open": self.found_at_open,
                 "volume": self._volume,
                 "data_bytes": data, "log_bytes": self.log_bytes(), "data_limit_bytes": self.policy.data_limit_bytes,
                 "log_limit_bytes": self.policy.log_limit_bytes, **self._counts}
@@ -677,10 +782,11 @@ class ObservationSpool:
         self._closed = True
         empty = False
         try:
-            if self._deferred:
+            if self._owes():
                 self._c.execute("BEGIN IMMEDIATE")
-                self._apply_deferred()
+                self._apply_owed()
                 self._c.execute("COMMIT")
+                self._owed_done()
             empty = self._c.execute("SELECT count(*) FROM pending").fetchone()[0] == 0
             self._c.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
         except (sqlite3.Error, OSError):

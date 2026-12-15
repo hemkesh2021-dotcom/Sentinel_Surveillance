@@ -190,12 +190,15 @@ _DURABLE_QUEUE = (
     "the observation waits in memory only if a slot is free and nothing waits behind memory's part, and is "
     "otherwise dropped and counted with its time, as before; nothing is protected before it is committed, or on a "
     "volume that refuses writes. A reused ID is absorbed when identical and refused when it differs; a queued row "
-    "whose ID is recorded with other content is kept and never replayed. At a start, the queues that earlier runs "
-    "of the same history left (the latest 20 records folders, within 5 s) are recorded into those runs' own "
-    "databases, under each one's writer lock and only at this build's schema, with that run's own merge window and "
-    "notification policy; nothing is delivered for them by the recovering run, no picture or enrichment is "
-    "attached, and a queue that is busy, damaged, of another format, another run's or without its database is left "
-    "exactly as it is, and said")
+    "whose ID is recorded with other content is kept and never replayed, and a row this build cannot read is passed "
+    "over with the file unchanged. The queue keeps the ID of one observation its database holds, and is not "
+    "replayed into a database that does not hold it. At a start, the queues that earlier runs of the same history "
+    "left (the latest 20 records folders whose launch record states that history and whose data directory is a "
+    "plain folder, within 5 s) are recorded into those runs' own databases, under each one's writer lock and only "
+    "at this build's schema, with that run's own merge window and notification policy; nothing is delivered for "
+    "them by the recovering run and no picture or enrichment is attached. Each queue and database is judged through "
+    "read-only connections first: one that is busy, damaged, of another format, another run's, filled for another "
+    "database or without its database is never opened for writing, stays byte for byte with its log, and is said")
 _DURABLE_QUEUE_RUN_WITH = (
     "synthetic tests on the reference device only: real SQLite write locks, real process restarts with the process "
     "ended at each point of an observation's way, injected failures of the queue's file (never a real full or "

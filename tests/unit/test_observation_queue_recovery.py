@@ -308,6 +308,7 @@ def test_the_recovery_s_time_budget_leaves_the_rest_in_order_for_the_next_start(
 def test_only_the_latest_runs_are_looked_at_and_the_rest_is_counted(tmp_path) -> None:
     for day in range(1, 25):
         record_of_launch(tmp_path / f"obs-202611{day:02d}T000000Z", "monitoring")
+        (tmp_path / f"obs-202611{day:02d}T000000Z" / "db").mkdir(exist_ok=True)
     waiting = left_waiting(tmp_path, "obs-20261101T000000Z", [*visit(1, 40)])  # the oldest of 24
     new = launch(tmp_path, NEW)
     earlier = earlier_of(new)
@@ -361,4 +362,165 @@ def test_the_starting_line_and_the_status_with_recovered_runs_fit_the_strict_evi
     assert set(face_evidence.RECOVERY_STATES) == set(recovery.STATES)
     assert set(face_evidence.QUEUE_PROBLEMS) == {
         spool.REFUSED_FULL, spool.REFUSED_LOG, spool.REFUSED_RESERVE, spool.REFUSED_READ_ONLY, spool.REFUSED_WAIT,
-        spool.NOT_A_FILE, spool.NOT_THIS_QUEUE, spool.OTHER_FORMAT, spool.DAMAGED_FILE, spool.OTHER_RUN}
+        spool.NOT_A_FILE, spool.NOT_THIS_QUEUE, spool.OTHER_FORMAT, spool.DAMAGED_FILE, spool.OTHER_RUN,
+        spool.OTHER_STORE}
+
+
+# ------------------------------------------------------------------ found by the two read-only reviews
+
+
+def shape(folder: Path) -> dict[str, tuple[int, str]]:
+    """``fingerprint`` without SQLite's shared-memory index files, which any reader rebuilds: the databases, their
+    logs and everything else, byte for byte."""
+    return {name: value for name, value in fingerprint(folder).items() if not name.endswith("-shm")}
+
+
+def test_a_run_stopped_abruptly_whose_queue_cannot_be_used_keeps_its_files_and_logs_byte_for_byte(tmp_path, monkeypatch) -> None:
+    """Review (run isolation): "left exactly as it is" was claimed for queues that were still opened for writing. For
+    a run that stopped abruptly (the case this feature is for) that folded its write-ahead logs into the files and
+    removed them. A queue that is another run's, and a database of another schema, are now judged read only: the
+    databases and their logs stay byte for byte. An empty file at a queue's place holds nothing: it is not made into
+    a queue, not removed and not reported."""
+    from sentinel.storage import database
+
+    stopped_abruptly(tmp_path, A, 2)
+    os.rename(tmp_path / A, tmp_path / B)  # the folder renamed: its queue now says it belongs to another run
+    before = shape(tmp_path / B)
+    assert "db/sentinel.db-wal" in before and f"db/{QUEUE}-wal" in before
+    new = launch(tmp_path, NEW)
+    assert [(run["run"], run["state"], run["problem"]) for run in earlier_of(new)["runs"]] == [
+        (B, "queue_unusable", "belongs_to_another_run")]
+    new.stop()
+    assert shape(tmp_path / B) == before
+    # a database of another schema, in a run that stopped abruptly
+    other = tmp_path / "other"
+    stopped_abruptly(other, A, 2)
+    before = shape(other / A)
+    record_of_launch(other / NEW, "monitoring")
+    monkeypatch.setattr(database, "SCHEMA_VERSION", SCHEMA_VERSION + 1)  # as a later build reads this one's database
+    summary = recovery.recover_earlier(earlier_runs_records(other / NEW / "db", validation=False), clock=FakeClock())
+    monkeypatch.undo()
+    assert [(run["run"], run["state"], run["problem"]) for run in summary["runs"]] == [
+        (A, "other_schema", f"schema_{SCHEMA_VERSION}")]
+    assert shape(other / A) == before
+    # an empty file at a queue's place, beside a database that was closed cleanly
+    empty = tmp_path / "empty"
+    record_of_launch(empty / A, "monitoring")
+    clean = Run(empty / A / "db")
+    clean.submit(visit(1, 5))
+    clean.settle()
+    clean.stop()
+    (empty / A / "db" / QUEUE).write_bytes(b"")
+    before = fingerprint(empty / A)
+    again = launch(empty, NEW)
+    assert earlier_of(again)["runs"] == []
+    again.stop()
+    after = fingerprint(empty / A)
+    assert after == before and after[f"db/{QUEUE}"][0] == 0
+
+
+def test_a_folder_whose_launch_record_does_not_say_its_history_is_not_written_to(tmp_path) -> None:
+    """Review (run isolation): a records folder without a readable launch record counted as a monitoring run, which
+    is harmless for listing it read only and wrong for writing into it: it may be a validation run's. Recovery
+    writes only where the launcher's record says the history."""
+    waiting = left_waiting(tmp_path, A, [*visit(1, 40)], history="validation")
+    os.unlink(tmp_path / A / "launch.txt")  # its record is gone: which history it was is not known
+    before = fingerprint(tmp_path / A)
+    new = launch(tmp_path, NEW)
+    earlier = earlier_of(new)
+    assert earlier["runs"] == [] and earlier["runs_without_a_launch_record"] == 1
+    new.stop()
+    assert fingerprint(tmp_path / A) == before
+    assert [row[1] for row in queue_rows(tmp_path / A / "db")] == waiting
+
+
+def test_a_linked_data_directory_is_not_followed_into_another_run(tmp_path) -> None:
+    """Review (run isolation): a records folder whose data directory is a link (to a validation run's, here) was
+    followed: the other run's waiting observations were recorded into its database by a monitoring launch, under the
+    linking folder's name. The dashboard never reads such a folder; recovery does not either."""
+    validation = left_waiting(tmp_path, V, [*visit(2, 60)], history="validation")
+    record_of_launch(tmp_path / A, "monitoring")
+    os.symlink(tmp_path / V / "db", tmp_path / A / "db")
+    before = fingerprint(tmp_path / V)
+    new = launch(tmp_path, NEW)
+    assert earlier_of(new)["runs"] == []
+    new.stop()
+    assert fingerprint(tmp_path / V) == before
+    assert [row[1] for row in queue_rows(tmp_path / V / "db")] == validation
+
+
+def test_one_run_s_failure_keeps_what_the_start_recorded_for_the_others_in_its_summary(tmp_path, monkeypatch) -> None:
+    """Review (both): an error while reading one earlier run's queue left the function, and the start then said that
+    the earlier runs "could not be looked at" and that nothing was recorded, after it had recorded two of them. Each
+    run's outcome is its own; the summary keeps them all."""
+    from sentinel.storage.spool import ObservationSpool
+
+    first = left_waiting(tmp_path, A, [*visit(1, 40)])
+    left_waiting(tmp_path, B, [*visit(2, 40)])
+    third = left_waiting(tmp_path, V, [*visit(3, 40)])
+    read = ObservationSpool.read
+
+    def failing_for_one(self, after, limit):
+        if B in str(self.path):
+            raise sqlite3.OperationalError("disk I/O error")
+        return read(self, after, limit)
+
+    monkeypatch.setattr(ObservationSpool, "read", failing_for_one)
+    new = launch(tmp_path, NEW)
+    earlier = earlier_of(new)
+    states = {run["run"]: (run["state"], run["replayed"]) for run in earlier["runs"]}
+    assert states[A] == ("recovered", 2) and states[V] == ("recovered", 2)
+    assert states[B][0] == "incomplete" and earlier.get("problem") is None and earlier["replayed"] == 4
+    assert stored(tmp_path / A / "db" / "sentinel.db")[-2:] == first
+    assert stored(tmp_path / V / "db" / "sentinel.db")[-2:] == third
+    new.stop()
+
+
+def test_a_launch_that_ends_before_its_starting_line_still_says_what_it_recorded_for_earlier_runs(tmp_path, monkeypatch, capsys) -> None:
+    """Review (run isolation): recovery runs last in the start, but a Ctrl-C just after it (or a control key that
+    cannot be written) ended the launch before its starting line: records had been added to an earlier run and its
+    queue removed, and nothing ever said so. The interrupted start carries it, and the command says it."""
+    import pytest
+
+    from sentinel import cli, demo_runtime
+
+    left_waiting(tmp_path, A, [*visit(1, 40)])
+    record_of_launch(tmp_path / NEW, "monitoring")
+    data = tmp_path / NEW / "db"
+
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(demo_runtime, "DemoRuntime", interrupted)
+    with pytest.raises(KeyboardInterrupt) as stopped:
+        Run(data, options={"earlier_runs": earlier_runs_records(data, validation=False)})
+    carried = stopped.value.observation_queue
+    assert carried["earlier_runs"]["replayed"] == 2
+    said = cli.earlier_runs_sentence(carried)
+    assert said == (f"2 rule observation(s) that earlier runs had left waiting were recorded into those runs' own "
+                    f"records at this start ({A}: 2 recorded, 0 found already recorded)")
+    assert cli.earlier_runs_sentence({"earlier_runs": {"replayed": 0, "duplicates": 0, "runs": []}}) is None
+    assert cli.earlier_runs_sentence(None) is None
+
+
+def test_a_database_held_exclusively_by_another_program_does_not_hold_the_start(tmp_path) -> None:
+    """Review (run isolation): the budget did not cover opening an earlier run's database. A program that holds it
+    exclusively (not Sentinel's writer lock: a tool with its own) made each of the open's statements wait the
+    writer's five seconds. The recovery waits a tenth of a second, says the run is busy, and goes on."""
+    import time
+
+    waiting = left_waiting(tmp_path, A, [*visit(1, 40)])
+    store = tmp_path / A / "db" / "sentinel.db"
+    foreign = sqlite3.connect(store, isolation_level=None)
+    foreign.execute("PRAGMA locking_mode = EXCLUSIVE")
+    foreign.execute("BEGIN EXCLUSIVE")
+    started = time.monotonic()
+    new = launch(tmp_path, NEW)
+    took = time.monotonic() - started
+    [run] = earlier_of(new)["runs"]
+    assert took < 3.0, took
+    assert run["state"] in ("busy", "store_unusable") and run["replayed"] == 0, run
+    new.stop()
+    foreign.rollback()
+    foreign.close()
+    assert [row[1] for row in queue_rows(tmp_path / A / "db")] == waiting

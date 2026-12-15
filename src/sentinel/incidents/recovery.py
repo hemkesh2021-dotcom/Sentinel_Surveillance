@@ -7,11 +7,19 @@ database of the run it belongs to**, in arrival order, and never anywhere else:
 
 - **Bounded work.** Only the latest ``MAX_RUNS`` records folders of this run's own history are looked at (the
   dashboard's rule: a monitoring run never reads, lists or writes a validation run's records, and the reverse), and
-  only within ``BUDGET_S`` in all. A folder without a queue file costs one ``lstat``: a run that lost no write, and
-  every run of an earlier build, left none, and nothing in it is touched. What the budget did not reach stays where
-  it is and is tried at the next start.
-- **The right lock, and no upgrade.** The run's database is opened under its own writer lock, refused at once when
-  another process holds it (``busy``), and only if it holds this build's schema: recovering never migrates a
+  only within ``BUDGET_S`` in all, the scan of the folders included. A folder without a queue file costs one
+  ``lstat``: a run that lost no write, and every run of an earlier build, left none, and nothing in it is touched.
+  What the budget did not reach stays where it is and is tried at the next start. No lock is waited for longer
+  than ``STORE_BUSY_TIMEOUT_MS``.
+- **Only where the history is stated, and never through a link.** Listing a folder whose launch record is missing
+  as a monitoring run's is harmless; writing into it is not. A folder is written to only when its launcher's record
+  states this run's history and its data directory is a plain folder (``RunRecords.stated_folders``).
+- **Judged read only first.** The queue (its format, its run, its damage, the database it was filled for) and the
+  database's schema are read through read-only connections before anything is opened for writing. A queue that is
+  not usable, or a database of another schema, is never opened for writing: the files and their write-ahead logs
+  stay byte for byte, also in a run that stopped abruptly.
+- **The right lock, and no upgrade.** The run's database is then opened under its own writer lock, refused at once
+  when another process holds it (``busy``), and only if it holds this build's schema: recovering never migrates a
   retained database by the way (``other_schema``). A queue whose database is gone is kept (``store_missing``).
 - **As that run would have recorded it.** The queue carries the run's merge window and notification policy; the
   observation's own boot and source time decide what it joins, so a case that had expired for it then is not taken up
@@ -20,8 +28,11 @@ database of the run it belongs to**, in arrival order, and never anywhere else:
   own run's).
 - **Exactly once.** A row is removed when ``record()`` returned for it: stored now, or found stored already and the
   same observation. A row whose ID is stored with other content is kept in the queue and never replayed
-  (``storage.spool.CONFLICT_WITH_STORE``). A queue that is damaged, of another format, or another run's is left
-  exactly as it is. Recovering twice changes nothing the second time.
+  (``storage.spool.CONFLICT_WITH_STORE``); a row this build cannot read is passed over, the file unchanged. A queue
+  that is damaged, of another format, another run's, or filled for another database is left exactly as it is.
+  Recovering twice changes nothing the second time.
+- **Each run's outcome is its own.** An error in one run's recovery is that run's state (``failed``); what was
+  recorded for the others stays in the summary.
 
 The result is numbers and fixed labels for the run's starting line and its status: no path, no exception text.
 Standard library only.
@@ -31,23 +42,32 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import stat
 import time
 from collections.abc import Callable, Mapping
+from contextlib import closing
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
 from ..config import IncidentsConfig, NotificationsConfig, SentinelConfig
 from ..media.clock import Clock
-from ..storage.database import Database, DatabaseError, MissingDatabase, OtherSchema, WriterBusy
+from ..storage import database as store
+from ..storage.database import (
+    Database,
+    DatabaseError,
+    MissingDatabase,
+    OtherSchema,
+    WriterBusy,
+    connect_unchanged,
+)
 from ..storage.spool import (
     CONFLICT_WITH_STORE,
     NOT_A_FILE,
     SPOOL_NAME,
     ObservationSpool,
     SpoolUnusable,
-    run_of,
 )
 from ..storage.write_health import STORAGE_ERRORS, cause_of
 from .service import IncidentService, RecordOutcome
@@ -65,8 +85,9 @@ STORE_UNUSABLE = "store_unusable"  # it could not be opened (the problem says wh
 OTHER_SCHEMA = "other_schema"  # it holds another schema than this build's: not upgraded here
 QUEUE_UNUSABLE = "queue_unusable"  # the queue file is not usable as that run's queue (the problem says why)
 NOT_REACHED = "not_reached"  # the budget ended before this run was looked at
+FAILED = "failed"  # looking at this run raised an error of no expected kind; it was left as it was at that moment
 STATES = (RECOVERED, ROWS_KEPT, INCOMPLETE, BUSY, STORE_MISSING, STORE_UNUSABLE, OTHER_SCHEMA, QUEUE_UNUSABLE,
-          NOT_REACHED)
+          NOT_REACHED, FAILED)
 SETTLED = (RECOVERED, ROWS_KEPT)  # nothing of that run waits to be recorded any more
 STORE_BUSY_TIMEOUT_MS = 100  # an earlier run's database held by a foreign tool never holds a start for long
 # what the operator can do about each state that keeps rows waiting, in words (the dashboard's and the launcher's)
@@ -80,6 +101,7 @@ ADVICE = {
                   "records them, and this one changes nothing there",
     QUEUE_UNUSABLE: "the queue file is kept exactly as it is and is never replayed by this build",
     NOT_REACHED: "the next launch of this kind looks at it",
+    FAILED: "the next launch of this kind tries again",
 }
 
 
@@ -127,6 +149,10 @@ def page_notes(earlier: Mapping[str, Any] | None) -> list[tuple[str, str]]:
         notes.append(("warn", (
             f"Earlier run {run['run']}: its queue of waiting rule observations was not fully recorded at this start "
             f"[{run.get('state')}{problem}; {what}]: {ADVICE.get(run.get('state'), 'it is kept as it is')}.")))
+    if earlier.get("runs_without_a_launch_record"):
+        notes.append(("note", f"{earlier['runs_without_a_launch_record']} earlier records folder(s) have no launch "
+                              "record that states whether they were monitoring or validation runs: nothing is "
+                              "written into them, so anything waiting in their queues stays there."))
     if earlier.get("older_runs_not_looked_at"):
         notes.append(("note", f"{earlier['older_runs_not_looked_at']} older run(s) of this history were not looked "
                               f"at (only the latest {earlier.get('runs_looked_at')} are)."))
@@ -153,18 +179,36 @@ def _service(database: Database, clock: Clock, parameters: Mapping[str, str]) ->
     return IncidentService(database, clock, incidents=incidents, notifications=notifications)
 
 
+def _stored(connection: sqlite3.Connection, observation_id: str) -> bool:
+    return connection.execute("SELECT 1 FROM observations WHERE observation_id = ?",
+                              (observation_id,)).fetchone() is not None
+
+
 def recover_run(name: str, data_dir: Path, database_name: str, *, clock: Clock, deadline: float,
-                timer: Callable[[], float] = time.monotonic) -> RunRecovery | None:
-    """Record what the run in ``data_dir`` left waiting, into its own database. None: it left no queue file (nothing
-    there was touched)."""
+                timer: Callable[[], float] = time.monotonic, run: str | None = None) -> RunRecovery | None:
+    """Record what the run in ``data_dir`` left waiting, into its own database. None: nothing waits there (no queue
+    file, or one that holds nothing; nothing was touched). ``run``: the identity its queue must carry (its records
+    folder and data directory by name); default: ``data_dir``'s own two last names, never resolved through a link."""
+    data_dir = Path(data_dir)
+    run = run if run is not None else f"{data_dir.parent.name}/{data_dir.name}"
     queue_path, store_path = data_dir / SPOOL_NAME, data_dir / database_name
     try:
+        if not stat.S_ISDIR(os.lstat(data_dir).st_mode):  # a link in its place is never followed
+            return None
         if not stat.S_ISREG(os.lstat(queue_path).st_mode):
             return RunRecovery(name, QUEUE_UNUSABLE, NOT_A_FILE)
     except (FileNotFoundError, NotADirectoryError):
         return None
     except OSError as exc:
         return RunRecovery(name, QUEUE_UNUSABLE, f"unavailable:{cause_of(exc)}")
+    # Read only first: is this that run's usable queue, is its database there, at this build's schema, and the one
+    # the queue was filled for? Whatever is not is reported and never opened for writing.
+    try:
+        label = ObservationSpool.examine(queue_path, run)
+    except FileNotFoundError:
+        return None
+    if label is not None:
+        return RunRecovery(name, QUEUE_UNUSABLE, label)
     try:
         if not stat.S_ISREG(os.lstat(store_path).st_mode):
             return RunRecovery(name, STORE_MISSING)
@@ -173,7 +217,20 @@ def recover_run(name: str, data_dir: Path, database_name: str, *, clock: Clock, 
     except OSError as exc:
         return RunRecovery(name, STORE_UNUSABLE, cause_of(exc))
     try:
-        database = Database.open(store_path, create=False, upgrade=False)
+        with closing(connect_unchanged(store_path, busy_timeout_ms=STORE_BUSY_TIMEOUT_MS)) as reader:
+            version = reader.execute("PRAGMA user_version").fetchone()[0]
+            if version != store.SCHEMA_VERSION:  # the module's own value, as Database.open reads it
+                return RunRecovery(name, OTHER_SCHEMA, f"schema_{version}")
+            label = ObservationSpool.examine(queue_path, run, lambda observation_id: _stored(reader, observation_id))
+    except FileNotFoundError:
+        return None
+    except STORAGE_ERRORS as exc:
+        cause = cause_of(exc)
+        return RunRecovery(name, BUSY if cause == "locked" else STORE_UNUSABLE, None if cause == "locked" else cause)
+    if label is not None:
+        return RunRecovery(name, QUEUE_UNUSABLE, label)
+    try:
+        database = Database.open(store_path, create=False, upgrade=False, busy_timeout_ms=STORE_BUSY_TIMEOUT_MS)
     except WriterBusy:
         return RunRecovery(name, BUSY)
     except OtherSchema as exc:
@@ -183,11 +240,13 @@ def recover_run(name: str, data_dir: Path, database_name: str, *, clock: Clock, 
     except DatabaseError:
         return RunRecovery(name, STORE_UNUSABLE, "database_error")
     except STORAGE_ERRORS as exc:
-        return RunRecovery(name, STORE_UNUSABLE, cause_of(exc))
+        cause = cause_of(exc)
+        return RunRecovery(name, BUSY if cause == "locked" else STORE_UNUSABLE, None if cause == "locked" else cause)
     try:
-        database.connection.execute(f"PRAGMA busy_timeout = {STORE_BUSY_TIMEOUT_MS}")
         try:
-            queue = ObservationSpool.open(queue_path, run=run_of(data_dir), clock=clock, create=False)
+            queue = ObservationSpool.open(queue_path, run=run, clock=clock, create=False,
+                                          store_holds=lambda observation_id: _stored(database.connection,
+                                                                                     observation_id))
         except FileNotFoundError:
             return None
         except SpoolUnusable as exc:
@@ -219,11 +278,13 @@ def recover_run(name: str, data_dir: Path, database_name: str, *, clock: Clock, 
                         duplicates += 1
                     else:
                         replayed += 1
-                    queue.acknowledge(row.seq)
+                    queue.acknowledge(row.seq, row.signal.observation_id)
+        except STORAGE_ERRORS as exc:  # the queue's own file failed while it was read: what is in it stays
+            state, problem = INCOMPLETE, f"queue_failed:{cause_of(exc)}"
         finally:
             remaining, kept = queue.pending, queue.held
             queue.close()
-        if state == RECOVERED and kept:  # nothing waits, but rows that can never be replayed stay in the file
+        if state == RECOVERED and kept:  # nothing waits, but rows that are never replayed here stay in the file
             state = ROWS_KEPT
         return RunRecovery(name, state, problem, replayed, duplicates, max(held, kept), remaining)
     finally:
@@ -233,11 +294,12 @@ def recover_run(name: str, data_dir: Path, database_name: str, *, clock: Clock, 
 def recover_earlier(runs: Any, *, clock: Clock, budget_s: float = BUDGET_S, max_runs: int = MAX_RUNS,
                     timer: Callable[[], float] = time.monotonic) -> dict[str, Any]:
     """Record what the earlier runs of ``runs`` left waiting (``runs``: the dashboard's catalog of this run's own
-    history, ``status_page.RunRecords``: ``root``, ``data``, ``database`` and ``folders()``, the latest first and
-    never this run's). Returns the summary for the starting line and the status."""
-    names = list(runs.folders())
+    history, ``status_page.RunRecords``: ``root``, ``data``, ``database`` and ``stated_folders()``, the latest first,
+    never this run's, only where the launch record states the history). Returns the summary for the starting line
+    and the status. One run's error is that run's outcome; the others' stay."""
+    deadline = timer() + budget_s  # the scan of the folders is inside the budget
+    names, unknown = runs.stated_folders()
     looked_at = names[:max_runs]
-    deadline = timer() + budget_s
     found: list[RunRecovery] = []
     for name in looked_at:
         data_dir = Path(runs.root) / name / runs.data
@@ -248,13 +310,34 @@ def recover_earlier(runs: Any, *, clock: Clock, budget_s: float = BUDGET_S, max_
             except OSError:
                 pass
             continue
-        result = recover_run(name, data_dir, runs.database, clock=clock, deadline=deadline, timer=timer)
+        try:
+            result = recover_run(name, data_dir, runs.database, clock=clock, deadline=deadline, timer=timer,
+                                 run=f"{name}/{runs.data}")
+        except Exception as exc:  # noqa: BLE001 - one run's surprise never hides what the others' recovery did
+            result = RunRecovery(name, FAILED, f"error:{type(exc).__name__}")
         if result is not None:
             found.append(result)
     return {
         "runs_looked_at": len(looked_at), "older_runs_not_looked_at": len(names) - len(looked_at),
-        "budget_s": budget_s,
+        "runs_without_a_launch_record": unknown, "budget_s": budget_s,
         "replayed": sum(item.replayed for item in found), "duplicates": sum(item.duplicates for item in found),
         "held": sum(item.held for item in found), "remaining": sum(item.remaining for item in found),
         "runs": [asdict(item) for item in found],
     }
+
+
+def sentence(queue: Mapping[str, Any] | None) -> str | None:
+    """What a start recorded for earlier runs, in one sentence, for a launch that ends before its starting line
+    (an interruption, a refusal after the recovery): said then, because nothing else will say it. None: nothing was
+    recorded. ``queue``: the starting line's ``observation_queue`` entry."""
+    earlier = (queue or {}).get("earlier_runs") if isinstance(queue, Mapping) else None
+    if not isinstance(earlier, Mapping):
+        return None
+    done = [run for run in earlier.get("runs") or () if isinstance(run, Mapping)
+            and (run.get("replayed") or run.get("duplicates"))]
+    if not done:
+        return None
+    listed = "; ".join(f"{run['run']}: {run['replayed']} recorded, {run['duplicates']} found already recorded"
+                       for run in done)
+    return (f"{sum(run['replayed'] for run in done)} rule observation(s) that earlier runs had left waiting were "
+            f"recorded into those runs' own records at this start ({listed})")

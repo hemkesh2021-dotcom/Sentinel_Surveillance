@@ -587,7 +587,9 @@ class DemoRuntime:
         self._window_last = 0  # the largest arrival number that entered memory: the queue is read back above it
         self._durable_held = 0  # of the entries in memory, those committed to the queue
         self._drain_timer = drain_timer
-        self._drain_budget: list[int] | None = None  # one step's allowance [rows left, deadline]; None outside a step
+        # one step's allowance [rows left, deadline]; the deadline is set when the step first records, never while
+        # it waits for a frame; None outside a step
+        self._drain_budget: list[Any] | None = None
         self._retry_at_ns = 0
         self._record_problem: str | None = None
         self._annotate_problem: str | None = None
@@ -766,7 +768,7 @@ class DemoRuntime:
 
     def step(self, timeout_s: float | None = None) -> None:
         if self._queue is not None:  # beta.2 S9: one allowance for all of this step's recording (_flush)
-            self._drain_budget = [DRAIN_STEP_ROWS, self._drain_timer() + DRAIN_STEP_NS]
+            self._drain_budget = [DRAIN_STEP_ROWS, None]  # its 20 ms run from the step's first record, not from here
         try:
             self._step(timeout_s)
         finally:
@@ -1275,7 +1277,9 @@ class DemoRuntime:
         if queue is not None:
             budget = ([1 << 62, self._drain_timer() + DRAIN_STOP_NS] if force
                       else self._drain_budget if self._drain_budget is not None
-                      else [DRAIN_STEP_ROWS, self._drain_timer() + DRAIN_STEP_NS])
+                      else [DRAIN_STEP_ROWS, None])
+            if budget[1] is None:  # the step's time starts when it first records (after the wait for its frame)
+                budget[1] = self._drain_timer() + DRAIN_STEP_NS
         while self._pending:
             entry = self._pending[0]
             signal, source, shot = entry.signal, entry.enrich, entry.shot
@@ -1296,7 +1300,7 @@ class DemoRuntime:
                 if conflict:
                     queue.hold(entry.seq, CONFLICT_WITH_STORE)  # type: ignore[union-attr]
                 else:
-                    queue.acknowledge(entry.seq)  # type: ignore[union-attr]
+                    queue.acknowledge(entry.seq, signal.observation_id)  # type: ignore[union-attr]
                 if self._queue_replay and entry.seq <= self._queue_replay_through:
                     self.counters["signals_replayed"] += 1
             if conflict:
@@ -1884,6 +1888,13 @@ class Assembly:
         return True
 
 
+def _stored(database: Database, observation_id: str) -> bool:
+    """Beta.2 S9: whether the incident database holds this observation ID (the queue's witness of its database)."""
+    with database.read() as connection:
+        return connection.execute("SELECT 1 FROM observations WHERE observation_id = ?",
+                                  (observation_id,)).fetchone() is not None
+
+
 def queue_degraded(queue: Mapping[str, Any] | None) -> bool:
     """Beta.2 S9: whether the durable queue makes the incidents component read degraded: it takes no new
     observation, keeps rows it will never replay, or an earlier run's queue still holds something."""
@@ -2460,7 +2471,8 @@ def assemble(
         try:
             queue = ObservationSpool.open(options.data_dir / SPOOL_NAME, run=run_of(options.data_dir), clock=clock,
                                           policy=options.queue_policy, statvfs=devices.volume,
-                                          parameters=recovery.service_parameters(config))
+                                          parameters=recovery.service_parameters(config),
+                                          store_holds=lambda observation_id: _stored(database, observation_id))
         except SpoolUnusable as exc:
             queue_problem = exc.label
         startup["observation_queue"] = {"state": "unavailable" if queue is None else "open", "problem": queue_problem,
@@ -2717,6 +2729,8 @@ def assemble(
         if queue is not None:
             queue.close()  # what waits in it stays; an empty one leaves no file
         database.close()
+        if "observation_queue" in startup:  # beta.2 S9: likewise what this start recorded for earlier runs
+            exc.observation_queue = startup["observation_queue"]  # type: ignore[attr-defined]
         if "database_upgrade" in startup:  # beta.2 E16: the refusal or interruption carries it; the next start cannot
             exc.database_upgrade = startup["database_upgrade"]  # type: ignore[attr-defined]
         raise

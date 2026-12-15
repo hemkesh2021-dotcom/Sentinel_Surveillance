@@ -293,8 +293,8 @@ def upgrade_sentence(report: dict[str, object]) -> str:
     return said
 
 
-def _configure(connection: sqlite3.Connection) -> None:
-    connection.execute(f"PRAGMA busy_timeout = {BUSY_TIMEOUT_MS}")
+def _configure(connection: sqlite3.Connection, busy_timeout_ms: int = BUSY_TIMEOUT_MS) -> None:
+    connection.execute(f"PRAGMA busy_timeout = {int(busy_timeout_ms)}")
     connection.execute("PRAGMA foreign_keys = ON")
 
 
@@ -351,12 +351,14 @@ class Database:
         self._lock = threading.RLock()
 
     @classmethod
-    def open(cls, path: str | os.PathLike[str], *, create: bool = True, upgrade: bool = True) -> Database:
+    def open(cls, path: str | os.PathLike[str], *, create: bool = True, upgrade: bool = True,
+             busy_timeout_ms: int = BUSY_TIMEOUT_MS) -> Database:
         """Take the writer lock and open ``path``; with ``create=False`` (operator commands) an absent database is
         refused, and neither it nor its directory is created. A database of an earlier schema is copied and the copy
         verified before it is migrated (beta.2 E16; ``UpgradeBackupFailed`` when that cannot be done). With
         ``upgrade=False`` (beta.2 S9) a database of any schema but this build's is refused as it is
-        (``OtherSchema``): no copy, no migration, and its journal mode is not touched."""
+        (``OtherSchema``): no copy, no migration, and its journal mode is not touched. ``busy_timeout_ms``: how
+        long this connection waits for another's lock (a recovery at a start waits far less than a writer)."""
         path = Path(path)
         if create:
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -370,7 +372,7 @@ class Database:
             else:  # mode=rw: SQLite itself refuses to create it, should it vanish after the check above
                 connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=rw", uri=True, isolation_level=None,
                                              check_same_thread=False)
-            _configure(connection)
+            _configure(connection, busy_timeout_ms)
             if not upgrade:  # before anything of the file is set: only this build's own schema is opened
                 found = connection.execute("PRAGMA user_version").fetchone()[0]
                 if found != SCHEMA_VERSION:
@@ -442,6 +444,18 @@ class Database:
             if self._lock_fd is not None:
                 os.close(self._lock_fd)
                 self._lock_fd = None
+
+
+def connect_unchanged(path: str | os.PathLike[str], *, busy_timeout_ms: int = BUSY_TIMEOUT_MS) -> sqlite3.Connection:
+    """A read-only connection that leaves the database, its write-ahead log and its folder as they are (beta.2 S9:
+    how a recovery looks at an earlier run's database before it decides to write). With a log beside it (its run
+    stopped abruptly, or a writer is at work) it is read through that log, which a read-only connection can neither
+    fold in nor remove; without one it is read as a file that cannot change, which creates nothing beside it."""
+    logged = os.path.exists(f"{path}-wal")
+    connection = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro" + ("" if logged else "&immutable=1"),
+                                 uri=True, isolation_level=None)
+    connection.execute(f"PRAGMA busy_timeout = {int(busy_timeout_ms)}")
+    return connection
 
 
 def connect_reader(path: str | os.PathLike[str]) -> sqlite3.Connection:

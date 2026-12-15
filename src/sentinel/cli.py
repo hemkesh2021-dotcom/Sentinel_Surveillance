@@ -278,6 +278,14 @@ def _json_stdout() -> Iterator[TextIO]:
         os.close(saved)
 
 
+def earlier_runs_sentence(queue: Any) -> str | None:
+    """Beta.2 S9: what a start recorded for earlier runs (their waiting rule observations, into their own records),
+    in one sentence, for a launch that ends before its starting line; None when it recorded nothing."""
+    from .incidents import recovery
+
+    return recovery.sentence(queue)
+
+
 def earlier_runs_records(data_dir: Path, *, validation: bool) -> Any:
     """Beta.2 phase 2, review R7: the earlier runs a run's dashboard reads, ``data_dir`` being DIR/<run>/<folder>:
     the runs of its own history, a validation run's (``validation``) or a monitoring run's."""
@@ -1090,14 +1098,20 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
         if page is not None:
             page.stop(2.0)
         upgraded = getattr(exc, "database_upgrade", None)  # beta.2 E16: said now, or never (the next start cannot)
+        # beta.2 S9: what this start had already recorded for earlier runs, likewise said now or never
+        recovered = earlier_runs_sentence(getattr(exc, "observation_queue", None))
         if isinstance(exc, KeyboardInterrupt):
             print("run: interrupted during startup", file=sys.stderr)
             if upgraded is not None:
                 print(f"run: {upgrade_sentence(upgraded)}", file=sys.stderr)
+            if recovered is not None:
+                print(f"run: {recovered}", file=sys.stderr)
             return 130
         print(f"run: {exc.label}", file=sys.stderr)
         if upgraded is not None:
             print(f"run: {upgrade_sentence(upgraded)}", file=sys.stderr)
+        if recovered is not None:
+            print(f"run: {recovered}", file=sys.stderr)
         return 1
     except BaseException:
         if page is not None:
@@ -1118,6 +1132,9 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
             print(f"run: control_key_unwritable:{type(exc).__name__}", file=sys.stderr)
             if "database_upgrade" in assembly.startup:  # beta.2 E16: said now, or never
                 print(f"run: {upgrade_sentence(assembly.startup['database_upgrade'])}", file=sys.stderr)
+            recovered = earlier_runs_sentence(assembly.startup.get("observation_queue"))  # beta.2 S9: likewise
+            if recovered is not None:
+                print(f"run: {recovered}", file=sys.stderr)
             return 1
         page.enable_controls(lambda: runtime.controls, key)
         del key

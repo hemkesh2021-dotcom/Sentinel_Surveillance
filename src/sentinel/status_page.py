@@ -573,11 +573,19 @@ def _unavailable(exc: Exception) -> dict[str, Any]:
 
 
 def _read_history(path: str) -> str:
+    stated = _stated_history(path)
+    # not stated (the record cannot be read, or says nothing of it): kept as a monitoring run's for LISTING, so that
+    # reading its database names what is wrong; never for writing into it (stated_history)
+    return HISTORY_MONITORING if stated is None else stated
+
+
+def _stated_history(path: str) -> str | None:
+    """The history the launcher's record at ``path`` states, or None when it cannot be read or does not say."""
     try:
         with open(path, "rb") as handle:
             lines = handle.read(65536).decode("utf-8", errors="replace").splitlines()
     except OSError:
-        return HISTORY_MONITORING  # cannot be read: kept, so that reading its database names what is wrong
+        return None
     values: dict[str, str] = {}
     for line in lines:
         key, sep, value = line.partition("=")
@@ -589,7 +597,21 @@ def _read_history(path: str) -> str:
         return HISTORY_MONITORING if values["features_launched"] == "core" else HISTORY_VALIDATION
     if LAUNCH_KIND in lines:  # the full selection, face and chat validation (beta.1's only launch)
         return HISTORY_VALIDATION
-    return HISTORY_MONITORING
+    return None
+
+
+def stated_history(folder: Path) -> str | None:
+    """Beta.2 S9: the history of the run whose records folder is ``folder`` only when its launcher's record (a plain
+    file, never a link) states it; None otherwise. What may be WRITTEN into a run's records (the recovery of its
+    waiting observations) goes by this: a folder whose history is not known is never taken for a monitoring run's.
+    Read afresh each time: it is asked once per start, not at every page poll."""
+    path = folder / LAUNCH_RECORD
+    try:
+        if not stat.S_ISREG(os.lstat(path).st_mode):
+            return None
+    except OSError:
+        return None
+    return _stated_history(str(path))
 
 
 @functools.lru_cache(maxsize=1024)
@@ -644,6 +666,24 @@ class RunRecords:
         except OSError:
             return []
         return sorted(names, reverse=True)
+
+    def stated_folders(self) -> tuple[list[str], int]:
+        """Beta.2 S9, for the recovery of waiting observations: of ``folders()``, the latest first, those whose
+        launch record STATES this run's history and whose data directory is a plain folder (never a link: what the
+        dashboard reads, ``earlier``); and how many were left out because their record does not state one."""
+        stated: list[str] = []
+        unknown = 0
+        for name in self.folders():
+            history = stated_history(self.root / name)
+            if history is None:
+                unknown += 1
+                continue
+            try:
+                if history == self.history and stat.S_ISDIR(os.lstat(self.root / name / self.data).st_mode):
+                    stated.append(name)
+            except OSError:
+                continue
+        return stated, unknown
 
     def earlier(self, limit: int | None = MAX_EARLIER_RUNS, *, first: str | None = None) -> list[tuple[str, Path]]:
         """The earlier runs' databases, by run, the latest first (by folder name), at most ``limit`` (None: every

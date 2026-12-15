@@ -58,9 +58,10 @@ def volume(free: int = 50 * 10**9, total: int = 100 * 10**9, read_only: bool = F
 class Faults:
     """The queue's SQLite connection, with statements that fail or end the process on request.
 
-    ``fail(start, error, times)``: a statement that begins with ``start`` raises ``error`` (the next ``times``
-    statements; None: until ``clear``). ``die(start, code, after)``: the process ends with ``os._exit(code)`` when a
-    statement that begins with ``start`` is about to run (``after``: once it has run)."""
+    ``fail(start, error, times, skip)``: a statement that begins with ``start`` raises ``error`` (the next ``times``
+    such statements, after letting ``skip`` of them through; times None: until ``clear``). ``die(start, code,
+    after)``: the process ends with ``os._exit(code)`` when a statement that begins with ``start`` is about to run
+    (``after``: once it has run)."""
 
     def __init__(self, connection: sqlite3.Connection) -> None:
         self._c = connection
@@ -68,8 +69,8 @@ class Faults:
         self._deaths: list[tuple[str, int, bool]] = []
         self.statements: list[str] = []
 
-    def fail(self, start: str, error: BaseException, times: int | None = None) -> None:
-        self._rules.append([start, error, times])
+    def fail(self, start: str, error: BaseException, times: int | None = None, skip: int = 0) -> None:
+        self._rules.append([start, error, times, skip])
 
     def die(self, start: str, code: int, *, after: bool = False) -> None:
         self._deaths.append((start, code, after))
@@ -85,8 +86,13 @@ class Faults:
             if text.startswith(start) and not after:
                 os._exit(code)
         for rule in self._rules:
-            start, error, times = rule
-            if text.startswith(start) and (times is None or times > 0):
+            start, error, times, skip = rule
+            if not text.startswith(start):
+                continue
+            if skip:
+                rule[3] = skip - 1
+                continue
+            if times is None or times > 0:
                 if times is not None:
                     rule[2] = times - 1
                 raise error

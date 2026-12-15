@@ -797,3 +797,151 @@ def test_a_queue_file_that_failed_is_found_working_again_without_waiting_for_an_
     component = run.status()
     assert (component["queue"]["state"], component["queue"]["problem"], component["state"]) == ("accepting", None, "ok")
     run.stop()
+
+
+# ------------------------------------------------------------------ found by the two read-only reviews
+
+
+def test_a_removal_whose_commit_fails_is_still_remembered_and_made_with_the_next_write(tmp_path) -> None:
+    """Review (crash ordering): the queue's removal of a recorded row fails at COMMIT (where a write-ahead log
+    reports a full volume or an input/output error), after its DELETE ran. The removal was forgotten: the row stayed
+    in the file for the rest of the run, uncounted, and was found "waiting" by the next start. It is remembered until
+    a write commits it."""
+    run = Run(tmp_path)
+    faults = run.faults()
+    faults.fail("COMMIT", sqlite3.OperationalError("disk I/O error"), times=1, skip=1)  # the insert's passes
+    first = visit(1, 5)[0]
+    run.submit([first])
+    run.idle(0)
+    assert run.stored() == [first.observation_id]
+    assert run.queue._c._c.execute("SELECT count(*) FROM pending").fetchone()[0] == 1  # recorded, still in the file
+    assert run.status()["queue"]["waiting_durable"] == 0
+    run.idle(1.1)
+    second = visit(2, 40)[0]
+    run.submit([second])  # the next write there carries the removal
+    run.settle()
+    assert run.queue._c._c.execute("SELECT count(*) FROM pending").fetchone()[0] == 0
+    assert run.stored() == ids([first, second])
+    stop = run.stop()
+    assert stop["signals_queued_at_stop"] == 0 and not (tmp_path / QUEUE).exists()
+
+
+def test_a_step_s_drain_allowance_starts_when_it_first_records_not_while_it_waits_for_a_frame(tmp_path) -> None:
+    """Review (crash ordering): a step's 20 ms allowance was started before the loop's wait for the next frame (66 ms
+    at 15 frames a second, 250 ms without a camera), so a real step recorded one row per flush: a backlog of
+    thousands took minutes. The allowance starts when the step first records."""
+    from sentinel.demo_runtime import DRAIN_STEP_ROWS
+
+    run = Run(tmp_path)
+    writer = run.block()
+    signals = [visit(number, 10 + number * 4)[0] for number in range(1, 101)]
+    run.submit(signals[:1])
+    run.idle(0)
+    run.submit(signals[1:])
+    run.release(writer)
+    now = {"ns": 0}
+    run.runtime._drain_timer = lambda: now["ns"]
+    take = run.runtime._slot.take
+
+    def wait_for_a_frame(timeout):  # none comes: a tenth of a second passes
+        now["ns"] += 100_000_000
+        return take(0)
+
+    run.runtime._slot.take = wait_for_a_frame
+    run.clock.advance(1.1)
+    run.runtime.step()
+    assert len(run.stored()) == DRAIN_STEP_ROWS
+    run.runtime.step()
+    assert run.stored() == ids(signals[:2 * DRAIN_STEP_ROWS])
+    del run.runtime._slot.take
+    run.settle()
+    run.stop()
+
+
+def test_rows_this_build_cannot_read_are_set_aside_unchanged_and_the_rest_is_recorded(tmp_path) -> None:
+    """Review (both): rows whose text does not match its digest (or that another build wrote in a form this one does
+    not read) were marked as kept for good in the file, so that no build could replay them again, and a batch of
+    them ended the reading before the readable rows behind them. They are set aside for this process only, the file
+    as it was, and everything readable behind them is recorded in order."""
+    made = Run(tmp_path)
+    writer = made.block()
+    signals = [visit(number, 10 + number * 4)[0] for number in range(1, 44)]
+    made.submit(signals)
+    made.idle(0)
+    made.stop()
+    made.release(writer)
+    damage = sqlite3.connect(tmp_path / QUEUE)
+    damage.execute("UPDATE pending SET signal = replace(signal, 'restricted', 'restricted-x') WHERE seq <= 40")
+    damage.commit()
+    before = damage.execute("SELECT seq, state, problem, signal FROM pending ORDER BY seq").fetchall()
+    damage.close()
+    run = Run(tmp_path)
+    component = run.settle()
+    assert run.stored() == ids(signals[40:])  # the three readable ones behind forty unreadable ones
+    queue = component["queue"]
+    assert (queue["held"], queue["waiting_durable"], component["pending_signals"]) == (40, 0, 0)
+    stop = run.stop()
+    assert (stop["signals_kept_not_replayed"], stop["signals_queued_at_stop"]) == (40, 0)
+    check = sqlite3.connect(tmp_path / QUEUE)
+    after = check.execute("SELECT seq, state, problem, signal FROM pending ORDER BY seq").fetchall()
+    check.close()
+    assert after == before[:40]  # not marked, not changed: still "pending" for a build that can read them
+
+
+def test_a_full_error_from_the_volume_does_not_latch_the_queue_as_full_when_nothing_can_be_removed(tmp_path) -> None:
+    """Review (crash ordering): after a backlog to the size limit was drained with one row kept, the file's page
+    count stayed at the limit; a "full" from the volume then read as the queue's own limit, with no retry and
+    nothing left to remove: the run had no queue until its restart, for the wrong reason."""
+    from sentinel.media.clock import FakeClock
+    from sentinel.storage.spool import CONFLICT_WITH_STORE, ObservationSpool, PutOutcome, SpoolPolicy, SpoolRefused
+
+    from queue_runs import Faults
+
+    clock = FakeClock()
+    spool = ObservationSpool.open(tmp_path / QUEUE, run="x/y", clock=clock, statvfs=volume(),
+                                  policy=SpoolPolicy(data_limit_bytes=96 * 4096))
+    signals = [visit(number, 10 + number * 4)[0] for number in range(1, 400)]
+    queued = 0
+    with pytest.raises(SpoolRefused, match="queue_full"):
+        for seq, signal in enumerate(signals, 1):
+            spool.put(signal, seq)
+            queued = seq
+    spool.hold(1, CONFLICT_WITH_STORE)
+    for seq in range(2, queued + 1):
+        spool.acknowledge(seq)
+    assert (spool.pending, spool.held) == (0, 1)
+    spool._c = Faults(spool._c)
+    spool._c.fail("INSERT INTO pending", sqlite3.OperationalError("database or disk is full"), times=1)
+    with pytest.raises(SpoolRefused, match="unavailable:full"):  # the volume, not the queue's own limit
+        spool.put(signals[queued], queued + 1)
+    clock.advance(1.1)
+    assert spool.put(signals[queued], queued + 1) is PutOutcome.QUEUED  # tried again, and taken
+    spool.close()
+
+
+def test_a_queue_filled_for_a_database_that_is_no_longer_there_is_not_replayed_into_another(tmp_path) -> None:
+    """Review (run isolation): a queue was tied to its folder's name only. With the incident database deleted or
+    replaced (outside the launcher's layout, where each launch has its own folder), the next start recorded the old
+    database's waiting observations into the new one, and its own outbox would alert for them. The queue remembers
+    an observation its database holds; a database without it is another one: the queue is left as it is, and said."""
+    made = Run(tmp_path)
+    made.submit(visit(1, 5))
+    made.settle()  # recorded and removed: the queue now knows an observation its database holds
+    writer = made.block()
+    waiting = [visit(2, 40)[0], visit(3, 80)[0]]
+    made.submit(waiting)
+    made.idle(0)
+    made.stop()
+    made.release(writer)
+    for part in ("sentinel.db", "sentinel.db.lock"):
+        os.unlink(tmp_path / part)  # the operator starts afresh, and the queue file is still there
+    before = (tmp_path / QUEUE).read_bytes()
+    run = Run(tmp_path)
+    start = run.assembly.startup["observation_queue"]
+    assert (start["state"], start["problem"]) == ("unavailable", "filled_for_another_database")
+    run.submit(visit(9, 200))
+    run.settle()
+    assert run.stored() == ids(visit(9, 200))  # nothing of the other database's waiting observations
+    assert run.counts()["incidents"] == 1
+    run.stop()
+    assert (tmp_path / QUEUE).read_bytes() == before

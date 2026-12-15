@@ -677,19 +677,21 @@ SCENE_SERVER = {"": NULL, "state": SERVER, "problem": maybe(TEXT), "layers": may
 # labels (a test compares each vocabulary with its constants)
 QUEUE_PROBLEMS = ("queue_full", "log_held_by_a_reader", "volume_at_reserve", "volume_read_only", "waiting_to_retry",
                   "not_a_plain_file",
-                  "not_an_observation_queue", "written_by_another_format", "damaged", "belongs_to_another_run")
+                  "not_an_observation_queue", "written_by_another_format", "damaged", "belongs_to_another_run",
+                  "filled_for_another_database")
 QUEUE_PROBLEM = maybe(template(r"unavailable:([a-z_]+)", *(fixed(label) for label in QUEUE_PROBLEMS)))
 RECOVERY_STATES = ("recovered", "rows_kept", "incomplete", "busy", "store_missing", "store_unusable", "other_schema",
-                   "queue_unusable", "not_reached")
+                   "queue_unusable", "not_reached", "failed")
 RECOVERY_PROBLEM = maybe(template(
-    fixed("budget"), r"store_refused:([a-z_]+)", r"schema_(\d+)", fixed("database_error"),
+    fixed("budget"), r"store_refused:([a-z_]+)", r"queue_failed:([a-z_]+)", r"error:([A-Za-z0-9_]+)",
+    r"schema_(\d+)", fixed("database_error"),
     r"unavailable:([a-z_]+)", *(fixed(label) for label in QUEUE_PROBLEMS),
     *(fixed(cause) for cause in ("read_only", "full", "permission_denied", "io_error", "locked", "cannot_open",
                                  "corrupt", "os_error", "other"))))
 RECORDS_FOLDER = form(r"obs-\d{8}T\d{6}Z")  # the launcher's records folders (status_page.RUN_NAME)
 EARLIER_QUEUES = {
     "": NULL, "problem": maybe(template(r"recovery_failed:([A-Za-z0-9_]+)")),
-    "runs_looked_at": INT, "older_runs_not_looked_at": INT, "budget_s": NUM,
+    "runs_looked_at": INT, "older_runs_not_looked_at": INT, "runs_without_a_launch_record": INT, "budget_s": NUM,
     **{k: INT for k in ("replayed", "duplicates", "held", "remaining")},
     "runs[].run": RECORDS_FOLDER, "runs[].state": vocab(*RECOVERY_STATES), "runs[].problem": RECOVERY_PROBLEM,
     **{f"runs[].{k}": INT for k in ("replayed", "duplicates", "held", "remaining")},
