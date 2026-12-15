@@ -482,13 +482,28 @@ def sha(text: str) -> str:
 
 # ---------------------------------------------------------------- the offline check
 
+def test_camera_moved_requires_alignment_before_opening_the_camera(launch: Launch) -> None:
+    (launch.data / "config" / "ptz-position-pending").write_text("pending")
+    result = launch.run("start.sh", package=launch.installed, stdin="START\n")
+    assert result.returncode != 0 and "--position" in result.stdout
+    assert launch.observations() == [] and not (launch.tmp / "runtime.json").exists()
+
+
+def test_positioning_cannot_be_entered_by_a_package_check(launch: Launch) -> None:
+    result = launch.run("start.sh", "--check", "--position", package=launch.installed)
+    assert result.returncode == 2 and not launch.observations()
+
+
 def test_the_offline_check_passes_without_credentials_sudo_camera_or_model(launch: Launch) -> None:
     result = launch.check()
     assert result.returncode == 0, said(result)
     assert "admission_check=as_expected" in result.stdout and "command_line_check=run: rtsp_url_missing" in result.stdout
     assert "BETA_CHECK=passed (no credentials asked, no sudo, the camera was not opened, no model was loaded)" in result.stdout
     assert re.search(r"^package=sentinel-personal-beta-949da67-mod[0-9a-f]{7}-r0-worktree$", result.stdout, re.M)
-    assert re.search(r"^application=the accepted code with 32 file\(s\) changed or added after acceptance \(below\); "
+    changed = [line for line in (launch.installed / "VERSION").read_text().splitlines()
+               if line.startswith("changed_file=app/")]
+    assert changed and len(changed) == len(set(changed))
+    assert re.search(rf"^application=the accepted code with {len(changed)} file\(s\) changed or added after acceptance \(below\); "
                      r"this is NOT the unchanged accepted build$", result.stdout, re.M)
     assert "BETA_CHECK_ROUTE" not in result.stdout and "artifact_verification" not in result.stdout  # the default path
     assert launch.observations() == [] and not (launch.tmp / "runtime.json").exists()  # nothing was launched or recorded

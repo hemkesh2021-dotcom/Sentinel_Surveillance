@@ -807,3 +807,35 @@ def test_the_vocabularies_are_the_codes(runners) -> None:
     assert all(fe.TRANSITION_REASON.fit(reason)[0] for reason in retention.CHANGE_REASONS)
     assert all(f"association_ended_{reason.value}" in fe.FACE_COUNTERS.values for reason in retention.EndReason)
     assert {"associations_established", "association_evidence_late"} <= fe.FACE_COUNTERS.values
+
+
+def test_track_once_follows_measured_person_without_refresh_or_reused_id_inheritance():
+    from dataclasses import replace
+    room = known(Room(retention=replace(POLICY, track_once=True)))
+    room.frames(301, (1, SEAT))
+    assert room.person(1).association.identity_id == ENROLLED
+    assert room.person(1).association.state is AssociationState.RETAINED
+    # A single missing detection ends this association, even inside the tracker's lost buffer.
+    room.hold((1, SEAT))
+    room.frame()
+    frame, people = room.held.pop()
+    room.frame((1, SEAT))
+    room.apply(frame, people, MATCH)
+    assert room.person(1).association is None
+    assert room.person(1).identity_id is None
+    room.frames(2, (1, SEAT), face=OTHER_FACE)
+    assert room.person(1).association.identity_id == OTHER
+
+
+def test_track_once_cannot_bridge_a_capture_pause_or_revocation():
+    from dataclasses import replace
+    room = known(Room(retention=replace(POLICY, track_once=True)))
+    room.clock.advance(0.7)
+    room.frame((1, SEAT))
+    assert room.person(1).association is None
+    room.frames(2, (1, SEAT), face=MATCH)
+    assert room.person(1).association.identity_id == ENROLLED
+    room.core.set_enrollment(None)
+    room.frame((1, SEAT))
+    assert room.person(1).association is None
+    assert room.person(1).identity_id is None

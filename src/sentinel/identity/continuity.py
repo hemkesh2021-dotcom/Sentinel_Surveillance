@@ -45,7 +45,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from enum import Enum
 
-from ..contracts import FrameRef, NormalizedBox, TrackKey, TrackObservation
+from ..contracts import FrameRef, NormalizedBox, TrackKey, TrackObservation, TrackStatus
 from ..media.clock import NS_PER_SECOND
 
 MAX_RETENTION_NS = 600 * NS_PER_SECOND  # no configuration may keep votes longer than this
@@ -122,8 +122,9 @@ class _Followed:
 
 
 class ContinuityMonitor:
-    def __init__(self, policy: ContinuityPolicy = ContinuityPolicy()) -> None:
+    def __init__(self, policy: ContinuityPolicy = ContinuityPolicy(), *, require_measurements: bool = False) -> None:
         self._policy = policy
+        self._require_measurements = require_measurements
         self._tracks: dict[TrackKey, _Followed] = {}
         # beta.2's crossing rule: for each pair of followed tracks, the side the first of the two (by _order) lay on of the
         # other when both were last detected outside the dead zone (+1: right, -1: left). Bounded by the current tracks'
@@ -149,7 +150,10 @@ class ContinuityMonitor:
                 self._tracks[person.key] = _Followed(person.box, now, 0, now)
                 continue
             previous[person.key] = followed.box
-            if followed.missed and now - followed.seen_ns > policy.max_gap_ns:
+            if self._require_measurements and (person.status is not TrackStatus.CONFIRMED
+                                               or now - followed.seen_ns > policy.max_gap_ns):
+                causes[person.key] = Cause.GAP
+            elif followed.missed and now - followed.seen_ns > policy.max_gap_ns:
                 causes[person.key] = Cause.GAP
             elif iou(followed.box, person.box) < policy.min_step_iou:
                 causes[person.key] = Cause.JUMP
@@ -161,7 +165,12 @@ class ContinuityMonitor:
                 earlier = self._sides.get(pair)
                 if side:
                     self._sides[pair] = side
-                if iou(a.box, b.box) < policy.overlap_iou:
+                overlap = iou(a.box, b.box)
+                if self._require_measurements and overlap >= 0.90:
+                    # Near-coincident detections cannot support a biometric carry across a crossing.
+                    causes.setdefault(a.key, Cause.CROSSING)
+                    causes.setdefault(b.key, Cause.CROSSING)
+                if overlap < policy.overlap_iou:
                     continue
                 passed = bool(side and earlier and side != earlier)
                 if passed or _exchanged(previous.get(a.key), a.box, previous.get(b.key), b.box):
@@ -170,6 +179,8 @@ class ContinuityMonitor:
         seen = {p.key for p in detected}
         for key, followed in self._tracks.items():
             if key not in seen:
+                if self._require_measurements and not followed.missed:
+                    causes[key] = Cause.GAP
                 followed.missed += 1
         for key, cause in causes.items():
             self._tracks[key].since_ns = now

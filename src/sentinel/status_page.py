@@ -1575,6 +1575,9 @@ def _association_text(association: Mapping[str, Any], retention: object, state: 
         evidence += _matched_but(association, state, basis, fresh_window_s)
     evidence_age = _seconds_text(association.get("evidence_age_ms"))
     bound_ms = association.get("max_since_match_ms")
+    if "max_since_match_ms" in association and bound_ms is None:
+        return ("Tracked by ByteTrack since the last confirmed match. Face comparisons pause while "
+                "the same person is followed continuously. A break requires fresh recognition.")
     minutes = _number(bound_ms / 60_000) if isinstance(bound_ms, int) and not isinstance(bound_ms, bool) else None
     bound = f"{minutes} min" if minutes else "–"
     span = _number(retention.get("contradiction_span_s")) if isinstance(retention, Mapping) else None

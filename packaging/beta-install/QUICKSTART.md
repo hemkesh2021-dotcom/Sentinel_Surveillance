@@ -271,8 +271,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod48c2fcb-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod48c2fcb-r10.tar.gz && cd sentinel-personal-beta-949da67-mod48c2fcb-r10
+sha256sum -c sentinel-personal-beta-949da67-mod57a33cb-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod57a33cb-r10.tar.gz && cd sentinel-personal-beta-949da67-mod57a33cb-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -458,6 +458,14 @@ end and the monitor ends the rest.
   boot. A restart during a build ends that build; run the step again afterwards.
 
 ## 6. Your own enrollment (face recognition only)
+
+In the experimental face launcher, two clear matching observations under the default rules
+establish a name. ByteTrack then carries that association while the person stays continuously
+measured. A stable known person no longer needs another face comparison each second. Other faces
+can still be recognized. The dashboard distinguishes the earlier match from fresh evidence.
+Uncertain ownership, lost measurements, crossing, a new camera stream, turning recognition off or
+changing enrollment clear the affected association. A new match is then required. A track can
+be wrong. Never use a displayed name to grant access. Validate with consenting participants.
 
 **Core monitoring and visual chat need no enrollment: skip this section unless you enable face recognition**
 (section 7). Without it nobody is enrolled, compared or named, and no gallery or passphrase exists.
@@ -817,6 +825,30 @@ Recovery, in one place: an interrupted `install.sh` or `uninstall.sh` is complet
 interrupted download or environment setup by running that script again; builds as in section 5; a lost launch
 window with `stop.sh` (section 9).
 
+### Manual camera positioning (experimental, separate from monitoring)
+
+Stop monitoring first. Disable automatic following in the camera app and stop other controllers.
+Keep the Jetson dashboard tunnel on port 18090. From the installed package directory run
+`bash start.sh --position`. This mode contacts the camera only after you type `POSITION`.
+Use the camera’s local ONVIF device service URL, with no credentials in it. Type the ONVIF user
+and password at the hidden prompts. Prefer HTTPS. Use HTTP only on a trusted private network.
+
+Open `http://127.0.0.1:18090/` on the Mac and enter the temporary session key shown in the
+terminal. Watch the view in the camera app. Press Stop to check acknowledgement before moving.
+Use the available direction and zoom buttons for bounded steps. Home requests the camera's own
+home position when supported. There is no automatic following. An unsupported control is absent.
+This adapter needs a compatible ONVIF Media profile, same-origin PTZ endpoint, UsernameToken
+authentication and a bounded generic velocity space for each movement axis. Support on a specific
+camera requires a supervised check.
+
+No zones, face recognition, or recording run during positioning. After any movement, restore
+the original framing and check it visually, including zoom. Press Enter at the terminal to finish.
+Type `ALIGNED` only when the view matches. Otherwise leave monitoring off and run positioning
+again. A failed command can still move the camera. Check the device directly if Stop is uncertain.
+The installation's launcher refuses a new monitoring run until the pending framing check clears.
+The lock covers this installation only. Never run a second launcher or direct camera client that
+moves the camera at the same time. A subsequent launch starts new tracks and face associations.
+
 ## 12. Which steps touch a camera or face data
 
 | Step | Camera | Face data |
@@ -827,7 +859,8 @@ window with `stop.sh` (section 9).
 | `identity.sh enroll …` | no | reads your photos, writes the sealed enrollment, deletes the copies in the inbox |
 | `identity.sh list`, `revoke`, `purge` | no | reads or changes the sealed enrollment |
 | `check.sh` | no | none: with face recognition enabled it only looks whether an enrollment is there; nothing is opened |
-| `start.sh`, before START | no | none |
+| `start.sh --position`, after POSITION | ONVIF queries and operator-requested commands only | none |
+| Ordinary `start.sh`, before START | no | none |
 | `start.sh`, after you type START | **yes: the camera's main stream** with face recognition, its sub stream without | core monitoring: **none** (nobody is enrolled, compared or named). With face recognition: **yes**, faces in view are compared with your enrollment; per-face numbers are recorded, no pictures |
 | The dashboard, during a run | shows the live view, to your workstation through your SSH tunnel only | with face recognition, shows the experimental labels |
 | `stop.sh` | no (it ends a run) | none |

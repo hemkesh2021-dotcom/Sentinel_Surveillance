@@ -626,6 +626,8 @@ REVOCATION = ("src/sentinel/identity/follow.py", "src/sentinel/identity/gallery.
 UPGRADE_BACKUP = ("src/sentinel/storage/backup.py",)  # beta.2 E16: a verified copy before a migration (a new file)
 # beta.2 S9, durable replay: the queue of waiting observations and the recovery of earlier runs' queues (new files)
 DURABLE_QUEUE = ("src/sentinel/incidents/recovery.py", "src/sentinel/storage/spool.py")
+POSITION_AND_TRACK = ("src/sentinel/identity/legacy_deepface.py", "src/sentinel/identity/worker.py",
+                      "src/sentinel/identity/window_stage.py", "src/sentinel/ptz.py")
 # beta.2 S3: the zones as the dashboard shows them (made in zone_overlay.py, kept in demo_runtime.py, served by
 # status_page.py and drawn by dashboard.js, named above); the stylesheet differs from the accepted one for the first time
 ZONE_VIEW = ("src/sentinel/web/dashboard.css",)
@@ -671,8 +673,8 @@ def test_the_package_ships_the_corrected_guard_and_names_it_as_changed() -> None
     version = members["VERSION"].decode().splitlines()
     changed = sorted([GUARD, *ROUTE, VERSION_FILE, PAGE_SCRIPT, *NOTIFY, *ZONE_TIMING, *ZONE_DIAGNOSTIC, *ZONE_ENTRIES,
                       *DETECTOR_HEALTH, *RECORDING_HEALTH, *OVERLAP, *RAW_CAPTURES, *ROW_ORDER, *REVOCATION,
-                      *UPGRADE_BACKUP, *ZONE_VIEW, *DURABLE_QUEUE, "src/sentinel/config.py"])
-    assert sorted(build.CHANGED_SINCE_ACCEPTED) == changed and len(changed) == 34
+                      *UPGRADE_BACKUP, *ZONE_VIEW, *DURABLE_QUEUE, *POSITION_AND_TRACK, "src/sentinel/config.py"])
+    assert sorted(build.CHANGED_SINCE_ACCEPTED) == changed
     mark = build.modification_mark({path: sha256(members[f"app/{path}"]) for path in changed})
     assert name == f"sentinel-personal-beta-949da67-mod{mark[:7]}-r0-worktree" and version[0] == name
     assert f"accepted_code_commit={build.ACCEPTED}" in version and f"modification_mark={mark}" in version

@@ -367,7 +367,7 @@ class World:
 
     def __init__(self, name: str, mode: str, *, fps: int = 10, latency_s: float = 0.7, start_mono_ns: int = NS,
                  work: Path, clock_read_ns: int = 0, tracker_lag_ns: int = 0,
-                 status_refresh_s: float = 0.0, latency_for: Any = None, gallery: Any = None,
+                 status_refresh_s: float = 0.0, latency_for: Any = None, gallery: Any = None, track_once: bool = False,
                  labels: dict[str, str] | None = None, config: dict[str, Any] | None = None,
                  capture: Any = None, gallery_retry_s: float | None = None, feature_controls: bool = False) -> None:
         """``gallery`` (beta.2 E1): (an IdentityStore, its Secret): the enrollment is read from that sealed gallery, as
@@ -418,7 +418,8 @@ class World:
                 prepare=lambda frame, persons, image: prepare_windows(frame, persons, image, resize=fake_resize,
                                                                        settings=settings))
             face = FaceRuntime(self.worker, enrolled, True, False, DETECTION_DEEPFACE, None, capture, None, False,
-                               settings, lives=True, retention=identity.retention_policy(), **followed)
+                               settings, lives=True, retention=dataclasses.replace(
+                                   identity.retention_policy(), track_once=track_once), **followed)
         else:
             self.worker = FaceWorker(
                 self._held(lambda frame, image: backend.faces(frame.key, frame.native_width, frame.native_height,
@@ -465,7 +466,10 @@ class World:
             self._gate(seq).set()
         deadline = time.monotonic() + 10
         while True:
-            current, result, busy = self._current, self.worker._result, self.worker.status()["busy"]  # peeks, to sync
+            # The fake clock must not run ahead of a queued job before the OS schedules its thread.
+            with self.worker._condition:
+                current, result = self._current, self.worker._result
+                busy = self.worker._running or self.worker._pending is not None
             if current is not None:
                 if not self._gate(current).is_set() or (result is not None and result.frame.frame_seq == current):
                     break  # held for longer, or finished and published
