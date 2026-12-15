@@ -71,6 +71,140 @@ def test_tracked_names_do_not_jump_to_other_people(name, tmp_path):
         assert live.a_unlabelled_after_first_s == 0
 
 
+def test_a_track_once_run_s_status_fits_the_strict_evidence_profile(tmp_path, monkeypatch) -> None:
+    """Every face launch of the package runs the track-once rule, and its status then says two things no earlier
+    status said: ``policy.track_once``, and an established association without a time bound
+    (``max_since_match_ms`` null: only uninterrupted measurements carry the name). The strict profile that reads a
+    run's evidence afterwards must declare both; it did not, so the first such run would have been reported as not
+    conforming for fields that are exactly as built."""
+    import json
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "benchmarks/runner"))
+    import face_evidence
+
+    run = run_scene(SCENES["clear_faces_overlapping_bodies"], tmp_path / "scene", track_once=True)
+    rows = next(step.status_rows for step in reversed(run.steps)
+                if any(row.get("association") for row in step.status_rows))
+    assert run.policy.get("track_once") is True
+    assert any(row["association"]["max_since_match_ms"] is None for row in rows if row.get("association"))
+    sample = tmp_path / "status-n1.json"
+    sample.write_text(json.dumps({
+        "components": {"face": {"policy": run.policy}},
+        "live": {"faces": [{key: value for key, value in row.items() if key != "owner"} for row in rows]}}))
+    assert face_evidence.read(sample, "f2").nonconforming == []
+    # ... and a bound that is a number still fits, as in a run without the rule
+    bounded = run_scene(SCENES["clear_faces_overlapping_bodies"], tmp_path / "bounded")
+    rows = next(step.status_rows for step in reversed(bounded.steps)
+                if any(row.get("association") for row in step.status_rows))
+    assert "track_once" not in bounded.policy
+    assert all(isinstance(row["association"]["max_since_match_ms"], int) for row in rows if row.get("association"))
+    sample.write_text(json.dumps({
+        "components": {"face": {"policy": bounded.policy}},
+        "live": {"faces": [{key: value for key, value in row.items() if key != "owner"} for row in rows]}}))
+    assert face_evidence.read(sample, "f2").nonconforming == []
+
+
+@pytest.fixture(scope="module")
+def statuses(tmp_path_factory):
+    """One real status of each kind, from the runtime itself: (policy, rows) of a track-once run and of a run with
+    the time bound (the same scene, the rule as before)."""
+    def status(folder: str, **options):
+        run = run_scene(SCENES["clear_faces_overlapping_bodies"], tmp_path_factory.mktemp(folder), **options)
+        rows = next(step.status_rows for step in reversed(run.steps)
+                    if any(row.get("association") for row in step.status_rows))
+        return run.policy, [{key: value for key, value in row.items() if key != "owner"} for row in rows]
+
+    return {"track_once": status("once", track_once=True), "bounded": status("bounded")}
+
+
+BOUND = "live.faces[].association.max_since_match_ms"
+FLAG = "components.face.policy.track_once"
+PROFILE_CASES = {
+    # what each build writes
+    "track-once as written": ("track_once", lambda policy, rows: None, []),
+    "the time bound as written (no flag, a number of milliseconds)": ("bounded", lambda policy, rows: None, []),
+    "a person without an association, in a track-once status": (
+        "track_once", lambda policy, rows: rows.__setitem__(0, {**rows[0], "association": None}), []),
+    # a null bound belongs to track-once only
+    "no bound and no flag": ("track_once", lambda policy, rows: policy.pop("track_once"), [BOUND]),
+    "no bound in a status of the time-bound rule": (
+        "bounded", lambda policy, rows: [row["association"].__setitem__("max_since_match_ms", None)
+                                         for row in rows if row.get("association")], [BOUND]),
+    "a time bound beside the flag": (
+        "track_once", lambda policy, rows: [row["association"].__setitem__("max_since_match_ms", 300_000)
+                                            for row in rows if row.get("association")], [BOUND]),
+    "the flag added to a status of the time-bound rule": (
+        "bounded", lambda policy, rows: policy.__setitem__("track_once", True), [BOUND]),
+    # the flag is written only when it holds, and then as true
+    "the flag as false": ("bounded", lambda policy, rows: policy.__setitem__("track_once", False), [FLAG]),
+    "the flag as false over a null bound": (
+        "track_once", lambda policy, rows: policy.__setitem__("track_once", False), [FLAG, BOUND]),
+    "the flag as a number": ("track_once", lambda policy, rows: policy.__setitem__("track_once", 1), [FLAG, BOUND]),
+    "the flag as text": ("track_once", lambda policy, rows: policy.__setitem__("track_once", "true"), [FLAG, BOUND]),
+    "the flag as null": ("bounded", lambda policy, rows: policy.__setitem__("track_once", None), [FLAG]),
+    "the flag as an object": (
+        "bounded", lambda policy, rows: policy.__setitem__("track_once", {"on": True}), [FLAG]),
+    # a malformed bound is refused by its field, once, whatever the flag says
+    "a bound as text": (
+        "bounded", lambda policy, rows: [row["association"].__setitem__("max_since_match_ms", "300000")
+                                         for row in rows if row.get("association")], [BOUND]),
+    "a bound as text, in a track-once status": (
+        "track_once", lambda policy, rows: [row["association"].__setitem__("max_since_match_ms", "none")
+                                            for row in rows if row.get("association")], [BOUND]),
+    "a bound as a fraction": (
+        "bounded", lambda policy, rows: [row["association"].__setitem__("max_since_match_ms", 300_000.5)
+                                         for row in rows if row.get("association")], [BOUND]),
+    "a bound as true": (
+        "track_once", lambda policy, rows: [row["association"].__setitem__("max_since_match_ms", True)
+                                            for row in rows if row.get("association")], [BOUND]),
+    # the rest of the profile is as strict as it was
+    "a key the policy does not have": (
+        "track_once", lambda policy, rows: policy.__setitem__("track_always", True),
+        ["components.face.policy.<unexpected key>"]),
+    "a key the association does not have": (
+        "track_once", lambda policy, rows: [row["association"].__setitem__("identity_id", "id-enrolled")
+                                            for row in rows if row.get("association")],
+        ["live.faces[].association.<unexpected key>"]),
+    "another association number as null": (
+        "track_once", lambda policy, rows: [row["association"].__setitem__("contradiction_limit", None)
+                                            for row in rows if row.get("association")],
+        ["live.faces[].association.contradiction_limit"]),
+    "a retention number as null": (
+        "track_once", lambda policy, rows: policy["retention"].__setitem__("max_since_match_s", None),
+        ["components.face.policy.retention.max_since_match_s"]),
+}
+
+
+@pytest.mark.parametrize("case", sorted(PROFILE_CASES))
+def test_the_profile_accepts_no_bound_only_with_the_track_once_flag(case, statuses, tmp_path, monkeypatch) -> None:
+    """The strict profile after track-once: ``policy.track_once`` fits only as true (the runtime writes it only when
+    the rule is on); an association's ``max_since_match_ms`` is null in a status with that flag and a number of
+    milliseconds in one without it, never the other way round; everything else is refused as before, each at its
+    own place and once."""
+    import copy
+    import json
+
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "benchmarks/runner"))
+    import face_evidence
+
+    kind, change, expected = PROFILE_CASES[case]
+    policy, rows = copy.deepcopy(statuses[kind])
+    associated = [row for row in rows if row.get("association")]
+    assert associated and all(set(row["association"]) == {
+        "state", "last_match_age_ms", "evidence", "evidence_age_ms", "contradictions", "contradiction_limit",
+        "conflicts", "conflict_limit", "max_since_match_ms"} for row in associated)  # never the identity ID
+    change(policy, rows)
+    sample = tmp_path / "status-n1.json"
+    sample.write_text(json.dumps({"components": {"face": {"policy": policy}}, "live": {"faces": rows}}))
+    reading = face_evidence.read(sample, "f2")
+    assert sorted(set(reading.nonconforming)) == sorted(expected), reading.nonconforming
+    per_row = len([row for row in rows if row.get("association")]) if case != "a person without an association, " \
+        "in a track-once status" else 0
+    assert reading.nonconforming.count(BOUND) == (per_row if BOUND in expected else 0)  # once per row, never twice
+    if not expected:  # what fits adds nothing to the content the privacy counts search
+        assert not [where for where, _ in reading.content if where in (BOUND, FLAG)]
+
+
 def test_the_layout_overlaps_bodies_by_more_than_half_with_each_face_clearly_owned(tmp_path: Path) -> None:
     assert 0.54 <= body_overlap() <= 0.6
     run = run_scene(SCENES["clear_faces_overlapping_bodies"], tmp_path)

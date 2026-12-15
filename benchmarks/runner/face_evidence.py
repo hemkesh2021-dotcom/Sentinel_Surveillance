@@ -62,11 +62,11 @@ class Spec:
 
 @dataclass(frozen=True)
 class Kind(Spec):
-    name: str  # int, number, bool, null
+    name: str  # int, number, bool, null, true
 
     def fit(self, value: Any) -> tuple[bool, list[str]]:
         ok = {"int": type(value) is int, "number": type(value) in (int, float), "bool": type(value) is bool,
-              "null": value is None}[self.name]
+              "null": value is None, "true": value is True}[self.name]
         return ok, []
 
 
@@ -126,6 +126,7 @@ class Either(Spec):
 
 
 INT, NUM, BOOL, NULL, TEXT = Kind("int"), Kind("number"), Kind("bool"), Kind("null"), Text()
+TRUE = Kind("true")  # a flag that is written only when it holds: present means true, and nothing else fits
 
 
 def vocab(*values: str) -> Vocab:
@@ -611,6 +612,9 @@ class JsonProfile:
     keys: dict[str, Spec] = field(default_factory=dict)
     lines: bool = False  # JSON lines: one object per line
     containers: frozenset[str] = frozenset()
+    # What no single field can say: a value that fits its field only together with another field of the same
+    # document. Each rule reads one whole document and yields (location, value) for what does not fit.
+    rules: tuple[Callable[[Any], Iterator[tuple[str, Any]]], ...] = ()
 
     def __post_init__(self) -> None:
         found = {p for path in [*self.fields, *self.keys] for p in _prefixes(path) if p}
@@ -935,6 +939,27 @@ FACE_COUNTERS = vocab(*(f"persons_{o}" for o in OWNERSHIP), *(f"faces_{o}" for o
                       "persons_before_expiry",  # state.BEFORE_EXPIRY
                       "associations_established", "association_evidence_late",  # part 28: identity.retention's
                       *(f"association_ended_{r}" for r in ASSOCIATION_ENDS))
+def track_once_bound(document: Any) -> Iterator[tuple[str, Any]]:
+    """Beta.2 track-once: an association's ``max_since_match_ms`` is null exactly in a status whose face policy says
+    ``track_once`` (identity.retention: the name then follows uninterrupted measurements and has no time bound), and
+    a number of milliseconds in every other status, as before. A null bound without the flag, and a number beside
+    it, are not what any build writes. A value of another type is already refused by its field."""
+    def at(node: Any, *keys: str) -> Any:
+        for key in keys:
+            node = node.get(key) if isinstance(node, dict) else None
+        return node
+
+    track_once = at(document, "components", "face", "policy", "track_once") is True
+    faces = at(document, "live", "faces")
+    for row in faces if isinstance(faces, list) else ():
+        association = row.get("association") if isinstance(row, dict) else None
+        if not isinstance(association, dict) or "max_since_match_ms" not in association:
+            continue
+        bound = association["max_since_match_ms"]
+        if (bound is None or type(bound) is int) and (bound is None) != track_once:
+            yield "live.faces[].association.max_since_match_ms", bound
+
+
 STATUS = JsonProfile({  # demo_runtime.DemoRuntime.snapshot through status_page.build_status
     "generated_utc": ISO,
     "runtime.camera_id": TEXT, "runtime.state": RUNTIME, "runtime.updated_utc": ISO, "runtime.status_age_s": SECONDS,
@@ -964,7 +989,10 @@ STATUS = JsonProfile({  # demo_runtime.DemoRuntime.snapshot through status_page.
     "live.faces[].association.evidence": vocab(*ASSOCIATION_EVIDENCE),
     "live.faces[].association.evidence_age_ms": COUNT,
     **{f"live.faces[].association.{k}": INT for k in ("contradictions", "contradiction_limit", "conflicts",
-                                                      "conflict_limit", "max_since_match_ms")},
+                                                      "conflict_limit")},
+    # the bound: a number of milliseconds, or, in a track-once run only, null (no time bound: only uninterrupted
+    # measurements carry the name). Which of the two a document may hold is TRACK_ONCE_BOUND's, below.
+    "live.faces[].association.max_since_match_ms": maybe(INT),
     "live.faces[].association_ended": NULL, "live.faces[].association_ended.reason": vocab(*ASSOCIATION_ENDS),
     "live.faces[].association_ended.age_ms": INT,
     "live.faces_not_shown": INT,
@@ -998,6 +1026,8 @@ STATUS = JsonProfile({  # demo_runtime.DemoRuntime.snapshot through status_page.
     "components.face.identities_enrolled": INT, "components.face.validation_run": BOOL,
     "components.face.policy.confirmations": INT, "components.face.policy.vote_ttl_s": NUM,  # D95
     "components.face.policy.fresh_window_s": NUM,
+    # beta.2 owner trial: the track-once rule (demo_runtime: written only when on, and then as true)
+    "components.face.policy.track_once": TRUE,
     **{f"components.face.policy.continuity.{k}": NUM for k in CONTINUITY_POLICY},  # D97
     **{f"components.face.policy.retention.{k}": NUM for k in RETENTION_REPORTED},  # part 28: --identity-retention runs
     "components.face.policy.retention.experimental": BOOL, "components.face.policy.retention.values": vocab("proposed"),
@@ -1090,7 +1120,7 @@ STATUS = JsonProfile({  # demo_runtime.DemoRuntime.snapshot through status_page.
     "components.notifications.channels": CHANNELS,
     "components.notifications.worker.counters": vocab("sent", "retry", "dead", "late_outcome", "lease_expired"),
     "delivery.totals": vocab("queued", "attempted", "delivered", "failed", "withdrawn", "ambiguous"),
-})
+}, rules=(track_once_bound,))
 
 F2_PROVENANCE = KeyValueProfile({
     "f2_launch_utc": ISO, "boot_id": UUID, "commit": HEX40, "pin_commit": HEX40, "run": RUN_NAME,
@@ -1343,6 +1373,9 @@ def _read_json(profile: JsonProfile, text: str, reading: Reading) -> None:
             continue
         _strings(node, reading.decoded)
         _walk(profile, node, "", where, reading)
+        for rule in profile.rules:
+            for location, value in rule(node):
+                reading.bad(where(location), value)
 
 
 def _read_key_values(profile: KeyValueProfile, text: str, reading: Reading) -> None:
