@@ -54,7 +54,16 @@ try:  # a tree before beta.2 E1 has no follower: the behavioural tests then fail
 except ImportError:
     follow = None  # type: ignore[assignment]
 
-MODES = ("retention", "plain")
+# "followed": the launcher's selection as the package starts it since the beta.2 owner trial: the same as "retention",
+# with the name following the confirmed, measured track and no further comparison of that person (track once). Every
+# test below that names a mode runs for it too, so a revocation, an unloadable gallery, another enrollment, turning
+# recognition off and on, a reconnect and a reused track number are each shown for a person who is no longer compared.
+FOLLOWED = "followed"
+MODES = ("retention", "plain", FOLLOWED)
+RETAINING = ("retention", FOLLOWED)  # the selections with the occupants view and an association above the raw votes
+# How a known person is shown while they face the camera. Compared about once a second, their match stays current;
+# in the followed selection nothing compares them again, so the badge passes from the current match to the kept name.
+SHOWN = {"retention": (CURRENT,), "plain": (CURRENT,), FOLLOWED: (CURRENT, RETAINED)}
 SECRET = Secret("a long synthetic passphrase")
 NOW = datetime(2026, 11, 29, 9, 0, tzinfo=timezone.utc)
 IDS = {"A": "idn-aaaaaaaaaaaa", "B": "idn-bbbbbbbbbbbb", "C": "idn-cccccccccccc"}
@@ -118,6 +127,8 @@ class Session:
             store.ensure_directory()
             store.save(document(*(enrolled or ("A", "B"))), SECRET)
         self.store, self.view = store, RuntimeView(store)
+        if mode == FOLLOWED:
+            mode, world = "retention", {**world, "track_once": True}
         self.world = World("e1", mode, fps=10, latency_s=0.7, work=tmp_path / "work", gallery=(self.view, SECRET),
                            labels=LABELS, **world)
         self.policy = self.world.runtime.snapshot()["components"]["face"]["policy"]
@@ -173,6 +184,25 @@ class Session:
         return self.world.close().counters
 
 
+def in_view(mode: str, *people: str) -> Scene:
+    """The room of a test that needs a comparison in flight. In the followed selection a known person is not
+    compared again, so with only known people in view no face job is ever offered: there a stranger (C, not enrolled)
+    stands in the middle, and is the one whose comparison is in flight."""
+    return room(*people, "C") if mode == FOLLOWED else room(*people)
+
+
+def job_in_flight(s: "Session", scene: Scene, limit_s: float = 6.0) -> int:
+    """Frames until a face job is in flight (offered to the worker, its result not back yet): its frame's number.
+    Bounded: a selection that offers no job fails here, instead of never returning."""
+    for _ in range(round(limit_s * 10)):
+        if s.world._due:
+            break
+        s.frames(0.1, scene)
+    assert s.world._due, f"no face job was offered within {limit_s} s: {s.steps[-1].rows}"
+    (job,) = s.world._due
+    return job
+
+
 @pytest.fixture
 def session(tmp_path: Path):
     made: list[Session] = []
@@ -192,16 +222,15 @@ def session(tmp_path: Path):
 @pytest.mark.parametrize("mode", MODES)
 def test_a_revocation_with_a_comparison_in_flight_ends_the_name_and_the_late_result_is_rejected(session, mode) -> None:
     s = session(mode)
-    both = room("A", "B")
+    both = in_view(mode, "A", "B")
     s.until_shown("A", both)
     s.until_shown("B", both)
-    assert s.shown(-1, "A") == CURRENT and s.shown(-1, "B") == CURRENT
-    if mode == "retention":
-        assert set(s.steps[-1].labels.values()) == {LABELS[IDS["A"]], LABELS[IDS["B"]]}
-    while not s.world._due:  # until a face job is in flight: offered to the worker, its result not back yet
-        s.frames(0.1, both)
-    (in_flight,) = s.world._due
-    assert s.shown(-1, "A") == CURRENT
+    assert s.shown(-1, "A") in SHOWN[mode] and s.shown(-1, "B") in SHOWN[mode]
+    if mode in RETAINING:
+        assert set(s.steps[-1].labels.values()) - {None} == {LABELS[IDS["A"]], LABELS[IDS["B"]]}
+        assert (None in s.steps[-1].labels.values()) is (mode == FOLLOWED)  # the stranger, there: never a label
+    in_flight = job_in_flight(s, both)
+    assert s.shown(-1, "A") in SHOWN[mode]
 
     assert s.store.revoke(IDS["A"], SECRET) is True  # as `sentinel identity revoke` does it, while that job runs
 
@@ -209,7 +238,7 @@ def test_a_revocation_with_a_comparison_in_flight_ends_the_name_and_the_late_res
     effect = len(s.steps) - 1
     s.nobody_shown(effect)  # not A, and not B either: nothing decided against the old gallery stands
     assert s.steps[effect].face == {"state": "unavailable", "problem": "gallery_changed_loading"}
-    assert s.steps[effect].tracked == 2  # both people are still tracked
+    assert s.steps[effect].tracked == len(both.dets)  # everybody is still tracked
     s.frames(0.1, both)  # the gallery now on disk is loaded
     reloaded = len(s.steps) - 1
     assert s.steps[reloaded].face == {"state": "available", "problem": None}
@@ -223,14 +252,56 @@ def test_a_revocation_with_a_comparison_in_flight_ends_the_name_and_the_late_res
     assert s.world.runtime.core.identity_counters["results_rejected_gallery_changed"] >= 1
     # A is then a person whose faces match nobody enrolled: unknown, never a name
     assert [row["state"] for row in s.steps[-1].rows if row["owner"] == "A"] == ["unknown"]
-    assert s.shown(-1, "B") == CURRENT
-    if mode == "retention":
+    assert s.shown(-1, "B") in SHOWN[mode]  # still B's own name: current, or (followed) the kept one
+    if mode in RETAINING:
         assert set(s.steps[-1].labels.values()) == {None, LABELS[IDS["B"]]}
     gallery = s.world.runtime.snapshot()["components"]["face"]["gallery"]
     assert gallery == {"generation": 2, "changes": 1, "load_failures": 0, "loading": False}
     assert s.world.runtime.snapshot()["components"]["face"]["identities_enrolled"] == 1
     # two fresh results a second apart, each 0.7 s after its frame, from the reload: B is back within 3 s
     assert s.steps[back].t - s.steps[reloaded].t <= 3.0
+
+
+def test_a_followed_person_is_not_compared_again_a_stranger_beside_them_still_is_and_a_revocation_ends_it(session) -> None:
+    """Beta.2 owner trial, through the real loop, scored against the physical people. A is enrolled and known; C, not
+    enrolled, stands beside A. While A's track stays confirmed and measured: no further result compares A (no repeat
+    recognition), C is still compared about once a second and never gets a name (no transfer), and A's name is the
+    kept one. A's revocation then ends the name at the next step although nothing compares A any more, and it does
+    not come back: compared afresh against the gallery now on disk, A is a person who matches nobody."""
+    s = session(FOLLOWED, "A")
+    pair = room("A", "C")
+    first = s.until_shown("A", pair)
+    s.frames(1.5, pair)  # a job offered before the confirmation was applied comes back; nothing is in flight for A after it
+
+    def compared(who: str) -> list[dict[str, Any]]:
+        track = next(det.track_id for det in pair.dets if det.owner == who)
+        return [row for result in s.results() for row in result["persons"]
+                if row["track_id"] == track and row["label"] in ("match", "unknown")]
+
+    of_a, of_c, settled = len(compared("A")), len(compared("C")), len(s.steps)
+    assert of_a >= s.policy["confirmations"] and s.policy.get("track_once") is True
+    s.frames(6.0, pair)
+    assert len(compared("A")) == of_a, compared("A")[of_a:]  # six seconds in view, facing the camera: not compared once
+    assert len(compared("C")) >= of_c + 4  # the stranger: about once a second, as before
+    assert {row["label"] for row in compared("C")} == {"unknown"}
+    for index in range(first, len(s.steps)):
+        assert s.shown(index, "A") in (CURRENT, RETAINED), s.steps[index].rows
+    assert s.shown(-1, "A") == RETAINED and s.shown(-1, "A", "status_rows") == RETAINED  # kept, not a fresh match
+    track_of = {det.owner: det.track_id for det in pair.dets}
+    for index, step in enumerate(s.steps):  # never a name on the stranger, anywhere
+        assert s.shown(index, "C") is None and s.shown(index, "C", "status_rows") is None, step.rows
+        assert s.identities[index].get(track_of["C"]) is None and step.labels.get(track_of["C"]) is None
+        assert s.identities[index].get(track_of["A"]) in (None, IDS["A"])
+    assert settled < len(s.steps)
+
+    assert s.store.revoke(IDS["A"], SECRET) is True
+    s.frames(0.1, pair, settle=False)
+    effect = len(s.steps) - 1
+    s.nobody_shown(effect)
+    s.frames(5.0, pair)
+    s.never_again("A", effect)
+    assert s.world.runtime.snapshot()["components"]["face"]["identities_enrolled"] == 0
+    assert len(compared("A")) == of_a  # nobody is enrolled: no face is analysed at all
 
 
 @pytest.mark.parametrize("mode", MODES)
@@ -248,7 +319,7 @@ def test_a_retained_label_ends_at_the_revocation_too(session, mode) -> None:
     s.frames(3.0, away)
     s.frames(4.0, room("A", "B"))  # A faces the camera again
     s.never_again("A", effect)
-    assert s.shown(-1, "B") == CURRENT
+    assert s.shown(-1, "B") in SHOWN[mode]  # still B's own name: current, or (followed) the kept one
 
 
 # ---------------------------------------------------------------- the gallery cannot be confirmed
@@ -294,11 +365,9 @@ def test_while_the_current_gallery_cannot_be_loaded_nobody_is_named_and_core_mon
 @pytest.mark.parametrize("mode", MODES)
 def test_the_loop_never_waits_for_the_load_and_a_result_arriving_meanwhile_is_ignored(session, mode) -> None:
     s = session(mode)
-    both = room("A", "B")
+    both = in_view(mode, "A", "B")
     s.until_shown("A", both)
-    while not s.world._due:
-        s.frames(0.1, both)
-    (in_flight,) = s.world._due
+    in_flight = job_in_flight(s, both)
     s.view.hold = threading.Event()  # the sealing helper takes its time (scrypt: about a second on the device)
     assert s.store.revoke(IDS["A"], SECRET) is True
     s.frames(0.1, both, settle=False)
@@ -309,7 +378,7 @@ def test_the_loop_never_waits_for_the_load_and_a_result_arriving_meanwhile_is_ig
     for index in range(effect, len(s.steps)):
         s.nobody_shown(index)
         assert s.steps[index].face == {"state": "unavailable", "problem": "gallery_changed_loading"}
-        assert s.steps[index].tracked == 2
+        assert s.steps[index].tracked == len(both.dets)
     [late] = [r for r in s.results() if r["frame_seq"] == in_flight]
     assert late["outcome"] == "ignored_face_unavailable" and late["persons"] == []
     s.view.hold.set()
