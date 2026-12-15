@@ -11,7 +11,7 @@ system was touched; nothing is pushed, tagged, built for release or published.**
 Selected packages, in the order committed: (1) S1/T2, a model-only smoke warning stays local; (2) E22 with S3, a
 zone edit opens a linked successor incident; (3) P1/E26/O2/O1, enrollment-free core monitoring; (4) the
 follow-ups from two independent reviews of those three commits, one commit per area; (5) the release plan's phase
-2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29); (12) stage 2: O2, a launch that fits around the operator's work, and R7, validation runs kept out of monitoring history (2026-11-30); (13) stage 3: S3, the zones shown where the rule uses them and an optional zone editor on the dashboard (2026-12-02); (14) stage 4: S3's two drawing details (a held frame, a zone moved whole), one independent review of E1, E16, O2, R7 and S3 together with its repairs, and the full suites (2026-12-02); (15) the overview comparison's two undercounts of the operator's work (2026-12-03); (16) Codex's E16 and R7 repairs (branch `codex/fable-beta2-dec03`), reviewed and integrated, with the release checks (2026-12-03); (17) S9's lost rule observations made visible with their time span, entry 16's two follow-ups repaired (R7, E16), and two costed storage options for durable replay (2026-12-14 and 15). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
+2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29); (12) stage 2: O2, a launch that fits around the operator's work, and R7, validation runs kept out of monitoring history (2026-11-30); (13) stage 3: S3, the zones shown where the rule uses them and an optional zone editor on the dashboard (2026-12-02); (14) stage 4: S3's two drawing details (a held frame, a zone moved whole), one independent review of E1, E16, O2, R7 and S3 together with its repairs, and the full suites (2026-12-02); (15) the overview comparison's two undercounts of the operator's work (2026-12-03); (16) Codex's E16 and R7 repairs (branch `codex/fable-beta2-dec03`), reviewed and integrated, with the release checks (2026-12-03); (17) S9's lost rule observations made visible with their time span, entry 16's two follow-ups repaired (R7, E16), and two costed storage options for durable replay (2026-12-14 and 15); (18) S9's durable replay as the maintainer's Option A: a queue file per launch before the record, ordered replay, recovery at the next start, two read-only reviews, and a read-only look at NVMe timeouts on the reference device (2026-12-15). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
 be wrong is marked *Corrected*, and entry 4 says what changed. Hardware checks and the next task are at the end.
 
 ### 1. S1/T2: a scene-model-only smoke warning stays on the device
@@ -2410,6 +2410,205 @@ Nothing here ran on a device with a camera.
 launch or per installation, which run's store a replayed observation belongs to); R5's retention and deletion;
 whether lost observations should change the launcher's exit code (they do not now); release scope and deferrals.
 
+### 18. S9, durable replay: a queue file per launch before the record, ordered replay, and recovery at the next start
+
+**Request and decision (the maintainer, 2026-12-15).** Option A of `docs/S9_R5_STORAGE_OPTIONS.md`: one SQLite queue
+per launch, replayed into that launch's own incident store, with 16 MiB of SQLite data pages per queue as a
+*provisional* test limit. Case retention, deletion, cloud archiving and release scope stay undecided; O3, R8, E9 and
+E16's restore work are for later. From `3a88db4` (docs only since the tested `83f3e1f`). One writer; two short
+read-only reviews (crash ordering, run isolation); synthetic data and disposable stores only; no camera, model,
+notification, sudo, install, push or publication; the 12,388,792,320-byte reserve and the 32 MiB margin kept.
+
+**The failures, shown first.** Two regressions through `demo_runtime.assemble` (the path `sentinel run` takes), so
+that the same test code runs on the base: (1) the reference run of S9 with a real SQLite write lock: one visit's
+entry recorded, 256 observations and three more arriving while the incident database refuses writes, one more visit
+after; (2) two observations waiting behind a held write lock when the process ends with `os._exit` (no stop, no
+flush), then a real new process on the same store. On `3a88db4`: 259 of the 262 stored (the three beyond memory's
+bound missing, one visit with no case); after the restart the two are not there.
+
+**What was measured before the limits were set** (synthetic, an isolated prototype of the queue beside a real
+incident store on the reference device's NVMe; Python 3.12.3, SQLite 3.45.1; the note's section 7 has the tables):
+
+| | Measured |
+|---|---|
+| Cost per observation, unpaced (median / 99th pct / max, ms) | queue insert 0.36 / 0.84 / 0.93; `record()` 0.60 / 1.19 / 2.74; queue removal 0.28 / 0.75 / 1.35; all three 1.24 at the median (the record alone: 0.60) |
+| The same paced at one visit a second | insert 0.82 / 2.95 / 3.93; `record()` 1.66 / 3.48 / 4.24; removal 0.39 / 1.59 / 1.94 |
+| The queue's files in a healthy run | 20,480 B data, a log of at most 267,832 B, 32,768 B shared memory: 321,080 B (a 1,000-page checkpoint: a 4,124,152 B log) |
+| A queued observation | 2,095 B of data pages (its signal: 1,250 to 1,320 B of JSON) |
+| The provisional 16 MiB | **8,032 observations** (the note had estimated about 13,900); the 8,033rd insert refused |
+| Replay with nothing else running | 950 rows/s (2,000 rows), 727 rows/s (8,032 rows) |
+| Memory | resident set flat over 8,032 queued and replayed rows (59.6 to 59.95 MB); 256 waiting signals: 619,042 B |
+| A reader held open on the incident store | its log 7,811,552 B after 240 observations (32.5 KB each); the queue unaffected |
+| A reader held open on the queue | the queue's log 3,984,072 B after 240 observations (16.6 KB each) while its data stayed 12,288 B: the page limit bounds no log |
+| Repeated launches | a clean launch leaves no queue file (139,264 B: the store alone; an empty queue kept would add 20,480 B each); a run stopped abruptly with two waiting: 90,456 B of queue files |
+
+One insert of the first run took 30,251 ms: the kernel logged four NVMe events 30 s apart in that fill phase
+(`nvme nvme0: I/O ... timeout, completion polled`), the driver's timeout after a missed completion. The repeat with
+the built module filled 8,032 rows in 4.62 s (1.9 ms at most), was refused as full, drained in order, and its file
+returned to 20,480 B. Any commit on this device can stall that long; an observation now makes three.
+
+**What is built (`bb721e7`, with the repairs below).**
+
+- *Intake* (`storage/spool.py`, new). `observation-spool.db` beside the run's incident database, opened by the
+  process that holds that database's writer lock: WAL, `synchronous=FULL`, 0600. A row: the observation's stable ID,
+  its run (the records folder), its own UTC, boot and monotonic time, its arrival number, a digest and the signal
+  `record()` takes as JSON. No picture, frame, face data, credential, address or chat text (a test reads the file's
+  bytes). The row is committed before the record is attempted and removed only after `record()` returned: stored
+  now, or a duplicate that is the same observation (`RecordResult.same`: the stored evidence row equals the signal).
+  A reused ID is absorbed when identical and refused when it differs; a queued row whose ID is stored with other
+  content is kept in the file and never replayed.
+- *One arrival order* (`demo_runtime.py`). Memory holds the head of the order (at most 256, each with its own
+  frame's snapshot source); everything else waits in the file alone and is read back as the head drains, so nothing
+  overtakes. An observation the queue did not take waits in memory only if a slot is free and nothing waits behind
+  memory's part, is committed under its own arrival number once the queue works again, and is otherwise dropped and
+  counted with its time (S9's accounting, unchanged). One step records at most 32 rows within 20 ms; the stop's last
+  flush has 2 s; what remains stays in the file.
+- *Bounds.* 16 MiB of data pages (SQLite's `max_page_count`: nothing is evicted); a 4 MiB log (over it, while it
+  cannot be reset, nothing is written to the queue: new observations wait in memory only, removals are remembered);
+  below the volume's reserve (the snapshot store's: the greater of 1 GB and 10 %) no backlog (at most 16 waiting
+  rows), and nothing on a read-only volume. Emptied pages are given back; a queue that is empty at a clean close
+  leaves no file.
+- *Restart.* The same data directory: rows found at the open are the head of the order and are drained by the
+  loop, never ahead of it. Earlier runs (`incidents/recovery.py`, new; the launcher's layout): the latest 20 records
+  folders whose launch record states this run's own history and whose data directory is a plain folder, within 5 s,
+  each judged through read-only connections first, then under its own writer lock, opened without an upgrade
+  (another schema is refused as it is), recorded with that run's own merge window and notification policy, which the
+  queue carries. Nothing is delivered for them and no picture or enrichment is attached. A queue that is busy,
+  damaged, of another format, another run's, filled for another database, or without its database is never opened
+  for writing: it stays byte for byte with its log, and is said.
+- *Said* (status, dashboard, stop summary, launcher). `components.incidents.queue`: accepting, refusing or
+  unavailable with a fixed reason; how many wait committed and how many in memory only; found at the start and
+  replayed; kept; repeated and refused IDs; the file's sizes and limits; earlier runs, each with its state. The
+  incidents panel words each of them; the stop summary adds `signals_queued_at_stop` and
+  `signals_kept_not_replayed` beside S9's breakdown; the launcher's closing says `rule_observations_queued=N`,
+  rows kept, a run without a queue, and what the start recorded for earlier runs or left. The strict evidence
+  profile declares every field.
+
+**Read again, then reviewed** (`4429ff4`, `4bae5fb`). *My own second reading* before the reviews found five
+defects, repaired in `bb721e7`, each with a test that fails first (a sixth test, for a case that already held, is
+kept as a control): an empty file left at the queue's place by an interrupted creation was refused for good; an
+arrival identical to a kept row was absorbed as a repeat; one "full" error closed the queue for the rest of a run; a
+failed file kept the status at "refusing" until the next observation (a small write check now finds it working
+within 5 s); the recovery ran before the last startup refusals. *Two read-only reviews* (one workflow of exactly two reviewers, crash ordering and run isolation; no test,
+no clone, no write): 6 and 7 findings. I checked each against the code and confirm all thirteen; none is a lost or
+twice-recorded observation. They are ten defects, each repaired with a test that fails first (11 tests):
+
+1. A removal whose write fails at COMMIT (after its DELETE ran) was forgotten: the recorded row stayed in the file,
+   uncounted, and read as "waiting" at the next start. What is owed to the file is now kept until a write commits it.
+2. A step's 20 ms allowance was started before the loop's wait for a frame, so a real step recorded about one row,
+   not 32 (the tests stepped without waiting). It starts when the step first records.
+3. A row this build cannot read was marked "kept" for good in the file, also in another run's queue, so no build
+   could replay it; a failed mark was counted twice; a batch of such rows ended a recovery with rows still waiting.
+   Such rows are set aside for the process, the file unchanged, and the reading goes on behind them.
+4. One run's error discarded the whole recovery summary, and a launch that ended after the recovery but before its
+   starting line (a Ctrl-C, a control key that cannot be written) never said what it had recorded. Each run's
+   outcome is its own; the interrupted start carries the summary and `sentinel run` says it.
+5. A "full" from the volume could latch the queue as full for the rest of a run.
+6. Queues reported as "left exactly as it is" were still opened for writing: after an abrupt stop that folded their
+   logs in and removed them, and an empty file in an earlier run was made into a queue and deleted. The queue and
+   the database's schema are now judged through read-only connections first; what is not usable is never opened for
+   writing and stays byte for byte with its log.
+7. A records folder whose launch record does not state its history counted as a monitoring run's, harmless for
+   listing and wrong for writing. Recovery writes only where the record states the history.
+8. A linked data directory was followed into another run. It is not.
+9. The 5 s budget did not cover a database held by another program (each statement of the open waited 5 s) or the
+   scan of the folders. The open waits 0.1 s; the scan is inside the budget.
+10. A queue was tied to its folder's name only: with its database deleted or replaced (outside the launcher's
+    layout), its rows went into the new one. The queue keeps the ID of one observation its database holds and is
+    not replayed into a database without it.
+
+What the reviewers traced and found sound is in the private record (23 paths: the arrival order across restarts,
+refills and late commits; a reused ID at intake; the memory fallback's rule; the stop summary's arithmetic; that no
+picture, address or credential reaches the queue, the status or the launcher's lines).
+
+**An outdated count, found by the first final run and by Codex's independent check (`5136a01`, tests only).** The
+launcher's offline check asserted "32 file(s) changed or added" as a figure of its own
+(`tests/unit/test_beta_install_launch.py:491`); with the queue's two new files the package says 34, and that one test
+failed in all four runs on `4bae5fb` (everything else passed). I had run only two tests of that module before the
+commit. The assertion now takes the number from the list the package review verifies against git
+(`test_beta_install_review.CHANGED_APPLICATION_FILES`), and checks what the number stands for: the installed
+package's `VERSION` names exactly those files as changed, each with the accepted checksum (or "absent") and the
+packaged one, which is the installed file's own; the line saying it is not the unchanged accepted build is required
+as before. Every required check was run again on `5136a01`.
+
+**NVMe timeouts on the reference device (read-only investigation; private record `fix9/NVME_TIMEOUTS.md`).**
+*Findings.* Six kernel events on 2026-12-15 (12:55:30, 12:56:01, 12:56:33, 12:57:03, 14:14:21, 17:59:22), all
+`nvme nvme0: I/O ... QID 5|6 timeout, completion polled`: the root drive (a DRAM-less Realtek RTS5765DL, firmware
+`VC2S038E`) had done the I/O, its completion interrupt was missed, and the caller waited the driver's 30 s. No I/O
+error, no data loss. All on I/O submitted from CPU4 or CPU5; every interrupt of that drive is delivered on CPU0;
+no PCIe error counted, link power management off, autonomous power states permitted; the drive's own logs need
+root. The other drive had none. None came during the first final run; the sixth came during the rerun's Python
+3.10 suite, which passed all the same. Observed cost: one SQLite commit of 30,251 ms in the measurement and one
+test that waited about 30 s. *Can it block monitoring or the queue:*
+yes. The runtime commits on its frame loop (three commits per observation with the queue, one before; one write
+check a minute when idle), so a stall holds detection for its length: a synthetic 0.5 s delay of one queue commit
+made that step take 0.524 s and left 6 of 31 arriving frames unprocessed; at 30 s that is about 450 frames, and a
+person who comes and goes within it is never observed, which no queue can replay. The queue itself loses nothing
+in a stall (the commit completes, the order is kept). *Cause:* not established (a missed interrupt on this PCIe
+host, or the drive's power states; they cannot be told apart without root). *Recommended, none applied:* read the
+drive's power-state table, APST setting, SMART and error logs as root; shorten the NVMe timeout so a missed
+completion costs seconds; try APST off; consider the other drive for the data root; ask for newer firmware; and, in
+the software, time every commit on the loop and show the slowest, and decide whether commits should leave the frame
+loop (a design change with its own review).
+
+**Package bookkeeping.** Revision 10, in development, not released. Thirty-four changed application files declared
+(two new: `storage/spool.py`, `incidents/recovery.py`; six extended); `start.sh` and `QUICKSTART.md` say the queue.
+The guide's mark: `mod48c2fcb`, computed again in the clean clone at `5136a01` (thirty-four files). No archive was built.
+
+**Verification.**
+
+| Check | Code | Result | Log (private, `fix9/logs/`) |
+|---|---|---|---|
+| The two regressions, as first written | `3a88db4` | **2 failed** (259 of 262; nothing after the restart) | `b6-regressions-fail-on-3a88db4.txt` |
+| The same two, in their committed form, on an export of the base | `3a88db4` + the tests | **2 failed**, at the same assertions | `b6-regressions-final-on-3a88db4.txt` |
+| Six tests for what a second reading of the change found | the tree before those repairs | **5 failed**, 1 passed (a control) | `b6-selfreview-fails.txt` |
+| Eleven tests for the two reviews' thirteen findings | `bb721e7` | **11 failed** | `b6-review-fails.txt` |
+| The queue and recovery modules with the package review and release | `4bae5fb` | **135 passed** (the queue's 34, the recovery's 16, the package's 85) | `b6-followup-a.txt` |
+| Nearby modules with the pinned browser (dashboard, recording health, earlier runs, upgrade, detector health, packaged journeys) | the tree before the reviews | **457 passed** | `b6-nearby-a.txt` |
+| First final run: full suites and CI-style checks, both interpreters | `4bae5fb` | **1 failed** in each of the four (the outdated count), 5,015 passed and 10 skipped in each full suite, 281 passed and 49 skipped in each CI-style check; exits 1, 1, 1, 1 | `s4-*-4bae5fb.txt` |
+| The corrected launch test with the package review | `5136a01` | **78 passed** | `b6-count-fix-b.txt` |
+| Full suite, Python 3.10.14, clean clone | `5136a01` | **5,016 passed, 10 skipped**, 0 failed (1:15:01); exit 0 | `s4-full-py310-5136a01.txt` |
+| As CI, package check, Python 3.10.14 | `5136a01` | **282 passed, 49 skipped** (0:12:28); exit 0 | `s4-ci-py310-5136a01.txt` |
+| Full suite, Python 3.12.3, clean clone | `5136a01` | **5,016 passed, 10 skipped**, 0 failed (1:11:45); exit 0 | `s4-full-py312-5136a01.txt` |
+| As CI, package check, Python 3.12.3 | `5136a01` | **282 passed, 49 skipped** (0:12:40); exit 0 | `s4-ci-py312-5136a01.txt` |
+| Labelled replays (`--require-success`) | `5136a01` | on Python 3.10.14 and 3.12.3: the criterion **met** (each exit 0); identical between the interpreters and to entry 17's | `replays-5136a01-py*.txt` |
+| The seven-check operator-workload verifier | `5136a01` | on Python 3.10.14 and 3.12.3: **7 of 7** agree, no mismatching case (each exit 0) | `verifier-5136a01-py*.txt` |
+
+*Skips.* The full suites: 10 each, optional libraries the portable environments do not install: `torch` (1), `numpy` (5), `cv2` (4). The CI-style checks: 49 each, `build-llama.sh` stops where the CUDA 12.6 compiler's path does not exist. None of the new tests skipped (the one that needs a user who is not root ran as one). `5136a01` differs from the final code commit `4bae5fb` in two test files only: the packaged files are those of `4bae5fb`. **Disk:** free space was 750,807,040 B above the reserve when the batch began and 697,223,168 B when the rerun began; lowest during the runs on `5136a01`: 13,041,803,264 B (653 MB above the reserve); the 32 MiB stop was never reached. The measurement used 41.9 MB at its peak, removed; every run's temporary folder was removed. No Claude Code update arrived during the batch (the versions folder was not touched).
+
+**Before and after, in observations.** The reference run: 262 submitted; before, 259 recorded and 3 lost (one
+visit without a case); now 262 recorded, each once, in arrival order, that visit with its case, 0 lost. Two waiting
+at an abrupt exit: before, 0 of 2 after a restart; now 2 of 2, once, in order, and a further restart changes
+nothing. With the queue's file failing throughout and the incident database locked: 256 wait and the next ones are
+dropped and counted with their times, as before the queue existed.
+
+**Limits, as they are.**
+- The queue's witness is one observation ID its database holds. If retention or deletion (R5, undecided) ever
+  removes that observation, the queue would read as another database's: whoever builds deletion must keep or renew
+  it.
+- A folder without a launch record that states its history is never written to: a run started by hand in the
+  launcher's layout without one is recovered only by a restart on its own data directory.
+- While a foreign reader holds the queue's log and no observation arrives, the status still reads "accepting" until
+  the next write is refused (removals are owed meanwhile, and committed once the log can be reset).
+- Nothing is protected before its queue row is committed (a process ended at that point loses the observation, and
+  nothing says otherwise), on a volume that is full or read-only, or while the queue refuses (its bounds, a damaged
+  file at its place). Then the bounded memory is all there is, and it says so.
+- A process ended at once stands in for a power cut. What `synchronous=FULL` promises for a committed row was not
+  tested by cutting power, and a really full or read-only volume was not used (failures are injected).
+- A replayed observation has no picture and no scene enrichment: its frame existed only in the process that saw it.
+  The same holds for a row read back from the file within a run (beyond memory's 256).
+- Alert rows queued for an earlier run's replayed observations stay pending in that run's database: no launch
+  delivers another run's alerts (as before for any alert a run left undelivered).
+- The provisional limit holds about 8,000 observations (67 min at one visit a second, an estimate of rate). The
+  incident store's own log is not bounded by this work (a reader held open on it still grows it).
+- An earlier run's queue is recovered only by a later launch of the same history, among the latest 20 folders;
+  there is no command for it.
+- Nothing here ran on a device with a camera.
+
+**Counts after this entry** (the register rebuilt): no status changed. S9 stays partial: the durable queue and its replay are built and shown offline with stable IDs, and what is not proven is listed above (the storage budget under R5, a real power cut, a really full volume, any run on a device). R5 stays open. Of the 105 IDs: 12 verified, 25 partial, 40 open, 13 awaiting measurement, 6 owner skips, 3 owner deferrals, 2 deferred to a delegated review, 1 scope decision, 3 dropped proposals. Of the 24 fixes selected for beta.2: 11 verified, 9 partial, 1 awaiting measurement, 3 open (O3, R8, E9).
+
+**Owner decisions from this entry** (recorded, not taken): the provisional 16 MiB, which holds about 8,000 observations and not the 13,900 estimated (keep, raise, or make rows smaller: compression is not built); below the volume's reserve the queue keeps its working size and takes no backlog (built), or should take nothing at all there (on this device that would often mean no queue); the starting values of the 4 MiB log bound, the 32 rows in 20 ms a step, the 2 s at the stop, and the recovery's 20 folders in 5 s; the alert rows queued for an earlier run's replayed observations, which stay pending in that run's database and are delivered by no launch (leave, mark, or deliver late); whether an alert for an observation replayed after a restart on the same data directory should still be sent, as the delivery contract has it now; a command that recovers a queue (none); folders without a launch record are never written to; whether the queue's removal should be batched into the next insert (0.3 ms an observation); whether observations left queued at a stop should change the launcher's exit code (they do not); what deletion under R5 must do for the queue's witness; and for the device, the NVMe timeouts: the remedies that need root, and whether commits should leave the frame loop. Retention, deletion, cloud archiving and release scope were not touched.
+
 **Decisions left open (maintainer's), from all entries.**
 
 - *Core's memory figure* (entry 3). No run of core monitoring alone has been measured. The launcher uses the guard's
@@ -2466,9 +2665,14 @@ whether lost observations should change the launcher's exit code (they do not no
 - *Entry 16's:* listed at the end of entry 16 (two follow-ups from its review, each changing packaged code: an
   upgrade refused in a data directory that can be written but not read; a cached "not read" earlier run kept after its
   permissions are fixed; both repaired in entry 17).
-- *Entry 17's:* listed at the end of entry 17 (durable replay: option A or B of `docs/S9_R5_STORAGE_OPTIONS.md`, its
-  bound, one spool per launch or per installation, which run's store a replayed observation belongs to; R5's retention
-  and deletion; whether lost observations should change the launcher's exit code).
+- *Entry 17's:* listed at the end of entry 17 (durable replay: decided on 2026-12-15, option A, one queue per
+  launch replayed into that launch's own store, 16 MiB of data pages as a provisional limit: built in entry 18;
+  still open from it: R5's retention and deletion; whether lost observations should change the launcher's exit code).
+- *Entry 18's:* listed at the end of entry 18 (the provisional 16 MiB, which holds about 8,000 observations; what the
+  queue does below the volume's reserve; the starting values of its log bound, drain allowance and recovery budget;
+  the alert rows of an earlier run's replayed observations, which stay pending; a recovery command; folders without
+  a launch record; the queue's witness once deletion exists; and, for the device, the NVMe timeouts: the remedies
+  that need root, and whether commits should leave the frame loop).
 - *Entry 14's:* listed at the end of entry 14 (the held frame's preview from the boxes the page sends back; an
   enrollment changed by the identity commands during a face launch no longer failing its exit; the headless step's
   restore never acting on a changing or unreadable desktop).
@@ -2528,15 +2732,23 @@ whether lost observations should change the launcher's exit code (they do not no
 15. Entry 17's on a device (with check 8): recording interrupted under a running launch long enough for more than
     256 rule observations to wait (a locked or failing store); the dashboard's warning with the lost count and its
     times, kept after recording resumes; then the stop line and the closing's `rule_observations_not_recorded=` line.
+16. Entry 18's on a device (with checks 8 and 15): a launch whose incident database refuses writes for a while (the
+    dashboard's count of observations committed to the queue file, then recorded once it accepts writes); a runtime
+    ended abruptly with observations waiting, then the next launch (its starting line, the earlier run's case with
+    the recorded observations, the closing's `earlier_runs_observations_recorded=`); a real power cut in place of
+    the ended process; the queue on a really full and a read-only volume. And, with root, the read-only diagnosis of
+    the NVMe timeouts (the drive's power-state table, APST, SMART and error logs), watching the kernel log for
+    `timeout, completion polled` during a supervised run.
 
 **Next concrete task.** Offline, and the maintainer's first: which of the review's implementation steps 2 and 3 the
 release condition requires (they set the denominator of 24 in-scope fixes; asked after entry 10, still undecided), and
 the owner questions of entries 8 to 13 and of the register (`register/owner-questions.txt`, private). Then the in-scope
 fixes not yet verified, one commit each with a test that fails first, and both full suites on the last commit (the last
-full suites are entry 17's, on `83f3e1f`): E2 and
+full suites are entry 18's, on `5136a01`): E2 and
 E16 (entry 11 lists what E16 does not build: a restore command, replaying later operations, pruning; with O3/E2's staged
-versions and lifecycle lock); open O3, R8 and E9; S9's durable queue and its replay after an abrupt stop (partial since
-entry 17, which makes the losses visible; the options are in `docs/S9_R5_STORAGE_OPTIONS.md`, for the maintainer). O2's remaining parts are a device run of the new flow and the
+versions and lifecycle lock); open O3, R8 and E9; S9 stays partial after entry 18 (the durable queue and its replay
+are built and shown offline; what is not proven is its storage budget under R5, a real power cut, a really full
+volume, and any run on a device: check 16). O2's remaining parts are a device run of the new flow and the
 supervised comparison that could validate a lighter profile (checks 3 and 12); R7's are R5's case retention and a
 storage budget. S3 is verified offline (entries 13 and 14; its device check is 13). E1 is verified offline (entry 11, and entry 14's review found no path on which a revoked name reappears; its device check is 11). P1 and E26 lack only device evidence (entries
 9 and 10), X1 only the maintainer's pointer on the public release entry, T3 only the push that lets its hosted job run,
