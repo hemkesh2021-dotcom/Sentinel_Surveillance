@@ -6,12 +6,13 @@ Branch `codex/beta2-core`, base `2f99eec44b887b554a4cb4442c654d8e9c77bddf` (publ
 `packaging/` equal the tag `v2.0.0-beta.1`, `59be406`). Source of the work: the beta.2 fix handoff and release plan
 (local planning files, not in the repository). Everything here is offline: synthetic records, stand-ins and
 temporary databases on the reference device. **No camera, model, notification provider, desktop change or installed
-system was touched; nothing is pushed, tagged, built for release or published.** Commits are local.
+system was touched (entry 20 upgraded the owner trial's own installation offline, at the maintainer's word, its
+configuration and data kept); nothing is pushed, tagged, built for release or published.** Commits are local.
 
 Selected packages, in the order committed: (1) S1/T2, a model-only smoke warning stays local; (2) E22 with S3, a
 zone edit opens a linked successor incident; (3) P1/E26/O2/O1, enrollment-free core monitoring; (4) the
 follow-ups from two independent reviews of those three commits, one commit per area; (5) the release plan's phase
-2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29); (12) stage 2: O2, a launch that fits around the operator's work, and R7, validation runs kept out of monitoring history (2026-11-30); (13) stage 3: S3, the zones shown where the rule uses them and an optional zone editor on the dashboard (2026-12-02); (14) stage 4: S3's two drawing details (a held frame, a zone moved whole), one independent review of E1, E16, O2, R7 and S3 together with its repairs, and the full suites (2026-12-02); (15) the overview comparison's two undercounts of the operator's work (2026-12-03); (16) Codex's E16 and R7 repairs (branch `codex/fable-beta2-dec03`), reviewed and integrated, with the release checks (2026-12-03); (17) S9's lost rule observations made visible with their time span, entry 16's two follow-ups repaired (R7, E16), and two costed storage options for durable replay (2026-12-14 and 15); (18) S9's durable replay as the maintainer's Option A: a queue file per launch before the record, ordered replay, recovery at the next start, two read-only reviews, and a read-only look at NVMe timeouts on the reference device (2026-12-15); (19) the owner trial, integrated from `codex/beta2-ptz-continuity`: manual camera positioning outside a monitoring session and a confirmed ByteTrack association followed without repeat face comparisons, with a conflict between the launcher's new lock and the zone editor's save found and repaired (2026-12-16). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
+2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29); (12) stage 2: O2, a launch that fits around the operator's work, and R7, validation runs kept out of monitoring history (2026-11-30); (13) stage 3: S3, the zones shown where the rule uses them and an optional zone editor on the dashboard (2026-12-02); (14) stage 4: S3's two drawing details (a held frame, a zone moved whole), one independent review of E1, E16, O2, R7 and S3 together with its repairs, and the full suites (2026-12-02); (15) the overview comparison's two undercounts of the operator's work (2026-12-03); (16) Codex's E16 and R7 repairs (branch `codex/fable-beta2-dec03`), reviewed and integrated, with the release checks (2026-12-03); (17) S9's lost rule observations made visible with their time span, entry 16's two follow-ups repaired (R7, E16), and two costed storage options for durable replay (2026-12-14 and 15); (18) S9's durable replay as the maintainer's Option A: a queue file per launch before the record, ordered replay, recovery at the next start, two read-only reviews, and a read-only look at NVMe timeouts on the reference device (2026-12-15); (19) the owner trial, integrated from `codex/beta2-ptz-continuity`: manual camera positioning outside a monitoring session and a confirmed ByteTrack association followed without repeat face comparisons, with a conflict between the launcher's new lock and the zone editor's save found and repaired (2026-12-16); (20) the owner trial's installation upgraded to entry 19's package, offline, its configuration, data, environment and engine kept (2026-12-16). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
 be wrong is marked *Corrected*, and entry 4 says what changed. Hardware checks and the next task are at the end.
 
 ### 1. S1/T2: a scene-model-only smoke warning stays on the device
@@ -2660,7 +2661,8 @@ face run without retention, a face run on the substream) each changed hunk leave
    (`test_a_zone_drawn_on_the_packaged_dashboard_is_the_zone_the_next_launch_runs`), then shown without one
    (`test_a_runs_lock_does_not_keep_its_runtime_from_saving_zones`: no answer in 20 s on the merged launcher). The
    lock is now taken on the data directory itself, which nothing else locks. **An installation made from `0e8bce1`
-   has this defect** (the owner trial's, if it was built from that commit; it was not examined). The lock had no test
+   has this defect** (the owner trial's, if it was built from that commit; it was not examined; *entry 20:* it was,
+   as `mod688924b`, and it now holds `moda0e709e`). The lock had no test
    at all; it has four now, with fixtures: neither mode starts while it is held and the offline check still runs;
    positioning holds it until it ends; a run holds it from its prompts to its end and nothing it started keeps it
    afterwards; a dangling link as the pending mark refuses monitoring. With the lock removed, three fail.
@@ -2736,7 +2738,62 @@ is unmeasured. Mac or device replay success establishes no camera, GPU, memory o
 pending; whether Home should be offered at all, or only with a confirmation; a label of its own for a job dropped
 because everyone is followed; whether a followed name should have any upper bound in time; the positioning page's
 vendor wording; and whether the owner-trial installation is rebuilt from this entry's commit before zones are edited
-on its dashboard.
+on its dashboard (decided on 2026-12-16: upgraded, entry 20).
+
+### 20. The owner-trial installation upgraded to entry 19's package, offline; Claude Code 2.1.346 removed (no code change)
+
+**Request (the maintainer, 2026-12-16).** Remove Claude Code 2.1.346 once it is shown to be unused, keeping 2.1.347
+and 2.1.348. Upgrade the existing owner-trial installation on the second NVMe drive to entry 19's archive
+(`moda0e709e`, from `74371bf`), keeping its configuration, data, Python environment, engine and assets; verify the
+archive's checksum, the installed files and the offline core check. Camera, models, movement and notifications off; no
+system setting and nothing of the memory guard changed. Then record the upgrade here and in the register.
+
+**Claude Code 2.1.346.** No running process mapped or held it open (this session runs 2.1.348), and no link, setting,
+shell file, cron line or user service named it. Removed: 327,739,136 bytes. 2.1.347 and 2.1.348 are kept and `claude`
+still points to 2.1.348. Free space afterwards: 0.59 GB above the reserve (0.54 GB after the upgrade).
+
+**The installation before.** The owner trial's installation, in its own folder on the second drive (`install/`: the
+package, the Python environment, the assets, the caches; `data/`: `live.yaml` and `site.conf`), held `mod688924b`,
+built from `0e8bce1`: the package of entry 19's finding 2, whose launcher locks `<data>/config`. It is set up for core
+monitoring on the sub stream, with no zone, no notification channel and no camera address; its detector engine is the
+reference device's own (`~/yolov8n.engine`, `08370639…`), outside the installation. Nothing was running from it. Its
+last offline core check, on 2026-12-15 on `mod688924b`, had passed.
+
+**The upgrade.** The archive's SHA-256, `05dbe5b4…218f5a3b`, was checked where it was built and again after its copy
+into the installation's archive folder, beside the two earlier archives, which stay. Extracted beside the earlier
+extractions, its 139 checksum lines hold. It differs from the installed package in exactly seven files: `start.sh` (the
+lock), `lib/features.py`, `app/src/sentinel/cli.py` and `app/src/sentinel/demo_runtime.py` (finding 3), `QUICKSTART.md`,
+`VERSION` and `SHA256SUMS`. The memory guard's seven files (`lib/guarded_run.py`, `lib/guarded_build.py`,
+`guarded-build.sh` and the four guard modules under `app/benchmarks/runner/`) are byte for byte the same. Then the
+package's own `install.sh`, with the installation's prefix and data directory: exit 0; the preflight passed; both
+settings files "kept"; the data directory kept. The installer replaces only the package (copied beside it, checked,
+then put in its place) and rewrites `install.conf`, where only `PACKAGE_VERSION` changed. `setup-env.sh`,
+`fetch-assets.sh` and `guarded-build.sh`, which the installer lists next for a new installation, were not run: the
+environment, the weights and the engine stay as they were. The package's 19 folders came out `0775` (the shell's umask;
+the earlier installation's were `0700`) and were set back to `0700`.
+
+**Verification** (logs outside the repository; the installer's and the check's output also as two new files in the
+installation's own evidence folder, beside the earlier ones, none overwritten):
+
+| Check | Result | Exit |
+|---|---|---|
+| The installer's own package check, from the installed copy (`lib/beta.py verify-package`) | every listed file equals its checksum and nothing else is in the package; again after the folders' modes were restored | 0, 0 |
+| The installed package against the extracted archive (`diff -r`) | identical | 0 |
+| Every installed file against git at `74371bf` (`app/<path>` against `<path>`, `LICENSE` and `SECURITY.md` against the repository's own, the rest against `packaging/beta-install/`) | 138 equal, none different, missing or extra; generated: `VERSION`, `SHA256SUMS` | 0 |
+| The mark | `VERSION`'s full `modification_mark` (`a0e709e7…f57f8a`) equals the one computed from the 38 declared files at `74371bf` | 0 |
+| What was to be kept, before and after the upgrade (path, size, mode, modification time and inode for every entry; content checksums for the data directory, the assets, the engine and the package) | the data directory (8 entries), `assets/`, the engine, `venv/` (75,768 entries) and `cache/` (913 entries) unchanged; `tmp/` empty before and after; only the package and `install.conf`'s version line changed | read |
+| The offline core check, `check.sh` from the installed package (the default admission, as on 2026-12-15) | `BETA_CHECK=passed` ("no credentials asked, no sudo, the camera was not opened, no model was loaded"); `package=sentinel-personal-beta-949da67-moda0e709e-r10`; profile core, the sub stream, no zone, 0 notification channels, the pinned engine, the admission as expected, the launch command checked up to the camera address, which is not set (`rtsp_url_missing`) | 0 |
+
+The first run of the comparison with git took `LICENSE` and `SECURITY.md` from the wrong folder and reported them as
+having no source; the builder takes them from the repository's root, where both are equal, and the run with that
+mapping is the one in the table. The check also read `launch_memory_now=short`: MemFree 1,031,249,920 bytes, where the
+guard stops a run below 1,073,741,824 (the guard is unchanged; the check of 2026-12-15 read 515,719,168).
+
+**What this does not show.** Nothing was launched: no camera, movement, model or notification. The lock's repair
+(finding 2) is now in the owner trial's installation but has not been exercised there; that needs a run (check 17 (b)
+includes a zone saved during one). A launch there first needs the camera's address in its settings, and memory the
+guard accepts. A copy of the replaced package is kept outside the repository, and the earlier extracted `mod688924b`
+folder can reinstall it. The register's OT1, OT2 and S3 record the upgrade.
 
 **Decisions left open (maintainer's), from all entries.**
 
@@ -2770,7 +2827,8 @@ on its dashboard.
   its temporary folders crosses that margin (the test no longer depends on it, entry 8). R6's database-volume warning
   (1 GB) sits far below that reserve. On 2026-12-15 (entry 17) free space was 12.1 MB above it after a Claude Code
   update during the final checks (335 MB; another, 328 MB, had arrived on 2026-12-14), and a full suite could not finish;
-  with two unused versions removed at the maintainer's word, 0.81 GB above it.
+  with two unused versions removed at the maintainer's word, 0.81 GB above it. On 2026-12-16 (entry 20), after a
+  further update, the unused 2.1.346 was removed at the maintainer's word (328 MB): 0.59 GB above it.
 - *Entry 8's:* listed at the end of entry 8 (S11's notification and timings, R6's levels and cadence, R10's
   migration form and counters, T3's browser pin and push, X1's release-page pointer, the integrated commits' author
   line, and which implementation steps the release condition requires).
@@ -2805,7 +2863,8 @@ on its dashboard.
 - *Entry 19's:* listed at the end of entry 19 (whether `--check` should say that a framing check is pending; whether
   Home is offered, or only with a confirmation; a label of its own for a face job dropped because everyone in view is
   followed; whether a followed name should have any upper bound in time; the positioning page's vendor wording;
-  rebuilding the owner-trial installation from entry 19's commit before zones are edited on its dashboard).
+  rebuilding the owner-trial installation from entry 19's commit before zones are edited on its dashboard, decided
+  and done in entry 20).
 - *Entry 14's:* listed at the end of entry 14 (the held frame's preview from the boxes the page sends back; an
   enrollment changed by the identity commands during a face launch no longer failing its exit; the headless step's
   restore never acting on a changing or unreadable desktop).
@@ -2882,7 +2941,9 @@ on its dashboard.
     after the break, the stranger still compared; a zone saved from the dashboard during that run; (c) launch memory:
     the face launch's memory with the rule on, against the guard's limits and the 5,000,000,000-byte steady and
     5,400,000,000-byte peak targets (targets, not measurements); (d) the first incident of such a run: its record,
-    its entries and what the dashboard and the closing lines say.
+    its entries and what the dashboard and the closing lines say. On the owner trial's installation, which holds this
+    package since entry 20; before its first launch, the camera's address in its settings and memory the guard
+    accepts (its check read MemFree 1.03 GB, where the guard stops a run below 1,073,741,824 bytes).
 
 **Next concrete task.** Offline, and the maintainer's first: which of the review's implementation steps 2 and 3 the
 release condition requires (they set the denominator of 24 in-scope fixes; asked after entry 10, still undecided), and
@@ -2896,7 +2957,7 @@ volume, and any run on a device: check 16). O2's remaining parts are a device ru
 supervised comparison that could validate a lighter profile (checks 3 and 12); R7's are R5's case retention and a
 storage budget. S3 is verified offline (entries 13 and 14; its device check is 13). E1 is verified offline (entry 11, and entry 14's review found no path on which a revoked name reappears; its device check is 11). P1 and E26 lack only device evidence (entries
 9 and 10), X1 only the maintainer's pointer on the public release entry, T3 only the push that lets its hosted job run,
-and O1 its measurement. Outside the 105 IDs, the demo finding F1 waits for its live two-person retest (check 10); since entry 19 the packaged face launch follows a confirmed track without further comparisons, so that retest is also the live crossing of check 17, and the owner trial's four device checks (17) are all pending. The
+and O1 its measurement. Outside the 105 IDs, the demo finding F1 waits for its live two-person retest (check 10); since entry 19 the packaged face launch follows a confirmed track without further comparisons, so that retest is also the live crossing of check 17, and the owner trial's four device checks (17) are all pending, on its installation, upgraded to entry 19's package in entry 20. The
 product batch (a shift summary, incident lookup, a picture-quality advisory) starts only when that condition is met; it
 is not started.
 
