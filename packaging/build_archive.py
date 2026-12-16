@@ -736,6 +736,32 @@ CHANGED_SINCE_ACCEPTED["src/sentinel/cli.py"] = (
     CHANGED_SINCE_ACCEPTED["src/sentinel/cli.py"][1])
 PACKAGE_FILES_CHANGED["lib/features.py"] += (". Beta.2 owner trial: a face launch whose names follow the measured "
                                              "track says so and names no time limit")
+# Beta.2 doorway batch (2026-12-16), item 1: presences are not visits.
+_VISIT_COUNTS = (
+    "beta.2 doorway batch: a zone presence is a presence, not a visit. The zone rule's alert rule is unchanged (a "
+    "confirmed track measured in the zone for the zone's minimum time, once per presence, with the same IDs); what "
+    "a record may say about a presence is narrower: how it began is written into its observation's reason (seen "
+    "entering only when its track had been measured outside the zone for at least the gap tolerance; otherwise "
+    "first seen in the zone, with the start, reconnect or resumption of the video when that was just before; "
+    "outside only briefly; found again after a gap; in the zone when its schedule began), and a departure is "
+    "'left the zone' only for a track still measured outside the zone when the tolerance ran out, otherwise "
+    "'measured outside the zone, then not detected'. A case states its presences, how many were seen entering "
+    "and leaving, and the separate visits they can be as a range, never joined by track number, nearness or time. "
+    "No stored row, ID, time or rule revision changes, and an earlier build's observations are read as before")
+_VISIT_TEST = ("synthetic scenes on a fake clock only (a four-presence sequence, two people at once, a reused track "
+               "number, a second visit, a flickered exit, a reconnect, an empty list beside a stall). No run with a "
+               "camera has used it")
+for _component in ("rules/zones", "incidents/entries", "status_page", "demo_runtime"):
+    _filename = "src/sentinel/" + _component + ".py"
+    _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_filename]
+    # (the entries file's own statement of what it was run with already says exactly this kind of test)
+    CHANGED_SINCE_ACCEPTED[_filename] = (_old_reason + ". Also " + _VISIT_COUNTS, _old_tests if _component ==
+                                        "incidents/entries" else _old_tests + ". " + _VISIT_TEST)
+CHANGED_SINCE_ACCEPTED["src/sentinel/coverage.py"] = (
+    "a new file (beta.2 doorway batch): since when the runtime has watched, for how long its video was fresh, and "
+    "each later interval it was not (the latest 16 with their times, the rest counted), in memory only; the "
+    "dashboard says it beside the incident list, also an empty one, so that no case is not read as nobody was "
+    "there. Numbers, times and fixed labels; it decides nothing and stores nothing", _VISIT_TEST)
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]

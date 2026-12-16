@@ -42,8 +42,9 @@ def test_the_dashboard_changes_a_case_in_place_from_its_entry_to_its_unknown_dep
                     "(document.querySelector('[data-region=incidents]') || {}).innerText || ''")).split())
 
             assert wait_until(lambda: "still in the zone at the last report, 4.0 s so far" in listed(), 10.0), listed()
-            assert "Zone door 1 qualifying entry" in listed() and "Needs review" not in listed()
-            assert "door (restricted zone): 1 entry in 1 case none needs review" in listed()
+            assert "Zone door 1 presence recorded 1 separate visit" in listed() and "Needs review" not in listed()
+            assert "door (restricted zone): 1 presence in 1 case (0 seen entering, 0 seen leaving) none needs review" \
+                in listed()
             href = page.evaluate("document.querySelector('.inc-list a.inc').getAttribute('href')")
             assert href.startswith("/incidents/inc-")  # the link to the case
             # marks that only the same document and the same list item element keep (a property, not an attribute:
@@ -54,7 +55,8 @@ def test_the_dashboard_changes_a_case_in_place_from_its_entry_to_its_unknown_dep
             runtime["zone_presence"] = presence(at_s=9.0)
             assert wait_until(lambda: "departure not observed: video was lost" in listed(), 10.0), listed()
             text = listed()
-            assert "Zone door 1 qualifying entry 1 without an observed departure" in text
+            assert ("Zone door 1 presence recorded 1 separate visit seen entering: 0; seen leaving: 0 1 without an "
+                    "observed departure") in text
             assert "in zone at least 2.9 s; departure not observed: video was lost (stall, outage or disconnect)" in text
             assert "Needs review Did this person leave door?" in text and "1 needs review" in text
             assert "still in the zone" not in text
@@ -67,7 +69,8 @@ def test_the_dashboard_changes_a_case_in_place_from_its_entry_to_its_unknown_dep
             body = "(document.body || {}).innerText || ''"  # the body may not exist yet while the page loads
             assert wait_until(lambda: "Needs review" in page.evaluate(body), 10.0)
             case = " ".join(page.evaluate(body).split())
-            assert "1 qualifying entry in restricted zone door; 1 without an observed departure." in case
+            assert ("1 presence recorded in restricted zone door: 1 separate visit; seen entering: 0; seen leaving: 0; "
+                    "1 without an observed departure; 1 began or ended with an interruption of the video.") in case
             assert "Did this person leave door? Departure not observed: video was lost" in case
             page.close()
     finally:

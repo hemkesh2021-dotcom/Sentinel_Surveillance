@@ -113,6 +113,15 @@ package itself that changed since revision 9. Everything else under `app/` equal
   `gap_tolerance_s` is shorter than the track expiry, was recorded as having left; and a presence that ended
   because no frame arrived any more was recorded as an expired track, where it now says that the video stalled.
   When a presence ends, and which entries are recorded, are unchanged.
+- Presences are not visits (revision 10, beta.2 doorway batch; one new file, `app/src/sentinel/coverage.py`, and in
+  `rules/zones.py`, `incidents/entries.py`, `status_page.py` and `demo_runtime.py`, all named above). The alert rule
+  is unchanged: a confirmed person measured in a zone for its minimum time is recorded once, with the same IDs.
+  What a case says about it changed. It counts **presences** (one track's continuous stay), states how each began
+  and ended only as it was measured, and gives the **separate visits** the presences can be as a range. A departure
+  is "left the zone" only for a track that was still being measured outside the zone when the gap tolerance ran
+  out; one last detection outside before the track was lost is now recorded as "measured outside the zone, then not
+  detected". Beside the incident list, also an empty one, the dashboard says what this run's video covered (section
+  9). Records written by an earlier build are read as before and say "entry not recorded".
 - Detector health (revision 10; two new files, `app/src/sentinel/rules/detector_health.py` and
   `app/src/sentinel/incidents/health.py`, and in `demo_runtime.py` and `status_page.py`, named above): a period in
   which person detection could not report while video kept arriving is kept as one health incident on this device
@@ -271,8 +280,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-moda0e709e-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-moda0e709e-r10.tar.gz && cd sentinel-personal-beta-949da67-moda0e709e-r10
+sha256sum -c sentinel-personal-beta-949da67-mod9bdb743-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod9bdb743-r10.tar.gz && cd sentinel-personal-beta-949da67-mod9bdb743-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -690,16 +699,32 @@ nothing else on the Jetson until `OBS_exit`.
   core monitoring launch only monitoring runs'. Each run's `launch.txt` says which it was (`history=`). The copies
   of a database made before an upgrade (`db/upgrade-backups/`) are never listed and never opened as a run. Lost video shows as Degraded (`video stale`, then `video offline`) and OFFLINE in the
   live view, until frames arrive again.
-- **What a zone's case says in the list.** Each case of a zone states its entries without being opened: how many
-  qualifying entries it holds (an entry is one continuous presence of one tracked person that lasted the zone's
-  minimum time), and for the latest three when each began and what its record says: `in zone 3.1 s, then left`
-  (the person was detected outside the zone afterwards: the whole visit was measured); `still in the zone at the
+- **What a zone's case says in the list.** Each case of a zone states its presences without being opened. A
+  **presence** is one continuous stay of one track in the zone that lasted the zone's minimum time. It is not a
+  person and not a visit: a tracker that loses a person and finds them again records two presences, and nothing
+  joins presences by track number, nearness or time. The case's first line gives the number of presences, the
+  **separate visits** they can be (`2 separate visits`, or a range such as `at least 2 and at most 4 separate
+  visits (the record cannot tell which)`), and how many were seen entering and seen leaving. Two presences are
+  certainly two visits when both tracks were measured in the zone at the same time, when the earlier one was seen
+  leaving before the later one began, or when the later one was seen entering. For the latest three presences it
+  says when each began, what its record says of its end, and how it began: `in zone 3.1 s, then left` (still
+  measured outside the zone when the gap tolerance ran out: the whole stay was measured); `still in the zone at the
   last report, 12.4 s so far`; or `in zone at least 2.9 s; departure not observed: video was lost` (also: the track
-  was lost, the stream reconnected, the person was no longer detected, or the record ends). A time given as "at
-  least" is what was measured, not the length of the visit. **Needs review** appears only on a case that nobody has
-  acknowledged and that holds an entry whose departure is unknown, with the question: did this person leave the
-  zone? Nothing else asks for a decision. A tracker that loses a person and finds them again counts two entries, and
-  a visit while no frame arrives is not recorded at all: the list does not say that video was lost meanwhile.
+  was lost, the stream reconnected, the person was no longer detected, last measured outside the zone and then no
+  longer detected, or the record ends); then `seen entering` (measured outside the zone for at least the gap
+  tolerance before), `entry not confirmed: measured outside the zone for only 0.3 s before`, or `entry not
+  observed: first seen in the zone` (with `after video started`, `after the stream reconnected` or `after video
+  resumed` when that was just before: the person may have been there already). A time given as "at least" is what was measured, not the length of the visit. The case's own page lists every presence this way, above the stored
+  rule observations, which are unchanged. **Needs review** appears only on a case that nobody has acknowledged and
+  that holds a presence whose departure is unknown, with the question: did this person leave the zone? Nothing else
+  asks for a decision. A case counts only its own presences: the first presence of a case may continue the last
+  one of the case before it. And a visit while no frame arrives is not recorded at all: the line under the list
+  (below) says when video was lost.
+- **What the video covered.** Under the incident list, also when it is empty, the dashboard says for how long this
+  run's video was fresh and lists its interruptions (stale or offline video), as of the runtime's last report. No
+  case does not show that nobody was there: a person in view only during an interruption, one the detector missed,
+  and one whose feet are below the picture's edge are not recorded. These figures are kept in memory for the run
+  only.
 - **When person detection cannot report.** While video arrives but the detector returns no usable result (it fails
   on every frame, or keeps failing), the live view says occupancy is unknown and the health panel says for how long
   detection could not report. Once that reaches 10 s within 2 minutes it becomes one health incident, kept on this

@@ -169,6 +169,7 @@ from .incidents.service import UNRESOLVED, latest_acknowledgment
 from .incidents.snapshots import SNAPSHOT_DIR, SnapshotPolicy, file_name as snapshot_file_name
 from .live_preview import STREAM_WAIT_S, LivePreview, PreviewPicture, frame_facts, parse_token, time_label
 from .rules.scene_hazard import FIRE_SMOKE_CANDIDATE, HazardCandidate
+from .rules import zones as zone_rules
 from .rules.zones import ZONE_KINDS, ZoneObservation
 from .config import (
     ConfigError,
@@ -876,7 +877,7 @@ def _incident_detail(c: sqlite3.Connection, incident_id: str, *, presence: Mappi
         "SELECT last_boot_id, last_mono_ns FROM incidents WHERE incident_id = ?", (incident_id,)).fetchone()
     entries = zone_entries.case_entries(  # None for a case that is not a zone rule's: the document is as it was
         c, incident_id, row[INCIDENT_COLUMNS.index("kind")], row[INCIDENT_COLUMNS.index("status")],
-        boot_id=boot_id, last_mono_ns=last_mono_ns, presence=presence, finished=finished)
+        boot_id=boot_id, last_mono_ns=last_mono_ns, presence=presence, finished=finished, detail=True)
     period = detector_health.case_health(  # beta.2 S11; None for a case of another kind, whose document is as it was
         c, incident_id, row[INCIDENT_COLUMNS.index("kind")], boot_id=boot_id, last_mono_ns=last_mono_ns, held=health,
         finished=finished)
@@ -2491,6 +2492,7 @@ DEPARTURE_NOT_OBSERVED = {
     zone_entries.TRACK_LOST: "the track was lost (not detected for the track expiry period)",
     zone_entries.NOT_DETECTED: "the person was no longer detected (longer than the gap tolerance)",
     zone_entries.TRACK_UNCONFIRMED: "the track was no longer confirmed",
+    zone_entries.LEFT_UNCONFIRMED: "last measured outside the zone, then no longer detected (no exit was seen)",
 }
 DEPARTURE_NOT_RECORDED = {
     zone_entries.RECORD_ENDS: "the record ends without one",
@@ -2503,10 +2505,32 @@ ZONE_RULE_NAMES = {"restricted": "restricted zone", "dwell": "dwell zone"}
 # person has not been measured in the zone. Both are as of the runtime's last report, never "now" (D71).
 SEEN_IN_ZONE_MS = 500
 ENTRIES_NOTE = (
-    "An entry is one continuous presence of one tracked person that lasted the zone's minimum time. Time in zone is "
-    "measured between its first and latest detections in the zone; it is the whole visit only for an entry that was "
-    "seen leaving (detected outside the zone), and a lower bound otherwise. A tracker that loses a person and finds "
-    "them again counts two entries.")
+    "A presence is one continuous stay of one track in the zone that lasted the zone's minimum time. It is not a "
+    "person and not a visit: a tracker that loses a person and finds them again records two presences, and nothing "
+    "here joins presences by track number, nearness or time. Time in zone is measured between a presence's first and "
+    "latest detections in the zone; it is the whole stay only for a presence that was seen leaving, and a lower bound "
+    "otherwise. Seen entering: its track had been measured outside the zone for at least the zone's gap tolerance "
+    "before its first detection in it. Seen leaving: its track was still being measured outside the zone when that "
+    "tolerance ran out. Separate visits are a range: at most one for each presence, and at least as many as the "
+    "presences that cannot continue one another (two measured in the zone at once; one seen leaving before the next "
+    "began; one seen entering). A person who was never detected, or whose feet were below the picture's edge, is in no "
+    "presence at all.")
+# How a presence began (rules.zones.BEGINS), as a clause; "{t}" is its measured time, when the record gives one.
+BEGAN_TEXT = {
+    zone_rules.SEEN_ENTERING: "seen entering",
+    zone_rules.BRIEFLY_OUTSIDE: "entry not confirmed: measured outside the zone for only {t} before",
+    zone_rules.FIRST_SEEN_INSIDE: "entry not observed: first seen in the zone",
+    zone_rules.AFTER_GAP: "entry not observed: detected in the zone again after {t} without a detection",
+    zone_rules.SCHEDULE_BEGAN: "entry not observed: already in the zone when its schedule began",
+}
+BEGAN_COVERAGE = {zone_rules.COVERAGE_STARTUP: "after video started", zone_rules.COVERAGE_RECONNECT: "after the stream reconnected",
+                  zone_rules.COVERAGE_RESUMED: "after video resumed"}
+BEGAN_UNRECORDED = "entry not recorded (an earlier build's observation)"
+COVERAGE_NOTE = (
+    "No case here does not show that nobody was there: a person is recorded only while the video is fresh, the "
+    "detector finds them and the point a zone tests (by default the bottom centre of their box) is inside it. "
+    "A person during an interruption, one the detector missed, and one whose feet are below the picture's edge are not "
+    "recorded.")
 
 
 def _dwell_text(ms: object) -> str | None:
@@ -2542,6 +2566,34 @@ def _entry_text(entry: Mapping[str, Any]) -> str:
     return f"{measured}; {_departure_clause(entry.get('cause'))}"
 
 
+def _began_text(entry: Mapping[str, Any]) -> str:
+    """How one presence began, as its record says (``rules.zones.begin_facts``)."""
+    began = entry.get("began")
+    if began not in BEGAN_TEXT:
+        return BEGAN_UNRECORDED
+    measured = _dwell_text(entry.get("began_ms")) or "an unrecorded time"
+    text = BEGAN_TEXT[began].format(t=measured)
+    if began == zone_rules.SEEN_ENTERING and entry.get("began_ms") is not None:
+        text += f" (measured outside the zone for {measured} before)"
+    if began == zone_rules.FIRST_SEEN_INSIDE and entry.get("coverage") in BEGAN_COVERAGE:
+        text += f", {measured} {BEGAN_COVERAGE[entry['coverage']]}"
+    return text
+
+
+def _visits_text(entries: Mapping[str, Any]) -> str:
+    """How many separate visits a case's presences can be, as a range (``incidents.entries``): never a count the
+    record cannot support."""
+    visits = entries.get("visits") or {}
+    least, most = visits.get("at_least"), visits.get("at_most")
+    if not isinstance(least, int):
+        return "separate visits: not stated"
+    if most is None:
+        return f"at least {least} separate visit{'' if least == 1 else 's'} (the case holds more rows than are read)"
+    if least == most:
+        return f"{least} separate visit{'' if least == 1 else 's'}"
+    return f"at least {least} and at most {most} separate visits (the record cannot tell which)"
+
+
 def _entry_start(entry: Mapping[str, Any]) -> str:
     """The time an entry is listed under: its first detection in the zone, or when it qualified."""
     began = zone_entries.began_or_entered(entry)
@@ -2550,8 +2602,13 @@ def _entry_start(entry: Mapping[str, Any]) -> str:
 
 def _entries_count(entries: Mapping[str, Any]) -> str:
     count = entries.get("episodes") or 0
-    return (f"{'at least ' if entries.get('at_least') else ''}{_e(count)} qualifying "
-            f"{'entry' if count == 1 else 'entries'}")
+    return (f"{'at least ' if entries.get('at_least') else ''}{_e(count)} "
+            f"{'presence' if count == 1 else 'presences'} recorded")
+
+
+def _seen_text(entries: Mapping[str, Any]) -> str:
+    """How many of a case's presences were seen entering and seen leaving."""
+    return f"seen entering: {entries.get('seen_entering') or 0}; seen leaving: {entries.get('seen_leaving') or 0}"
 
 
 def _review_text(entries: Mapping[str, Any], zone_id: object) -> str:
@@ -2559,7 +2616,7 @@ def _review_text(entries: Mapping[str, Any], zone_id: object) -> str:
     review = entries["review"]
     several = review.get("entries", 1) > 1
     last = review.get("last_in_zone_utc")
-    return ((f"{_e(review['entries'])} entries have no observed departure from {_e(zone_id)}. The latest: "
+    return ((f"{_e(review['entries'])} presences have no observed departure from {_e(zone_id)}. The latest: "
              if several else f"Did this person leave {_e(zone_id)}? ")
             + _e(_departure_clause(review.get("cause")).capitalize())
             + (f"; last measured in the zone {_clock(last)}." if last else "."))
@@ -2574,10 +2631,12 @@ def _entries_lines(entries: Mapping[str, Any] | None, zone_id: object) -> str:
     earlier = (entries.get("episodes") or 0) - len(shown)
     unknown = entries.get("departure_unknown") or 0
     lines = [f"<span class=inc-meta><span>Zone <strong>{_e(zone_id)}</strong></span><span>{_entries_count(entries)}</span>"
+             f"<span class=inc-visits>{_e(_visits_text(entries))}</span><span>{_e(_seen_text(entries))}</span>"
              + (f"<span>{_e(unknown)} without an observed departure</span>" if unknown else "")
-             + (f"<span>the latest {len(shown)} listed</span>" if earlier > 0 else "") + "</span>"]
-    lines += [f"<span class=inc-meta><span>{_entry_start(entry)}</span><span>{_e(_entry_text(entry))}</span></span>"
-              for entry in shown]
+             + (f"<span>the latest {len(shown)} listed; every presence is on the case's page</span>" if earlier > 0
+                else "") + "</span>"]
+    lines += [f"<span class=inc-meta><span>{_entry_start(entry)}</span><span>{_e(_entry_text(entry))}</span>"
+              f"<span class=inc-began>{_e(_began_text(entry))}</span></span>" for entry in shown]
     if entries.get("review"):
         lines.append(f"<span class=inc-meta>{_badge('warn', 'Needs review', glyph='bell')}"
                      f"<strong>{_review_text(entries, zone_id)}</strong></span>")
@@ -2588,18 +2647,22 @@ def _entries_section(entries: Mapping[str, Any] | None, zone_id: object) -> str:
     """The same facts on a case's own page, under "What happened"."""
     if not entries:
         return ""
-    shown = entries.get("shown") or []
+    shown = entries.get("shown_all") or entries.get("shown") or []  # every presence the page lists, oldest first
     earlier = (entries.get("episodes") or 0) - len(shown)
     review = (f"<div class='alertbox k-warn'>{icon('bell')}<div><strong>Needs review</strong>"
               f"<p>{_review_text(entries, zone_id)}</p></div></div>" if entries.get("review") else "")
-    rows = [[_Markup(_entry_start(entry)), _dwell_text(entry.get("dwell_ms")), _entry_text(entry)] for entry in shown]
-    return (f"<h3>Entries</h3><p class=reason>{_entries_count(entries)} in {_e(ZONE_RULE_NAMES.get(entries.get('rule')))} "
-            f"{_e(zone_id)}"
+    rows = [[_Markup(_entry_start(entry)), _began_text(entry), _dwell_text(entry.get("dwell_ms")), _entry_text(entry)]
+            for entry in shown]
+    interrupted = entries.get("coverage_interrupted") or 0
+    return (f"<h3>Presences</h3><p class=reason>{_entries_count(entries)} in {_e(ZONE_RULE_NAMES.get(entries.get('rule')))} "
+            f"{_e(zone_id)}: {_e(_visits_text(entries))}; {_e(_seen_text(entries))}"
             + (f"; {_e(entries['departure_unknown'])} without an observed departure" if entries.get("departure_unknown")
                else "")
+            + (f"; {_e(interrupted)} began or ended with an interruption of the video" if interrupted else "")
             + (f"; the latest {len(shown)} are listed here, every one is in the rows below" if earlier > 0 else "")
             + f".</p>{review}"
-            + _table(["start (UTC)", "measured in zone", "what the record says"], rows, "No entry is listed.")
+            + _table(["start (UTC)", "how it began", "measured in zone", "how it ended, as the record says"], rows,
+                     "No presence is listed.")
             + f"<p class=note>{_e(ENTRIES_NOTE)}</p>")
 
 
@@ -2628,12 +2691,52 @@ def _zone_totals(incidents: Mapping[str, Any]) -> str:
     parts = "".join(
         f"<span>{_e(zone['zone_id'])} ({_e(ZONE_RULE_NAMES.get(zone['rule']))}): "
         f"{'at least ' if zone['at_least'] else ''}{_e(zone['episodes'])} "
-        f"{'entry' if zone['episodes'] == 1 else 'entries'} in {_e(zone['cases'])} "
-        f"{'case' if zone['cases'] == 1 else 'cases'}</span>" for zone in zones)
+        f"{'presence' if zone['episodes'] == 1 else 'presences'} in {_e(zone['cases'])} "
+        f"{'case' if zone['cases'] == 1 else 'cases'} ({_e(zone.get('seen_entering') or 0)} seen entering, "
+        f"{_e(zone.get('seen_leaving') or 0)} seen leaving)</span>" for zone in zones)
     review = incidents.get("review") or 0
     call = (f"{_badge('warn', f'{review} need review' if review != 1 else '1 needs review', glyph='bell')}" if review
             else "<span>none needs review</span>")
-    return f"<p class=inc-meta><span>Zone entries in the loaded cases:</span>{parts}{call}</p>"
+    return (f"<p class=inc-meta><span>Zone presences in the loaded cases (presences, not visits or people):</span>"
+            f"{parts}{call}</p>")
+
+
+def _coverage_lines(coverage: Mapping[str, Any] | None, cases: int) -> str:
+    """Beta.2 doorway batch: what the runtime's video covered since it started (``coverage.CoverageLog``), beside the
+    cases or their absence. Empty when the runtime reports none (an earlier build's status, or no runtime)."""
+    if not isinstance(coverage, Mapping):
+        return ""
+    watched, fresh = coverage.get("watched_ms"), coverage.get("fresh_ms")
+    if not isinstance(watched, int) or not isinstance(fresh, int):
+        return ""
+    total, lost = coverage.get("gaps_total") or 0, coverage.get("gap_ms_total") or 0
+    lasting = coverage.get("lasting")
+    if coverage.get("first_fresh_utc") is None:
+        said = f"No fresh video yet since this run started at {_clock(coverage.get('since_utc'))}: nothing can be recorded."
+    elif not total:
+        said = (f"Video coverage in this run, as of the last report: fresh since {_clock(coverage.get('first_fresh_utc'))}, "
+                "with no interruption.")
+    else:
+        latest = lasting or (coverage.get("gaps") or [None])[-1]
+        when = ""
+        if isinstance(latest, Mapping):
+            when = (f"; the latest from {_clock(latest.get('began_utc'))}"
+                    + (" and still lasting" if lasting else f" to {_clock(latest.get('ended_utc'))}")
+                    + f" ({_e(latest.get('worst'))})")
+        said = (f"Video coverage in this run, as of the last report: fresh for {_e(_dwell_text(fresh))} of "
+                f"{_e(_dwell_text(watched))} watched; {_e(total)} interruption{'' if total == 1 else 's'}, "
+                f"{_e(_dwell_text(lost))} in all{when}. A person in view only during an interruption is not recorded.")
+    marks = coverage.get("marks") or []
+    marked = ""
+    if marks:
+        last = marks[-1]
+        count = len(marks) + (coverage.get("marks_omitted") or 0)
+        marked = (f" Zones were applied during this run {_e(count)} time{'' if count == 1 else 's'} (the latest at "
+                  f"{_clock(last.get('at_utc'))}): what the rules held then was set aside, and nothing is counted "
+                  "across it.")
+    kind = "k-warn" if lasting else ""
+    return (f"<p class='note coverage {kind}' data-gaps={_e(total)}>{said}{marked} "
+            + (_e(COVERAGE_NOTE) if not cases else "") + "</p>")
 
 
 def _incident_item(i: Mapping[str, Any], theme: Look | str | None, *, run: str | None = None) -> str:
@@ -2826,7 +2929,8 @@ def status_regions(status: Mapping[str, Any], *, theme: Look | str | None = None
         "incidents-meta": (f"<span class=muted data-loaded={len(recent)}>{_e(incidents.get('unresolved'))} unresolved "
                            f"in {'the' if earlier is None else 'this run' + chr(39) + 's'} database; the latest "
                            f"{len(recent)} of at most {MAX_INCIDENTS} are loaded here</span>"),
-        "incidents": (f"{recording_notes}{_zone_totals(incidents)}{incident_list}<p class=note>Waiting to be recorded: "
+        "incidents": (f"{recording_notes}{_zone_totals(incidents)}{incident_list}"
+                      f"{_coverage_lines(status.get('coverage'), len(recent))}<p class=note>Waiting to be recorded: "
                       f"{_e(recording.get('pending_signals'))}{waiting_where}. "
                       f"Limitation: {_e(durability)}.</p>" + ("" if earlier is None else _earlier_runs(earlier, theme))),
         "faces": _faces(status),
@@ -3432,8 +3536,11 @@ class StatusServer:
         if not for_page:
             return status
         earlier = {} if self._runs is None else {"earlier_runs": self.earlier_view()}
+        # beta.2 doorway batch: when the video was fresh and when not (coverage.CoverageLog), in the page's documents
+        # only, and only when the runtime reports it
+        coverage = {} if runtime.get("coverage") is None else {"coverage": runtime["coverage"]}
         zones = {} if self._zones is None else {"zones": self.zones_view()}
-        return {**status, "chat": self.chat_view(), "controls": self.controls_view(), **earlier, **zones}
+        return {**status, "chat": self.chat_view(), "controls": self.controls_view(), **earlier, **zones, **coverage}
 
     def zones_view(self) -> dict[str, Any] | None:
         """Beta.2 S3: the configured zones as they are saved (zone_overlay.saved), for the page's documents; None

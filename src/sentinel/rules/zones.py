@@ -29,6 +29,22 @@ reported a disconnect). ``presences`` lists the presences that have entered and
 not ended, as the rule holds them now, for a reader that must tell "still in
 the zone" from "its end was never recorded".
 
+**How a presence began, and when an exit counts as seen (beta.2 doorway batch).** A presence is a presence however
+it began: the alert rule above is unchanged. What the record may say *about* it is narrower. Its ENTERED
+observation's reason ends with a fixed clause that ``begin_facts`` reads back: the track was "seen entering" only
+when it had been measured outside the zone, on confirmed detections no further apart than ``gap_tolerance``, for at
+least ``gap_tolerance`` before its first detection in it. Measured outside for less than that, it was outside "only
+briefly" (a new track's first, jittered detections look the same). A track whose first confirmed detection was
+already in the zone was "first seen in the zone", with how long after the video started, reconnected or resumed when
+that was within ``gap_tolerance`` (the person may have been there before the camera could show it); the same track
+found in the zone again after longer than ``gap_tolerance`` without a detection was not observed in between; and a
+track in the zone when its schedule began entered nothing then. None of these invents an entry. Likewise an exit:
+"left the zone" is written only for a track that was still being measured outside the zone when the tolerance ran
+out (on the newest frame the rule decided on, or the one before). A track whose latest detection was outside the
+zone and that was then no longer detected ended "measured outside the zone, then not detected": one flickered box
+before a lost track is not a departure. The rule keeps, per current track, the time and kind of its latest decided
+detection and the start of its unbroken stretch outside the zone; nothing else, and nothing of an expired track.
+
 Durations come from source ingest times on the monotonic clock, so they do not
 move with wall-clock steps: the runtime (``EdgeCore``) passes the ingest time of
 the newest frame it was given as ``now``, so a step that runs late does not end a
@@ -54,6 +70,7 @@ decides exactly the same: the trace is written beside its logic, never read.
 from __future__ import annotations
 
 import hashlib
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
@@ -133,11 +150,71 @@ _GONE = {"no fresh video (stall, outage or disconnect)": NO_VIDEO, "stream recon
 # track was still current (predicted), so nothing was measured outside the zone. Not a departure.
 UNDETECTED = "undetected"
 _UNDETECTED = "not detected for longer than the gap tolerance"
+# A presence that ended after the gap tolerance with its track's latest detection outside the zone, but not measured
+# there any more when the tolerance ran out (beta.2 doorway batch): one or a few detections outside, then nothing. Not
+# a departure either: a box that flickers over the zone's edge before its track is lost looks exactly like this.
+OUT_UNSEEN = "out_unseen"
+_OUT_UNSEEN = "measured outside the zone, then not detected"
 # How a presence that had entered ended, by the text its ENDED observation's reason ends with (end_cause): OUTSIDE (it
-# was measured outside the zone: it left), NOT_CONFIRMED, OUTSIDE_SCHEDULE, UNDETECTED, NO_VIDEO, NEW_EPOCH, EXPIRED,
-# STALLED.
-END_CAUSES = {**_NOT_IN_ZONE, **_GONE, _UNDETECTED: UNDETECTED}
+# was measured outside the zone until the tolerance ran out: it left), NOT_CONFIRMED, OUTSIDE_SCHEDULE, UNDETECTED,
+# OUT_UNSEEN, NO_VIDEO, NEW_EPOCH, EXPIRED, STALLED.
+END_CAUSES = {**_NOT_IN_ZONE, **_GONE, _UNDETECTED: UNDETECTED, _OUT_UNSEEN: OUT_UNSEEN}
 _ENDED = " ended: "
+
+# How a presence began (beta.2 doorway batch; see the module's notes), as its ENTERED observation's reason says after
+# "; began: " and ``begin_facts`` reads back. Only SEEN_ENTERING is a measured entry.
+SEEN_ENTERING = "seen_entering"  # measured outside the zone for at least the gap tolerance, then in it, without a break
+BRIEFLY_OUTSIDE = "briefly_outside"  # measured outside the zone before, for less than the gap tolerance
+FIRST_SEEN_INSIDE = "first_seen_inside"  # the track's first confirmed detection was in the zone
+AFTER_GAP = "after_gap"  # the same track, in the zone again after longer than the gap tolerance without a detection
+SCHEDULE_BEGAN = "schedule_began"  # already in the zone when its schedule began
+BEGINS = (SEEN_ENTERING, BRIEFLY_OUTSIDE, FIRST_SEEN_INSIDE, AFTER_GAP, SCHEDULE_BEGAN)
+# For FIRST_SEEN_INSIDE: the video had only just begun to be watched when the track was first detected (within the
+# gap tolerance), so where the person was before could not be seen. Which beginning it was:
+COVERAGE_STARTUP, COVERAGE_RECONNECT, COVERAGE_RESUMED = "startup", "reconnect", "resumed"
+_COVERAGE_WORDS = {COVERAGE_STARTUP: "video started", COVERAGE_RECONNECT: "the stream reconnected",
+                   COVERAGE_RESUMED: "video resumed"}
+_BEGAN = "; began: "
+_SECONDS = r"(\d+(?:\.\d)?) s"
+_BEGAN_TEXTS = (
+    (SEEN_ENTERING, re.compile(rf"seen entering \(measured outside the zone for {_SECONDS} before\)")),
+    (BRIEFLY_OUTSIDE, re.compile(rf"measured outside the zone for only {_SECONDS} before \(entry not confirmed\)")),
+    (AFTER_GAP, re.compile(rf"detected in the zone again after {_SECONDS} without a detection \(no entry observed\)")),
+    (SCHEDULE_BEGAN, re.compile(r"already in the zone when its schedule began \(no entry observed\)")),
+    (FIRST_SEEN_INSIDE, re.compile(
+        rf"first seen in the zone(?: {_SECONDS} after (video started|the stream reconnected|video resumed))? "
+        r"\(no entry observed\)")),
+)
+
+
+@dataclass(frozen=True)
+class BeginFacts:
+    """How a presence began, read back from its ENTERED observation's reason (``begin_facts``): a BEGINS label; for
+    SEEN_ENTERING and BRIEFLY_OUTSIDE how long the track had been measured outside the zone, for AFTER_GAP how long it
+    had not been detected (``ms``); for FIRST_SEEN_INSIDE soon after the video began to be watched, which beginning
+    (``coverage``) and how long after it (``ms``)."""
+
+    label: str
+    ms: int | None = None
+    coverage: str | None = None
+
+
+def begin_facts(reason: str) -> BeginFacts | None:
+    """How a presence began, from its ENTERED observation's reason; None for a reason that does not say (an earlier
+    build's, or not an ENTERED reason): then nothing is known of its entry, and nothing is claimed."""
+    _, found, said = reason.rpartition(_BEGAN)
+    if not found:
+        return None
+    for label, pattern in _BEGAN_TEXTS:
+        match = pattern.fullmatch(said)
+        if match is None:
+            continue
+        ms = None if not match.groups() or match[1] is None else round(float(match[1]) * 1000)
+        coverage = None
+        if label == FIRST_SEEN_INSIDE and match[2] is not None:
+            coverage = next(kind for kind, words in _COVERAGE_WORDS.items() if words == match[2])
+        return BeginFacts(label, ms, coverage)
+    return None
 
 
 def end_cause(reason: str) -> str | None:
@@ -192,6 +269,17 @@ class _Episode:
     # Why the track's latest detection did not count as in the zone; None while it has had no detection since its
     # latest one in the zone (it is in the zone, or only predicted: nothing was measured outside it).
     out_reason: str | None = None
+    out_last_ns: int | None = None  # when that latest detection was (with out_reason)
+    began: str = ""  # the fixed clause of how it began, for its ENTERED observation's reason
+
+
+@dataclass
+class _Before:
+    """A current track's latest decided detection, kept for how its next presence begins."""
+
+    last_ns: int  # when it was
+    kind: str  # "in", "out" (confirmed, outside the polygon), "unconfirmed" or "unscheduled"
+    out_since_ns: int | None = None  # the start of its unbroken stretch of "out" detections, while kind is "out"
 
 
 class ZoneRule:
@@ -207,6 +295,16 @@ class ZoneRule:
         self._revision = zone.revision
         self._episodes: dict[TrackKey, _Episode] = {}
         self._seen: dict[TrackKey, int] = {}  # latest processed detection time per current track
+        self._before: dict[TrackKey, _Before] = {}  # each current track's latest decided detection (how a presence begins)
+        # The two newest moments this rule decided up to with live video (frame times, in the runtime): an exit is
+        # "seen" only if its track was still measured outside the zone on one of them when the tolerance ran out.
+        self._decided_ns: int | None = None
+        self._decided_before_ns: int | None = None
+        # When the video last began to be watched (the first decision with a live stream after none), and as what.
+        self._live: StreamIdentity | None = None  # the stream of the latest decision (None: no live video then)
+        self._last_stream: tuple[str, str, str, int] | None = None  # the latest live stream, whatever came since
+        self._coverage_since_ns: int | None = None
+        self._coverage_kind: str | None = None
 
     @property
     def active_episodes(self) -> int:
@@ -230,6 +328,7 @@ class ZoneRule:
         ``trace``: a list to append this step's decisions to (the opt-in diagnostic); None records nothing."""
         out: list[ZoneObservation] = []
         current = {track.key: track for track in tracks}
+        self._note_coverage(live, now)
         for key in list(self._episodes):
             if key not in current:
                 episode = self._episodes.pop(key)
@@ -239,6 +338,7 @@ class ZoneRule:
                 if trace is not None:
                     trace.append(self._stopped(key, episode, _GONE[why], now.ns))
         self._seen = {key: ns for key, ns in self._seen.items() if key in current}
+        self._before = {key: before for key, before in self._before.items() if key in current}
         for key, track in current.items():
             if track.predicted or track.last_measured_mono_ns <= self._seen.get(key, -1):
                 if trace is not None:
@@ -249,10 +349,38 @@ class ZoneRule:
         for key, episode in list(self._episodes.items()):
             if now.ns - episode.last.observed_mono_ns > self.zone.gap_tolerance_ns:
                 del self._episodes[key]
-                out += self._ended(episode, episode.out_reason or _UNDETECTED)
+                out += self._ended(episode, self._gap_reason(episode))
                 if trace is not None:
                     trace.append(self._stopped(key, episode, GAP, now.ns))
         return out
+
+    def _note_coverage(self, live: StreamIdentity | None, now: MonoInstant) -> None:
+        """Keeps the two newest moments decided up to with live video, and when the video last began to be watched:
+        at the first decision with a live stream (the start), with another stream than the last live one (a
+        reconnect), or with the same one after decisions without live video (it resumed)."""
+        if live is not None:
+            if self._decided_ns is None or now.ns > self._decided_ns:
+                self._decided_before_ns, self._decided_ns = self._decided_ns, now.ns
+            if self._live != live:
+                stream = (live.camera_id, live.boot_id, live.run_id, live.stream_epoch)
+                kind = (COVERAGE_STARTUP if self._last_stream is None
+                        else COVERAGE_RECONNECT if stream != self._last_stream else COVERAGE_RESUMED)
+                self._last_stream = stream
+                self._coverage_since_ns, self._coverage_kind = now.ns, kind
+        self._live = live
+
+    def _gap_reason(self, episode: _Episode) -> str:
+        """Why a presence ends after the gap tolerance: nothing was detected of its track since (undetected), or its
+        latest detection did not count as in the zone, and why. "Left the zone" only for a track still measured
+        outside the zone when the tolerance ran out: on the newest moment decided up to, or the one before."""
+        if episode.out_reason is None:
+            return _UNDETECTED
+        if episode.out_reason != "left the zone":
+            return episode.out_reason
+        newest = self._decided_before_ns if self._decided_before_ns is not None else self._decided_ns
+        if episode.out_last_ns is not None and newest is not None and episode.out_last_ns < newest:
+            return _OUT_UNSEEN
+        return episode.out_reason
 
     def _detection(
         self, key: TrackKey, track: TrackObservation, trace: list[ZoneDecision] | None = None
@@ -261,27 +389,38 @@ class ZoneRule:
         anchor = anchor_point(track.box, self._anchor)  # the one point this rule tests (and the trace shows)
         why_out = self._why_not_in_zone(track, anchor)
         episode = self._episodes.get(key)
+        before = self._before.get(key)
+        at = track.observed_mono_ns
         if why_out is not None:
             if episode is not None:
-                episode.out_reason = why_out
+                episode.out_reason, episode.out_last_ns = why_out, at
+            kind = {"left the zone": "out", "track not confirmed": "unconfirmed"}.get(why_out, "unscheduled")
+            since = None
+            if kind == "out":  # the stretch outside goes on only from an "out" detection within the gap tolerance
+                unbroken = (before is not None and before.kind == "out" and before.out_since_ns is not None
+                            and at - before.last_ns <= self.zone.gap_tolerance_ns)
+                since = before.out_since_ns if unbroken else at
+            self._before[key] = _Before(at, kind, since)
             if trace is not None:
                 trace.append(self._decided(key, track, anchor, _NOT_IN_ZONE[why_out], episode))
             return out
-        if episode is not None and track.observed_mono_ns - episode.last.observed_mono_ns > self.zone.gap_tolerance_ns:
+        if episode is not None and at - episode.last.observed_mono_ns > self.zone.gap_tolerance_ns:
             del self._episodes[key]
-            out += self._ended(episode, episode.out_reason or _UNDETECTED)
+            out += self._ended(episode, self._gap_reason(episode))
             if trace is not None:
-                trace.append(self._stopped(key, episode, GAP, track.observed_mono_ns))
+                trace.append(self._stopped(key, episode, GAP, at))
             episode = None
         label = COUNTING
         if episode is None:
-            episode = _Episode(episode_id=self._episode_id(track), first=track, last=track)
+            episode = _Episode(episode_id=self._episode_id(track), first=track, last=track,
+                               began=self._began(before, at))
             self._episodes[key] = episode
             label = STARTED
         elif episode.entered:
             label = INSIDE
+        self._before[key] = _Before(at, "in")
         episode.last = track
-        episode.out_reason = None
+        episode.out_reason = episode.out_last_ns = None
         if not episode.entered and track.observed_mono_ns - episode.first.observed_mono_ns >= self.zone.min_duration_ns:
             episode.entered = True
             label = ENTERED
@@ -289,6 +428,31 @@ class ZoneRule:
         if trace is not None:
             trace.append(self._decided(key, track, anchor, label, episode))
         return out
+
+    def _began(self, before: _Before | None, at_ns: int) -> str:
+        """How a presence that starts with a detection at ``at_ns`` began, as the fixed clause its ENTERED
+        observation's reason ends with (``begin_facts`` reads it back): from the track's latest decided detection
+        before it (``before``; None: this is its first)."""
+        tolerance = self.zone.gap_tolerance_ns
+
+        def seconds(ns: int) -> str:
+            return f"{max(0, ns) / 1e9:.1f} s"
+
+        if before is not None and at_ns - before.last_ns > tolerance:
+            return f"detected in the zone again after {seconds(at_ns - before.last_ns)} without a detection (no entry observed)"
+        if before is not None and before.kind == "out" and before.out_since_ns is not None:
+            outside = before.last_ns - before.out_since_ns
+            if outside >= tolerance:
+                return f"seen entering (measured outside the zone for {seconds(outside)} before)"
+            return f"measured outside the zone for only {seconds(outside)} before (entry not confirmed)"
+        if before is not None and before.kind == "unscheduled":
+            return "already in the zone when its schedule began (no entry observed)"
+        # its first confirmed detection (or its first after a detection in the zone, which cannot be): where the person
+        # was before is not known, least of all when the video had only just begun to be watched
+        since = None if self._coverage_since_ns is None else at_ns - self._coverage_since_ns
+        if since is not None and 0 <= since <= tolerance and self._coverage_kind is not None:
+            return f"first seen in the zone {seconds(since)} after {_COVERAGE_WORDS[self._coverage_kind]} (no entry observed)"
+        return "first seen in the zone (no entry observed)"
 
     def _decided(
         self, key: TrackKey, track: TrackObservation, anchor: Point, label: str, episode: _Episode | None
@@ -360,6 +524,7 @@ class ZoneRule:
         return (
             f"confirmed track {episode.last.track_id} in {what} {self.zone.zone_id!r}{when} "
             f"for {seconds:.1f} s (threshold {self.zone.min_duration_s:g} s); identity not considered"
+            f"{_BEGAN}{episode.began}"
         )
 
     def _episode_id(self, first: TrackObservation) -> str:

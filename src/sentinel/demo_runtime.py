@@ -215,6 +215,7 @@ from .rules.detector_health import DetectorHealth, DetectorHealthObservation, De
 from .rules.zones import ZonePhase
 from .identity.continuity import ContinuityPolicy
 from .identity.retention import ESTABLISHED, NONE as NO_ASSOCIATION, RetentionPolicy, reported_numbers
+from .coverage import CoverageLog
 from .history import RecentHistory
 from .page_reads import ASSOCIATION, IDENTITY, PageReadLatency, page_read_record
 from .runtime import (
@@ -599,6 +600,7 @@ class DemoRuntime:
         self._last_frame_problem: str | None = None  # the latest tracker failure, until a frame succeeds
         # Beta.2 S11: periods in which the detector could not report on live frames, one health incident each
         self._health = DetectorHealth(DetectorHealthPolicy.from_config(config.freshness, config.incidents))
+        self._coverage = CoverageLog(clock)  # beta.2 doorway batch: fresh video and its interruptions, in memory
         self._live: LiveState | None = None
         self.counters: Counter[str] = Counter()
         self._samples: deque[tuple[int, int, int, int]] = deque()
@@ -1053,6 +1055,7 @@ class DemoRuntime:
             current = outputs.popleft()
             if current is not None:
                 self._live = current.state
+                self._coverage.observe(current.state)  # beta.2 doorway batch: when the video was fresh, and when not
                 if self._overlay is not None:  # the zone diagnostic: every step's decisions, a frame's with its frame
                     self._overlay.record(current.zone_frame, current.zone_trace, video=current.state.video.value,
                                          occupancy=current.state.occupancy.value,
@@ -1468,6 +1471,10 @@ class DemoRuntime:
             # Beta.2 S11: the detector-health period the rule follows, with its ID, likewise for the page only
             # (incidents.health.case_health); the status document carries components.detector.health instead
             "detector_health": {**self._health.held(), "unrecorded": waiting},
+            # Beta.2 doorway batch: since when this runtime has watched, how long its video was fresh and every
+            # interval it was not (coverage.CoverageLog; memory only), likewise for the page only: "no case" beside
+            # an interruption is not "nobody was there"
+            "coverage": self._coverage.view(),
         }
         if self._controls is not None:  # D99: only with --feature-controls, as every new output key
             snapshot["features"] = self._features_view()

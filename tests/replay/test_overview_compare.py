@@ -221,10 +221,12 @@ def test_the_overview_changes_as_evidence_arrives_and_stays_one_entry(tmp_path: 
         (12000, [(1, [(2000, 3100, "left")])]),
     ]
     rows = {poll.at_ms: oc.read_overview(poll.proposed, fixture.start_utc) for poll in run.polls}
-    assert rows[4000][0].rows[3] == "from 12:00:02.000 UTC still in the zone at the last report, 2.0 s so far"
+    # the person was measured outside the zone for 0.9 s before stepping in: less than the gap tolerance, said as such
+    began = "entry not confirmed: measured outside the zone for only 0.9 s before"
+    assert rows[4000][0].rows[3] == f"from 12:00:02.000 UTC still in the zone at the last report, 2.0 s so far {began}"
     assert rows[6000][0].rows[3] == ("from 12:00:02.000 UTC in zone 3.1 s so far; not measured in it for the last "
-                                     "0.9 s, at the last report")
-    assert rows[8000][0].rows[3] == "from 12:00:02.000 UTC in zone 3.1 s, then left"
+                                     f"0.9 s, at the last report {began}")
+    assert rows[8000][0].rows[3] == f"from 12:00:02.000 UTC in zone 3.1 s, then left {began}"
 
 
 def test_the_pages_are_read_as_the_text_they_show(results: dict[str, dict], tmp_path: Path) -> None:
@@ -239,13 +241,14 @@ def test_the_pages_are_read_as_the_text_they_show(results: dict[str, dict], tmp_
     assert not current.states_its_entries and current.href == "/incidents/inc-20261125T120003Z-000000000001"
     assert proposed.rows == [
         "Warning Open", "Person in restricted zone 'door'",
-        "Zone door 1 qualifying entry 1 without an observed departure",
+        "Zone door 1 presence recorded 1 separate visit seen entering: 0; seen leaving: 0 1 without an observed departure",
         "from 12:00:02.000 UTC in zone at least 2.9 s; departure not observed: video was lost (stall, outage or "
-        "disconnect)",
+        "disconnect) entry not confirmed: measured outside the zone for only 0.9 s before",
         "Needs review Did this person leave door? Departure not observed: video was lost (stall, outage or "
         "disconnect); last measured in the zone 12:00:04.900 UTC.",
         "inc-20261125T120003Z-000000000001", "first 12:00:03.000 UTC latest 12:00:03.000 UTC"]
-    assert proposed.entries == [oc.Stated("door", 2000, 2900, "video_lost")] and proposed.states_its_entries
+    assert proposed.entries == [oc.Stated("door", 2000, 2900, "video_lost", "not_confirmed")]
+    assert proposed.states_its_entries and proposed.visits == (1, 1)
     assert proposed.href == current.href  # the link to the case
     # the case's own page gives the same answer to an operator who opens it, from its stored rows
     for kind in ("current", "proposed"):
@@ -560,5 +563,6 @@ def test_the_command_writes_its_report_and_gives_the_same_one_again(tmp_path: Pa
     assert "- Case pages opened: 4 with the current overview, 0 with the proposed one." in summary
     assert len(list((first / "samples").iterdir())) == 14
     assert (first / "samples" / "two_entries_one_case.proposed.txt").read_text().splitlines()[2:5] == [
-        "Zone door 2 qualifying entries", "from 12:00:02.000 UTC in zone 2.9 s, then left",
-        "from 12:00:20.000 UTC in zone 4.4 s, then left"]
+        "Zone door 2 presences recorded 2 separate visits seen entering: 0; seen leaving: 2",
+        "from 12:00:02.000 UTC in zone 2.9 s, then left entry not confirmed: measured outside the zone for only 0.9 s before",
+        "from 12:00:20.000 UTC in zone 4.4 s, then left entry not confirmed: measured outside the zone for only 0.9 s before"]

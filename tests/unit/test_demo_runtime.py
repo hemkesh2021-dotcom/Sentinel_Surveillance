@@ -577,6 +577,31 @@ def test_a_video_stall_during_a_visit_leaves_the_departure_unknown_and_asks(tmp_
     assert len(h.outbox_rows()) == 1  # nothing more is notified for the unknown departure
 
 
+def test_the_runtime_reports_what_its_video_covered_whether_or_not_anyone_was_there(tmp_path) -> None:
+    """Beta.2 doorway batch (zero-case blind spots): nobody is detected, frames stop for five seconds and return. The
+    runtime's own snapshot says since when it has watched, for how long its video was fresh, and the interruption
+    with its length and worst state; the status document's components are as they were (no new key)."""
+    h = Harness(tmp_path, config=make_config(zones=[DOORWAY]))
+    for _ in range(30):
+        h.frame([], dt=0.07)
+    first = h.runtime.snapshot()["coverage"]
+    assert first["gaps_total"] == 0 and first["lasting"] is None and first["state"] == "fresh"
+    assert first["startup_ms"] is not None and first["fresh_ms"] > 1900
+    for _ in range(20):  # 5 s without a frame: stale after 2 s
+        h.idle(0.25)
+    during = h.runtime.snapshot()["coverage"]
+    assert during["gaps_total"] == 1 and during["lasting"]["worst"] == "stale" and during["gaps"] == []
+    assert 2500 <= during["lasting"]["ms"] <= 3300
+    for _ in range(10):
+        h.frame([], dt=0.07)
+    after = h.runtime.snapshot()["coverage"]
+    assert after["lasting"] is None and after["gaps_total"] == 1
+    [gap] = after["gaps"]
+    assert gap["worst"] == "stale" and 2900 <= gap["ms"] <= 3400 and after["gap_ms_total"] == gap["ms"]
+    assert not h.rows("SELECT 1 FROM incidents")  # and no case: the figures are there all the same
+    assert "coverage" not in h.runtime.snapshot()["components"]
+
+
 # ---------------------------------------------------------------- reconnect and epochs
 
 

@@ -20,7 +20,9 @@ entries are counted from the labels, so a visit that produced no case is a miss,
 **The operator.** One fixed procedure, the same for both overviews, reading only the text a page shows:
 
 1. Read the overview. A case states its entries when it gives their count and, for each, its start and either the
-   measured time in the zone with "then left", or that the departure was not observed and why.
+   measured time in the zone with "then left", or that the departure was not observed and why. (Since the beta.2
+   doorway batch the page calls an entry a *presence*, says how each began, and states the separate visits a case's
+   presences can be as a range; the reader takes the count of presences, and the range apart.)
 2. Open the page of every listed case that does not, and read its rule observations (one page opening each).
 3. Answer: how many qualifying entries there were, when each began, and for each how long the person was in the zone
    or why nobody knows when they left. The answers are compared with the labels (start within
@@ -37,7 +39,10 @@ request shown on any poll covers, with a case or without one (a request covers a
 of it, each entry one visit), false for a request whose case holds no entry of any such visit; alerts queued by the
 unchanged notification policy; and
 coverage: the labelled gaps, the gaps Sentinel measured (video not fresh) and the covered time, with false prompts
-per covered camera-hour when the covered time is known.
+per covered camera-hour when the covered time is known; and, for the proposed overview, the separate visits it states
+(``visits_stated``: the fewest and the most, summed over the listed cases, less one for each further case, whose
+first presence may continue the case before it) against the labelled visits a detector could have seen qualify:
+whether the range holds the truth (``visit_range_holds``) and how wide it is (``visit_uncertainty``; 0: exact).
 
 Usage (from the repository root):
 
@@ -450,6 +455,7 @@ class Stated:
     began_ms: int | None
     dwell_ms: int | None
     outcome: str  # LEFT, "present", "no_end_yet", "schedule_ended", a cause of an unknown departure, or NOT_STATED
+    began: str | None = None  # how the page says it began: "seen_entering", "not_confirmed", "not_observed", "not_recorded"
 
     @property
     def complete(self) -> bool:
@@ -471,6 +477,7 @@ class CaseShown:
     entries: list[Stated]
     review: str | None  # the call for review's text, if any
     rows: list[str]
+    visits: tuple[int, int | None] | None = None  # the separate visits it states: (at least, at most or None)
 
     @property
     def states_its_entries(self) -> bool:
@@ -478,7 +485,11 @@ class CaseShown:
 
 
 _CLOCK = re.compile(r"(\d\d):(\d\d):(\d\d)\.(\d{3}) UTC")
+_BEGAN_WORDS = (  # how a presence began, as the overview words it -> a label; the clause ends an entry's line
+    ("seen entering", "seen_entering"), ("entry not confirmed:", "not_confirmed"),
+    ("entry not observed:", "not_observed"), ("entry not recorded", "not_recorded"))
 _UNKNOWN_WORDS = (  # the wording of an unknown departure, on either page -> its cause
+    ("last measured outside the zone", "left_unconfirmed"), ("measured outside the zone, then not", "left_unconfirmed"),
     ("video was lost", "video_lost"), ("no fresh video", "video_lost"), ("video stalled", "video_lost"),
     ("stream reconnected", "reconnected"), ("track was lost", "track_lost"), ("track expired", "track_lost"),
     ("no longer detected", "not_detected"), ("not detected for longer", "not_detected"),
@@ -513,7 +524,16 @@ def read_overview(markup: str, start: datetime) -> list[CaseShown]:
         case = CaseShown(found["incident_id"], found["href"], None, None, None, None, [], None, found["rows"])
         for row in found["rows"]:
             zone = re.search(r"zone '([^']*)'", row)
-            count = re.search(r"(\d+) qualifying entr", row)
+            count = re.search(r"(\d+) presences? recorded", row) or re.search(r"(\d+) qualifying entr", row)
+            ranged = re.search(r"at least (\d+) and at most (\d+) separate visits", row)
+            least = re.search(r"at least (\d+) separate visits?", row)
+            exact = re.search(r"(?<!most )(\d+) separate visits?", row)
+            if ranged:
+                case.visits = (int(ranged[1]), int(ranged[2]))
+            elif least:
+                case.visits = (int(least[1]), None)
+            elif exact:
+                case.visits = (int(exact[1]), int(exact[1]))
             first = re.match(r"first " + _CLOCK.pattern, row)
             entry = re.match(r"from " + _CLOCK.pattern + r" (.*)$", row)
             if row.startswith("Needs review"):
@@ -528,22 +548,28 @@ def read_overview(markup: str, start: datetime) -> list[CaseShown]:
                 case.zone = zone[1]
             elif row.split()[-1:] and row.split()[-1] in ("Open", "Candidate", "Acknowledged", "Resolved", "Dismissed"):
                 case.status = row.split()[-1]
-        case.entries = [Stated(case.zone, e.began_ms, e.dwell_ms, e.outcome) for e in case.entries]
+        case.entries = [Stated(case.zone, e.began_ms, e.dwell_ms, e.outcome, e.began) for e in case.entries]
         cases.append(case)
     return cases
 
 
 def _stated(zone: str | None, began_ms: int | None, text: str) -> Stated:
+    began = None
+    for words, label in _BEGAN_WORDS:  # how it began ends the line: read, and cut off before the times are read
+        at = text.find(words)
+        if at >= 0:
+            text, began = text[:at], label
+            break
     dwell = _dwell_ms(text)
     if "then left" in text:
-        return Stated(zone, began_ms, dwell, LEFT)
+        return Stated(zone, began_ms, dwell, LEFT, began)
     if "at the last report" in text:  # a presence the rule still holds: in the zone, or just measured outside it
-        return Stated(zone, began_ms, dwell, "present")
+        return Stated(zone, began_ms, dwell, "present", began)
     if "no departure recorded yet" in text:
-        return Stated(zone, began_ms, dwell, "no_end_yet")
+        return Stated(zone, began_ms, dwell, "no_end_yet", began)
     if "schedule ended" in text:
-        return Stated(zone, began_ms, dwell, "schedule_ended")
-    return Stated(zone, began_ms, dwell, _unknown_cause(text) or NOT_STATED)
+        return Stated(zone, began_ms, dwell, "schedule_ended", began)
+    return Stated(zone, began_ms, dwell, _unknown_cause(text) or NOT_STATED, began)
 
 
 def read_case_page(markup: str, start: datetime, zone: str | None) -> list[Stated]:
@@ -564,7 +590,7 @@ def read_case_page(markup: str, start: datetime, zone: str | None) -> list[State
         began = None if first is None or first[1] is None else first[0] - first[1]
         if ended is None:
             entries.append(Stated(zone, began, None if entered is None else entered[1], "no_end_yet"))
-        elif ended[2].endswith("left the zone"):
+        elif ended[2].endswith("ended: left the zone"):
             entries.append(Stated(zone, began, ended[1], LEFT))
         elif "schedule" in ended[2]:
             entries.append(Stated(zone, began, ended[1], "schedule_ended"))
@@ -746,7 +772,25 @@ def measure(run: Run, kind: str) -> dict[str, Any]:
                       lambda e: e.began_ms, _start_error)
     covered_h = run.covered_ms / 3_600_000
     false_calls = sum(1 for incident in asked if not visits_of(incident, expected))
+    # The separate visits the overview states, over its listed cases: each case's own range; a further case's first
+    # presence may continue the case before it, so the fewest is one less for each further case. Against the labelled
+    # qualifying visits a detector could have seen: a visit nobody could detect is in no presence.
+    stated = [case.visits for case in final if case.visits is not None]
+    visits_stated = None
+    if kind == PROPOSED and len(stated) == len([case for case in final if case.count is not None]):
+        low = max(0, sum(v[0] for v in stated) - max(0, len(stated) - 1)) if stated else 0
+        high = None if any(v[1] is None for v in stated) else sum(v[1] for v in stated)  # type: ignore[misc]
+        visits_stated = [low, high]
+    seen_truth = sum(1 for v in key if fixture.observable(v))
     return {
+        "visits_stated": visits_stated,
+        "visits_observable": seen_truth,
+        "visit_range_holds": (None if visits_stated is None else
+                              visits_stated[0] <= seen_truth and (visits_stated[1] is None
+                                                                  or seen_truth <= visits_stated[1])),
+        "visit_uncertainty": (None if visits_stated is None or visits_stated[1] is None
+                              else visits_stated[1] - visits_stated[0]),
+        "seen_entering_stated": sum(1 for case in final for e in case.entries if e.began == "seen_entering"),
         **result,
         "qualifying_expected": len(key),
         "shown_as_entries": len(shown),

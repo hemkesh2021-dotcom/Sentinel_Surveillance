@@ -640,10 +640,13 @@ ZONE_VIEW = ("src/sentinel/web/dashboard.css",)
 # it three ways: against git (what really differs from the accepted commit), against the builder's own table, and
 # against the package's VERSION. A test elsewhere that states how many files changed takes the number from this list
 # (the launcher's offline check), never from the package's own claim and never as a figure of its own.
+# beta.2 doorway batch: the files that differ from the accepted commit for the first time (the others it changes are
+# named above: rules/zones.py, incidents/entries.py, status_page.py, demo_runtime.py)
+DOORWAY = ("src/sentinel/coverage.py",)
 CHANGED_APPLICATION_FILES = tuple(sorted([
     GUARD, *ROUTE, VERSION_FILE, PAGE_SCRIPT, *NOTIFY, *ZONE_TIMING, *ZONE_DIAGNOSTIC, *ZONE_ENTRIES, *DETECTOR_HEALTH,
     *RECORDING_HEALTH, *OVERLAP, *RAW_CAPTURES, *ROW_ORDER, *REVOCATION, *UPGRADE_BACKUP, *ZONE_VIEW, *DURABLE_QUEUE,
-    *POSITION_AND_TRACK, "src/sentinel/config.py"]))
+    *POSITION_AND_TRACK, *DOORWAY, "src/sentinel/config.py"]))
 NEW_PACKAGE_FILES: tuple = ("lib/launch_gate.py",  # since revision 9: the read-only reading of the guard's start conditions
                             "manifest/profiles.json", "prepare-headless.sh")  # beta.2 O2: lighter profiles; headless step
 REMOVED_PACKAGE_FILES: tuple = ("lib/hostprep.py",)  # beta.2 O2: the list of programs closed by name

@@ -23,6 +23,26 @@ its page. This module derives those facts for the overview, from what is already
   acknowledged, resolved or dismissed holds an entry whose departure is unknown: whether that person left. An entry
   that was seen leaving, one the rule still holds, and one whose zone schedule ended ask nothing.
 
+**Presences, not visits (beta.2 doorway batch).** An entry of this module is one *presence*: one track's continuous
+stay of at least the zone's minimum time. It is not a person and not a visit: a tracker that loses a person and
+finds them again makes two, and nothing here joins presences by track number, nearness or time. What the record can
+say about visits is a range, and the case states it (``visits``):
+
+- ``at_most`` is the number of presences (None when the case holds more rows than are read): every observed visit
+  made at least one. A visit nobody detected made none, so this is never a count of the people who were there.
+- ``at_least`` is the fewest visits the presences can be. A presence may continue an earlier one only if the earlier
+  one's track was measured in the zone for the last time before this one's first detection there, the earlier one
+  was not seen leaving, and this one was not seen entering (``rules.zones.SEEN_ENTERING``). Two presences measured
+  in the zone at the same time are two visits; a presence that was seen leaving ended its visit; one that was seen
+  entering began one. The fewest chains of presences that may continue one another is the bound (``_fewest_visits``).
+  Times are the monotonic times of the observations' own payloads, never the wall clock; a presence whose payload
+  does not give them proves nothing and is left out of the bound.
+
+How each presence began comes from its ENTERED observation's reason (``rules.zones.begin_facts``): ``began`` is one of
+``rules.zones.BEGINS``, or None for an observation of an earlier build, which claims nothing. ``seen_entering`` and
+``seen_leaving`` count the presences with a measured entry and a measured exit; ``coverage_interrupted`` those that
+began when the video had only just started, reconnected or resumed, or that ended with the video.
+
 **Still in the zone, or never recorded?** The database alone cannot tell an entry whose presence continues from one
 whose end was never written (the runtime stopped, or the observation was dropped). ``presence_view`` is what the
 running rule holds, published with the runtime's status: the episodes that have entered and not ended, and the frame
@@ -42,6 +62,7 @@ Standard library and the project's contracts; read only.
 
 from __future__ import annotations
 
+import heapq
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
 from datetime import timedelta, timezone
@@ -51,22 +72,27 @@ from pydantic import ValidationError
 
 from ..media.clock import MonoInstant
 from ..rules.zones import (
+    BEGINS,
     EXPIRED,
     NEW_EPOCH,
     NO_VIDEO,
     NOT_CONFIRMED,
     OUTSIDE,
+    OUT_UNSEEN,
     OUTSIDE_SCHEDULE,
+    SEEN_ENTERING,
     STALLED,
     UNDETECTED,
     ZONE_KINDS,
     ZoneObservation,
     ZonePresence,
+    begin_facts,
     end_cause,
 )
 
 ROWS_READ = 512  # a case's latest evidence rows read for its entries (without payloads)
 ENTRIES_SHOWN = 3  # the latest entries listed with their times and dwell
+ENTRIES_DETAILED = 32  # the latest entries a case's own page lists, each with how it began and ended
 PRESENCES_LISTED = 16  # presences the runtime lists in its status (one per tracked person in a zone)
 UTC_TEXT = "%Y-%m-%dT%H:%M:%S.%fZ"  # incidents.service.utc_text
 RULES = {kind: rule for rule, kind in ZONE_KINDS.items()}  # evidence kind -> "restricted" | "dwell"
@@ -82,13 +108,15 @@ STATES = (LEFT, PRESENT, NO_END_YET, SCHEDULE_ENDED, DEPARTURE_UNKNOWN)
 # Why a departure is unknown.
 VIDEO_LOST, RECONNECTED, TRACK_LOST, NOT_DETECTED, TRACK_UNCONFIRMED = (
     "video_lost", "reconnected", "track_lost", "not_detected", "track_unconfirmed")
+LEFT_UNCONFIRMED = "left_unconfirmed"  # last measured outside the zone, then no longer detected: no exit was seen
 RECORD_ENDS = "record_ends"  # no end is recorded and the rule that observed it is gone (a finished run, another start)
 END_NOT_RECORDED = "end_not_recorded"  # no end is recorded and the running rule no longer holds the presence
 END_UNREADABLE = "end_unreadable"  # an end is recorded with a reason this build does not read
-CAUSES = (VIDEO_LOST, RECONNECTED, TRACK_LOST, NOT_DETECTED, TRACK_UNCONFIRMED, RECORD_ENDS, END_NOT_RECORDED,
-          END_UNREADABLE)
+CAUSES = (VIDEO_LOST, RECONNECTED, TRACK_LOST, NOT_DETECTED, TRACK_UNCONFIRMED, LEFT_UNCONFIRMED, RECORD_ENDS,
+          END_NOT_RECORDED, END_UNREADABLE)
 _UNKNOWN_BY = {NO_VIDEO: VIDEO_LOST, STALLED: VIDEO_LOST, NEW_EPOCH: RECONNECTED, EXPIRED: TRACK_LOST,
-               UNDETECTED: NOT_DETECTED, NOT_CONFIRMED: TRACK_UNCONFIRMED}
+               UNDETECTED: NOT_DETECTED, NOT_CONFIRMED: TRACK_UNCONFIRMED, OUT_UNSEEN: LEFT_UNCONFIRMED}
+COVERAGE_CAUSES = (VIDEO_LOST, RECONNECTED)  # a presence that ended with the video: coverage was interrupted
 DEPARTURE_QUESTION = "departure_unknown"  # review: did the person of this entry leave the zone?
 
 
@@ -122,43 +150,100 @@ def case_entries(
     last_mono_ns: object = None,
     presence: Mapping[str, Any] | None = None,
     finished: bool = False,
+    detail: bool = False,
 ) -> dict[str, Any] | None:
     """One case's zone entries (see the module's notes); None for a case that is not a zone rule's.
 
     ``status`` is the case's status; ``boot_id`` and ``last_mono_ns`` are its ``last_boot_id`` and ``last_mono_ns``
     columns (every entry of a case is from one boot, and none is later than that time). ``presence``: the running
     runtime's ``presence_view``, read before this database. ``finished``: the database is a finished run's record.
+    ``detail`` (the case's own page): also ``shown_all``, the latest ``ENTRIES_DETAILED`` presences, oldest first,
+    each with its measured times.
     """
     rule = RULES.get(kind) if isinstance(kind, str) else None
     if rule is None:
         return None
+    # The two monotonic times of each observation, cut out of its stored payload by SQLite (the payload's own page is
+    # read for the row's other columns anyway; the payload itself is not copied): for the fewest visits only.
     rows = c.execute(
-        "SELECT evidence_seq, episode_id, phase, observed_utc, reason FROM incident_evidence "
+        "SELECT evidence_seq, episode_id, phase, observed_utc, reason, "
+        f"{_cut('first_mono_ns')}, {_cut('last_mono_ns')} FROM incident_evidence "
         "WHERE incident_id = ? ORDER BY evidence_seq DESC LIMIT ?", (incident_id, ROWS_READ + 1)).fetchall()
     at_least = len(rows) > ROWS_READ
     episodes: dict[str, dict[str, Any]] = {}
-    for seq, episode_id, phase, observed_utc, reason in reversed(rows[:ROWS_READ]):  # oldest first: recorded order
+    for seq, episode_id, phase, observed_utc, reason, first, last in reversed(rows[:ROWS_READ]):  # recorded order
         episode = episodes.setdefault(episode_id, {})
-        if phase in ("entered", "ended"):
-            episode.setdefault(phase, (seq, observed_utc, reason))  # the first row of a phase; a repeat adds nothing
+        if phase in ("entered", "ended"):  # the first row of a phase; a repeat adds nothing
+            episode.setdefault(phase, (seq, observed_utc, reason, _whole(first), _whole(last)))
     open_as = _open_state(presence, finished, boot_id, last_mono_ns)
     entries = [_entry(episode_id, episode, open_as, presence) for episode_id, episode in episodes.items()]
     shown = entries[-ENTRIES_SHOWN:]
-    _add_measured(c, shown)
+    listed = entries[-ENTRIES_DETAILED:] if detail else []
+    _add_measured(c, listed or shown)
     unknown = [entry for entry in entries if entry["state"] == DEPARTURE_UNKNOWN]
     review = None
     if unknown and status in REVIEWED_STATUSES:
         latest = unknown[-1]
         review = {"question": DEPARTURE_QUESTION, "entries": len(unknown), "cause": latest["cause"],
                   "last_in_zone_utc": latest["last_in_zone_utc"]}
+
+    def public(items: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [{key: value for key, value in entry.items() if not key.startswith("_")} for entry in items]
+
     return {
         "rule": rule,
         "episodes": len(entries),
         "at_least": at_least,
         "departure_unknown": len(unknown),
-        "shown": [{key: value for key, value in entry.items() if not key.startswith("_")} for entry in shown],
+        "shown": public(shown),
         "review": review,
+        # beta.2 doorway batch: presences are not visits (see the module's notes)
+        "presences": len(entries),
+        "visits": {"at_least": _fewest_visits(entries), "at_most": None if at_least else len(entries)},
+        "seen_entering": sum(1 for entry in entries if entry["began"] == SEEN_ENTERING),
+        "seen_leaving": sum(1 for entry in entries if entry["state"] == LEFT),
+        "began_unrecorded": sum(1 for entry in entries if entry["began"] is None),
+        "coverage_interrupted": sum(1 for entry in entries
+                                    if entry["coverage"] is not None or entry["cause"] in COVERAGE_CAUSES),
+        **({"shown_all": public(listed)} if detail else {}),
     }
+
+
+def _cut(name: str) -> str:
+    """SQL for the digits that follow ``"name":`` in the payload column (NULL when the payload does not have it)."""
+    key = f'"{name}":'
+    return (f"CASE WHEN instr(payload, '{key}') > 0 THEN substr(payload, instr(payload, '{key}') + {len(key)}, 20) END")
+
+
+def _whole(text: object) -> int | None:
+    """The whole number a cut of a payload begins with; None when it begins with none."""
+    if not isinstance(text, str):
+        return None
+    digits = text[: len(text) - len(text.lstrip("0123456789"))]
+    return int(digits) if digits and len(digits) <= 19 else None
+
+
+def _fewest_visits(entries: Sequence[Mapping[str, Any]]) -> int:
+    """The fewest visits these presences can be (see the module's notes): the fewest chains in which each presence
+    may continue the one before it. A presence may continue an earlier one whose last measured moment in the zone is
+    before its own first, unless the earlier one was seen leaving or this one was seen entering. Chains' open ends
+    that lie before a presence's start are interchangeable for every later presence too, so taking any one of them
+    is optimal. Presences without their monotonic times are left out: they prove nothing."""
+    timed = sorted((entry["_first_ns"], entry["_end_ns"], entry["began"] == SEEN_ENTERING, entry["state"] == LEFT)
+                   for entry in entries if entry["_first_ns"] is not None and entry["_end_ns"] is not None)
+    waiting: list[float] = []  # the last moments of presences that a later one may continue, not yet before its start
+    free = visits = 0
+    for first, end, seen_entering, seen_leaving in timed:
+        while waiting and waiting[0] < first:
+            heapq.heappop(waiting)
+            free += 1
+        if seen_entering or free == 0:
+            visits += 1  # a visit of its own: it was seen entering, or there is nothing it could continue
+        else:
+            free -= 1  # it may be the continuation of an earlier presence whose departure nobody saw
+        if not seen_leaving:
+            heapq.heappush(waiting, end)
+    return visits if timed else min(1, len(entries))
 
 
 def _open_state(presence: Mapping[str, Any] | None, finished: bool, boot_id: object,
@@ -180,14 +265,24 @@ def _open_state(presence: Mapping[str, Any] | None, finished: bool, boot_id: obj
 def _entry(episode_id: str, episode: Mapping[str, Any], open_as: tuple[str, str | None],
            presence: Mapping[str, Any] | None) -> dict[str, Any]:
     entered, ended = episode.get("entered"), episode.get("ended")
+    facts = None if entered is None else begin_facts(entered[2])
+    known = ended or entered  # either observation states the presence's first detection in the zone
     entry: dict[str, Any] = {
         "entered_utc": None if entered is None else entered[1],  # when it qualified: its ENTERED observation
         "began_utc": None,  # its first in-zone detection (set from a payload, for the entries shown)
         "dwell_ms": None,
         "unseen_ms": None,  # for a presence the rule still holds: how long since its latest in-zone detection
         "last_in_zone_utc": None if ended is None else ended[1],  # an ENDED observation is stamped with that detection
+        # how it began, as its ENTERED observation says (None: an earlier build's observation, or its entry is lost)
+        "began": None if facts is None or facts.label not in BEGINS else facts.label,
+        "began_ms": None if facts is None else facts.ms,
+        "coverage": None if facts is None else facts.coverage,
         "_entered_seq": None if entered is None else entered[0],
         "_ended_seq": None if ended is None else ended[0],
+        "_first_ns": None if known is None else known[3],
+        # the last moment it is known to have been measured in the zone: its end's, or, with no end recorded, the
+        # moment it qualified (it was there at least until then)
+        "_end_ns": None if known is None else known[4],
     }
     if ended is not None:
         how = end_cause(ended[2])
@@ -201,6 +296,8 @@ def _entry(episode_id: str, episode: Mapping[str, Any], open_as: tuple[str, str 
     held = (presence or {}).get("present") or {}
     if presence is not None and episode_id in held and open_as != (DEPARTURE_UNKNOWN, RECORD_ENDS):
         entry.update(state=PRESENT, cause=None, dwell_ms=held[episode_id][0], unseen_ms=held[episode_id][1])
+        if entry["_end_ns"] is not None:
+            entry["_end_ns"] = float("inf")  # the rule holds it now: nothing later can be its continuation
     else:
         entry.update(state=open_as[0], cause=open_as[1])
     return entry
@@ -246,7 +343,9 @@ def zone_rollup(incidents: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
             continue
         total = totals.setdefault((incident.get("zone_id"), entries["rule"]), {
             "zone_id": incident.get("zone_id"), "rule": entries["rule"], "episodes": 0, "at_least": False, "cases": 0,
-            "review": 0})
+            "review": 0, "seen_entering": 0, "seen_leaving": 0})
+        total["seen_entering"] += entries.get("seen_entering") or 0
+        total["seen_leaving"] += entries.get("seen_leaving") or 0
         total["episodes"] += entries["episodes"]
         total["at_least"] = total["at_least"] or entries["at_least"]
         total["cases"] += 1
