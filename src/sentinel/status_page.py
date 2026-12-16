@@ -2816,16 +2816,8 @@ def _coverage_lines(coverage: Mapping[str, Any] | None, cases: int) -> str:
         said = (f"Video coverage in this run, as of the last report: fresh for {_e(_dwell_text(fresh))} of "
                 f"{_e(_dwell_text(watched))} watched; {_e(total)} interruption{'' if total == 1 else 's'}, "
                 f"{_e(_dwell_text(lost))} in all{when}. A person in view only during an interruption is not recorded.")
-    marks = coverage.get("marks") or []
-    marked = ""
-    if marks:
-        last = marks[-1]
-        count = len(marks) + (coverage.get("marks_omitted") or 0)
-        marked = (f" Zones were applied during this run {_e(count)} time{'' if count == 1 else 's'} (the latest at "
-                  f"{_clock(last.get('at_utc'))}): what the rules held then was set aside, and nothing is counted "
-                  "across it.")
     kind = "k-warn" if lasting else ""
-    return (f"<p class='note coverage {kind}' data-gaps={_e(total)}>{said}{marked} "
+    return (f"<p class='note coverage {kind}' data-gaps={_e(total)}>{said} "
             + (_e(COVERAGE_NOTE) if not cases else "") + "</p>")
 
 

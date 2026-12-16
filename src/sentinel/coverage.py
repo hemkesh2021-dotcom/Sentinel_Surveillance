@@ -9,11 +9,10 @@ was present, so that the page can say it beside an empty list as beside a full o
   only a fresh stream is live for decisions, ``media.health``);
 - how long the start took (from the runtime's start to its first fresh frame);
 - every later interval without fresh video (an *interruption*): its start, its end, its length and the worst state
-  it reached (stale or offline); the one that lasts now, if any; and intervals the runtime itself marks, with a
-  fixed label, when it deliberately sets aside what its rules held (``mark``: a zone change applied during a run).
+  it reached (stale or offline); the one that lasts now, if any.
 
-**Bounds.** The latest ``GAPS_KEPT`` interruptions and ``MARKS_KEPT`` marks are kept with their times; earlier ones
-are counted, and their length stays in the totals. Numbers, times and fixed labels only. In memory only: it starts
+**Bounds.** The latest ``GAPS_KEPT`` interruptions are kept with their times; earlier ones are counted, and their
+length stays in the totals. Numbers, times and fixed labels only. In memory only: it starts
 empty with the runtime and ends with it. Nothing of it is stored with the incidents; a case states only how its own
 presences began and ended (``incidents.entries``).
 
@@ -32,7 +31,6 @@ from typing import Any
 from .media.clock import Clock
 
 GAPS_KEPT = 16
-MARKS_KEPT = 8
 FRESH = "fresh"
 _RANK = {"starting": 1, "stale": 2, "offline": 3}  # an interruption is named by the worst state it reached
 
@@ -54,8 +52,6 @@ class CoverageLog:
         self._ended = 0  # how many have ended, kept or not
         self._ended_ns = 0  # and their length in all
         self._open: dict[str, Any] | None = None  # the interruption that lasts now
-        self._marks: deque[dict[str, Any]] = deque(maxlen=MARKS_KEPT)
-        self._marked = 0
 
     def observe(self, live: Any) -> None:
         """One publication of the runtime's live state (``live_state.LiveState``): its video state."""
@@ -82,17 +78,10 @@ class CoverageLog:
                 self._open["worst"] = state
         self._state = state
 
-    def mark(self, label: str) -> None:
-        """An instant at which the runtime itself set aside what its rules held (a fixed label, for example
-        ``zones_applied``): what was in progress across it is not continuous, and the page lists it with the
-        interruptions."""
-        self._marked += 1
-        self._marks.append({"at_utc": _utc(self._clock.utc_now()), "label": label})
-
     def view(self) -> dict[str, Any]:
         """For the runtime's status snapshot (the page reads it; it is not part of the status document): since when,
         how long watched and how long fresh, the start's length, the interruptions (the latest ``GAPS_KEPT`` with
-        their times, how many there were and how long in all, the lasting one counted in) and the marks."""
+        their times, how many there were and how long in all, the lasting one counted in)."""
         now = self._clock.monotonic_ns()
         fresh = self._fresh_ns + (now - self._last_ns if self._state == FRESH else 0)
         lasting = None
@@ -111,6 +100,4 @@ class CoverageLog:
             "gaps_total": self._ended + (1 if lasting is not None else 0),
             "gap_ms_total": self._ended_ns // 1_000_000 + (lasting["ms"] if lasting is not None else 0),
             "lasting": lasting,
-            "marks": list(self._marks),
-            "marks_omitted": self._marked - len(self._marks),
         }
