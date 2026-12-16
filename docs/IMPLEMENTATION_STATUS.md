@@ -1,6 +1,6 @@
 # Sentinel v2 — implementation status
 
-## Beta.2 fix handoff — 2026-11-22 to 2026-12-16 (Claude Code)
+## Beta.2 fix handoff — 2026-11-22 to 2026-12-17 (Claude Code)
 
 Branch `codex/beta2-core`, base `2f99eec44b887b554a4cb4442c654d8e9c77bddf` (public `master`; its `src/` and
 `packaging/` equal the tag `v2.0.0-beta.1`, `59be406`). Source of the work: the beta.2 fix handoff and release plan
@@ -12,7 +12,7 @@ configuration and data kept); nothing is pushed, tagged, built for release or pu
 Selected packages, in the order committed: (1) S1/T2, a model-only smoke warning stays local; (2) E22 with S3, a
 zone edit opens a linked successor incident; (3) P1/E26/O2/O1, enrollment-free core monitoring; (4) the
 follow-ups from two independent reviews of those three commits, one commit per area; (5) the release plan's phase
-2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29); (12) stage 2: O2, a launch that fits around the operator's work, and R7, validation runs kept out of monitoring history (2026-11-30); (13) stage 3: S3, the zones shown where the rule uses them and an optional zone editor on the dashboard (2026-12-02); (14) stage 4: S3's two drawing details (a held frame, a zone moved whole), one independent review of E1, E16, O2, R7 and S3 together with its repairs, and the full suites (2026-12-02); (15) the overview comparison's two undercounts of the operator's work (2026-12-03); (16) Codex's E16 and R7 repairs (branch `codex/fable-beta2-dec03`), reviewed and integrated, with the release checks (2026-12-03); (17) S9's lost rule observations made visible with their time span, entry 16's two follow-ups repaired (R7, E16), and two costed storage options for durable replay (2026-12-14 and 15); (18) S9's durable replay as the maintainer's Option A: a queue file per launch before the record, ordered replay, recovery at the next start, two read-only reviews, and a read-only look at NVMe timeouts on the reference device (2026-12-15); (19) the owner trial, integrated from `codex/beta2-ptz-continuity`: manual camera positioning outside a monitoring session and a confirmed ByteTrack association followed without repeat face comparisons, with a conflict between the launcher's new lock and the zone editor's save found and repaired (2026-12-16); (20) the owner trial's installation upgraded to entry 19's package, offline, its configuration, data, environment and engine kept (2026-12-16). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
+2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29); (12) stage 2: O2, a launch that fits around the operator's work, and R7, validation runs kept out of monitoring history (2026-11-30); (13) stage 3: S3, the zones shown where the rule uses them and an optional zone editor on the dashboard (2026-12-02); (14) stage 4: S3's two drawing details (a held frame, a zone moved whole), one independent review of E1, E16, O2, R7 and S3 together with its repairs, and the full suites (2026-12-02); (15) the overview comparison's two undercounts of the operator's work (2026-12-03); (16) Codex's E16 and R7 repairs (branch `codex/fable-beta2-dec03`), reviewed and integrated, with the release checks (2026-12-03); (17) S9's lost rule observations made visible with their time span, entry 16's two follow-ups repaired (R7, E16), and two costed storage options for durable replay (2026-12-14 and 15); (18) S9's durable replay as the maintainer's Option A: a queue file per launch before the record, ordered replay, recovery at the next start, two read-only reviews, and a read-only look at NVMe timeouts on the reference device (2026-12-15); (19) the owner trial, integrated from `codex/beta2-ptz-continuity`: manual camera positioning outside a monitoring session and a confirmed ByteTrack association followed without repeat face comparisons, with a conflict between the launcher's new lock and the zone editor's save found and repaired (2026-12-16); (20) the owner trial's installation upgraded to entry 19's package, offline, its configuration, data, environment and engine kept (2026-12-16); (21) the doorway batch from the owner trial's evidence: a case's presences stated apart from the visits they can be, framing guidance, zone drawing by pixels, foot-point calibration, an optional threshold line, a READY that says it is provisional, and no live activation (2026-12-16 and 17). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
 be wrong is marked *Corrected*, and entry 4 says what changed. Hardware checks and the next task are at the end.
 
 ### 1. S1/T2: a scene-model-only smoke warning stays on the device
@@ -2795,6 +2795,296 @@ includes a zone saved during one). A launch there first needs the camera's addre
 guard accepts. A copy of the replaced package is kept outside the repository, and the earlier extracted `mod688924b`
 folder can reinstall it. The register's OT1, OT2 and S3 record the upgrade.
 
+### 21. The doorway batch: presences apart from visits, framing guidance, drawing by pixels, foot-point calibration, an optional threshold line, a provisional READY; no live activation; one read-only review and its repairs (eight commits)
+
+**Request (the maintainer, 2026-12-16).** Seven items in the order of their risk, from the owner trial's evidence of
+16 December: help an operator draw a reliable zone and understand how many crossings were actually observed, with
+existing one-camera installations left working. Offline, one writer, no test job beside another; disposable synthetic
+fixtures only (no real run folder, credential, camera picture, model or the installed owner trial was opened). Each
+item: a regression that fails first, the fix, its tests, a small local commit. Then the operator's whole journey on an
+installed package in a browser, a comparison before and after on identical labelled replays, both full suites and the
+package checks on one clean final commit, and a package built twice. No push, publication, deployment, movement, live
+camera, enrollment, notification or billing change; the 16 MiB queue trial limit, retention and the NVMe decisions are
+as they were. The work stops before installation.
+
+**The evidence worked from, as given, and what stands in for it here.** (a) A 640 × 480 trial with the rule as it is
+(the bottom centre of a confirmed, detected box, in the polygon for one second): the first boundary missed many foot
+points; the saved lower edge moved 4 px; 34 of 35 rounded samples lay within 5 px of the picture's bottom; feet were
+often cut off. A sample is neither a person nor a visit. (b) Its synthetic equivalent, used by the tests: the polygon
+`[[0.447, 0.9208], [0.5578, 0.9167], [0.5484, b], [0.4359, b]]` with `b = round(px / 480, 4)`, 33 points at x = 0.50
+(y = 0.989 to 0.996) and two to the right of the zone; with the lower edge at 476 to 480 px the rule's own test finds
+2, 8, 32, 33 and 33 of them inside. These numbers are in a test (`tests/unit/test_framing_guidance.py`), computed by
+the rule's geometry each time, and nowhere in the product. (c) One adjusted run: one case with four episodes (one
+observed exit, one expired track, one video stall, one without a closing observation), a new track about 1.2 s after
+an expiry, the first episode near startup; how many times anyone crossed is not known. (d) Two launches that read
+READY with 1,969,135,616 and 1,965,555,712 bytes in use and were refused at the final admission with 2,006,630,400 and
+2,003,828,736.
+
+**Commits** (local, on `codex/beta2-core` after `17a24f2`; 51 files, +7,205 −192, of which `src/` and `packaging/` +2,466 −117):
+
+| Commit | Item | What |
+|---|---|---|
+| `7ca5868` | 1 | Presences are not visits: how each presence began and ended as measured, a range of separate visits, coverage interruptions |
+| `9090002` | 2, and the device's side of 4 | Framing guidance from recent measured foot points; the same samples compared with the active zones and a draft |
+| `4072b55` | 3, and the page's side of 4 | The editor moves by pixels of the camera's own picture, magnifies the selected corner, shows the samples |
+| `8f4788d` | 5 | A zone's optional threshold line: directional entry and exit |
+| `ff479a4` | 6 | The launcher says that READY is provisional |
+| `fa1e672` | proof | Labelled doorway replays scored before and after; the operator's journey on the installed package (tests and benchmarks only) |
+| `2d30ab4` | 7 | An uncalled coverage mark, drafted for a live activation, taken out again |
+| `ace7795` | 1, 4, 5, 6 | Eight findings of a read-only review repaired (below) |
+
+Item 7 ships no live control (below). What follows describes the code as it is at `ace7795`.
+
+**1. Fewer false visit counts (`7ca5868`).** *The defect, reproduced first:* on `17a24f2` the four-episode sequence is
+"4 qualifying entries", which reads as four visits; a single detection outside the zone before a track is lost is
+"left the zone"; a zone with no case says nothing about the seconds without video
+(`tests/unit/test_visit_counts.py` on `17a24f2`: 12 failed, 2 passed). *The fix, with no change to a contract, a table
+or the rule's decision:* what is new is in the reason text of the observations the rule already stores, so an earlier
+build still reads these records and this build reads earlier ones (and says of them that how a presence began was not
+recorded).
+
+- A **presence** is what the rule records and always did: one confirmed, really detected track with its foot point
+  in the zone for the configured second. Its ENTERED reason now ends with how it began, one of six fixed clauses:
+  seen entering (measured outside for at least the gap tolerance, then inside, without a break); measured outside
+  only briefly before (entry not confirmed); first seen in the zone (with what preceded: the video started, the
+  stream reconnected, video resumed, or nothing); the same track in the zone again after a gap; already there when the
+  schedule began; and, with a line, crossed the line inward in view. A presence that began at startup, after a
+  reconnect or under a new track number is therefore never an entry that anyone saw.
+- *Left the zone* is now said only when the track was still measured outside when the tolerance ran out: detected
+  outside on the very step that ends the presence, however far apart the frames were. A track last measured outside
+  and then not detected ends as "measured outside the zone, then not detected", which the overview reads as a
+  departure not confirmed. Expired tracks, stalls, a stream that ended and a record without a closing
+  observation keep their own causes.
+- A case states its **presences** ("4 presences recorded") and, apart from them, the **separate visits** they can be:
+  the fewest chains in which one presence may have continued another (it ended without a measured departure, and the
+  next began without a measured entry, later) up to the number of presences. "At least 2 and at most 4 separate
+  visits" for the four-episode sequence, whose script has two. Presences are never joined on a track number,
+  nearness or time: the range says that the record cannot tell, and nothing is merged. Every raw observation, its
+  original times, its revision and its incident are stored as the rule emitted them (a test), and the same as
+  `17a24f2` stores for the same replays apart from the reason text (26 of 26 stored rows over the seven labelled replays, the two runs given the same run IDs: every observation ID, episode ID, phase, time, frame number, duration, revision and incident ID is equal; 13 ENTERED reasons are longer by their "; began: …" clause and 13 ENDED reasons are unchanged). One concise line on the overview
+  leads to the case's page, which lists every presence with how it began and ended. An earlier build wrote "left
+  the zone" for any last detection outside the zone: its records are shown as recorded ("then left", "entry not
+  recorded") and its "left" does not separate two presences, so an earlier case reads "at least 1 and at most N"
+  unless its presences overlapped. A presence the rule still holds ends, for the range, at its latest detection in
+  the zone.
+- **Zero-case blind spots.** The run keeps, in memory and bounded (16 intervals), when video was not fresh, and the
+  zones panel says so beside a zone with no case: "No case here does not show that nobody was there", with the
+  interruptions of this run and the rule's own blind spots (a person cut off by the picture's bottom edge, a stay
+  under one second, a track not confirmed). It is not in `/status.json` and not stored.
+
+Tests: `tests/unit/test_visit_counts.py` (14; with the review's, three more in `test_incident_entries.py` and one in
+`test_zones.py`: the four-episode sequence, two people at once, a reused track number, a
+real second visit, one detection outside before a lost track, a sustained exit, a brief look outside, a reconnect with
+a person inside, earlier builds' records, the blind spots with and without an interruption, raw observations
+unchanged). The scenes are scripted (`tests/support/doorway_runs.py`) and run through the real zone rules and incident
+service on a fake clock.
+
+**2. Framing guidance (`9090002`).** `src/sentinel/framing.py` derives three warnings from the picture's own size and
+the recent measured foot points, each with the count, the age of the newest and oldest sample and what to do: foot
+points clustered at an edge of the picture ("34 of 35 … within 5 px of the picture's bottom edge", the 5 px being one
+hundredth of the picture's height rounded up: aim the camera lower or move it back until the floor is in view); a zone
+that decides by a few pixels (how many samples change sides when the zone's edge is moved by one and by two pixels,
+by the rule's own test); and boxes that reach the bottom edge (the feet may be cut off, never that they are seen).
+Limited evidence (fewer than 8 samples), a stale feed and no detection are each said as such. Nothing moves a zone,
+relaxes the rule or states an accuracy. A box cut off exactly at the bottom is still in no zone (a test). The
+thresholds are proposed starting values (`EDGE_FRACTION`, `CLUSTER_SHARE`, `SENSITIVE_SHARE` and the minimum counts).
+*Failing first:* the module did not exist on `7ca5868`. Tests: `tests/unit/test_framing_guidance.py` (14).
+
+**3. Precision drawing (`4072b55`).** The editor of entries 13 and 14 is extended; Hold this picture and the
+whole-zone drag are as they were. An arrow key, or the new arrow buttons (for a pointer and for touch), moves the
+selected corner or the whole zone by exactly one pixel of the camera's own picture; Shift, or the "Coarse steps"
+box, by ten. The earlier step was the fraction 0.005 (3.2 px across and 2.4 px down at 640 × 480). The picture's
+real size comes with every live picture (a header) and with the marks; the stored value stays a four-decimal fraction,
+and a move snaps to the pixel grid in its direction, so repeated moves and a move back return the same value (no
+drift). A magnified view of the selected corner shows the picture's own pixels and takes no room from the layout
+(the chat box's steadiness test of entry 10 passes unchanged). Checked at 640 × 480 and at 16:9, through Fit, Actual
+size and Focus, with letterboxing, after a resize and on a held frame, by keyboard, a real pointer and touch, in
+light and dark. *Failing first:* 9 new browser tests failed on `9090002`. Four tests that pinned the old key step
+were changed to the new one, as the request names it.
+
+**4. Interactive calibration (`9090002` and `4072b55`).** The runtime keeps a short trail of measured foot points
+only (confirmed, really detected, not predicted): at most 512, at most 300 s old, at most one a track every 200 ms, in
+memory. The editor shows the same samples against the active polygon and the draft (inside both, inside one, inside
+neither), computed on the device by the rule's own geometry from a copy of the trail in the page's request thread;
+recording a sample tests no geometry. The page labels samples and counts ("a sample is … not a person, not a visit")
+and no accuracy; spatial inclusion is stated apart from dwell, predictions and schedules; a zone whose rule tests
+another point of the box is not compared. The trail is emptied when the stream reconnects or the picture's size
+changes, and by "Clear samples (the camera was moved)" (the editor's button: a page without the editor refuses
+it); a stale feed is shown as stale with the samples' age. No
+trail, picture or name is saved, and no camera connection is added. *Measured cost* (synthetic boxes, 4 people a
+frame, this device, `benchmarks/runner/calibration_cost.py`, at `ace7795`): the loop's `record` call 67.5 µs with
+the trail against 40.5 µs without (Python 3.10; 57.5 against 34.3 on 3.12), so about 27 µs a processed frame (23 on
+3.12); a page's request for a full trail against 16 zones about 25 ms (3.10) and 16 ms (3.12), outside the capture
+loop. These are measurements on
+an idle device, not limits. A pose change within a run is detected only as a reconnect or a size change; a camera
+turned by hand needs the Clear button, and the page says so.
+
+**5. Directional entry and exit (`8f4788d`).** A zone may carry one threshold line (`line: {a, b, inside}` with a dead
+band, `LineConfig`): a finite segment with an inside and an outside that can be swapped, drawn in the editor with two
+handles and labels on its two sides. `src/sentinel/rules/line.py` confirms a crossing only when the same track was
+measured on one side beyond the dead band, then on the other, on every decided frame in between a confirmed and
+really detected box, and the path's last crossing of the line before it was measured beyond the band went through
+the segment itself. It is not confirmed, and says why, after a missed frame, a predicted or lost track, a tentative
+detection, a jump of the box, an overlap with another person's box (on the detection the crossing starts from as on
+any later one), or a path around an end of the line; jitter and hovering inside the dead band cross nothing, and
+the watch re-arms only beyond it. A reconnect clears every track's state, so a person inside when the stream returns crossed
+nothing. A crossing adds no alert and no case. The line is where the operator drew it, so it is tied to the
+polygon before it says anything of a presence: a presence's reason says "crossed the line inward in view" only for
+a track that came into the polygon from a detection outside it, and its end "(crossed the line outward in view)"
+only when the track was then measured outside the polygon and neither in it nor on the line's inside again. A line
+drawn through the middle of a zone still counts its crossings and says nothing of entering or leaving the zone
+(QUICKSTART says to draw it on the zone's edge). The zones panel counts confirmed inward and outward crossings of
+the run and the changes of side that were not confirmed, by reason. The one-second rule decides
+presences as before, with and without a line (a test compares the observations and their IDs). A zone without a line
+has the revision and the saved form it had (`821dda24ddcb` for the test zone, as on `17a24f2`); adding, moving,
+swapping or removing a line changes the revision, as any edit does, at the next launch. Names are not used for
+continuity, and nothing is. The dead band's 0.01 is a proposed starting value. *Failing first:* the module did not
+exist on `9090002`. Tests: `tests/unit/test_threshold_line.py` (23, six of them the review's) and a browser test of
+the editor's line.
+*An edit during occupancy* cannot reach the running line or polygon: zones change only at a launch (item 7), which the
+packaged editor journey of entry 13 shows.
+
+**6. Launch reliability (`ff479a4`).** Both launches are reproduced with controlled memory files: READY with
+30,864,384 and 34,444,288 bytes to spare under the guard's start figure for memory in use (2,000,000,000), then the
+refusal at START. The launcher now says under READY that it is provisional (one reading, not a reservation); the
+start figure closest to its limit with the bytes to spare; how far memory in use moved since the launcher's previous
+reading, and a warning, from that measurement alone, when the movement is as large as the margin; the guard's stop
+limits for a run under way, apart from the start limits; and that `RECHECK` at the URL prompt reads memory again
+before an address is typed. A recheck that no longer fits ends the launch there. A refusal at the final check says
+what the tightest figure read at READY and reads now. `--check` prints the tightest figure and its margin. No limit
+is added or changed, the final check and the guard after it decide as before, nothing is retried, no address or
+passphrase is kept, and nothing on the device is closed, released, stopped or changed. Five tests, failing before the
+change; a sixth, the review's, that the guard's stop limits are read once across READY and RECHECK.
+
+**7. Live activation: not shipped.** *Save for next launch* remains the only path, unchanged, and the page still says
+that a run keeps the zones it started with. An *Apply now* was not added, because its guarantees cannot be
+demonstrated here. What exists already, for the save: the list and the base revision are validated again under an
+exclusive lock, a list that changed meanwhile is refused as a conflict, and the file is replaced atomically and
+synced (`config.save_zones`, entries 13, 14 and 19). What a live control needs and what remains, exactly:
+
+1. *A defined frame boundary.* The runtime's rules, the zone view, the overlay and the editor's store are built once
+   at a launch; nothing swaps them between two frames. Needed: a request handed to the loop and applied at the top
+   of a step, never from the page's thread.
+2. *Acknowledgement after the runtime confirms.* The page would have to wait, with a bound, for the loop to publish
+   the digest of the list it now runs, and say "saved, not applied" when the loop does not answer (a stale feed, a
+   shutdown).
+3. *No event across revisions.* Presences open under the old list must end there with a reason of their own and
+   their evidence kept, dwell and line state must start from nothing, and a late result of the old list must be
+   refused; an entry under the new revision opens the linked successor incident of entry 2. None of this exists for
+   a change inside a run, and no test has the incident service meet two revisions of a zone within one run.
+4. *A coverage mark.* The moment of the change would be a gap in what either list observed. The coverage log of item
+   1 records interruptions of the video only, in memory; a mark for a change of zones was drafted with it and taken
+   out again before the final commit, because nothing would have called it.
+5. *The tests asked for*, none of which exists for a live path: conflicts, a locked store (the save's lock waits
+   without a bound today), a failed write after the lock, concurrent edits from two pages, a shutdown between the
+   save and the application, a stale feed, and recovery at the next start when the saved list and the applied one
+   differ.
+6. *A device.* The loop's timing with a change in it has no offline stand-in that would make "safe" more than a claim.
+
+**A read-only review, and its eight findings (`ace7795`).** Before the final run a second reader (a subagent of
+this session, given the diff `17a24f2..fa1e672` and the requirements, allowed to read and to run nothing but a few
+pure snippets) reported eight defects. Each was confirmed by reading and reproduced by a test that fails on
+`2d30ab4` (11 tests: 10 failed, the one control passed) before its repair: (1) an outward line crossing stayed on a
+presence after an unconfirmed return, and a line drawn through the polygon made "left" and "seen entering" of
+crossings inside the zone; (2) an earlier build's "left the zone" was trusted for the visit range, whose lower bound
+could exceed the truth; (3) a presence the rule still holds could not be continued by a new track (reachable only
+with a minimum time shorter than the gap tolerance); (4) with frames far apart, one detection outside before a lost
+track was "left the zone"; (5) a path that met the segment twice inside the dead band and went round the line's end
+was a confirmed crossing; (6) an overlap on the detection a crossing starts from was forgotten; (7) the
+clear-samples route answered on a page without the editor; (8) the launcher read the guard's stop limits again at
+every READY and RECHECK with visual chat (no decision affected). The repairs are described in place above. Four
+expectations for earlier builds' records in `tests/unit/test_incident_entries.py` changed with (2). The review read
+`dashboard.js` without running it and did not reach `dashboard.css`, QUICKSTART, `build_archive.py`, the tests or
+the benchmarks. It is this session's own second reading, not the independent review the candidate waits for.
+
+**Before and after, on identical labelled replays** (`benchmarks/runner/doorway_compare.py`; seven scripted replays
+under `tests/replay/fixtures/doorway` with labels written from their scripts, the same files scored by each build's
+own scorer, `17a24f2` in a process of its own). Synthetic, on a fake clock:
+
+| Over 7 replays, 9 labelled visits a detector could see | `17a24f2` | `ace7795` |
+|---|---|---|
+| Cases opened / alerts queued | 6 / 6 | 6 / 6 |
+| False prompts / duplicate prompts | 0 / 0 | 0 / 0 |
+| Labelled visits with no stored entry (missed) | 0 | 0 |
+| Entries stored | 13 | 13 |
+| Replays on which the overview's statement about visits holds | 4 | 7 |
+| Visits overcounted by that statement, in all | 4 | 0 |
+| Uncertainty stated (the width of the ranges, in all) | 0 (none is stated) | 4 |
+| Exits stated as seen without one in view / exits in view not stated | 0 / 0 | 0 / 0 |
+| Case pages the fixed procedure opens | 1 | 1 |
+| Stored after the stay qualifies / shown at the next poll (largest) | 0.1 s / 1.8 s | 0.1 s / 1.8 s |
+
+The alerts, the cases and the stored observations are the same in both builds: nothing is suppressed, and the gain is
+in what the record is said to mean. The three replays the earlier build gets wrong are the four presences of two
+visits (it says 4), the visit with three seconds of missing frames (2 for 1) and the control in which the tracker
+changes a standing person's number (2 for 1); this build says "2 to 4", "1 to 2" and "1 to 2", each containing the
+labelled number, and exact counts where the record allows them. The range is honest and not narrow: it does not say
+two for the four-episode sequence. The overview comparison of entries 7, 9 and 15 (seven other replays,
+`--require-success`) and the independent seven-check verifier of 2 December pass on this build.
+
+**The operator's journey** (`tests/unit/test_doorway_journey_browser.py`: the installed package's own launcher and
+runtime with synthetic devices, headless Chromium, two launches, about 55 s): a clear outside pass below the doorway
+and past the end of its line (tracked, no case, no observation; one change of side not confirmed, around an end of
+the line); the disabled-zone control (2.5 s in a disabled zone record nothing); an entry through the line (one case,
+"1 presence recorded", seen entering across the line; the entry stored 0.3 s after the walker arrived and on the page
+after 2.2 to 2.4 s, measured in two runs at `fa1e672`); one confirmed exit ("then left across the line"); a re-entry (two
+presences, two separate visits); a missed-frame interval while standing inside (the feed lost and back: three
+presences, "at least 2 and at most 3 separate visits", the entry after it "not observed", the interruption named, the
+line's counts unchanged); and after a stop and a new launch the old case reopened from Earlier runs as a finished
+record ("departure unknown: the record ends without one"), its stored evidence rows unchanged. The seven
+new browser tests are in the list CI's browser job requires.
+
+**Verification.** One clean clone at `ace7795`, one job at a time, each exit status read; logs outside the
+repository. An earlier start of the same chain at `fa1e672` was stopped by this session after six minutes, when the
+uncalled mark was found; it is not a result.
+
+| Check | Python | Result | Exit |
+|---|---|---|---|
+| Full suite | 3.10.14 | **5,162 passed, 10 skipped, 0 failed** (1:20:10) | 0 |
+| CI-style package check | 3.10.14 | 296 passed, 49 skipped (13:53) | 0 |
+| Full suite | 3.12.3 | **5,162 passed, 10 skipped, 0 failed** (1:17:25) | 0 |
+| CI-style package check | 3.12.3 | 296 passed, 49 skipped (14:06) | 0 |
+| Labelled overview replays, `--require-success` | 3.10.14, 3.12.3 | the criterion met on every required replay; the same report on both | 0, 0 |
+| Seven-check operator-workload verifier | 3.10.14, 3.12.3 | 7 of 7, mismatching cases 0 | 0, 0 |
+| Doorway replays, before and after (`doorway_compare.py --baseline`, `17a24f2`) | 3.10.14, 3.12.3 | the table above; the same document on both | 0, 0 |
+| Stored observations of those replays, `17a24f2` against `ace7795` (a private script; the same run IDs given to both) | 3.10.14, 3.12.3 | 26 of 26 rows identical apart from the reason text | 0, 0 |
+| Calibration cost | 3.10.14, 3.12.3 | the figures of item 4 | 0, 0 |
+
+The suites' 10 skips are the optional imports the portable environments do not install (numpy 5, cv2 4, torch 1), as
+in entry 19, and no browser test skipped: Chromium 158.0.8127.88 ran through entry 19's namespace wrapper, rechecked
+before the runs, and the seven new browser tests ran in both suites. The package check's 49 are its build step
+stopping where the CUDA 12.6 compiler's path does not exist, as before. Against entry 19's 5,082 and 290: 80 and 6
+more tests. *Free space* stayed above the reserve and no run was stopped. Its lowest reading, one 5 s sample
+44,648,448 bytes above the reserve (12,388,792,320) during the 3.10 suite, was not the tests': at 23:51 an automatic
+update of Claude Code downloaded and installed version 2.1.349 (339,928,728 bytes, and about twice that while it was
+being put in place). The tests' own temp folder held at most 31,768,297 bytes, and after the update the margin was
+never below 325,556,224 bytes. The guard's margin is 33,554,432: another such update during a run would have stopped
+it. The journal's kernel messages show no NVMe timeout during the runs (the kernel buffer itself is not readable by
+this account). *Seen once, earlier, and in none of these runs:*
+`test_a_stalled_browser_never_slows_the_runtime_loop` failed in a focused run on `2d30ab4`'s tree (one frame took
+67 ms against its 50 ms bound, while the review agent was reading); it passed 3 of 3 alone, and in every later run.
+
+**The package.** Built from the clean clone at `ace7795` with `packaging/build_archive.py` (revision 10):
+`sentinel-personal-beta-949da67-mod4214f2b-r10.tar.gz`, 982,478 bytes, 143 files, SHA-256
+`c57cf7199c3206746ac414e5254907948000dd9979f9c71df4c5e067158c9681`; a second build is byte for byte the same. Checked from
+the outside, apart from the tests (a private script): every member is a regular file with mode 0644 or 0755 under one
+top folder; the members are exactly what Git tracks at that commit under `packaging/beta-install`, under
+`src/sentinel` and the guard's four files, with LICENSE and SECURITY.md, plus the generated VERSION and SHA256SUMS,
+and each is byte for byte that commit's blob (108 application files, 31 of the package's own); the builder accepts
+only a tree in which exactly the 41 declared files differ from the accepted `949da67`, and VERSION names exactly
+those 41; the mark made from the packaged files is `4214f2b`, the one in its name and in the packaged QUICKSTART;
+its own 142 checksum lines hold. It is kept with the logs: not installed, not transferred, not published, and not
+the owner-trial installation, which holds `moda0e709e` as entry 20 left it. The owner's retest sheet (private,
+beside the logs) names it.
+
+**What this does not show.** Everything above ran with synthetic people, files and devices on the reference device.
+No camera, model, GPU or notification was used and no run was made: nothing here measures detection, a real doorway,
+memory, throughput or readiness. A historical incident record is what the device stored; it is not a verified
+physical visit, and the labelled replays verify the software against scripts, not against people. The guidance
+thresholds and the line's dead band are proposed values that no trial has tuned. The launcher's new lines were read
+from controlled memory files, not from a launch that the guard refused. The installed owner trial still holds
+`moda0e709e` (entry 20) and was not touched. No independent reproduction exists.
+
 **Decisions left open (maintainer's), from all entries.**
 
 - *Core's memory figure* (entry 3). No run of core monitoring alone has been measured. The launcher uses the guard's
@@ -2860,6 +3150,23 @@ folder can reinstall it. The register's OT1, OT2 and S3 record the upgrade.
   the alert rows of an earlier run's replayed observations, which stay pending; a recovery command; folders without
   a launch record; the queue's witness once deletion exists; and, for the device, the NVMe timeouts: the remedies
   that need root, and whether commits should leave the frame loop).
+- *Entry 21's (the doorway batch):* (1) one visit can still span two cases and two alerts: the merge window is
+  measured from the last entry, so a long stay or a late return opens a linked successor case; a case counts only
+  its own presences, and the visit range is a case's, not a day's (not changed). (2) "Left the zone" is now said
+  only for a departure still measured when the tolerance ran out; one detection outside before a lost track is a
+  departure not observed, which adds review prompts on the overview: keep it, or make it a setting. (3) Without a
+  line, "seen entering" and "left the zone" still follow the tracker's own track through a short gap or a jump (the
+  line demands frame-by-frame continuity; the polygon's statements were tried as strictly and 22 existing tests,
+  the labelled replays among them, assume otherwise): whether the polygon's statements should become as strict.
+  (4) A confirmed inward crossing without a one-second stay opens no case and no alert; it is counted only:
+  whether a crossing alone should ever alert. (5) The coverage log is in memory: it is not in the closing lines and
+  not stored with the incidents, so an earlier run's page cannot say what its video missed (E12's stored coverage
+  stays open). (6) The guidance thresholds and the line's dead band are proposed values: tune them after the
+  retest, with what evidence. (7) A camera turned by hand during a run is not detected; the samples are cleared by
+  a reconnect, a change of picture size or the operator's button. (8) *Apply now*: whether to build it at all; what
+  it needs is listed in entry 21, item 7. (9) Whether the launcher's recheck should be offered again after the URL
+  was typed (today only before it; the final check at START is the last reading). (10) Whether clearing the samples
+  should need the operator's key: it needs this page and its zone editor, and clears a trail kept in memory only.
 - *Entry 19's:* listed at the end of entry 19 (whether `--check` should say that a framing check is pending; whether
   Home is offered, or only with a confirmation; a label of its own for a face job dropped because everyone in view is
   followed; whether a followed name should have any upper bound in time; the positioning page's vendor wording;
@@ -2944,12 +3251,23 @@ folder can reinstall it. The register's OT1, OT2 and S3 record the upgrade.
     its entries and what the dashboard and the closing lines say. On the owner trial's installation, which holds this
     package since entry 20; before its first launch, the camera's address in its settings and memory the guard
     accepts (its check read MemFree 1.03 GB, where the guard stops a run below 1,073,741,824 bytes).
+18. The doorway batch on the device (entry 21), by the owner's retest sheet (private, beside the package), on the
+    package `sentinel-personal-beta-949da67-mod4214f2b-r10.tar.gz` once it is reviewed and installed: (a) the launcher's lines on a real launch: READY as
+    provisional with the tightest figure and its margin, the measured movement, `RECHECK` before the URL, and what
+    a real refusal at the final check says; (b) the framing guidance and the samples on the real doorway: whether
+    the warnings match what the picture shows, with the samples' count and age; (c) a corner moved by one pixel of
+    the real picture, by keyboard and on a phone, and the lower edge moved a pixel at a time against the samples;
+    (d) walks counted by eye (outside passes, an entry, an exit in view, a return, an interval with the lens covered,
+    two people, a disabled zone) against the presences, the visit range and, with a line, the confirmed crossings
+    and those not confirmed with their reasons: the range must contain the count; (e) the loop's frame rate with the
+    trail, against a run of entry 19's package; (f) the case reopened from Earlier runs after a restart. Until then
+    the guidance thresholds, the dead band and every count above are untested against a person.
 
-**Next concrete task.** Offline, and the maintainer's first: which of the review's implementation steps 2 and 3 the
+**Next concrete task.** An independent review of `17a24f2..ace7795` and of the package `sentinel-personal-beta-949da67-mod4214f2b-r10.tar.gz` (SHA-256 `c57cf719…158c9681`), which nobody outside this session has read; then, at the maintainer's word, its installation on the owner trial and the owner's retest sheet (check 18). Entry 21 stopped before installation. Then, offline, and the maintainer's first: which of the review's implementation steps 2 and 3 the
 release condition requires (they set the denominator of 24 in-scope fixes; asked after entry 10, still undecided), and
 the owner questions of entries 8 to 13 and of the register (`register/owner-questions.txt`, private). Then the in-scope
 fixes not yet verified, one commit each with a test that fails first, and both full suites on the last commit (the last
-full suites are entry 19's, on `74371bf`): E2 and
+full suites are entry 21's, on `ace7795`): E2 and
 E16 (entry 11 lists what E16 does not build: a restore command, replaying later operations, pruning; with O3/E2's staged
 versions and lifecycle lock); open O3, R8 and E9; S9 stays partial after entry 18 (the durable queue and its replay
 are built and shown offline; what is not proven is its storage budget under R5, a real power cut, a really full
