@@ -88,6 +88,10 @@ class Scene:
         return state == "connect"
 
     def timeline(self, end_ms: int) -> Timeline:
+        return Timeline.parse("\n".join(json.dumps(line) for line in self.lines(end_ms)), source=self.name)
+
+    def lines(self, end_ms: int) -> list[dict[str, Any]]:
+        """The scene as a replay timeline's lines (the header, then one event a connect, disconnect or frame)."""
         lines: list[dict[str, Any]] = [{"event": "timeline", "name": self.name, "description": "a scripted doorway scene",
                                         "native_width": self.width, "native_height": self.height}]
         events: list[tuple[int, int, dict[str, Any]]] = [(when, 0, {"at_ms": when, "event": what})
@@ -105,11 +109,11 @@ class Scene:
                 (t0, x0, y0), (t1, x1, y1) = next((a, b) for a, b in zip(points, points[1:]) if a[0] <= at_ms < b[0])
                 part = (at_ms - t0) / (t1 - t0)
                 x, y = x0 + (x1 - x0) * part, y0 + (y1 - y0) * part
-                persons.append({"track": track, "status": status,
-                                "box": [max(0.0, x - width / 2), max(0.0, y - height), min(1.0, x + width / 2), y]})
+                box = [max(0.0, x - width / 2), max(0.0, y - height), min(1.0, x + width / 2), y]
+                persons.append({"track": track, "status": status, "box": [round(value, 4) for value in box]})
             events.append((at_ms, 1, {"at_ms": at_ms, "event": "frame", "persons": persons}))
         lines += [event for _, _, event in sorted(events, key=lambda item: (item[0], item[1]))]
-        return Timeline.parse("\n".join(json.dumps(line) for line in lines), source=self.name)
+        return lines
 
 
 @dataclass

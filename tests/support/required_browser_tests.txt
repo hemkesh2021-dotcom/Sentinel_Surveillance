@@ -15,3 +15,14 @@ tests/unit/test_core_journey_browser.py::test_the_tester_finds_a_doorway_case_ag
 # Beta.2 S3: a zone drawn in the packaged dashboard's editor is the zone the next launch runs (an outside pass records
 # nothing, an entry is recorded once), through the package's own launcher and runtime with synthetic devices.
 tests/unit/test_zone_editor_journey_browser.py::test_a_zone_drawn_on_the_packaged_dashboard_is_the_zone_the_next_launch_runs
+
+# The beta.2 doorway batch (2026-12-16): the operator's journey on the installed package (an outside pass, the
+# disabled-zone control, an entry, a confirmed exit, a re-entry, a missed-frame interval, the old case reopened after
+# a restart), and the zone editor's fine adjustment, samples and threshold line with a keyboard, a pointer and touch.
+tests/unit/test_doorway_journey_browser.py::test_the_doorway_journey_from_an_outside_pass_to_reopening_the_case_after_a_restart
+tests/unit/test_zone_editor_browser.py::test_an_arrow_key_moves_a_corner_by_one_pixel_of_the_cameras_own_picture_at_any_shown_size
+tests/unit/test_zone_editor_browser.py::test_the_arrow_buttons_move_a_corner_or_the_whole_zone_by_pixels_under_a_real_pointer
+tests/unit/test_zone_editor_browser.py::test_a_finger_moves_a_corner_by_a_pixel_with_the_buttons_and_drags_it_on_the_picture
+tests/unit/test_zone_editor_browser.py::test_the_magnified_corner_shows_the_pictures_own_pixels_and_nothing_around_it_moves
+tests/unit/test_zone_editor_browser.py::test_the_editor_compares_recent_foot_points_with_the_active_zones_and_the_draft_as_the_edge_moves_by_pixels
+tests/unit/test_zone_editor_browser.py::test_a_threshold_line_is_added_checked_swapped_moved_saved_and_removed
