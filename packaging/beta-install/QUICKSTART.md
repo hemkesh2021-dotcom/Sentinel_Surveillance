@@ -649,8 +649,22 @@ drops no cache and never asks for sudo. It reads memory and says **READY** or **
   at most 300 s and returns to READY as soon as a reading fits. Enter, Ctrl-C or a lost SSH session ends the wait;
   so does the time limit. Nothing is started by a wait, and what you free is your own step, in another shell
   (section 5, "Prepare memory yourself", describes the choices).
+- **READY is provisional.** It is one reading, not a reservation, and the launcher says so under it: the start
+  figure closest to its limit, with the bytes to spare (`The tightest start figure: memory in use (MemTotal -
+  MemAvailable) is 1969135616 B, and this launch needs it below 2000000000 B: 30864384 B to spare.`); how much memory
+  in use moved since its previous reading, as measured, with a warning when that movement is as large as what is to
+  spare; and, apart from the start limits, the guard's limits for stopping a run that is under way (memory in use at
+  or above 4,800,000,000 B, MemFree below 1,073,741,824 B, MemAvailable below 2,147,483,648 B, any swap-in or
+  swap-out), which are other figures. To read memory again before you type the camera's address, type **RECHECK**
+  at the URL prompt: the launcher reads again and says READY with the new figures, or stops there if it no longer
+  fits. Nothing is closed, stopped or released by any of this.
 - After START memory is read once more, immediately before the camera is opened. If it no longer fits, the launch
   stops there, with the camera closed.
+  It then says what the figure that was tightest at READY reads now and by how much it changed (`FINAL CHECK: the
+  provisional READY no longer holds`). The final check and the guard after it decide; nothing is retried for you,
+  and the address you typed is not kept: run `start.sh` again when memory allows. On the reference device two
+  launches read READY with 1,969,135,616 and 1,965,555,712 bytes in use and were refused at the final admission
+  with 2,006,630,400 and 2,003,828,736: 30.9 and 34.4 MB had been to spare.
 - A reading that cannot be understood (a figure missing or not a whole number of kB, or more memory free or available
   than the total) is NOT READY, never a pass.
 

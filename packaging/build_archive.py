@@ -831,6 +831,20 @@ CHANGED_SINCE_ACCEPTED["src/sentinel/rules/line.py"] = (
     "a side beyond the dead band, the path's meeting with the segment, and why the evidence of one measured track "
     "lapsed). " + _LINE[0].upper() + _LINE[1:], _LINE_TEST)
 PACKAGE_FILES_CHANGED["templates/live.yaml"] += ". Also a commented example of a zone's optional threshold line"
+# Beta.2 doorway batch, item 6: a READY that says it is provisional.
+PACKAGE_FILES_CHANGED["start.sh"] += (
+    ". Beta.2 doorway batch: READY is said to be provisional (one reading, not a reservation), with the start figure "
+    "closest to its limit and the bytes to spare, how much memory in use moved since the launcher's previous reading "
+    "(a warning when that measured movement is as large as what is to spare), and the start limits apart from the "
+    "guard's stop limits for a run under way; RECHECK at the URL prompt reads memory again before any address is "
+    "typed; a final check that refuses says by how much the tightest figure changed since READY. No limit is added "
+    "or changed, nothing is retried, and nothing on the device is closed, released or stopped")
+PACKAGE_FILES_CHANGED["lib/launch_gate.py"] += (
+    ". Beta.2 doorway batch: it also prints how far each start figure is from its limit and the guard's own "
+    "conditions for stopping a run under way (its constants); it still defines no limit")
+PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (". Also the beta.2 doorway batch: presences and visits, framing guidance, "
+                                           "the editor's pixel steps and samples, the threshold line, and a "
+                                           "provisional READY")
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]

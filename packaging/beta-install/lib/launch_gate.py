@@ -20,6 +20,14 @@ Prints fixed labels and numbers, and each of the three headroom readings with it
 launch (guard_gate_reading=). Exit 0: the guard would start. Exit 3: it would refuse; each condition that is not met
 is named with its reading. Exit 1: the memory could not be read.
 
+Beta.2 doorway batch (launch reliability): a reading that passes is a reading, not a reservation. Two launches on
+the reference device were READY with 1,969,135,616 and 1,965,555,712 bytes in use and were refused at the final
+admission with 2,006,630,400 and 2,003,828,736: the limit is 2,000,000,000, so the first readings had 30.9 and 34.4
+MB to spare, and nothing said so. For each start figure this helper therefore also prints how far the reading is
+from its limit (guard_gate_margin=what|bytes; negative: over it), and the guard's own conditions for stopping a run
+that is under way (guard_stop_limit=what|comparison threshold), which are other figures and are never start
+limits. It still defines no limit: every number is the guard's.
+
 With --lighter-for (beta.2 O2): is a lighter profile offered instead of the selection FEATURES, on this one reading?
 The package's own profile record (manifest/profiles.json, checked with every other file of the package) lists each
 lighter profile and its validation. A profile is offered only when all of these hold on the reading: its record says
@@ -101,6 +109,23 @@ def headroom_readings(sample: dict) -> list[str]:
         fits = values[key] < limit if kept == "below" else values[key] >= limit
         lines.append(f"{what}|{values[key]}|{kept} {limit}|{'ok' if fits else 'limiting'}")
     return lines
+
+
+def headroom_margins(sample: dict) -> list[str]:
+    """For each of the guard's three start figures: how many bytes the reading is from its limit (what|bytes).
+    Positive: room to spare. Zero or negative: the limit is not met (a figure kept "below" a limit is not met at
+    the limit itself)."""
+    values = {"in_use": sample["MemTotal"] - sample["MemAvailable"], "MemFree": sample["MemFree"],
+              "MemAvailable": sample["MemAvailable"]}
+    return [f"{what}|{limit - values[key] if kept == 'below' else values[key] - limit}" for what, key, kept, limit in HEADROOM]
+
+
+def stop_limits(guard) -> list[str]:
+    """The guard's conditions for stopping a run that is under way, from its own constants (what|comparison
+    threshold): not start limits, and not judged here."""
+    return [f"memory in use (MemTotal - MemAvailable)|at or above {guard.PRESSURE_STOP}",
+            f"MemFree|below {guard.FREE_FLOOR}", f"MemAvailable|below {guard.AVAILABLE_FLOOR}",
+            "swap-in or swap-out count|any change since the run began"]
 
 
 def _whole(value) -> bool:
@@ -205,6 +230,10 @@ def main(argv: list[str] | None = None) -> int:
     if all(isinstance(sample.get(key), int) for key in ("MemTotal", "MemFree", "MemAvailable")):
         for line in headroom_readings(sample):
             print(f"guard_gate_reading={line}")
+        for line in headroom_margins(sample):
+            print(f"guard_gate_margin={line}")
+    for line in stop_limits(guard):
+        print(f"guard_stop_limit={line}")
     if label is None:
         print(f"guard_gate=met {numbers}")
         return 0

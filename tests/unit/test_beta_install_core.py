@@ -898,6 +898,128 @@ def test_memory_is_read_again_after_start_and_a_spike_opens_no_camera(blank: Bla
     assert SUB_URL not in text and launch.secrets_in_files() == []
 
 
+# ---------------------------------------------------------------- a READY that is provisional (beta.2 doorway batch,
+# launch reliability). Two launches on the reference device read READY with 1,969,135,616 and 1,965,555,712 bytes in
+# use and were refused at the final admission with 2,006,630,400 and 2,003,828,736: the guard starts with memory in
+# use below 2,000,000,000. Reproduced here with controlled memory files; no device memory is read.
+START_LIMIT_IN_USE = 2_000_000_000
+
+
+def in_use(bytes_in_use: int, free_kb: int = 5_000_000) -> str:
+    """A memory file whose memory in use (MemTotal - MemAvailable) is exactly ``bytes_in_use`` (a whole number of kB)."""
+    assert bytes_in_use % 1024 == 0
+    return f"MemTotal: 7802736 kB\nMemFree: {free_kb} kB\nMemAvailable: {7802736 - bytes_in_use // 1024} kB\n"
+
+
+WHAT_IN_USE = "memory in use (MemTotal - MemAvailable)"
+
+
+@pytest.mark.parametrize("ready, final", [(1_969_135_616, 2_006_630_400), (1_965_555_712, 2_003_828_736)])
+def test_a_ready_reading_is_said_to_be_provisional_with_its_margin_and_the_final_check_decides(
+        blank: Blank, ready: int, final: int) -> None:
+    """READY states that it is one reading, names the start figure closest to its limit with the bytes to spare,
+    keeps the start limits apart from the guard's stop limits for a run under way, and offers a recheck before the
+    camera URL is typed. When the figure has risen past the limit by START, the final check refuses, says by how much
+    it rose since READY, opens no camera, keeps no URL and retries nothing."""
+    launch = blank
+    record = launch.core_ready()
+    launch.fixture("meminfo", in_use(ready))
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    assert terminal.wait_for(r"READY: memory is sufficient for this launch on a fresh reading"), terminal.text()
+    assert terminal.wait_for(r"camera SUB-stream URL \(hidden, never saved\): "), terminal.text()
+    said = " ".join(terminal.text().split())
+    assert "PROVISIONAL: this is one reading, not a reservation" in said
+    assert (f"The tightest start figure: {WHAT_IN_USE} is {ready} B, and this launch needs it below "
+            f"{START_LIMIT_IN_USE} B: {START_LIMIT_IN_USE - ready} B to spare.") in said
+    assert "Start limits apply only before the camera is opened" in said
+    for stop_limit in ("at or above 4800000000", "MemFree below 1073741824", "MemAvailable below 2147483648"):
+        assert stop_limit in said, stop_limit  # the guard's own figures for a run under way: not start limits
+    assert "type RECHECK at the URL prompt" in said
+    terminal.type(SUB_URL)
+    assert terminal.wait_for(r"type START to open the camera now, or press Enter to stop without opening it: ")
+    launch.fixture("meminfo", in_use(final))  # by the final admission
+    terminal.type("START")
+    assert terminal.finish() == 1
+    text = " ".join(terminal.text().split())
+    assert (f"FINAL CHECK: the provisional READY no longer holds. {WHAT_IN_USE} was {ready} B at READY and is {final} B "
+            f"now: it changed by {final - ready} B.") in text
+    assert f"STOP: {WHAT_IN_USE} is {final} B; the guard starts with it below {START_LIMIT_IN_USE} B" in text
+    assert "The camera was not opened." in text and "Nothing is retried for you" in text
+    assert launch.nothing_started() and launch.nothing_changed_on_the_device()
+    assert SUB_URL not in text and launch.secrets_in_files() == []
+    for never in ("sudo", "drop_caches", "swapoff", "pkill", "systemctl stop"):
+        assert never not in text, never
+
+
+def test_a_recheck_before_the_url_reads_memory_again_measures_the_movement_and_asks_for_no_url_once_it_no_longer_fits(
+        blank: Blank) -> None:
+    """RECHECK at the URL prompt reads memory again, before any address is typed. The launcher says how much the
+    figure moved since its previous reading and warns, from that measurement alone, when the movement is as large as
+    what is left to spare. A recheck that no longer fits ends the launch there: no URL is asked for again."""
+    launch = blank
+    record = launch.core_ready()
+    launch.fixture("meminfo", in_use(1_969_135_616))
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    assert terminal.wait_for(r"camera SUB-stream URL \(hidden, never saved\): "), terminal.text()
+    first = " ".join(terminal.text().split())
+    assert "Measured: memory in use moved by 0 B" in first and "WARNING (measured)" not in first
+    launch.fixture("meminfo", in_use(1_990_000_640))  # still below the limit, 9,999,360 B to spare
+    terminal.type("RECHECK")
+    assert terminal.wait_for(r"9999360 B to spare\."), terminal.text()
+    assert terminal.wait_for(r"camera SUB-stream URL \(hidden, never saved\): "), terminal.text()  # asked again
+    again = " ".join(terminal.text().split())
+    assert "Measured: memory in use moved by 20865024 B" in again and "(1969135616 B then, 1990000640 B now)" in again
+    assert "WARNING (measured): that movement is as large as the 9999360 B now to spare" in again
+    launch.fixture("meminfo", in_use(2_006_630_400))
+    terminal.type("RECHECK")
+    assert terminal.finish() == 1
+    text = " ".join(terminal.text().split())
+    assert f"NOT READY on the recheck: {WHAT_IN_USE} is 2006630400 B; the guard starts with it below 2000000000 B" in text
+    assert text.count("camera SUB-stream URL (hidden, never saved):") == 2 and "type START" not in text
+    assert "The camera was not opened." in text
+    assert launch.nothing_started() and launch.observations() == [] and launch.nothing_changed_on_the_device()
+    assert launch.secrets_in_files() == [] and "RECHECK" not in " ".join(str(path) for path in launch.tmp.rglob("*"))
+
+
+def test_the_check_says_the_tightest_start_figure_and_its_margin(blank: Blank) -> None:
+    launch = blank
+    record = launch.core_ready()
+    launch.fixture("meminfo", in_use(1_965_555_712))
+    check = launch.check("--device-artifacts", str(record))
+    assert check.returncode == 0, said(check)
+    assert (f"launch_memory_tightest={WHAT_IN_USE} is 1965555712 B; needs below 2000000000 B; margin 34444288 B "
+            "(a reading, not a reservation)") in check.stdout, said(check)
+
+
+def test_the_gate_prints_each_start_figures_margin_and_the_guards_own_stop_limits(blank: Blank) -> None:
+    """The helper defines no limit: the margins are the readings against the guard's start figures, and the stop
+    limits are the guard's constants."""
+    launch = blank
+    launch.core_ready()
+    launch.fixture("meminfo", in_use(1_969_135_616))
+    package = launch.package / "lib" / "launch_gate.py"  # the package's own helper, beside the guard it asks
+    app = launch.package / "app"
+    gate = subprocess.run([sys.executable, "-I", "-B", str(package), "--app", str(app), "--meminfo", str(launch.tmp / "meminfo")],
+                          capture_output=True, text=True, timeout=60)
+    assert gate.returncode == 0, gate.stdout + gate.stderr
+    lines = gate.stdout.splitlines()
+    assert f"guard_gate_margin={WHAT_IN_USE}|30864384" in lines
+    assert "guard_gate_margin=MemFree|1620000000" in lines  # 5,120,000,000 read, 3,500,000,000 needed
+    # the guard's own constants, read from the packaged guard in a process of its own
+    constants = subprocess.run(
+        [sys.executable, "-I", "-B", "-c", "import sys; sys.path.insert(0, sys.argv[1]); import operator_check as g; "
+         "print(g.PRESSURE_STOP, g.FREE_FLOOR, g.AVAILABLE_FLOOR)", str(app / "benchmarks" / "runner")],
+        capture_output=True, text=True, timeout=60)
+    assert constants.returncode == 0, constants.stderr
+    pressure_stop, free_floor, available_floor = (int(value) for value in constants.stdout.split())
+    assert f"guard_stop_limit={WHAT_IN_USE}|at or above {pressure_stop}" in lines
+    assert f"guard_stop_limit=MemFree|below {free_floor}" in lines
+    assert f"guard_stop_limit=MemAvailable|below {available_floor}" in lines
+    over = subprocess.run([sys.executable, "-I", "-B", str(package), "--app", str(app), "--meminfo", str(launch.tmp / "meminfo")],
+                          capture_output=True, text=True, timeout=60) if launch.fixture("meminfo", in_use(2_006_630_400)) is None else None
+    assert over.returncode == 3 and f"guard_gate_margin={WHAT_IN_USE}|-6630400" in over.stdout.splitlines()
+
+
 @pytest.mark.parametrize("reading", [UNUSABLE_AVAILABLE, UNUSABLE_FREE, "MemTotal: 7802736 kB\nMemFree: 6300000 kB\n", "",
                                      NOT_WHAT_THE_KERNEL_WRITES["MemTotal without a figure"],
                                      NOT_WHAT_THE_KERNEL_WRITES["MemFree above MemTotal"]])

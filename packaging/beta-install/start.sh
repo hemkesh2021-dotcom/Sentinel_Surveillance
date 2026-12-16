@@ -27,6 +27,13 @@
 # lighter profile is offered only when the package records it as validated on the target hardware and a fresh reading
 # fits what it was validated with (manifest/profiles.json); the operator chooses it by typing LIGHTER, and is told what
 # it leaves out. Memory is read again immediately before the camera is opened.
+#
+# READY is provisional (beta.2 doorway batch): it is one reading, not a reservation. The launcher names the start
+# figure closest to its limit with the bytes to spare, says how much memory in use moved since its previous reading
+# (a measurement; it warns when that movement is as large as what is to spare), keeps the start limits apart from
+# the guard's stop limits for a run under way, and reads again on the word RECHECK at the URL prompt, before any
+# address is typed. The final check at START, and the guard after it, decide. Nothing is retried for the operator,
+# no address or passphrase is kept for a retry, and nothing on the device is closed, released, stopped or changed.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 . "$HERE/lib/common.sh"
@@ -96,6 +103,14 @@ beta_local_env "$PKG"
 [ -x "$RT_PY" ] || stop_now "the Python environment is not there ($VENV). Run: bash $PKG/setup-env.sh"
 [ -e "$L4T_LIBCUDA" ] || stop_now "the L4T CUDA driver library is not at $L4T_LIBCUDA (bash $PKG/preflight.sh explains)"
 [ -f "$CONFIG" ] || stop_now "your configuration is not at $CONFIG. Run install.sh again from the extracted archive: it writes the file when it is missing"
+# A first reading of memory in use, as early as this launcher can take one: READY says how much the figure moved
+# since (the checks below take a few seconds). A reading for that comparison only: it decides nothing.
+mem_in_use() {
+  local total available
+  total="$(meminfo MemTotal)"; available="$(meminfo MemAvailable)"
+  [[ "$total" =~ ^[0-9]{1,15}$ ]] && [[ "$available" =~ ^[0-9]{1,15}$ ]] && [ "$available" -le "$total" ] && echo $(( total - available ))
+}
+MEM_PREV_IN_USE="$(mem_in_use || true)"; MEM_PREV_S=$SECONDS
 
 # Keep this installation's monitoring and camera positioning mutually exclusive. Lock the existing directory
 # so an interrupted run never leaves behind a stale lock file. A view change survives an interrupted setup.
@@ -236,7 +251,7 @@ set_launch
 # line ("what|reading B|limit|ok or LIMITING"); empty when the memory could not be read.
 gate() {
   local k out code total short=()
-  READINGS=""
+  READINGS=""; MARGINS=""
   SHORT="memory could not be read ($MEMINFO did not give MemTotal, MemFree and MemAvailable as whole numbers of kB, with MemFree and MemAvailable at most MemTotal)"
   total="$(meminfo MemTotal)"; FREE="$(meminfo MemFree)"; AVAIL="$(meminfo MemAvailable)"
   for k in "$total" "$FREE" "$AVAIL"; do [[ "$k" =~ ^[0-9]{1,15}$ ]] || return 0; done
@@ -245,6 +260,8 @@ gate() {
   if [ "$1" = 1 ]; then
     # with visual chat: the accepted launcher's three figures, each judged, so that every one that limits is named
     reading_line() { READINGS+="$1|$2 B|$3|$([ "$4" = 0 ] && echo ok || echo LIMITING)"$'\n'; }
+    # (MARGINS: how far each figure is from its limit, "what|bytes"; negative: over it)
+    MARGINS="MemFree|$(( FREE - FLOOR ))"$'\n'"MemAvailable|$(( AVAIL - 4000000000 ))"$'\n'"memory in use (MemTotal - MemAvailable)|$(( IN_USE_LIMIT - IN_USE ))"
     [ "$FREE" -ge "$FLOOR" ]; k=$?; reading_line "MemFree" "$FREE" "at least $FLOOR B" "$k"
     [ "$k" = 0 ] || short+=("MemFree $FREE B is below the launch floor $FLOOR B")
     [ "$AVAIL" -ge 4000000000 ]; k=$?; reading_line "MemAvailable" "$AVAIL" "at least 4000000000 B" "$k"
@@ -255,13 +272,69 @@ gate() {
   else
     out="$(python3 -I -B "$PKG/lib/launch_gate.py" --app "$APP" --meminfo "$MEMINFO")"; code=$?
     READINGS="$(sed -n 's/^guard_gate_reading=//p' <<<"$out" | sed 's/|\([0-9]*\)|/|\1 B|/; s/|\(at least\|below\) \([0-9]*\)|/|\1 \2 B|/; s/|limiting$/|LIMITING/')"
+    MARGINS="$(sed -n 's/^guard_gate_margin=//p' <<<"$out")"
+    STOP_LIMITS="$(sed -n 's/^guard_stop_limit=//p' <<<"$out" | sed 's/|/ /' | paste -sd '|' - | sed 's/|/; /g')"
     case "$code" in
       0) SHORT="" ;;
       3) SHORT="$(sed -n 's/^guard_gate_short=//p' <<<"$out" | paste -sd '|' - | sed 's/|/; /g')"
          SHORT="${SHORT:-the memory guard would refuse to start} (the memory guard's own start conditions)" ;;
-      *) SHORT="the memory guard's start conditions could not be read"; READINGS="" ;;
+      *) SHORT="the memory guard's start conditions could not be read"; READINGS=""; MARGINS="" ;;
     esac
   fi
+}
+# The start figure closest to its limit on the latest reading, from MARGINS and READINGS: sets TIGHT_WHAT (empty when
+# nothing was read), TIGHT_MARGIN (bytes to spare; negative: over the limit), TIGHT_VALUE and TIGHT_LIMIT (as
+# READINGS words them). It reads no memory and decides nothing.
+tightest() {
+  local what margin
+  TIGHT_WHAT=""; TIGHT_MARGIN=""; TIGHT_VALUE=""; TIGHT_LIMIT=""
+  while IFS='|' read -r what margin; do
+    [[ "$margin" =~ ^-?[0-9]{1,15}$ ]] || continue
+    if [ -z "$TIGHT_MARGIN" ] || [ "$margin" -lt "$TIGHT_MARGIN" ]; then TIGHT_WHAT="$what"; TIGHT_MARGIN="$margin"; fi
+  done <<<"$MARGINS"
+  [ -n "$TIGHT_WHAT" ] || return 0
+  IFS='|' read -r what TIGHT_VALUE TIGHT_LIMIT margin < <(grep -F -m 1 "$TIGHT_WHAT|" <<<"$READINGS")
+}
+# The guard's own conditions for stopping a run that is under way (its constants, through lib/launch_gate.py): said
+# beside the start limits so that the two are not taken for one another. Read once; never judged by this launcher.
+STOP_LIMITS=""
+stop_limits() {
+  [ -n "$STOP_LIMITS" ] || STOP_LIMITS="$(python3 -I -B "$PKG/lib/launch_gate.py" --app "$APP" --meminfo "$MEMINFO" 2>/dev/null \
+    | sed -n 's/^guard_stop_limit=//p' | sed 's/|/ /' | paste -sd '|' - | sed 's/|/; /g')"
+  printf '%s' "${STOP_LIMITS:-not read}"
+}
+# What READY means, said under it: one reading; the tightest start figure and what is to spare; how much memory in use
+# moved since this launcher's previous reading, with a warning when that measured movement is as large as what is to
+# spare; the start limits apart from the stop limits; and the recheck. Remembers the tightest figure for the final check.
+say_provisional() {
+  local moved elapsed
+  tightest
+  echo "PROVISIONAL: this is one reading, not a reservation. Memory is read again at START, immediately before the camera would open (the final check), and the guard then decides for itself; a reading that no longer fits opens no camera."
+  [ -z "$TIGHT_WHAT" ] || echo "The tightest start figure: $TIGHT_WHAT is $TIGHT_VALUE, and this launch needs it $TIGHT_LIMIT: $TIGHT_MARGIN B to spare."
+  if [[ "$MEM_PREV_IN_USE" =~ ^[0-9]+$ ]] && [[ "${IN_USE:-}" =~ ^[0-9]+$ ]]; then
+    moved=$(( IN_USE - MEM_PREV_IN_USE )); elapsed=$(( SECONDS - MEM_PREV_S ))
+    echo "Measured: memory in use moved by $moved B in the $elapsed s since this launcher's previous reading ($MEM_PREV_IN_USE B then, $IN_USE B now)."
+    if [ "$moved" != 0 ] && [[ "$TIGHT_MARGIN" =~ ^[0-9]+$ ]] && [ "${moved#-}" -ge "$TIGHT_MARGIN" ]; then
+      echo "WARNING (measured): that movement is as large as the $TIGHT_MARGIN B now to spare. The final check may refuse this launch; if it does, nothing is opened and nothing is retried for you."
+    fi
+  fi
+  [[ "${IN_USE:-}" =~ ^[0-9]+$ ]] && { MEM_PREV_IN_USE="$IN_USE"; MEM_PREV_S=$SECONDS; }
+  echo "Start limits apply only before the camera is opened. Stop limits while it runs are other figures, the guard's own: $(stop_limits)."
+  echo "To read memory again before you type the camera URL, type RECHECK at the URL prompt: nothing is closed, stopped or changed."
+  READY_WHAT="$TIGHT_WHAT"; READY_VALUE="$TIGHT_VALUE"
+}
+# Said when the final check at START refuses: what the figure that was tightest at READY reads now, and that nothing
+# is retried. The STOP line that follows names every condition that is not met, as the guard words it.
+say_final_refusal() {
+  local what now limit state
+  [ -n "${READY_WHAT:-}" ] || return 0
+  IFS='|' read -r what now limit state < <(grep -F -m 1 "$READY_WHAT|" <<<"$READINGS")
+  if [[ "${now% B}" =~ ^[0-9]+$ ]] && [[ "${READY_VALUE% B}" =~ ^[0-9]+$ ]]; then
+    echo "FINAL CHECK: the provisional READY no longer holds. $READY_WHAT was $READY_VALUE at READY and is $now now: it changed by $(( ${now% B} - ${READY_VALUE% B} )) B."
+  else
+    echo "FINAL CHECK: the provisional READY no longer holds."
+  fi
+  echo "Nothing is retried for you, and the camera address you typed is not kept. Run start.sh again when memory allows."
 }
 # The desktop, read only (systemctl is-active display-manager), and only for a launch with visual chat: it needs a
 # headless session. Sets DESKTOP and HEADLESS_SHORT (empty when no desktop session runs).
@@ -330,6 +403,8 @@ if [ "$MODE" = check ]; then
   else
     gate 0
     echo "memfree_bytes=${FREE:-unread} memavailable_bytes=${AVAIL:-unread} launch_memory_now=$([ -z "$SHORT" ] && echo sufficient || echo "short: $SHORT")"
+    tightest
+    [ -z "$TIGHT_WHAT" ] || echo "launch_memory_tightest=$TIGHT_WHAT is $TIGHT_VALUE; needs $TIGHT_LIMIT; margin $TIGHT_MARGIN B (a reading, not a reservation)"
   fi
   # where this installation keeps the libraries' caches, settings and temporary files, as just exported
   sed -n 's/^\([A-Z_][A-Z_]*=..*\)$/local_env \1/p' <<<"$BETA_LOCAL_LINES" | grep -v '^local_env LOCAL_ENV_COUNT='
@@ -499,9 +574,26 @@ if [ -n "$SHORT" ]; then
     *) stop_now "not ready: $NEED. Nothing was started" ;;
   esac
 fi
+READY_WHAT=""; READY_VALUE=""
 echo "READY: memory is sufficient for this launch on a fresh reading (MemFree $FREE B, MemAvailable $AVAIL B). It is read again immediately before the camera is opened."
+say_provisional
 
-read -rsp "camera $STREAM_NAME-stream URL (hidden, never saved): " SENTINEL_RTSP_URL; echo; export SENTINEL_RTSP_URL
+while :; do
+  read -rsp "camera $STREAM_NAME-stream URL (hidden, never saved): " SENTINEL_RTSP_URL; echo
+  [ "$SENTINEL_RTSP_URL" = RECHECK ] || break
+  # the recheck: a fresh reading before any address is typed; one that no longer fits ends the launch here
+  SENTINEL_RTSP_URL=""
+  fits_now
+  if [ -n "$SHORT" ]; then
+    echo
+    echo "NOT READY on the recheck: $SHORT"
+    print_readings
+    stop_now "not ready on the recheck. Nothing was started, closed or changed, and no camera address was typed"
+  fi
+  echo "READY: memory is sufficient for this launch on a fresh reading (MemFree $FREE B, MemAvailable $AVAIL B). It is read again immediately before the camera is opened."
+  say_provisional
+done
+export SENTINEL_RTSP_URL
 if [ "$RUN_FACE" = 1 ]; then
   read -rsp 'gallery passphrase (hidden, never saved): ' SENTINEL_IDENTITY_PASSPHRASE; echo; export SENTINEL_IDENTITY_PASSPHRASE
   [ -n "$SENTINEL_IDENTITY_PASSPHRASE" ] || stop_now "the passphrase is empty"
@@ -534,7 +626,10 @@ START_UTC="$(date -u +%FT%TZ)"
 # the memory again, on a fresh reading, immediately before the launch: a reading that no longer fits (a spike since
 # Ready) opens no camera, and leaves no record folder behind. Only this run's own records are written after it.
 fits_now
-[ -z "$SHORT" ] || stop_now "$SHORT"
+if [ -n "$SHORT" ]; then
+  say_final_refusal
+  stop_now "$SHORT"
+fi
 make_obs
 if [ "$RUN_FACE" = 1 ]; then fingerprint > "$OBS/identity-before.txt" || stop_now "the enrollment could not be read"; fi
 # review R7: which history this run's cases belong to (the runtime lists the earlier runs of its own history only):
