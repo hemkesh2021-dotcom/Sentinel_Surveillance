@@ -35,7 +35,12 @@ say about visits is a range, and the case states it (``visits``):
   was not seen leaving, and this one was not seen entering (``rules.zones.SEEN_ENTERING``). Two presences measured
   in the zone at the same time are two visits; a presence that was seen leaving ended its visit; one that was seen
   entering, or crossed the zone's threshold line inward (``rules.zones.ENTRIES_SEEN``), began one; one that crossed
-  it outward was seen leaving. The fewest chains of presences that may continue one another is the bound (``_fewest_visits``).
+  it outward and was then measured outside the zone was seen leaving. The fewest chains of presences that may
+  continue one another is the bound (``_fewest_visits``). An earlier build wrote "left the zone" for any track whose
+  latest detection was outside the zone, were it one frame before the track was lost: its presences are shown as
+  recorded, and its "left" does not separate the next presence from this one. A presence the running rule still
+  holds was last measured in the zone at its latest detection there, which may be up to the gap tolerance ago: one
+  that began after that may continue it.
   Times are the monotonic times of the observations' own payloads, never the wall clock; a presence whose payload
   does not give them proves nothing and is left out of the bound.
 
@@ -228,10 +233,14 @@ def _whole(text: object) -> int | None:
 def _fewest_visits(entries: Sequence[Mapping[str, Any]]) -> int:
     """The fewest visits these presences can be (see the module's notes): the fewest chains in which each presence
     may continue the one before it. A presence may continue an earlier one whose last measured moment in the zone is
-    before its own first, unless the earlier one was seen leaving or this one was seen entering. Chains' open ends
+    before its own first, unless the earlier one was seen leaving (as this build states it) or this one was seen
+    entering. Chains' open ends
     that lie before a presence's start are interchangeable for every later presence too, so taking any one of them
     is optimal. Presences without their monotonic times are left out: they prove nothing."""
-    timed = sorted((entry["_first_ns"], entry["_end_ns"], entry["began"] in ENTRIES_SEEN, entry["state"] == LEFT)
+    # seen leaving, for the bound: stated by this build (its ENTERED observation says how the presence began, or its
+    # end says that it crossed the line); an earlier build's "left the zone" was written for one detection outside too
+    timed = sorted((entry["_first_ns"], entry["_end_ns"], entry["began"] in ENTRIES_SEEN,
+                    entry["state"] == LEFT and (entry["began"] is not None or bool(entry["line_out"])))
                    for entry in entries if entry["_first_ns"] is not None and entry["_end_ns"] is not None)
     waiting: list[float] = []  # the last moments of presences that a later one may continue, not yet before its start
     free = visits = 0
@@ -289,8 +298,8 @@ def _entry(episode_id: str, episode: Mapping[str, Any], open_as: tuple[str, str 
     }
     if ended is not None:
         how = end_cause(ended[2])
-        # beta.2 doorway batch: its track crossed the zone's threshold line outward, confirmed: it was seen leaving,
-        # whatever the track did next (``line_out`` says that this, not the polygon, is what was measured)
+        # beta.2 doorway batch: its track crossed the zone's threshold line outward, confirmed, and was then measured
+        # outside the zone and not in it again: it was seen leaving, however the track ended (``line_out``)
         entry["line_out"] = line_exit(ended[2])
         if how == OUTSIDE or entry["line_out"]:
             entry.update(state=LEFT, cause=None)
@@ -303,7 +312,13 @@ def _entry(episode_id: str, episode: Mapping[str, Any], open_as: tuple[str, str 
     if presence is not None and episode_id in held and open_as != (DEPARTURE_UNKNOWN, RECORD_ENDS):
         entry.update(state=PRESENT, cause=None, dwell_ms=held[episode_id][0], unseen_ms=held[episode_id][1])
         if entry["_end_ns"] is not None:
-            entry["_end_ns"] = float("inf")  # the rule holds it now: nothing later can be its continuation
+            # the rule holds it: it was last measured in the zone at its latest detection there (the rule keeps a
+            # presence for the gap tolerance after that), and a presence that began later may be its continuation
+            evaluated, unseen = presence.get("evaluated_mono_ns"), held[episode_id][1]
+            if isinstance(evaluated, int) and isinstance(unseen, int) and unseen >= 0:
+                entry["_end_ns"] = max(entry["_end_ns"], evaluated - unseen * 1_000_000)
+            else:
+                entry["_end_ns"] = float("inf")  # not stated: nothing later is taken for its continuation
     else:
         entry.update(state=open_as[0], cause=open_as[1])
     return entry

@@ -296,12 +296,14 @@ tightest() {
   IFS='|' read -r what TIGHT_VALUE TIGHT_LIMIT margin < <(grep -F -m 1 "$TIGHT_WHAT|" <<<"$READINGS")
 }
 # The guard's own conditions for stopping a run that is under way (its constants, through lib/launch_gate.py): said
-# beside the start limits so that the two are not taken for one another. Read once; never judged by this launcher.
+# beside the start limits so that the two are not taken for one another. Read once (it fills STOP_LIMITS in this
+# shell, so call it as a command, never in a substitution); never judged by this launcher.
 STOP_LIMITS=""
 stop_limits() {
-  [ -n "$STOP_LIMITS" ] || STOP_LIMITS="$(python3 -I -B "$PKG/lib/launch_gate.py" --app "$APP" --meminfo "$MEMINFO" 2>/dev/null \
+  [ -z "$STOP_LIMITS" ] || return 0
+  STOP_LIMITS="$(python3 -I -B "$PKG/lib/launch_gate.py" --app "$APP" --meminfo "$MEMINFO" 2>/dev/null \
     | sed -n 's/^guard_stop_limit=//p' | sed 's/|/ /' | paste -sd '|' - | sed 's/|/; /g')"
-  printf '%s' "${STOP_LIMITS:-not read}"
+  [ -n "$STOP_LIMITS" ] || STOP_LIMITS="not read"
 }
 # What READY means, said under it: one reading; the tightest start figure and what is to spare; how much memory in use
 # moved since this launcher's previous reading, with a warning when that measured movement is as large as what is to
@@ -319,7 +321,8 @@ say_provisional() {
     fi
   fi
   [[ "${IN_USE:-}" =~ ^[0-9]+$ ]] && { MEM_PREV_IN_USE="$IN_USE"; MEM_PREV_S=$SECONDS; }
-  echo "Start limits apply only before the camera is opened. Stop limits while it runs are other figures, the guard's own: $(stop_limits)."
+  stop_limits
+  echo "Start limits apply only before the camera is opened. Stop limits while it runs are other figures, the guard's own: $STOP_LIMITS."
   echo "To read memory again before you type the camera URL, type RECHECK at the URL prompt: nothing is closed, stopped or changed."
   READY_WHAT="$TIGHT_WHAT"; READY_VALUE="$TIGHT_VALUE"
 }

@@ -171,6 +171,35 @@ def test_predictions_neither_build_nor_extend_a_presence(
     assert fresh.active_episodes == 0
 
 
+def test_left_the_zone_is_said_only_for_a_track_detected_outside_on_the_step_that_ends_its_presence(
+    clock: FakeClock, stamper: FrameStamper, next_frame: Callable[..., FrameRef]
+) -> None:
+    """Beta.2 doorway batch (review of 17a24f2..fa1e672): one detection outside the zone, then no frame for 0.7 s and
+    a track that is only predicted, was not seen leaving, however far apart the frames were. A track detected
+    outside on every frame until the tolerance ran out was."""
+    def stay(rule: ZoneRule) -> list:
+        out = []
+        for _ in range(30):  # two seconds in the zone
+            out += rule.evaluate([_detect(next_frame())], stamper.current_stream, clock.mono())
+        return out
+
+    sparse = _rule(gap_tolerance_s=0.5)
+    out = stay(sparse)
+    outside = _detect(next_frame(dt=0.1), OUTSIDE)
+    out += sparse.evaluate([outside], stamper.current_stream, clock.mono())
+    late = next_frame(dt=0.7)
+    out += sparse.evaluate([outside.predicted_on(late, box=OUTSIDE)], stamper.current_stream, clock.mono())
+    assert [o.phase for o in out] == [ZonePhase.ENTERED, ZonePhase.ENDED]
+    assert end_cause(out[-1].reason) == OUT_UNSEEN, out[-1].reason
+
+    steady = _rule(gap_tolerance_s=0.5)
+    out = stay(steady)
+    for _ in range(12):  # 0.8 s outside, detected on every frame
+        out += steady.evaluate([_detect(next_frame(), OUTSIDE)], stamper.current_stream, clock.mono())
+    assert [o.phase for o in out] == [ZonePhase.ENTERED, ZonePhase.ENDED]
+    assert out[-1].reason == "presence in zone 'door' ended: left the zone"
+
+
 def test_sparse_evaluation_still_splits_presences_at_a_gap(
     clock: FakeClock, stamper: FrameStamper, next_frame: Callable[..., FrameRef]
 ) -> None:

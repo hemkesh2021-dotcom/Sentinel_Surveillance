@@ -261,7 +261,8 @@ ZONES_PREVIEW_MAX_BODY = 24576
 # POST /zones/calibration answers with the samples themselves and how many lie inside each active zone and inside
 # each zone of the draft it was sent, by the rule's own test: spatial inclusion only, never dwell, a prediction or a
 # schedule. POST /zones/calibration/clear empties the trail on the operator's word (the camera was moved). Both
-# need this page (the token, the origin), not the operator's key; they keep, save and connect to nothing.
+# need this page (the token, the origin) and its zone editor, not the operator's key; they keep, save and connect
+# to nothing.
 ZONES_CALIBRATION_PATH = "/zones/calibration"
 ZONES_CALIBRATION_CLEAR_PATH = "/zones/calibration/clear"
 ZONES_CALIBRATION_MAX_BODY = 12288
@@ -2596,8 +2597,10 @@ ENTRIES_NOTE = (
     "latest detections in the zone; it is the whole stay only for a presence that was seen leaving, and a lower bound "
     "otherwise. Seen entering: its track had been measured outside the zone for at least the zone's gap tolerance "
     "before its first detection in it, or it crossed the zone's threshold line inward, measured on both sides "
-    "without a break. Seen leaving: its track was still being measured outside the zone when that tolerance ran out, "
-    "or it crossed the line outward. Separate visits are a range: at most one for each presence, and at least as many as the "
+    "without a break, coming from outside the zone. Seen leaving: its track was still being measured outside the zone "
+    "when that tolerance ran out, or it crossed the line outward and was then measured outside the zone. An earlier "
+    "build's record says left for any track last detected outside the zone, and is shown as recorded without "
+    "separating two presences. Separate visits are a range: at most one for each presence, and at least as many as the "
     "presences that cannot continue one another (two measured in the zone at once; one seen leaving before the next "
     "began; one seen entering). A person who was never detected, or whose feet were below the picture's edge, is in no "
     "presence at all.")
@@ -3747,8 +3750,8 @@ class StatusServer:
 
     def calibration_clear(self) -> tuple[int, dict[str, Any]]:
         """POST /zones/calibration/clear: the operator says the camera was moved: the trail starts again."""
-        if self._zones is None:
-            return 404, {"state": "off", "reason": "this page shows no zones"}
+        if self._zones is None or self._zone_store is None:
+            return 404, {"state": "off", "reason": "this page has no zone editor"}  # the editor's button, as its comparison
         try:
             view = self._zones()
             trail = None if view is None else getattr(view, "trail", None)

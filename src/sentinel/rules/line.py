@@ -9,23 +9,29 @@ measured:
   within ``dead_band`` of the line is on neither side: a person who stands on the line, or whose box jitters across
   it, crosses nothing. After a crossing the track is armed on the side it reached, and only a detection beyond the
   band on the other side can cross again.
-- **The segment.** Between the two, the path of its tested points (straight from each detection to the next) met the
-  finite segment itself. A track that reaches the other side around an end of the line did not go through it.
+- **The segment.** The path of its tested points (straight from each detection to the next) last crossed the line,
+  before the track was measured beyond the band on the other side, within the finite segment itself (its ends
+  included). A track that reaches the other side around an end of the line did not go through it, even if its path
+  met the segment earlier while it wavered inside the band. A detection exactly on the line is on the side of the
+  one before it: the path crosses where it leaves the line.
 - **Without a break.** Every processed frame in between had a confirmed, real detection of this track: no frame
   without it (a lost or predicted track), no tentative detection, no two detections further apart than the zone's gap
   tolerance, no jump (two consecutive boxes overlapping less than the identity rule's ``min_step_iou``), and no other
   confirmed person's box overlapping it by the identity rule's ``overlap_iou`` or more (whose box is whose is then
-  not certain). The values are ``identity.continuity.ContinuityPolicy``'s own; nothing is joined by nearness, track
-  number or time, and no name is read.
+  not certain), on the detection the crossing starts from as on every one after it. The values are
+  ``identity.continuity.ContinuityPolicy``'s own; nothing is joined by nearness, track number or time, and no name
+  is read.
 
 Anything else that puts a track on the other side is a change of side that is **not confirmed**, counted with its
 reason (``BREAKS``, or ``endpoint``) and never treated as a crossing. A new stream epoch, an expired track, and a
 zone taken into use anew start from nothing: a track first seen on the inside crossed nothing.
 
 **What a crossing is used for.** It raises no alert and opens no case: the zone's rule is unchanged (a presence of
-the zone's minimum time in its polygon). A confirmed inward crossing just before or during the first moments of a
-presence is how that presence *began*; a confirmed outward crossing during one is how it *ended*, whatever the
-track did next (``rules.zones``). The counts are published with the runtime's status.
+the zone's minimum time in its polygon). The line is where the operator drew it, on the zone's edge or not, so a
+crossing alone says nothing of the polygon: a confirmed inward crossing is how a presence *began* only for a track
+that came into the polygon from outside it, and a confirmed outward crossing is how one *ended* only if the track
+was then measured outside the polygon and not on the line's inside again (``rules.zones``). The counts are
+published with the runtime's status.
 
 Geometry is in fractions of the whole picture, x to the right, y downwards, as zones are. A side is named as one
 looks along the line from ``a`` to ``b`` *on the picture*. Not thread-safe: the zone rule calls it on the runtime's
@@ -41,7 +47,7 @@ from dataclasses import dataclass
 
 from ..contracts import NormalizedBox, TrackKey
 from ..identity.continuity import ContinuityPolicy, iou
-from .geometry import Point, _segments_intersect
+from .geometry import Point
 
 SIDE_IN, SIDE_OUT = "in", "out"
 CROSSED_IN, CROSSED_OUT, UNCONFIRMED = "crossed_in", "crossed_out", "unconfirmed"
@@ -50,6 +56,7 @@ CROSSED_IN, CROSSED_OUT, UNCONFIRMED = "crossed_in", "crossed_out", "unconfirmed
 GAP, UNMEASURED, TENTATIVE, JUMP, OVERLAP = "gap", "unmeasured", "tentative", "jump", "overlap"
 BREAKS = (GAP, UNMEASURED, TENTATIVE, JUMP, OVERLAP)
 ENDPOINT = "endpoint"
+_ON_THE_END = 1e-9  # a crossing point this close to an end of the segment is on it (arithmetic, not a tolerance of place)
 LABEL_OFFSET = 0.05  # how far from the line's middle the page writes "inside" and "outside" (label_points)
 
 
@@ -67,6 +74,18 @@ class Line:
         # with y downwards, a positive cross product is the right-hand side of a -> b on the picture
         right = ((bx - ax) * (point[1] - ay) - (by - ay) * (point[0] - ax)) / length
         return right if self.inside == "right" else -right
+
+    def through(self, before: Point, after: Point) -> bool:
+        """For a straight step that leaves one side of the line for the other (``before`` may lie on the line
+        itself): whether it meets the line within the finite segment, its ends included."""
+        d0, d1 = self.signed(before), self.signed(after)
+        if d0 == d1:
+            return False  # along the line, or no step at all: nothing is crossed
+        t = d0 / (d0 - d1)
+        x, y = before[0] + t * (after[0] - before[0]), before[1] + t * (after[1] - before[1])
+        (ax, ay), (bx, by) = self.a, self.b
+        along = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / ((bx - ax) ** 2 + (by - ay) ** 2)
+        return -_ON_THE_END <= along <= 1.0 + _ON_THE_END
 
     def side(self, point: Point) -> str | None:
         """Which side ``point`` is on, beyond the dead band; None within it."""
@@ -106,7 +125,8 @@ class _Followed:
     point: Point
     box: NormalizedBox
     ns: int
-    met: bool = False  # since it was armed, its path met the finite segment
+    half: int = 0  # which side of the line itself its latest detection off the line lay on (1 inside, -1 outside)
+    met: bool = False  # since it was armed: its path's latest crossing of the line went through the finite segment
     broken: str | None = None  # since it was armed, why the evidence of one measured track lapsed
 
 
@@ -150,18 +170,23 @@ class LineWatch:
         ``others`` the boxes of the other confirmed people detected on the same frame. Returns what it amounts to at
         the line, if anything."""
         beyond = self.line.side(point)
+        distance = self.line.signed(point)
         state = self._tracks.get(key)
+        # whose box is whose is not certain on this detection: evidence that starts from it starts broken
+        overlapped = OVERLAP if any(iou(box, other) >= self._policy.overlap_iou for other in others) else None
         if state is None:  # its first detection here: wherever it is, it crossed nothing
-            self._tracks[key] = _Followed(beyond, point, box, at_ns)
+            self._tracks[key] = _Followed(beyond, point, box, at_ns, (distance > 0) - (distance < 0), False, overlapped)
             return None
         broken = state.broken
         if at_ns - state.ns > self._gap_ns:
             broken = broken or GAP
         elif iou(state.box, box) < self._policy.min_step_iou:
             broken = broken or JUMP
-        if any(iou(box, other) >= self._policy.overlap_iou for other in others):
-            broken = broken or OVERLAP
-        met = state.met or (point != state.point and _segments_intersect(state.point, point, self.line.a, self.line.b))
+        broken = broken or overlapped
+        half = (distance > 0) - (distance < 0) or state.half  # exactly on the line: where it was before
+        met = state.met
+        if state.half and half != state.half:  # this step crossed the line: through the segment, or beside it
+            met = self.line.through(state.point, point)
         event = None
         side = state.side
         if beyond is not None and beyond != side:
@@ -170,10 +195,10 @@ class LineWatch:
                     event = LineEvent(CROSSED_IN if beyond == SIDE_IN else CROSSED_OUT, key, at_ns, beyond)
                 else:
                     event = LineEvent(UNCONFIRMED, key, at_ns, beyond, broken or ENDPOINT)
-            side, met, broken = beyond, False, None  # armed on the side it reached
+            side, met, broken = beyond, False, overlapped  # armed on the side it reached
         elif beyond is not None:
-            met, broken = False, None  # beyond the band on the side it was armed on: armed afresh, from here
-        self._tracks[key] = _Followed(side, point, box, at_ns, met, broken)
+            met, broken = False, overlapped  # beyond the band on the side it was armed on: armed afresh, from here
+        self._tracks[key] = _Followed(side, point, box, at_ns, half, met, broken)
         if event is not None:
             self.counts[event.kind if event.kind != UNCONFIRMED else f"{UNCONFIRMED}_{event.why}"] += 1
         return event

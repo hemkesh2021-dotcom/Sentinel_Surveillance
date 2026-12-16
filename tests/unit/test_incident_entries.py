@@ -201,14 +201,58 @@ def test_two_entries_that_share_one_case_stay_two(store: Store) -> None:
     assert document["zones"] == [{"zone_id": "door", "rule": "restricted", "episodes": 2, "at_least": False,
                                   "cases": 1, "review": 0, "seen_entering": 0, "seen_leaving": 2}]
     assert document["review"] == 0
-    # two presences, each seen leaving before the next began: two visits, stated exactly
-    assert case["entries"]["visits"] == {"at_least": 2, "at_most": 2}
+    # two presences of an earlier build's record: its "left the zone" is shown as recorded and does not separate
+    # them (that build wrote it for one detection outside before a lost track too): one or two visits
+    assert case["entries"]["visits"] == {"at_least": 1, "at_most": 2}
     overview = store.overview()
     assert ("Zone presences in the loaded cases (presences, not visits or people): door (restricted zone): "
             "2 presences in 1 case (0 seen entering, 2 seen leaving) none needs review") in overview
-    assert ("Zone door 2 presences recorded 2 separate visits seen entering: 0; seen leaving: 2 "
+    assert ("Zone door 2 presences recorded at least 1 and at most 2 separate visits (the record cannot tell which) "
+            "seen entering: 0; seen leaving: 2 "
             f"from 12:00:02.000 UTC in zone 3.0 s, then left {BEGAN} "
             f"from 12:00:20.000 UTC in zone 4.5 s, then left {BEGAN}") in overview
+
+
+def test_an_earlier_builds_left_the_zone_does_not_prove_two_visits(store: Store) -> None:
+    """Beta.2 doorway batch (review of 17a24f2..fa1e672). An earlier build wrote "left the zone" whenever a track's
+    latest detection was outside the zone, were it one frame before the track was lost. Its record is shown as it
+    is, and it does not separate the next presence from this one: the range must contain the truth. The same shape
+    recorded by this build, which says "left the zone" only for a departure measured until the tolerance ran out,
+    is two visits."""
+    store.record(entered(1, at_s=0.0), ended(1, at_s=0.0, dwell_s=3.0), entered(2, at_s=4.3))
+    old = store.case()["entries"]
+    assert [e["state"] for e in old["shown"]][0] == "left" and old["seen_leaving"] == 1  # as recorded
+    assert old["began_unrecorded"] == 2 and old["visits"] == {"at_least": 1, "at_most": 2}
+
+
+def test_this_builds_left_the_zone_separates_two_visits(tmp_path: Path) -> None:
+    made = Store(tmp_path)
+    try:
+        began = "; began: first seen in the zone (no entry observed)"
+        made.record(*[o.model_copy(update={"reason": o.reason + began}) if o.phase is ZonePhase.ENTERED else o
+                      for o in (entered(1, at_s=0.0), ended(1, at_s=0.0, dwell_s=3.0), entered(2, at_s=4.3))])
+        case = made.case()["entries"]
+        assert case["began_unrecorded"] == 0 and case["visits"] == {"at_least": 2, "at_most": 2}
+    finally:
+        made.db.close()
+
+
+def test_a_presence_the_rule_still_holds_ends_at_its_latest_detection_in_the_zone_for_the_visit_range(store: Store) -> None:
+    """Beta.2 doorway batch (review of 17a24f2..fa1e672). The rule holds a presence for the gap tolerance after its
+    latest detection in the zone. A new track that qualifies meanwhile (a zone whose minimum time is shorter than
+    the tolerance) began after that detection, and may be the same person: one or two visits, not two."""
+    store.record(entered(1, at_s=0.0), observation(2, "entered", at_s=2.7, dwell_s=0.5))  # 2 began at 2.2 s
+    view = entries.presence_view(MonoInstant(BOOT, mono(2.8)), [
+        ZonePresence("door", "zone-door-1", mono(0.0), mono(2.0)),   # last detected in the zone at 2.0 s
+        ZonePresence("door", "zone-door-2", mono(2.2), mono(2.8))])
+    case = store.case(presence=view)["entries"]
+    assert [e["state"] for e in case["shown"]] == ["present", "present"]
+    assert case["visits"] == {"at_least": 1, "at_most": 2}
+    # both measured in the zone at the same report: two people
+    both = entries.presence_view(MonoInstant(BOOT, mono(2.8)), [
+        ZonePresence("door", "zone-door-1", mono(0.0), mono(2.8)),
+        ZonePresence("door", "zone-door-2", mono(2.2), mono(2.8))])
+    assert store.case(presence=both)["entries"]["visits"] == {"at_least": 2, "at_most": 2}
 
 
 @pytest.mark.parametrize("label, cause, clause", [
@@ -395,9 +439,10 @@ def test_a_case_with_many_entries_lists_the_latest_and_counts_all(store: Store) 
     assert case["review"] == {"question": "departure_unknown", "entries": 1, "cause": "track_lost",
                               "last_in_zone_utc": stamp(42.0)}
     overview = store.overview()
-    # eleven were seen leaving; the one whose track was lost may have gone on as the next: eleven or twelve visits
-    assert case["visits"] == {"at_least": 11, "at_most": 12} and case["seen_leaving"] == 11
-    assert ("Zone door 12 presences recorded at least 11 and at most 12 separate visits (the record cannot tell which) "
+    # an earlier build's record: eleven are recorded as left, which that build wrote for any last detection outside
+    # the zone; none of the twelve is separated from the next by it
+    assert case["visits"] == {"at_least": 1, "at_most": 12} and case["seen_leaving"] == 11
+    assert ("Zone door 12 presences recorded at least 1 and at most 12 separate visits (the record cannot tell which) "
             "seen entering: 0; seen leaving: 11 1 without an observed departure the latest 3 listed; every presence "
             "is on the case's page") in overview
     assert "last measured in the zone 12:00:42.000 UTC" in overview
@@ -409,8 +454,8 @@ def test_a_case_beyond_the_rows_read_reports_its_count_as_a_lower_bound(store: S
         store.record(entered(n, at_s=10.0 * n), ended(n, at_s=10.0 * n, dwell_s=2.0))
     case = store.case()["entries"]
     assert (case["episodes"], case["at_least"], len(case["shown"])) == (4, True, 3)
-    assert case["visits"] == {"at_least": 4, "at_most": None}  # more rows than are read: no upper bound is stated
-    assert "at least 4 presences recorded at least 4 separate visits (the case holds more rows than are read)" \
+    assert case["visits"] == {"at_least": 1, "at_most": None}  # more rows than are read: no upper bound is stated
+    assert "at least 4 presences recorded at least 1 separate visit (the case holds more rows than are read)" \
         in store.overview()
     assert "door (restricted zone): at least 4 presences in 1 case" in store.overview()
 
@@ -467,8 +512,9 @@ def test_a_cases_own_page_states_its_entries_and_its_question(store: Store) -> N
     detail = read_incident(store.path, store.case()["incident_id"])
     assert detail["entries"]["episodes"] == 2 and detail["entries"]["review"]["cause"] == "video_lost"
     summary = text_of(incident_regions({"generated_utc": T0.isoformat(), **detail})["summary"])
-    assert ("Presences 2 presences recorded in restricted zone door: 2 separate visits; seen entering: 0; seen "
-            "leaving: 1; 1 without an observed departure; 1 began or ended with an interruption of the video.") in summary
+    assert ("Presences 2 presences recorded in restricted zone door: at least 1 and at most 2 separate visits (the "
+            "record cannot tell which); seen entering: 0; seen leaving: 1; 1 without an observed departure; 1 began or "
+            "ended with an interruption of the video.") in summary
     assert ("Needs review Did this person leave door? Departure not observed: video was lost (stall, outage or "
             "disconnect); last measured in the zone 12:00:22.900 UTC.") in summary
     assert f"from 12:00:02.000 UTC {BEGAN} 3.0 s in zone 3.0 s, then left" in summary

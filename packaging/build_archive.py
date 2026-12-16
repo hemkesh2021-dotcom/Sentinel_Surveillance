@@ -747,7 +747,9 @@ _VISIT_COUNTS = (
     "'left the zone' only for a track still measured outside the zone when the tolerance ran out, otherwise "
     "'measured outside the zone, then not detected'. A case states its presences, how many were seen entering "
     "and leaving, and the separate visits they can be as a range, never joined by track number, nearness or time. "
-    "No stored row, ID, time or rule revision changes, and an earlier build's observations are read as before")
+    "No stored row, ID, time or rule revision changes, and an earlier build's observations are read as before; "
+    "its 'left the zone', which that build wrote for any last detection outside the zone, is shown as recorded "
+    "and does not separate two presences in the range")
 _VISIT_TEST = ("synthetic scenes on a fake clock only (a four-presence sequence, two people at once, a reused track "
                "number, a second visit, a flickered exit, a reconnect, an empty list beside a stall). No run with a "
                "camera has used it")
@@ -811,10 +813,12 @@ _LINE = (
     "beta.2 doorway batch: a zone may have a threshold line, a finite segment across the way in with one side "
     "named inside (optional; a zone without one is named by the same revision and written to the saved zones file "
     "exactly as before). A crossing is confirmed only for one confirmed track detected beyond the line's dead band on "
-    "both sides, on every frame in between, without a jump or another person's box over it, whose path met the "
-    "segment; anything else that puts a track on the other side is counted as not confirmed, with why. A confirmed "
-    "inward crossing is how a presence began and a confirmed outward one how it ended (written into the "
-    "observations' reasons); the line raises no alert, opens no case and changes no observation or ID")
+    "both sides, on every frame in between, without a jump or another person's box over it, whose path last "
+    "crossed the line within the segment; anything else that puts a track on the other side is counted as not "
+    "confirmed, with why. A confirmed inward crossing is how a presence began when its track came into the zone "
+    "from outside it, and a confirmed outward one how it ended when the track was then measured outside the zone "
+    "and not in it again (written into the observations' reasons); the line raises no alert, opens no case and "
+    "changes no observation or ID")
 _LINE_TEST = ("synthetic scenes on a fake clock only (both directions, jitter, hovering, past an end, a lost and a "
               "tentative track, a jump, an overlap, two people, a reconnect, a scene that shifts), and the editor in "
               "headless Chromium. No run with a camera has used it")

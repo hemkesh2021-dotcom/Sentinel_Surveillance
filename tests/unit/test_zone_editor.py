@@ -345,7 +345,7 @@ def test_two_saves_at_once_cannot_both_take_the_same_list(folder: Path) -> None:
 class Rig:
     """A status page with the live view, a zone source, the zone store and the operator's controls."""
 
-    def __init__(self, folder: Path, tmp_path: Path, *, controls: bool = True) -> None:
+    def __init__(self, folder: Path, tmp_path: Path, *, controls: bool = True, editor: bool = True) -> None:
         Database.open(tmp_path / "sentinel.db").close()
         self.path = folder / "live.yaml"
         self.running = load_with_zones(self.path).config
@@ -356,7 +356,7 @@ class Rig:
         self.controls = FeatureControls(FakeClock(), {name: True for name in FEATURES})
         self.key = new_control_key()
         self.server = StatusServer(0, Runtime().snapshot, tmp_path / "sentinel.db", preview=lambda: self.camera.preview,
-                                   zones=lambda: self.tracked, zone_store=self.store)
+                                   zones=lambda: self.tracked, zone_store=self.store if editor else None)
         if controls:
             self.server.enable_controls(lambda: self.controls, self.key)
         self.server.start()
@@ -745,6 +745,18 @@ def test_the_same_samples_are_compared_with_the_active_zones_and_with_the_draft(
     assert calibration(r, {"n": 6, "zones": draft, "extra": 1})[0] == 400
     assert calibration(r, b"x" * 20000)[0] in (400, 413)
     assert sorted(path.name for path in folder.iterdir()) == files  # nothing was written
+
+
+def test_a_page_without_the_zone_editor_neither_compares_nor_clears_the_samples(rig) -> None:
+    """Beta.2 doorway batch (review of 17a24f2..fa1e672): clearing the samples is the editor's button. A page that
+    shows the zones without the editor answers its request as it answers the comparison's and the preview's."""
+    r = rig(editor=False)
+    standing(r, 0.50, 0.994)
+    kept = r.document()["zones"]["framing"]["samples"]
+    assert kept >= 8
+    assert calibration(r, {"n": 1, "zones": KEEP})[0] == 404
+    assert calibration(r, {}, path="/zones/calibration/clear")[0] == 404
+    assert r.document()["zones"]["framing"]["samples"] == kept  # nothing was cleared
 
 
 def test_the_samples_start_again_when_the_operator_says_the_camera_was_moved(rig) -> None:

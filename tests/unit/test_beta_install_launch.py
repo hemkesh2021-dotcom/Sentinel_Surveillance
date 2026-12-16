@@ -872,6 +872,26 @@ def test_the_camera_is_not_opened_unless_start_is_typed(launch: Launch, answer: 
     assert launch.secrets_in_files() == [] and URL not in text and PASSPHRASE not in text and "s3cret-pw" not in text
 
 
+def test_with_visual_chat_the_guards_stop_limits_are_read_once_however_often_ready_is_said(launch: Launch) -> None:
+    """Beta.2 doorway batch (review of 17a24f2..fa1e672). With visual chat the launcher's own figures decide the
+    start, and the guard's stop limits come from the gate helper for the provisional lines only. They are constants
+    of the packaged guard: the helper is started for them once, not at every READY and RECHECK."""
+    counted = launch.tmp / "gate-helper-starts"  # the fixture's python3 is a script that runs the system's interpreter
+    launch.command("python3", f'case " $* " in *launch_gate.py*) echo started >> "{counted}" ;; esac\n'
+                              'exec "$REAL_SYSTEM_PYTHON" "$@"')
+    terminal = Terminal(launch)
+    assert terminal.wait_for(r"camera MAIN-stream URL \(hidden, never saved\): "), terminal.text()
+    terminal.type("RECHECK")
+    assert terminal.wait_for(r"camera MAIN-stream URL \(hidden, never saved\): "), terminal.text()
+    terminal.interrupt()
+    terminal.finish()
+    text = " ".join(terminal.text().split())
+    limits = re.findall(r"Stop limits while it runs are other figures, the guard's own: ([^.]+)\.", text)
+    assert len(limits) == 2 and limits[0] == limits[1] and "4800000000" in limits[0], text
+    assert counted.read_text().count("started") == 1
+    assert not (launch.tmp / "runtime.json").exists() and not (launch.tmp / "guard.json").exists()  # nothing started
+
+
 def test_start_launches_once_and_the_secrets_reach_only_the_runtimes_environment(launch: Launch) -> None:
     # a headless device (no desktop runs), as visual chat needs: the launch reads that, and prepares nothing
     before = hashlib.sha256((launch.data / "identity/gallery.sealed").read_bytes()).hexdigest()

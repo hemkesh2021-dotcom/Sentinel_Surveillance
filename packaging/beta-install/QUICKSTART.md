@@ -121,7 +121,9 @@ package itself that changed since revision 9. Everything else under `app/` equal
   is "left the zone" only for a track that was still being measured outside the zone when the gap tolerance ran
   out; one last detection outside before the track was lost is now recorded as "measured outside the zone, then not
   detected". Beside the incident list, also an empty one, the dashboard says what this run's video covered (section
-  9). Records written by an earlier build are read as before and say "entry not recorded".
+  9). Records written by an earlier build are read as before and say "entry not recorded"; that build wrote "left
+  the zone" for any last detection outside the zone, so its "then left" is shown as recorded and does not make two
+  presences two visits.
 - Framing guidance (revision 10, beta.2 doorway batch; one new file, `app/src/sentinel/framing.py`, and in
   `zone_overlay.py`, `status_page.py` and `demo_runtime.py`, all named above). The runtime keeps a short trail of
   measured foot points in memory, and the dashboard says under the zones what they show of the framing (section 9).
@@ -284,8 +286,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod7912fdb-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod7912fdb-r10.tar.gz && cd sentinel-personal-beta-949da67-mod7912fdb-r10
+sha256sum -c sentinel-personal-beta-949da67-mod4214f2b-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod4214f2b-r10.tar.gz && cd sentinel-personal-beta-949da67-mod4214f2b-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -758,8 +760,10 @@ nothing else on the Jetson until `OBS_exit`.
   frame in between, without a jump or another person's box over theirs, and whose path went through the line
   itself. A person who stands on the line, walks past its end, or is lost by the tracker while crossing is counted
   as a change of side that was **not confirmed**, with why. A confirmed inward crossing is how a stay began (`seen
-  entering: crossed the line inward`), a confirmed outward one how it ended (`then left across the line`), and
-  both count for the case's separate visits. The zone's row says how many crossings each way were confirmed in this
+  entering: crossed the line inward`) for a person who came into the zone from outside it, a confirmed outward one
+  how it ended (`then left across the line`) for a person who was then measured outside the zone and not in it
+  again, and both count for the case's separate visits. Draw the line on the zone's edge across the way in: a line
+  through the middle of a zone still counts its crossings, and says nothing of entering or leaving the zone. The zone's row says how many crossings each way were confirmed in this
   run, and how many changes of side were not. A reconnect, a new launch and a person already inside when the video
   starts cross nothing. An earlier revision of this package refuses a saved zones file that holds a line: remove
   the line before going back to one. Without a line a zone is exactly what it was.

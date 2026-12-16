@@ -22,7 +22,8 @@ from doorway_runs import DOOR, Scene, door, run_scene
 from sentinel.config import ConfigError, ZoneConfig, ZonesProblem, compose_zones, parse_config
 from sentinel.incidents import entries
 from sentinel.rules import zones as zone_rules
-from sentinel.rules.line import Line
+from sentinel.contracts import NormalizedBox, TrackKey
+from sentinel.rules.line import CROSSED_IN, ENDPOINT, OVERLAP, UNCONFIRMED, Line, LineWatch
 from sentinel.rules.zones import ZonePhase
 from sentinel.zone_overlay import saved
 
@@ -254,3 +255,114 @@ def test_the_page_says_where_a_zones_line_runs_and_what_it_counted_in_this_run(t
     plain = {"state": "running", "zones": saved([ZoneConfig(zone_id="door", polygon=DOOR)])}
     assert "threshold line" not in status_page._zones(plain, {"occupancy": "empty"}, {"enabled": True})
     assert "data-line" not in status_page._zones(plain, {"occupancy": "empty"}, {"enabled": True})
+
+
+# ---------------------------------------------------------------- findings of the read-only review of 17a24f2..fa1e672
+
+ACROSS = Line((0.4, 0.5), (0.6, 0.5), "right", 0.01)  # from x = 0.4 to 0.6 at half height; the inside is below it
+TRACK = TrackKey(camera_id="cam-1", boot_id="boot-a", run_id="run-1", stream_epoch=1, track_id=1)
+
+
+def box_at(x: float, y: float) -> NormalizedBox:
+    return NormalizedBox(x1=x - 0.05, y1=y - 0.3, x2=x + 0.05, y2=y)
+
+
+def watched(points: list[tuple[float, float]], beside: dict[int, tuple[float, float]] | None = None) -> list:
+    """Each point as one confirmed detection of one track, 100 ms apart; ``beside``: at that detection's index,
+    where another confirmed person's foot point is. Returns what each detection amounted to at the line."""
+    watch = LineWatch(ACROSS, 10**9)
+    out = []
+    for index, (x, y) in enumerate(points):
+        others = [box_at(*beside[index])] if beside and index in beside else []
+        event = watch.observe(TRACK, (x, y), box_at(x, y), index * 100_000_000, others)
+        out.append(None if event is None else (event.kind, event.why))
+    return out
+
+
+def test_the_side_is_reached_through_the_segment_only_when_the_last_crossing_of_the_line_went_through_it() -> None:
+    """A path that meets the segment twice inside the dead band (in, and out again) and then goes round the line's
+    end reached the other side round the end. What counts is the path's last crossing of the line before it was
+    measured beyond the band."""
+    assert ACROSS.side((0.58, 0.47)) == "out" and ACROSS.side((0.62, 0.53)) == "in"
+    assert ACROSS.side((0.58, 0.505)) is None and ACROSS.side((0.62, 0.495)) is None
+    round_the_end = watched([(0.58, 0.47), (0.58, 0.505), (0.59, 0.495), (0.62, 0.495), (0.62, 0.53)])
+    assert round_the_end == [None, None, None, None, (UNCONFIRMED, ENDPOINT)]
+    # the controls: jitter across the segment inside the band and then through it is one crossing...
+    assert watched([(0.5, 0.47), (0.5, 0.505), (0.5, 0.495), (0.5, 0.53)])[-1] == (CROSSED_IN, None)
+    # ... through the segment, then sideways past its end inside the band, went through it ...
+    assert watched([(0.58, 0.47), (0.58, 0.505), (0.62, 0.505), (0.62, 0.53)])[-1] == (CROSSED_IN, None)
+    # ... and a detection exactly on the line is one crossing, through the segment or beside it
+    assert watched([(0.5, 0.47), (0.5, 0.5), (0.5, 0.53)])[-1] == (CROSSED_IN, None)
+    assert watched([(0.62, 0.47), (0.62, 0.5), (0.62, 0.53)])[-1] == (UNCONFIRMED, ENDPOINT)
+    assert watched([(0.6, 0.47), (0.6, 0.53)])[-1] == (CROSSED_IN, None)  # through the segment's very end
+
+
+def test_an_overlap_on_the_detection_a_crossing_starts_from_is_not_forgotten() -> None:
+    """Whose box is whose is not certain on a detection that overlaps another person's. A crossing measured from
+    such a detection is not confirmed, whether it is the track's first detection or the one it was armed on."""
+    assert watched([(0.5, 0.45), (0.5, 0.47), (0.5, 0.52)], beside={1: (0.52, 0.47)})[-1] == (UNCONFIRMED, OVERLAP)
+    assert watched([(0.5, 0.47), (0.5, 0.52)], beside={0: (0.52, 0.47)})[-1] == (UNCONFIRMED, OVERLAP)
+    # the control: a clean detection on the same side afterwards is a clean start
+    assert watched([(0.5, 0.45), (0.5, 0.46), (0.5, 0.47), (0.5, 0.52)], beside={1: (0.52, 0.46)})[-1] == (CROSSED_IN, None)
+
+
+def test_a_presence_measured_in_the_zone_again_after_an_outward_crossing_did_not_leave_across_the_line(tmp_path: Path) -> None:
+    """Out through the line in view; lost for a few frames; in the zone again (a return that is not confirmed) and
+    there for five more seconds; then the track is lost. The presence did not end across the line."""
+    scene = (Scene("back-in").stand(1, 0.8, 0.8, 0, 2500)
+             .path(1, [(2500, 0.8, 0.8), (3500, 0.55, 0.8), (3700, 0.55, 0.8), (3840, 0.585, 0.8)])
+             .path(1, [(3960, 0.615, 0.8), (4700, 0.8, 0.8), (9000, 0.8, 0.8)]))  # not detected while it crossed back
+    run = run_scene(scene, tmp_path, end_ms=11500, zones=lined())
+    assert run.lines == {"door": {"crossed_in": 0, "crossed_out": 1, "unconfirmed_unmeasured": 1}}
+    [ended] = [o for _, o in run.observations if o.phase is ZonePhase.ENDED]
+    assert "crossed the line" not in ended.reason and not zone_rules.line_exit(ended.reason), ended.reason
+    case = run.entries()
+    [presence] = case["shown_all"]
+    assert presence["state"] == entries.DEPARTURE_UNKNOWN and not presence["line_out"]
+    assert case["presences"] == 1 and case["seen_leaving"] == 0
+
+
+INNER = {"a": [0.8, 0.6], "b": [0.8, 1.0], "inside": "left"}  # a line through the zone: its inside is x > 0.8
+
+
+def test_a_line_through_the_zone_says_nothing_of_a_track_that_stays_in_the_zone(tmp_path: Path) -> None:
+    """The line is where the operator drew it. A track that crosses it outward and stays in the polygon did not
+    leave the zone; one that goes on out of the polygon, in view, did."""
+    stays = Scene("stays").stand(1, 0.9, 0.8, 0, 2500).path(1, [(2500, 0.9, 0.8), (3300, 0.7, 0.8), (8000, 0.7, 0.8)])
+    run = run_scene(stays, tmp_path / "stays", end_ms=10500, zones=[door(line=INNER)])
+    assert run.lines["door"]["crossed_out"] == 1
+    [ended] = [o for _, o in run.observations if o.phase is ZonePhase.ENDED]
+    assert not zone_rules.line_exit(ended.reason), ended.reason
+    [presence] = run.entries()["shown_all"]
+    assert presence["state"] == entries.DEPARTURE_UNKNOWN and run.entries()["seen_leaving"] == 0
+    leaves = Scene("leaves").stand(1, 0.9, 0.8, 0, 2500).path(1, [(2500, 0.9, 0.8), (4900, 0.3, 0.8), (7500, 0.3, 0.8)])
+    run = run_scene(leaves, tmp_path / "leaves", end_ms=8000, zones=[door(line=INNER)])
+    [ended] = [o for _, o in run.observations if o.phase is ZonePhase.ENDED]
+    assert ended.reason == "presence in zone 'door' (crossed the line outward in view) ended: left the zone"
+    assert run.entries()["shown_all"][0]["line_out"] and run.entries()["seen_leaving"] == 1
+
+
+def test_a_new_track_in_the_zone_that_crosses_a_line_through_it_was_not_seen_entering_the_zone(tmp_path: Path) -> None:
+    """One person stands in the zone on the outer side of a line drawn through it; their track is lost, and a new one
+    is first seen where they stood and walks across the line. Nobody was seen entering the zone: the second presence
+    may be the first person's, and the record must not say two visits."""
+    scene = (Scene("inner").stand(1, 0.7, 0.8, 0, 3000)
+             .path(2, [(4300, 0.7, 0.8), (5100, 0.9, 0.8), (8000, 0.9, 0.8)]))
+    run = run_scene(scene, tmp_path, end_ms=8000, zones=[door(line=INNER)])
+    case = run.entries()
+    assert run.lines["door"]["crossed_in"] == 1  # the line was crossed, and is counted as crossed
+    assert [presence["began"] for presence in case["shown_all"]] == [zone_rules.FIRST_SEEN_INSIDE] * 2
+    assert case["seen_entering"] == 0 and case["visits"] == {"at_least": 1, "at_most": 2}
+
+
+def test_a_line_drawn_before_the_zone_still_says_how_a_presence_began_and_ended(tmp_path: Path) -> None:
+    """The control for the two above: a line a little outside the polygon, across the way in. The walker comes into
+    the polygon from outside it after crossing the line, and is measured outside the polygon when they cross back."""
+    before = {"a": [0.55, 0.6], "b": [0.55, 1.0], "inside": "left"}
+    run = run_scene(walk_in_and_out(), tmp_path, end_ms=9500, zones=[door(line=before)])
+    assert run.lines == {"door": {"crossed_in": 1, "crossed_out": 1}}
+    [entered, ended] = [o for _, o in run.observations]
+    assert zone_rules.begin_facts(entered.reason).label == zone_rules.LINE_IN
+    assert ended.reason == "presence in zone 'door' (crossed the line outward in view) ended: left the zone"
+    case = run.entries()
+    assert (case["seen_entering"], case["seen_leaving"], case["visits"]) == (1, 1, {"at_least": 1, "at_most": 1})
