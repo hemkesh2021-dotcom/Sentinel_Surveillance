@@ -16,6 +16,11 @@ camera: {id: cam-1}
 # The whole view is a zone like any other, and only if you write it: polygon [[0, 0], [1, 0], [1, 1], [0, 1]].
 # Editing a zone changes its rule revision. It takes effect at the next launch, and every launch keeps its own
 # incidents: the latest earlier ones are listed on the dashboard under Earlier runs; each page names its revision.
+# A zone may have a threshold line across the way in (optional; it raises no alert of its own): two ends a and b,
+# and which side is inside as one looks from a to b on the picture, for example
+#   line: {a: [0.5, 0.5], b: [0.5, 1.0], inside: left}
+# A person crosses it only when detected on both sides without a break, through the line itself; the dashboard
+# then says how a stay in the zone began or ended, and counts the crossings (QUICKSTART.md, section 9).
 # Zones can also be drawn on the dashboard (Edit zones, above the live picture). What is saved there is kept in
 # live.zones.json beside this file, which no program rewrites; while that file exists, its zones are the ones a launch
 # starts with and the zones: list below is not used (check.sh and start.sh say which). Delete that file, while

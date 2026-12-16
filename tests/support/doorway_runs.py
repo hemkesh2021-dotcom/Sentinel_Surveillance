@@ -55,10 +55,22 @@ class Scene:
         self._seen: list[tuple[int, int, int, list[float], str]] = []  # (from, until, track, box, status)
         self._stalls: list[tuple[int, int]] = []
         self._links: list[tuple[int, str]] = [(0, "connect")]
+        self._paths: list[tuple[int, list[tuple[int, float, float]], float, float, str]] = []
 
     def see(self, track: int, box: list[float], start_ms: int, end_ms: int, *, status: str = "confirmed") -> Scene:
         self._seen.append((start_ms, end_ms, track, box, status))
         return self
+
+    def path(self, track: int, points: list[tuple[int, float, float]], *, width: float = 0.08, height: float = 0.2,
+             status: str = "confirmed") -> Scene:
+        """One tracked person whose foot point (the bottom centre of their box) moves in straight lines between
+        ``points`` (ms, x, y): detected on every frame from the first point's time up to, not including, the last
+        point's. ``width`` and ``height`` are the box's."""
+        self._paths.append((track, sorted(points), width, height, status))
+        return self
+
+    def stand(self, track: int, x: float, y: float, start_ms: int, end_ms: int, **box: Any) -> Scene:
+        return self.path(track, [(start_ms, x, y), (end_ms, x, y)], **box)
 
     def stall(self, start_ms: int, end_ms: int) -> Scene:
         self._stalls.append((start_ms, end_ms))
@@ -87,6 +99,14 @@ class Scene:
                 continue  # the frame grid never shares an instant with a connect or disconnect
             persons = [{"track": track, "box": box, "status": status}
                        for start, end, track, box, status in self._seen if start <= at_ms < end]
+            for track, points, width, height, status in self._paths:
+                if not points[0][0] <= at_ms < points[-1][0]:
+                    continue
+                (t0, x0, y0), (t1, x1, y1) = next((a, b) for a, b in zip(points, points[1:]) if a[0] <= at_ms < b[0])
+                part = (at_ms - t0) / (t1 - t0)
+                x, y = x0 + (x1 - x0) * part, y0 + (y1 - y0) * part
+                persons.append({"track": track, "status": status,
+                                "box": [max(0.0, x - width / 2), max(0.0, y - height), min(1.0, x + width / 2), y]})
             events.append((at_ms, 1, {"at_ms": at_ms, "event": "frame", "persons": persons}))
         lines += [event for _, _, event in sorted(events, key=lambda item: (item[0], item[1]))]
         return Timeline.parse("\n".join(json.dumps(line) for line in lines), source=self.name)
@@ -104,6 +124,7 @@ class DoorwayRun:
     details: dict[str, dict[str, Any]] = field(default_factory=dict)  # incident -> its document (read_incident)
     alerts: int = 0
     snapshot: dict[str, Any] = field(default_factory=dict)
+    lines: dict[str, dict[str, int]] = field(default_factory=dict)  # each zone's threshold line: what it counted
 
     @property
     def cases(self) -> list[dict[str, Any]]:
@@ -182,6 +203,7 @@ def run_scene(scene: Scene | Timeline, work: Path, *, end_ms: int, zones: list[d
         run.evidence = [dict(zip(columns, row)) for row in connection.execute(
             f"SELECT {', '.join(columns)} FROM incident_evidence ORDER BY evidence_seq")]
         run.alerts = connection.execute("SELECT count(*) FROM outbox").fetchone()[0]
+        run.lines = core.zone_lines() if hasattr(core, "zone_lines") else {}
     finally:
         db.close()
     run.store = _read_store(db_path, presence, finished)

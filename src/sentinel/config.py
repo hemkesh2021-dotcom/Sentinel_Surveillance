@@ -308,6 +308,32 @@ class ScheduleConfig(_Section):
         return Schedule.parse(self.timezone, [(w.start, w.end) for w in self.windows])
 
 
+class LineConfig(_Section):
+    """A zone's optional threshold line (beta.2 doorway batch; ``rules.line``): a finite segment across the way in,
+    with one side named inside. It raises no alert and changes nothing the zone's rule counts: a confirmed crossing
+    says how a presence began or ended. ``dead_band`` is a PROPOSED starting value."""
+
+    # The segment's two ends [x, y], fractions of the whole picture as a zone's corners are.
+    a: Annotated[list[Fraction], Field(min_length=2, max_length=2)]
+    b: Annotated[list[Fraction], Field(min_length=2, max_length=2)]
+    # Which side is inside, as one looks along the line from a to b on the picture. Swapping it reverses the direction.
+    inside: Literal["left", "right"] = "left"
+    # A point within this distance of the line (in fractions of the picture) is on neither side.
+    dead_band: Annotated[float, Field(ge=0.0, le=0.2, allow_inf_nan=False)] = 0.01
+
+    @model_validator(mode="after")
+    def _long_enough(self) -> LineConfig:
+        length = ((self.a[0] - self.b[0]) ** 2 + (self.a[1] - self.b[1]) ** 2) ** 0.5
+        if length < LINE_MIN_LENGTH:
+            raise ValueError(f"the threshold line's two ends are closer than {LINE_MIN_LENGTH:g} of the picture")
+        if length <= 2 * self.dead_band:
+            raise ValueError("the threshold line is not longer than twice its dead band")
+        return self
+
+
+LINE_MIN_LENGTH = 0.02
+
+
 class ZoneConfig(_Section):
     """A zone rule over current person tracks (guide ch. 9). Starting values; calibrate on labelled replays (V2-07)."""
 
@@ -325,6 +351,9 @@ class ZoneConfig(_Section):
     severity: Literal["info", "warning", "critical"] = "warning"
     schedule: ScheduleConfig | None = None  # None: always active
     enabled: bool = True
+    # Beta.2 doorway batch: an optional threshold line (None: none, as every zone before it). A zone without one is
+    # written, and named by its revision, exactly as before the field existed (``dumped``, ``revision``).
+    line: LineConfig | None = None
 
     @field_validator("polygon")
     @classmethod
@@ -352,8 +381,15 @@ class ZoneConfig(_Section):
 
     @property
     def revision(self) -> str:
-        """Changes whenever any setting of this zone changes; recorded with its observations."""
-        return hashlib.sha256(self.model_dump_json().encode()).hexdigest()[:12]
+        """Changes whenever any setting of this zone changes; recorded with its observations. A zone without a
+        threshold line has the revision it had before lines existed: the line is part of it only when there is one."""
+        text = self.model_dump_json() if self.line is not None else self.model_dump_json(exclude={"line"})
+        return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+    def dumped(self) -> dict[str, Any]:
+        """This zone as it is written to the saved zones file: every field, and ``line`` only when there is one, so
+        that a list without lines is the file an earlier build wrote and reads."""
+        return self.model_dump(mode="json") if self.line is not None else self.model_dump(mode="json", exclude={"line"})
 
 
 class IncidentsConfig(_Section):
@@ -577,7 +613,7 @@ SAVED_ZONES_SCHEMA = "sentinel-zones/1"
 SAVED_ZONES_MAX_BYTES = 262144  # sixteen zones of thirty-two corners are well under a tenth of it
 MAX_ZONES = 16
 ZONE_DECIMALS = 4  # a corner set from the page is kept to 1/10000 of the picture (finer than a pixel of it)
-_ZONE_ENTRY_KEYS = frozenset({"zone_id", "from", "polygon", "enabled"})
+_ZONE_ENTRY_KEYS = frozenset({"zone_id", "from", "polygon", "enabled", "line"})
 ZONE_NAME = r"[A-Za-z0-9][A-Za-z0-9._-]{0,31}"  # ZoneId, as one expression (the page's script has the same)
 SAVED_UTC = r"(?:19[7-9]|2[0-9][0-9])[0-9]-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z"
 ZONE_NAME_RULE = "a zone's name is 1 to 32 letters, digits, dots, hyphens or underscores, beginning with a letter or digit"
@@ -727,6 +763,25 @@ def _corner(value: object) -> float:
     return round(float(value), ZONE_DECIMALS) + 0.0  # (+ 0.0: never a negative zero)
 
 
+def _line_entry(given: object, kept: LineConfig | None) -> dict[str, Any] | None:
+    """The editor's threshold line for one zone: None (no line), or {"a": [x, y], "b": [x, y], "inside": "left" or
+    "right"}; its ends are kept to ZONE_DECIMALS decimals, and its dead band is the saved line's (the page does not
+    set it), or the default for a new one."""
+    if given is None:
+        return None
+    if (not isinstance(given, dict) or set(given) != {"a", "b", "inside"} or given["inside"] not in ("left", "right")
+            or not all(isinstance(given[end], list) and len(given[end]) == 2 for end in ("a", "b"))):
+        raise ZonesProblem("a threshold line is its two ends, each [x, y], and which side is inside (left or right)")
+    try:
+        ends = {end: [_corner(given[end][0]), _corner(given[end][1])] for end in ("a", "b")}
+    except ZonesProblem:
+        raise ZonesProblem("a threshold line's end is two numbers, each a fraction of the picture from 0 to 1") from None
+    if kept is not None and given["a"] == kept.a and given["b"] == kept.b:
+        ends = {"a": list(kept.a), "b": list(kept.b)}  # the saved ends themselves, sent back: untouched (never rounded)
+    return {**ends, "inside": given["inside"],
+            "dead_band": kept.dead_band if kept is not None else LineConfig.model_fields["dead_band"].default}
+
+
 def compose_zones(base: Sequence[ZoneConfig], entries: object) -> list[ZoneConfig]:
     """The list of zones the dashboard's editor asks for, made from the list in force (``base``).
 
@@ -770,16 +825,22 @@ def compose_zones(base: Sequence[ZoneConfig], entries: object) -> list[ZoneConfi
                 polygon = None  # the saved corners themselves, sent back: untouched (never rounded)
         if "enabled" in entry and not isinstance(entry["enabled"], bool):
             raise ZonesProblem(f"{where}: enabled is true or false")
+        line: dict[str, Any] = {}
+        if "line" in entry:  # beta.2 doorway batch: the threshold line, given whole, or null to take it away
+            try:
+                line = {"line": _line_entry(entry["line"], None if origin is None else current[origin].line)}
+            except ZonesProblem as exc:
+                raise ZonesProblem(f"{where}: {exc.reason}") from None
         if origin is None:
             if polygon is None:
                 raise ZonesProblem(f"{where}: a new zone needs its corners")
             composed.append({"zone_id": entry["zone_id"], "rule": "restricted", "polygon": polygon,
-                             "enabled": entry.get("enabled", True)})
+                             "enabled": entry.get("enabled", True), **({} if line.get("line") is None else line)})
             continue
         taken.add(origin)
         kept = current[origin]
         changed = {"zone_id": entry["zone_id"], **({} if polygon is None else {"polygon": polygon}),
-                   **({"enabled": entry["enabled"]} if "enabled" in entry else {})}
+                   **({"enabled": entry["enabled"]} if "enabled" in entry else {}), **line}
         dumped = kept.model_dump(mode="json")
         if all(dumped[key] == value for key, value in changed.items()):
             composed.append(kept)  # untouched: the very same zone
@@ -859,7 +920,7 @@ def save_zones(path: str | os.PathLike[str], base: str, entries: object, *, save
             if digest == base:
                 return {"state": "unchanged", "zones": composed, "base": digest}
             document = {"schema": SAVED_ZONES_SCHEMA, "saved_utc": saved_utc,
-                        "zones": [zone.model_dump(mode="json") for zone in composed]}
+                        "zones": [zone.dumped() for zone in composed]}
             data = (json.dumps(document, indent=1, allow_nan=False) + "\n").encode("utf-8")
             if zones_digest(parse_saved_zones(data, file).zones) != digest:  # the next launch's own reader
                 raise ZonesProblem("the zones could not be written as they would be read", device=True)

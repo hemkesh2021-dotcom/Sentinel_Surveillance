@@ -806,6 +806,31 @@ for _component in ("status_page", "zone_overlay", "framing"):
         _old_reason + ". Also, for the editor's fine adjustment: every live picture and its marks state the "
         "camera's own picture size in source pixels, and the comparison says which samples lie inside each zone of "
         "a draft", _old_tests)
+# Beta.2 doorway batch, item 5: a zone's optional threshold line.
+_LINE = (
+    "beta.2 doorway batch: a zone may have a threshold line, a finite segment across the way in with one side "
+    "named inside (optional; a zone without one is named by the same revision and written to the saved zones file "
+    "exactly as before). A crossing is confirmed only for one confirmed track detected beyond the line's dead band on "
+    "both sides, on every frame in between, without a jump or another person's box over it, whose path met the "
+    "segment; anything else that puts a track on the other side is counted as not confirmed, with why. A confirmed "
+    "inward crossing is how a presence began and a confirmed outward one how it ended (written into the "
+    "observations' reasons); the line raises no alert, opens no case and changes no observation or ID")
+_LINE_TEST = ("synthetic scenes on a fake clock only (both directions, jitter, hovering, past an end, a lost and a "
+              "tentative track, a jump, an overlap, two people, a reconnect, a scene that shifts), and the editor in "
+              "headless Chromium. No run with a camera has used it")
+for _name in ("rules/zones.py", "config.py", "incidents/entries.py", "status_page.py", "runtime.py", "demo_runtime.py",
+              "zone_overlay.py", "cli.py", "web/dashboard.js", "web/dashboard.css"):
+    _filename = "src/sentinel/" + _name
+    _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_filename]
+    CHANGED_SINCE_ACCEPTED[_filename] = (
+        _old_reason + ". Also " + _LINE,
+        # (two files' statements of what they were run with are kept word for word: they already say this kind of test)
+        _old_tests if _name in ("incidents/entries.py", "cli.py") else _old_tests + ". " + _LINE_TEST)
+CHANGED_SINCE_ACCEPTED["src/sentinel/rules/line.py"] = (
+    "a new file (beta.2 doorway batch): the threshold line's geometry and its state for each current track (armed on "
+    "a side beyond the dead band, the path's meeting with the segment, and why the evidence of one measured track "
+    "lapsed). " + _LINE[0].upper() + _LINE[1:], _LINE_TEST)
+PACKAGE_FILES_CHANGED["templates/live.yaml"] += ". Also a commented example of a zone's optional threshold line"
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]

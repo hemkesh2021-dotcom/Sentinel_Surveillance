@@ -561,7 +561,7 @@ def _stated(zone: str | None, began_ms: int | None, text: str) -> Stated:
             text, began = text[:at], label
             break
     dwell = _dwell_ms(text)
-    if "then left" in text:
+    if "then left" in text:  # (also "then left across the line")
         return Stated(zone, began_ms, dwell, LEFT, began)
     if "at the last report" in text:  # a presence the rule still holds: in the zone, or just measured outside it
         return Stated(zone, began_ms, dwell, "present", began)

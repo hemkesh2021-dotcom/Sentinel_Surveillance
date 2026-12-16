@@ -971,9 +971,27 @@
         }
         if (!NAME.test(item.dataset.zone || "") || !Array.isArray(polygon) || polygon.length < 3 || polygon.length > 32
             || !polygon.every(point)) continue;
-        zones.push({zone: item.dataset.zone, enabled: item.dataset.enabled === "1", polygon});
+        zones.push({zone: item.dataset.zone, enabled: item.dataset.enabled === "1", polygon,
+                    line: lineOf(item.dataset.line)});
       }
       return zones;
+    }
+
+    // A zone's threshold line as the device gives it (beta.2 doorway batch): its two ends, and where the words
+    // "inside" and "outside" are written beside it. Which side is which is the device's: this script places the words.
+    function lineOf(value) {
+      let line = value;
+      if (typeof value === "string") {
+        try {
+          line = JSON.parse(value);
+        } catch (error) {
+          return null;
+        }
+      }
+      if (!line || typeof line !== "object" || !point(line.a) || !point(line.b)) return null;
+      return {a: line.a, b: line.b, inside: line.inside === "right" ? "right" : "left",
+              insideAt: point(line.inside_at) ? line.inside_at : null,
+              outsideAt: point(line.outside_at) ? line.outside_at : null};
     }
 
     function number(value) {
@@ -1066,6 +1084,20 @@
         const name = z.draft ? `${zone.name} (draft)` : zone.zone;
         label.textContent = zone.enabled ? name : `${name} (disabled)`;
         labels.push(label);
+        if (zone.line) {  // its threshold line, with the device's words on its two sides
+          const [a, b] = [zone.line.a, zone.line.b];
+          nodes.push(...cased("line", {class: z.draft ? "zone-line zone-draft" : "zone-line",
+                                       "data-zone": z.draft ? zone.name : zone.zone, "data-inside": zone.line.inside,
+                                       x1: a[0] * width, y1: a[1] * height, x2: b[0] * width, y2: b[1] * height}));
+          for (const [at, word] of [[zone.line.insideAt, "inside"], [zone.line.outsideAt, "outside"]]) {
+            if (!at) continue;
+            const side = svg("text", {class: `zone-side zone-side-${word}`, "data-zone": z.draft ? zone.name : zone.zone,
+                                      "data-x": at[0], "data-y": at[1], x: at[0] * width, y: at[1] * height,
+                                      "text-anchor": "middle", "dominant-baseline": "middle"});
+            side.textContent = word;
+            labels.push(side);
+          }
+        }
       }
       // the editor's recent measured foot points (beta.2 doorway batch): dots placed by the device's own numbers; which
       // of them lie in the selected draft zone is the device's verdict too (this script tests no geometry)
@@ -1113,6 +1145,7 @@
       // a name stays inside the picture, and names that would start at the same place stand under one another
       const taken = new Map();
       for (const label of labels) {
+        if (label.classList.contains("zone-side")) continue;  // a line's words stay where the device put them
         const over = Number(label.getAttribute("x")) + label.getComputedTextLength() - (width - 3);
         if (over > 0) label.setAttribute("x", Math.max(3, Number(label.getAttribute("x")) - over));
         const place = `${Math.round(Number(label.getAttribute("x")))},${Math.round(Number(label.getAttribute("y")))}`;
@@ -1318,8 +1351,13 @@
     const fraction4 = (value) => Math.round(Math.min(1, Math.max(0, value)) * 10000) / 10000;
     const same = (a, b) => a.length === b.length && a.every((corner, i) => corner[0] === b[i][0] && corner[1] === b[i][1]);
     const copy = (polygon) => polygon.map((corner) => [corner[0], corner[1]]);
+    // a zone's threshold line in the draft: its two ends and which side is inside (null: none)
+    const lineOfDraft = (line) => (line && typeof line === "object" && point(line.a) && point(line.b)
+      ? {a: [line.a[0], line.a[1]], b: [line.b[0], line.b[1]], inside: line.inside === "right" ? "right" : "left"} : null);
+    const sameLine = (a, b) => (a === null || b === null ? a === b
+      : a.inside === b.inside && a.a[0] === b.a[0] && a.a[1] === b.a[1] && a.b[0] === b.b[0] && a.b[1] === b.b[1]);
     const changed = (zone) => !zone.from || zone.name !== zone.was.name || zone.enabled !== zone.was.enabled
-      || !same(zone.polygon, zone.was.polygon);
+      || !same(zone.polygon, zone.was.polygon) || !sameLine(zone.line || null, zone.was.line || null);
     const dirty = () => e.zones.some(changed);
     const current = () => (e.selected >= 0 ? e.zones[e.selected] : null);
 
@@ -1371,6 +1409,87 @@
       bump();
     }
 
+    // ------------------------------------------------ the zone's threshold line (beta.2 doorway batch)
+
+    // The draft's line as the picture shows it: its ends are the draft's own; the words on its sides are placed
+    // where the device says (its answer for the draft as it is now), and are left out until it has said.
+    function shownLine(zone, index) {
+      if (!zone.line) return null;
+      const said = e.cal && e.cal.n === e.n && e.cal.lineSides ? e.cal.lineSides[index] : null;
+      const fits = said && said.a[0] === zone.line.a[0] && said.a[1] === zone.line.a[1] && said.b[0] === zone.line.b[0]
+        && said.b[1] === zone.line.b[1] && said.inside === zone.line.inside;
+      return {a: zone.line.a, b: zone.line.b, inside: zone.line.inside, insideAt: fits ? said.insideAt : null,
+              outsideAt: fits ? said.outsideAt : null};
+    }
+
+    function renderLine() {
+      const zone = current();
+      const line = zone ? zone.line : null;
+      $("zone-line-edit").hidden = !zone;
+      $("zone-line-add").hidden = Boolean(line);
+      $("zone-line-swap").hidden = !line;
+      $("zone-line-remove").hidden = !line;
+      const text = !zone ? "" : !line ? "This zone has no threshold line."
+        : `Line from A (${line.a[0]}, ${line.a[1]}) to B (${line.b[0]}, ${line.b[1]}); inside is to the ${line.inside} `
+          + "of that direction on the picture. The picture shows the words inside and outside as the device places them.";
+      const said = $("zone-line-what");
+      if (said.textContent !== text) said.textContent = text;
+    }
+
+    function moveEnd(end, x, y) {
+      const zone = current();
+      if (!zone || !zone.line) return;
+      const [ox, oy] = zone.line[end];
+      const moved = [x === ox ? ox : fraction4(x), y === oy ? oy : fraction4(y)];
+      if (moved[0] === ox && moved[1] === oy) return;
+      zone.line[end] = moved;
+      bump();
+    }
+
+    function nudgeEnd(end, dx, dy, steps) {
+      const zone = current();
+      if (!zone || !zone.line) return;
+      const size = zoneLayer.sourceSize();
+      const [x, y] = zone.line[end];
+      if (!size) moveEnd(end, x + dx * steps * STEP, y + dy * steps * STEP);
+      else moveEnd(end, dx ? onGrid(x, dx * steps, size[0]) : x, dy ? onGrid(y, dy * steps, size[1]) : y);
+    }
+
+    // One end of the line, to take hold of: dragged by a pointer or a finger, moved by the arrow keys in pixels of
+    // the camera's own picture.
+    function lineHandle(end) {
+      const button = el("button", {type: "button", class: "zone-handle zone-line-handle", "data-end": end});
+      button.append(el("span", {"aria-hidden": "true"}, [end.toUpperCase()]));
+      const finish = (event, keep) => {
+        if (!e.drag || e.drag.end !== end || e.drag.pointer !== event.pointerId) return;
+        if (!keep && current() && current().line) current().line[end] = e.drag.start;
+        e.drag = null;
+        bump();
+      };
+      button.addEventListener("pointerdown", (event) => {
+        if ((event.button !== 0 && event.pointerType === "mouse") || e.drag || !current() || !current().line) return;
+        event.preventDefault();
+        button.focus();
+        capture(button, event);
+        e.drag = {end, start: [...current().line[end]], pointer: event.pointerId};
+      });
+      button.addEventListener("pointermove", (event) => {
+        if (!e.drag || e.drag.end !== end || e.drag.pointer !== event.pointerId) return;
+        if (released(event)) finish(event, true);
+        else moveEnd(end, ...at(event));
+      });
+      button.addEventListener("pointerup", (event) => finish(event, true));
+      button.addEventListener("pointercancel", (event) => finish(event, false));
+      button.addEventListener("lostpointercapture", (event) => finish(event, true));
+      button.addEventListener("keydown", (event) => {
+        const by = {ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1]}[event.key];
+        if (!by) return;
+        event.preventDefault();
+        nudgeEnd(end, by[0], by[1], stepsOf(event));
+      });
+      return button;
+    }
+
     function renderPrecise() {
       const zone = current();
       const has = Boolean(zone && zone.polygon.length && !e.drawing);
@@ -1397,7 +1516,7 @@
       }
       for (const id of ["zone-corner-prev", "zone-corner-next"]) $(id).disabled = !has || whole;
       if (e.handles) {
-        for (const button of e.handles.querySelectorAll("button.zone-handle")) {
+        for (const button of e.handles.querySelectorAll("button.zone-handle[data-corner]")) {
           button.dataset.active = has && Number(button.dataset.corner) === e.corner ? "1" : "0";
         }
       }
@@ -1521,8 +1640,14 @@
       if (active.includes(null) || (drafted && drafted.includes(null))) return null;
       const frame = doc.frame && Number.isSafeInteger(doc.frame.width) && Number.isSafeInteger(doc.frame.height)
         ? [doc.frame.width, doc.frame.height] : null;
+      const side = (line) => {
+        if (!line || !point(line.a) || !point(line.b) || !point(line.inside_at) || !point(line.outside_at)) return null;
+        return {a: line.a, b: line.b, inside: line.inside === "right" ? "right" : "left", insideAt: line.inside_at,
+                outsideAt: line.outside_at};
+      };
+      const lineSides = Array.isArray(doc.line_sides) && doc.line_sides.length <= MOST ? doc.line_sides.map(side) : null;
       return {n: doc.draft.n, problem: typeof doc.draft.problem === "string" ? doc.draft.problem.slice(0, 400) : "",
-              dots, active, drafted, frame, state: typeof doc.state === "string" ? doc.state : "",
+              dots, active, drafted, frame, lineSides, state: typeof doc.state === "string" ? doc.state : "",
               lines: doc.lines.filter((line) => typeof line === "string").map((line) => line.slice(0, 700))};
     }
 
@@ -1616,8 +1741,10 @@
       for (const zone of zones) {
         if (!zone || !NAME.test(zone.zone_id || "") || !Array.isArray(zone.polygon) || zone.polygon.length < 3
             || zone.polygon.length > 32 || !zone.polygon.every(point)) return false;
+        const line = lineOfDraft(zone.line);
         list.push({from: zone.zone_id, name: zone.zone_id, enabled: zone.enabled === true, polygon: copy(zone.polygon),
-                   was: {name: zone.zone_id, enabled: zone.enabled === true, polygon: copy(zone.polygon)}});
+                   line, was: {name: zone.zone_id, enabled: zone.enabled === true, polygon: copy(zone.polygon),
+                               line: line ? {a: [...line.a], b: [...line.b], inside: line.inside} : null}});
       }
       e.base = base;
       e.zones = list;
@@ -1648,6 +1775,9 @@
         zone_id: named ? zone.name : `z${index}`, from: zone.from,
         ...(!zone.from || !same(zone.polygon, zone.was.polygon) ? {polygon: zone.polygon} : {}),
         ...(!zone.from || zone.enabled !== zone.was.enabled ? {enabled: zone.enabled} : {}),
+        // its threshold line, whole, only when it was changed (null: taken away); a new zone's only when it has one
+        ...((zone.from && !sameLine(zone.line || null, zone.was.line || null)) || (!zone.from && zone.line)
+          ? {line: zone.line ? {a: zone.line.a, b: zone.line.b, inside: zone.line.inside} : null} : {}),
       }));
     }
 
@@ -1691,6 +1821,7 @@
       }));
       if (held && e.selected >= 0) $(`zone-pick-${e.selected}`).focus();
       $("zone-fields").hidden = !zone;
+      renderLine();
       if (!zone) {
         renderPrecise();
         return;
@@ -1907,11 +2038,20 @@
       e.handles.classList.toggle("drawing", e.drawing);
       const zone = current();
       const count = zone && !e.drawing ? zone.polygon.length : 0;
-      const key = `${e.selected}:${count}`;
+      const lined = Boolean(count && zone.line);
+      const key = `${e.selected}:${count}:${lined ? "line" : ""}`;
       if (e.handles.dataset.for !== key) {  // never rebuilt during a drag: the pointer's capture and focus stay
         e.handles.dataset.for = key;
-        // the zone's shape first (to move it whole), its corners over it
-        e.handles.replaceChildren(...(count ? [grab()] : []), ...Array.from({length: count}, (_, index) => handle(index)));
+        // the zone's shape first (to move it whole), its corners over it, then the two ends of its line
+        e.handles.replaceChildren(...(count ? [grab()] : []), ...Array.from({length: count}, (_, index) => handle(index)),
+                                  ...(lined ? [lineHandle("a"), lineHandle("b")] : []));
+      }
+      for (const button of e.handles.querySelectorAll("button.zone-line-handle")) {
+        const [x, y] = zone.line[button.dataset.end];
+        button.style.left = `${x * 100}%`;
+        button.style.top = `${y * 100}%`;
+        const label = `${zone.name || "zone"} threshold line, end ${button.dataset.end.toUpperCase()}, x ${x}, y ${y}`;
+        if (button.getAttribute("aria-label") !== label) button.setAttribute("aria-label", label);
       }
       const shape = e.handles.querySelector(".zone-grab-shape");
       if (shape) {
@@ -1919,7 +2059,7 @@
         const label = `Move ${zone.name || "zone"} as a whole: drag it, or use the arrow keys`;
         if (shape.getAttribute("aria-label") !== label) shape.setAttribute("aria-label", label);
       }
-      for (const button of e.handles.querySelectorAll("button.zone-handle")) {
+      for (const button of e.handles.querySelectorAll("button.zone-handle[data-corner]")) {
         const [x, y] = zone.polygon[Number(button.dataset.corner)];
         button.style.left = `${x * 100}%`;
         button.style.top = `${y * 100}%`;
@@ -1936,7 +2076,8 @@
       event.preventDefault();
       capture(e.handles, event);
       const [x, y] = at(event);
-      e.zones.push({from: null, name: freeName("zone"), enabled: true, polygon: [[x, y], [x, y], [x, y], [x, y]], was: null});
+      e.zones.push({from: null, name: freeName("zone"), enabled: true, polygon: [[x, y], [x, y], [x, y], [x, y]],
+                    line: null, was: null});
       e.selected = e.zones.length - 1;
       e.drag = {box: [x, y], pointer: event.pointerId};
       bump();
@@ -1976,7 +2117,7 @@
 
     function add(polygon, stem, said) {
       if (e.zones.length >= MOST) return;
-      e.zones.push({from: null, name: freeName(stem), enabled: true, polygon, was: null});
+      e.zones.push({from: null, name: freeName(stem), enabled: true, polygon, line: null, was: null});
       e.selected = e.zones.length - 1;
       e.drawing = false;
       tell(said);
@@ -2005,7 +2146,8 @@
       zoneLayer.setDraft({n: () => e.n, placed, dirty, samples,
                           zones: () => e.zones.map((zone, index) => ({zone: `z${index}`, name: zone.name || "(no name)",
                                                                        enabled: zone.enabled, polygon: zone.polygon,
-                                                                       selected: index === e.selected})),
+                                                                       selected: index === e.selected,
+                                                                       line: shownLine(zone, index)})),
                           header: () => {
                             const text = JSON.stringify({n: e.n, zones: entries(false)});
                             return text.length <= 9000 ? text : null;
@@ -2059,11 +2201,13 @@
       e.sending = false;
       const next = doc && doc.next;
       const why = typeof doc.reason === "string" ? doc.reason.slice(0, 400) : "";
-      const sent = {base: e.base, zones: e.zones.map((zone) => ({name: zone.name, enabled: zone.enabled, polygon: copy(zone.polygon)}))};
+      const sent = {base: e.base, zones: e.zones.map((zone) => ({name: zone.name, enabled: zone.enabled, polygon: copy(zone.polygon),
+                                                                  line: zone.line || null}))};
       // the list the device now holds is this draft: its own save (also one whose answer was lost on the way)
       const mine = (list) => Array.isArray(list) && list.length === sent.zones.length && list.every((zone, index) => zone
         && zone.zone_id === sent.zones[index].name && zone.enabled === sent.zones[index].enabled
-        && Array.isArray(zone.polygon) && zone.polygon.every(point) && same(zone.polygon, sent.zones[index].polygon));
+        && Array.isArray(zone.polygon) && zone.polygon.every(point) && same(zone.polygon, sent.zones[index].polygon)
+        && sameLine(lineOfDraft(zone.line), sent.zones[index].line));
       const done = () => {
         const on = e.zones.filter((zone) => zone.enabled).map((zone) => zone.name);
         e.last = {before: sent.base, base: next.base, zones: next.zones};  // until the page's own list has it too
@@ -2167,7 +2311,8 @@
     $("zone-undo").addEventListener("click", () => {
       const zone = current();
       if (!zone || !zone.from) return;
-      Object.assign(zone, {name: zone.was.name, enabled: zone.was.enabled, polygon: copy(zone.was.polygon)});
+      Object.assign(zone, {name: zone.was.name, enabled: zone.was.enabled, polygon: copy(zone.was.polygon),
+                           line: lineOfDraft(zone.was.line)});
       $("zone-corner-list").dataset.for = "";
       tell("This zone is again as it is saved.");
       bump();
@@ -2180,6 +2325,29 @@
       tell("The new zone was removed from the draft.");
       bump();
       (e.selected >= 0 ? $(`zone-pick-${e.selected}`) : $("zone-draw")).focus();
+    });
+    // the threshold line: added along the zone's first side, its inside to the left until swapped; taken away
+    $("zone-line-add").addEventListener("click", () => {
+      const zone = current();
+      if (!zone || zone.line || zone.polygon.length < 2) return;
+      zone.line = {a: [...zone.polygon[0]], b: [...zone.polygon[1]], inside: "left"};
+      tell("A threshold line was added along the zone's first side. Drag its ends A and B across the way in, and check "
+           + "the words on the picture: Swap inside and outside if the zone's side does not read inside.");
+      bump();
+    });
+    $("zone-line-swap").addEventListener("click", () => {
+      const zone = current();
+      if (!zone || !zone.line) return;
+      zone.line.inside = zone.line.inside === "left" ? "right" : "left";
+      tell("Inside and outside were swapped: a crossing that counted as inward now counts as outward.");
+      bump();
+    });
+    $("zone-line-remove").addEventListener("click", () => {
+      const zone = current();
+      if (!zone || !zone.line) return;
+      zone.line = null;
+      tell("The threshold line was removed from this zone in the draft: the zone itself is as it was.");
+      bump();
     });
     // fine adjustment: the arrow buttons, which corner they are about, and what they move
     for (const button of panel.querySelectorAll("[data-nudge]")) {

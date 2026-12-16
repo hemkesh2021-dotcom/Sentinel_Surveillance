@@ -350,6 +350,21 @@ html[data-focus=live] .live .frame img, html[data-focus=live] .live .frame canva
 .zone-sample[data-in="1"] { fill: #00dc6e; fill-opacity: .95; }
 .zone-sample[data-clipped="1"] { stroke: #ff5a4f; stroke-opacity: 1; stroke-width: 1.5; }
 .zone-handle[data-active="1"]::after { box-shadow: 0 0 0 2px #000, 0 0 0 4px #fff; }
+/* a zone's threshold line: drawn over the picture with the device's words on its two sides; in the editor, its two
+   ends are handles marked A and B */
+.zone-line { fill: none; stroke: #ff9d2e; stroke-width: 2.5; stroke-linecap: round; }
+.zone-line.zone-draft { stroke: #ffb866; stroke-dasharray: 8 4; }
+.zone-side { font: 700 12px/1 system-ui, sans-serif; fill: #ff9d2e; stroke: #000; stroke-width: 3px; paint-order: stroke; }
+.zone-side-inside { fill: #00dc6e; }
+.zone-line-handle::after { left: 11px; top: 11px; width: 18px; height: 18px; border-radius: 4px; background: #ff9d2e; }
+.zone-line-handle span { position: absolute; z-index: 1; left: 0; top: 0; width: 44px; height: 44px; display: grid;
+  place-items: center; font: 700 11px/1 system-ui, sans-serif; color: #000; pointer-events: none; }
+.zone-line-edit { display: grid; gap: 6px; margin: 0; padding: 8px 12px; border: 1px solid var(--line);
+  border-radius: var(--radius-s); }
+.zone-line-edit legend { padding: 0 6px; color: var(--muted); font-size: .86rem; }
+.zone-line-edit[hidden] { display: none; }
+.zone-line-said { font-size: .8rem; overflow-wrap: anywhere; }
+#zone-line-what { min-height: 2.9em; }
 @media (max-width: 560px) { .zone-precise { grid-template-columns: minmax(0, 1fr); } }
 .zones h3 { display: flex; align-items: center; gap: 8px; margin: 14px 0 6px; font-size: 1rem; }
 .zone-next { display: grid; gap: 3px; padding: 9px 12px; border-radius: var(--radius-s); border: 1px dashed var(--border); }

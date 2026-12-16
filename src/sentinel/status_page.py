@@ -182,7 +182,7 @@ from .config import (
     zones_folder_problem,
 )
 from .config import save_zones
-from .zone_overlay import frame_token, marks_of_held
+from .zone_overlay import frame_token, line_shown, marks_of_held
 from .zone_overlay import saved as saved_zones
 from .chat_evidence import guide_answer, recorded_answer
 from .scene.chat import ADVISORY, CHAT_MAX_BODY, CHAT_MAX_QUESTION, ChatRequestError, parse_chat_request
@@ -2255,8 +2255,34 @@ def zones_next_document(view: Mapping[str, Any]) -> dict[str, Any]:
             "zones": saved_zones(view["zones"])}
 
 
-def _zone_row(zone: Mapping[str, Any]) -> str:
-    """One configured zone as it is saved; its polygon and tested point are also data, for the page's own drawing."""
+LINE_UNCONFIRMED = {  # why a change of side at a threshold line was not a confirmed crossing (rules.line)
+    "gap": "detections too far apart", "unmeasured": "a frame without a detection of the track",
+    "tentative": "a detection that was not confirmed", "jump": "a jump of the box",
+    "overlap": "another person's box over it", "endpoint": "around an end of the line"}
+
+
+def _line_text(line: Mapping[str, Any], counts: Mapping[str, Any] | None) -> str:
+    """A zone's threshold line in words: where it runs, which side is inside, and what it counted in this run, as
+    of the runtime's last report (``rules.line``)."""
+    (ax, ay), (bx, by) = line.get("a") or (None, None), line.get("b") or (None, None)
+    said = (f"threshold line from ({ax!r}, {ay!r}) to ({bx!r}, {by!r}), inside to the {line.get('inside')} of that "
+            f"direction (dead band {line.get('dead_band')!r})")
+    if not isinstance(counts, Mapping):
+        return said
+    unconfirmed = [(why, counts.get(f"unconfirmed_{why}") or 0) for why in LINE_UNCONFIRMED]
+    not_confirmed = sum(count for _, count in unconfirmed)
+    said += (f": {counts.get('crossed_in') or 0} confirmed inward and {counts.get('crossed_out') or 0} outward "
+             f"crossing{'s' if (counts.get('crossed_in') or 0) + (counts.get('crossed_out') or 0) != 1 else ''} in this "
+             "run, as of the last report")
+    if not_confirmed:
+        said += (f"; {not_confirmed} change{'' if not_confirmed == 1 else 's'} of side not confirmed ("
+                 + ", ".join(f"{count}: {LINE_UNCONFIRMED[why]}" for why, count in unconfirmed if count) + ")")
+    return said
+
+
+def _zone_row(zone: Mapping[str, Any], counts: Mapping[str, Any] | None = None) -> str:
+    """One configured zone as it is saved; its polygon and tested point are also data, for the page's own drawing.
+    ``counts``: what its threshold line counted in this run, when it has one."""
     polygon = zone.get("polygon") or []
     corners = " ".join(f"({x!r}, {y!r})" for x, y in polygon)
     # D71: green only while the page is current; once it is not, the zone "was active" (the run may have ended)
@@ -2268,11 +2294,14 @@ def _zone_row(zone: Mapping[str, Any]) -> str:
              f"tests {ZONE_POINTS.get(zone.get('anchor'), zone.get('anchor'))}",
              "only during its schedule" if zone.get("scheduled") else None,
              f"revision {zone.get('revision')}"]
+    line = zone.get("line") if isinstance(zone.get("line"), Mapping) else None
+    line_data = "" if line is None else f' data-line="{_e(json.dumps(line))}"'
+    line_said = "" if line is None else f"<span class=zone-line-said>{_e(_line_text(line, counts))}</span>"
     return (f'<li class=zone data-key="zone-{_e(zone.get("zone_id"))}" data-zone="{_e(zone.get("zone_id"))}" '
             f'data-enabled="{1 if zone.get("enabled") else 0}" data-anchor="{_e(zone.get("anchor"))}" '
-            f'data-polygon="{_e(json.dumps(polygon))}"><span class=zone-name><strong>{_e(zone.get("zone_id"))}</strong>'
+            f'data-polygon="{_e(json.dumps(polygon))}"{line_data}><span class=zone-name><strong>{_e(zone.get("zone_id"))}</strong>'
             f"{state}</span><span class=muted>{_e(' · '.join(str(fact) for fact in facts if fact))}</span>"
-            f"<span class='mono zone-corners'>corners (x, y): {_e(corners)}</span></li>")
+            f"<span class='mono zone-corners'>corners (x, y): {_e(corners)}</span>{line_said}</li>")
 
 
 def _zones(view: Mapping[str, Any] | None, live: Mapping[str, Any], preview: Mapping[str, Any] | None) -> str:
@@ -2304,7 +2333,8 @@ def _zones(view: Mapping[str, Any] | None, live: Mapping[str, Any], preview: Map
         lead = (_e(f"{enabled} alert zone{'' if enabled == 1 else 's'} active in this run"
                    + (f"; {len(zones) - enabled} disabled." if len(zones) > enabled else "."))
                 + ("" if live.get("occupancy") in ("occupied", "empty") else f" {tracking}"))
-    rows = "".join(_zone_row(zone) for zone in zones)
+    lines = view.get("lines") if isinstance(view.get("lines"), Mapping) else {}
+    rows = "".join(_zone_row(zone, lines.get(zone.get("zone_id"))) for zone in zones)
     show = f" <span class=js-only>{_e(ZONES_SHOW)}</span>" if (preview or {}).get("enabled") else ""
     return (f"{head}<p class=zone-lead data-zones={len(zones)} data-enabled={enabled}>{lead}</p>"
             + (f"<ul class=zone-list>{rows}</ul>" if rows else "")
@@ -2369,10 +2399,12 @@ def _zones_next(view: Mapping[str, Any] | None) -> str:
         state = _badge("off", "Next launch: enabled" if zone.get("enabled") else "Next launch: disabled",
                        glyph="clock" if zone.get("enabled") else None)
         corners = " ".join(f"({x!r}, {y!r})" for x, y in zone.get("polygon") or [])
+        line = (f"<span class=zone-line-said>{_e(_line_text(zone['line'], None))}</span>"
+                if isinstance(zone.get("line"), Mapping) else "")
         rows += (f'<li class=zone-next data-key="next-{_e(zone.get("zone_id"))}"><span class=zone-name><strong>'
                  f"{_e(zone.get('zone_id'))}</strong>{state}<span class=muted>{_e(change)} · revision "
                  f"{_e(zone.get('revision'))}</span></span><span class='mono zone-corners'>corners (x, y): "
-                 f"{_e(corners)}</span></li>")
+                 f"{_e(corners)}</span>{line}</li>")
     if following.get("differs"):
         enabled = sum(1 for zone in zones if zone.get("enabled"))
         lead = (f"<p class=zone-lead>{_e(f'{len(zones)} zone' + ('' if len(zones) == 1 else 's'))} saved for the next "
@@ -2386,7 +2418,9 @@ def _zones_next(view: Mapping[str, Any] | None) -> str:
         how = _e(f"Zones cannot be saved from this page: {following.get('folder')}.")
     else:
         how = _e(ZONE_EDITOR_OFF.get(editor, ZONE_EDITOR_OFF["problem"]))
-    draft = [{key: zone.get(key) for key in ("zone_id", "enabled", "anchor", "polygon")} for zone in zones]
+    draft = [{key: zone.get(key) for key in ("zone_id", "enabled", "anchor", "polygon")}
+             | ({"line": {key: zone["line"].get(key) for key in ("a", "b", "inside")}}
+                if isinstance(zone.get("line"), Mapping) else {}) for zone in zones]
     return (f"{head}{lead}{source}<p class=note>{how}</p>"
             f'<div id=zone-draft-source hidden data-editor="{_e(editor)}" data-base="{_e(following.get("base"))}" '
             f'data-zones="{_e(json.dumps(draft))}"></div>')
@@ -2405,6 +2439,11 @@ def _zone_editor() -> str:
 <div class=field><input id=zone-name type=text maxlength=32 autocomplete=off spellcheck=false></div>
 <label class=zone-enabled><input type=checkbox id=zone-enabled> Enabled from the next launch</label>
 <fieldset class=zone-corners-edit><legend id=zone-corners-legend>Corners, as fractions of the picture (x to the right, y downwards)</legend><div id=zone-corner-list></div></fieldset>
+<fieldset class=zone-line-edit id=zone-line-edit><legend>Threshold line (optional): which way a person crossed</legend>
+<p class=note id=zone-line-what>This zone has no threshold line.</p>
+<div class=row><button type=button class=ghost id=zone-line-add>Add a line</button><button type=button class=ghost id=zone-line-swap>Swap inside and outside</button><button type=button class=ghost id=zone-line-remove>Remove the line</button></div>
+<p class=note>A line is drawn across the way in. A crossing is counted only for a person who was detected on both sides of it, without a break, and whose path went through the line itself; it says how a stay in the zone began or ended, and raises no alert of its own. Drag its two ends on the picture (marked A and B), or select one and use the arrows. Check the words on the picture: the zone's side must read inside.</p>
+</fieldset>
 <fieldset class=zone-precise id=zone-precise><legend>Fine adjustment, in the camera's own pixels</legend>
 <canvas id=zone-loupe class=zone-loupe width=176 height=176 role=img aria-label="The picture around the selected corner, magnified"></canvas>
 <div class=zone-nudge>
@@ -2556,8 +2595,9 @@ ENTRIES_NOTE = (
     "here joins presences by track number, nearness or time. Time in zone is measured between a presence's first and "
     "latest detections in the zone; it is the whole stay only for a presence that was seen leaving, and a lower bound "
     "otherwise. Seen entering: its track had been measured outside the zone for at least the zone's gap tolerance "
-    "before its first detection in it. Seen leaving: its track was still being measured outside the zone when that "
-    "tolerance ran out. Separate visits are a range: at most one for each presence, and at least as many as the "
+    "before its first detection in it, or it crossed the zone's threshold line inward, measured on both sides "
+    "without a break. Seen leaving: its track was still being measured outside the zone when that tolerance ran out, "
+    "or it crossed the line outward. Separate visits are a range: at most one for each presence, and at least as many as the "
     "presences that cannot continue one another (two measured in the zone at once; one seen leaving before the next "
     "began; one seen entering). A person who was never detected, or whose feet were below the picture's edge, is in no "
     "presence at all.")
@@ -2568,6 +2608,7 @@ BEGAN_TEXT = {
     zone_rules.FIRST_SEEN_INSIDE: "entry not observed: first seen in the zone",
     zone_rules.AFTER_GAP: "entry not observed: detected in the zone again after {t} without a detection",
     zone_rules.SCHEDULE_BEGAN: "entry not observed: already in the zone when its schedule began",
+    zone_rules.LINE_IN: "seen entering: crossed the line inward",
 }
 BEGAN_COVERAGE = {zone_rules.COVERAGE_STARTUP: "after video started", zone_rules.COVERAGE_RECONNECT: "after the stream reconnected",
                   zone_rules.COVERAGE_RESUMED: "after video resumed"}
@@ -2596,7 +2637,8 @@ def _entry_text(entry: Mapping[str, Any]) -> str:
     """What one entry's record says after its start time: the measured time in the zone and how it ended."""
     state, dwell = entry.get("state"), _dwell_text(entry.get("dwell_ms"))
     if state == zone_entries.LEFT:
-        return f"in zone {dwell}, then left" if dwell else "left; its time in the zone is not readable"
+        how = "then left across the line" if entry.get("line_out") else "then left"
+        return f"in zone {dwell}, {how}" if dwell else "left; its time in the zone is not readable"
     if state == zone_entries.PRESENT:
         unseen = entry.get("unseen_ms")
         if isinstance(unseen, int) and unseen > SEEN_IN_ZONE_MS:
@@ -2619,6 +2661,8 @@ def _began_text(entry: Mapping[str, Any]) -> str:
         return BEGAN_UNRECORDED
     measured = _dwell_text(entry.get("began_ms")) or "an unrecorded time"
     text = BEGAN_TEXT[began].format(t=measured)
+    if began == zone_rules.LINE_IN:
+        return text
     if began == zone_rules.SEEN_ENTERING and entry.get("began_ms") is not None:
         text += f" (measured outside the zone for {measured} before)"
     if began == zone_rules.FIRST_SEEN_INSIDE and entry.get("coverage") in BEGAN_COVERAGE:
@@ -3589,6 +3633,8 @@ class StatusServer:
         coverage = {} if runtime.get("coverage") is None else {"coverage": runtime["coverage"]}
         video = (runtime.get("live") or {}).get("video")
         zones = {} if self._zones is None else {"zones": self.zones_view(video=video)}
+        if zones and isinstance(runtime.get("zone_lines"), Mapping):  # beta.2 doorway batch: the threshold lines' counts
+            zones["zones"]["lines"] = runtime["zone_lines"]
         return {**status, "chat": self.chat_view(), "controls": self.controls_view(), **earlier, **zones, **coverage}
 
     def zones_view(self, *, video: str | None = None) -> dict[str, Any] | None:
@@ -3695,6 +3741,10 @@ class StatusServer:
                 "resets": active["resets"], "reset_why": active["reset_why"], "bounds": active["bounds"],
                 "samples": [[round(s["x"], 5), round(s["y"], 5), s["clipped"], s["age_ms"]] for s in snapshot["samples"]],
                 "active": active["zones"], "drafted": None if draft is None else draft["zones"],
+                # each zone of the draft that has a threshold line: its ends and where "inside" and "outside" are
+                # written (the rule's own sides, rules.line), in the draft's order; null for a zone without one
+                "line_sides": None if draft_zones is None else [
+                    None if zone.line is None else line_shown(zone.line) for zone in draft_zones],
                 "lines": framing.guidance_lines(draft if draft is not None else active),
                 "basis": framing.SPATIAL_ONLY,
                 # what this answer cost here, in this request's thread (never the runtime's loop)

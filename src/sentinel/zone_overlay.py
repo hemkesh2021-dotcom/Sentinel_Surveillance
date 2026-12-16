@@ -66,6 +66,7 @@ from .contracts import FrameKey, FrameRef, NormalizedBox, TrackKey, TrackStatus
 from .media.jpeg import EncodeError
 from .media.recent import RecentFrames
 from .rules.geometry import Anchor, anchor_point, contains
+from .rules.line import Line
 from .rules.zones import (
     COUNTING,
     DECISIONS,
@@ -564,7 +565,18 @@ def saved(zones: Sequence[ZoneConfig]) -> list[dict[str, Any]]:
     return [{"zone_id": zone.zone_id, "rule": zone.rule, "enabled": zone.enabled, "anchor": zone.anchor,
              "polygon": [[x, y] for x, y in zone.points], "min_duration_s": zone.min_duration_s,
              "gap_tolerance_s": zone.gap_tolerance_s, "severity": zone.severity,
-             "scheduled": zone.schedule is not None, "revision": zone.revision} for zone in zones]
+             "scheduled": zone.schedule is not None, "revision": zone.revision,
+             **({} if zone.line is None else {"line": line_shown(zone.line)})} for zone in zones]
+
+
+def line_shown(line: Any) -> dict[str, Any]:
+    """A zone's threshold line for the page (beta.2 doorway batch): its ends, which side is inside, its dead band,
+    and where "inside" and "outside" are written beside it (``rules.line.Line.label_points``: the rule's own sides,
+    so that the page never works out which side is which)."""
+    inside, outside = Line((line.a[0], line.a[1]), (line.b[0], line.b[1]), line.inside, line.dead_band).label_points()
+    return {"a": list(line.a), "b": list(line.b), "inside": line.inside, "dead_band": line.dead_band,
+            "inside_at": [round(inside[0], 4), round(inside[1], 4)],
+            "outside_at": [round(outside[0], 4), round(outside[1], 4)]}
 
 
 def tested(box: NormalizedBox, zones: Sequence[ZoneConfig], active: Sequence[bool] | None = None) -> list[dict[str, Any]]:

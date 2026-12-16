@@ -644,7 +644,9 @@ def main(
             windows = ", ".join(f"{w.start}-{w.end}" for w in zone.schedule.windows)
             when = f"{windows} {zone.schedule.timezone}"
         state = "enabled" if zone.enabled else "disabled"
-        print(f"  zone {zone.zone_id}: {zone.rule}, {state}, {zone.severity}, {when}")
+        # (beta.2 doorway batch: a zone's optional threshold line is said at the end of its line, and only then)
+        line = "" if zone.line is None else f", threshold line (inside to the {zone.line.inside})"
+        print(f"  zone {zone.zone_id}: {zone.rule}, {state}, {zone.severity}, {when}{line}")
     if loaded is not None and loaded.saved is not None:  # beta.2 S3 (a line that is neither a zone's nor an adapter's)
         print(f"  saved zones: the {len(config.zones)} above are read from {loaded.saved.path.name} (saved from the "
               f"dashboard, {loaded.saved.saved_utc}); the zones: list of the configuration file itself "

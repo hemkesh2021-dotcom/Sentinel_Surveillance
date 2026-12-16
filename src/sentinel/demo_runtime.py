@@ -1476,6 +1476,9 @@ class DemoRuntime:
             # interval it was not (coverage.CoverageLog; memory only), likewise for the page only: "no case" beside
             # an interruption is not "nobody was there"
             "coverage": self._coverage.view(),
+            # and what the zones' threshold lines counted (rules.line): confirmed crossings each way and changes of
+            # side that were not confirmed; empty without a line
+            "zone_lines": self._core.zone_lines(),
         }
         if self._controls is not None:  # D99: only with --feature-controls, as every new output key
             snapshot["features"] = self._features_view()

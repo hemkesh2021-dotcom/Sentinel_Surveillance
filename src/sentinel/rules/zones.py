@@ -42,8 +42,18 @@ track in the zone when its schedule began entered nothing then. None of these in
 "left the zone" is written only for a track that was still being measured outside the zone when the tolerance ran
 out (on the newest frame the rule decided on, or the one before). A track whose latest detection was outside the
 zone and that was then no longer detected ended "measured outside the zone, then not detected": one flickered box
-before a lost track is not a departure. The rule keeps, per current track, the time and kind of its latest decided
+before a lost track is not a departure.
+The rule keeps, per current track, the time and kind of its latest decided
 detection and the start of its unbroken stretch outside the zone; nothing else, and nothing of an expired track.
+
+**A threshold line (beta.2 doorway batch; optional, ``rules.line``).** A zone may have a finite line across the way
+in, with one side named inside. It changes nothing above: no alert, no presence and no ID comes from it. A crossing
+is confirmed only for a track measured without a break on both sides of the line's dead band whose path met the
+segment. A confirmed inward crossing shortly before a presence's first detection in the zone, or before the presence
+qualifies, is how that presence began ("crossed the line inward in view"), in place of what the polygon alone could
+say. A confirmed outward crossing during a presence is written into its ENDED observation's reason, before
+" ended: " (``line_exit`` reads it back): the person was seen leaving, whatever the track did afterwards. The rule
+counts confirmed crossings each way and changes of side that were not confirmed, by reason (``line_view``).
 
 Durations come from source ingest times on the monotonic clock, so they do not
 move with wall-clock steps: the runtime (``EdgeCore``) passes the ingest time of
@@ -92,6 +102,7 @@ from ..contracts import (
 )
 from ..media.clock import MonoInstant
 from .geometry import Point, anchor_point, contains
+from .line import CROSSED_IN, CROSSED_OUT, Line, LineWatch
 from .scene_hazard import Severity
 
 NS_PER_MS = 1_000_000
@@ -168,7 +179,11 @@ BRIEFLY_OUTSIDE = "briefly_outside"  # measured outside the zone before, for les
 FIRST_SEEN_INSIDE = "first_seen_inside"  # the track's first confirmed detection was in the zone
 AFTER_GAP = "after_gap"  # the same track, in the zone again after longer than the gap tolerance without a detection
 SCHEDULE_BEGAN = "schedule_began"  # already in the zone when its schedule began
-BEGINS = (SEEN_ENTERING, BRIEFLY_OUTSIDE, FIRST_SEEN_INSIDE, AFTER_GAP, SCHEDULE_BEGAN)
+LINE_IN = "line_in"  # crossed the zone's threshold line inward, confirmed (rules.line): a measured entry
+BEGINS = (SEEN_ENTERING, BRIEFLY_OUTSIDE, FIRST_SEEN_INSIDE, AFTER_GAP, SCHEDULE_BEGAN, LINE_IN)
+ENTRIES_SEEN = (SEEN_ENTERING, LINE_IN)  # the beginnings that are a measured entry
+_LINE_IN = "crossed the line inward in view"
+_LINE_OUT = " (crossed the line outward in view)"  # in an ENDED observation's reason, before " ended: "
 # For FIRST_SEEN_INSIDE: the video had only just begun to be watched when the track was first detected (within the
 # gap tolerance), so where the person was before could not be seen. Which beginning it was:
 COVERAGE_STARTUP, COVERAGE_RECONNECT, COVERAGE_RESUMED = "startup", "reconnect", "resumed"
@@ -181,6 +196,7 @@ _BEGAN_TEXTS = (
     (BRIEFLY_OUTSIDE, re.compile(rf"measured outside the zone for only {_SECONDS} before \(entry not confirmed\)")),
     (AFTER_GAP, re.compile(rf"detected in the zone again after {_SECONDS} without a detection \(no entry observed\)")),
     (SCHEDULE_BEGAN, re.compile(r"already in the zone when its schedule began \(no entry observed\)")),
+    (LINE_IN, re.compile(re.escape(_LINE_IN))),
     (FIRST_SEEN_INSIDE, re.compile(
         rf"first seen in the zone(?: {_SECONDS} after (video started|the stream reconnected|video resumed))? "
         r"\(no entry observed\)")),
@@ -197,6 +213,13 @@ class BeginFacts:
     label: str
     ms: int | None = None
     coverage: str | None = None
+
+
+def line_exit(reason: str) -> bool:
+    """Whether an ENDED observation's reason says that the presence's track crossed the zone's threshold line outward,
+    confirmed, during the presence: the person was seen leaving."""
+    head, found, _ = reason.rpartition(_ENDED)
+    return bool(found) and head.endswith(_LINE_OUT)
 
 
 def begin_facts(reason: str) -> BeginFacts | None:
@@ -271,6 +294,7 @@ class _Episode:
     out_reason: str | None = None
     out_last_ns: int | None = None  # when that latest detection was (with out_reason)
     began: str = ""  # the fixed clause of how it began, for its ENTERED observation's reason
+    line_out_ns: int | None = None  # its track crossed the threshold line outward, confirmed, then (None: not, or back in)
 
 
 @dataclass
@@ -305,10 +329,21 @@ class ZoneRule:
         self._last_stream: tuple[str, str, str, int] | None = None  # the latest live stream, whatever came since
         self._coverage_since_ns: int | None = None
         self._coverage_kind: str | None = None
+        # Beta.2 doorway batch: the zone's threshold line, if it has one, followed for every current track; and each
+        # current track's latest confirmed inward crossing (for how its next presence began).
+        line = zone.line
+        self._line = None if line is None else LineWatch(
+            Line((line.a[0], line.a[1]), (line.b[0], line.b[1]), line.inside, line.dead_band), zone.gap_tolerance_ns)
+        self._line_in: dict[TrackKey, int] = {}
+        self._frame_ns: int | None = None  # the newest moment decided up to with live video (a new frame moves it)
 
     @property
     def active_episodes(self) -> int:
         return len(self._episodes)
+
+    def line_view(self) -> dict[str, int] | None:
+        """The threshold line's counts since this rule began (``rules.line.LineWatch.view``); None without a line."""
+        return None if self._line is None else self._line.view()
 
     def presences(self) -> list[ZonePresence]:
         """The presences that have entered and not ended (at most one per current track)."""
@@ -339,13 +374,26 @@ class ZoneRule:
                     trace.append(self._stopped(key, episode, _GONE[why], now.ns))
         self._seen = {key: ns for key, ns in self._seen.items() if key in current}
         self._before = {key: before for key, before in self._before.items() if key in current}
+        if self._line is not None:
+            self._line.retain_only(current)
+            self._line_in = {key: ns for key, ns in self._line_in.items() if key in current}
+        # the confirmed people really detected on this step: whose box overlaps whose, at the line
+        others = [] if self._line is None else [
+            (key, track.box) for key, track in current.items()
+            if not track.predicted and track.status is TrackStatus.CONFIRMED
+            and track.last_measured_mono_ns > self._seen.get(key, -1)]
+        new_frame = self._frame_ns is None or now.ns > self._frame_ns
+        if live is not None:
+            self._frame_ns = now.ns
         for key, track in current.items():
             if track.predicted or track.last_measured_mono_ns <= self._seen.get(key, -1):
+                if self._line is not None and new_frame:
+                    self._line.missed(key)  # a frame arrived without a detection of this track
                 if trace is not None:
                     trace.append(self._skipped(key, track, PREDICTION if track.predicted else NOT_NEW, now.ns))
                 continue  # predictions are not measurements; each detection counts once
             self._seen[key] = track.last_measured_mono_ns
-            out += self._detection(key, track, trace)
+            out += self._detection(key, track, trace, others)
         for key, episode in list(self._episodes.items()):
             if now.ns - episode.last.observed_mono_ns > self.zone.gap_tolerance_ns:
                 del self._episodes[key]
@@ -383,7 +431,8 @@ class ZoneRule:
         return episode.out_reason
 
     def _detection(
-        self, key: TrackKey, track: TrackObservation, trace: list[ZoneDecision] | None = None
+        self, key: TrackKey, track: TrackObservation, trace: list[ZoneDecision] | None = None,
+        others: Sequence[tuple[TrackKey, NormalizedBox]] = (),
     ) -> list[ZoneObservation]:
         out: list[ZoneObservation] = []
         anchor = anchor_point(track.box, self._anchor)  # the one point this rule tests (and the trace shows)
@@ -391,6 +440,8 @@ class ZoneRule:
         episode = self._episodes.get(key)
         before = self._before.get(key)
         at = track.observed_mono_ns
+        if self._line is not None:
+            self._at_the_line(key, track, anchor, why_out, episode, [box for other, box in others if other != key])
         if why_out is not None:
             if episode is not None:
                 episode.out_reason, episode.out_last_ns = why_out, at
@@ -424,10 +475,38 @@ class ZoneRule:
         if not episode.entered and track.observed_mono_ns - episode.first.observed_mono_ns >= self.zone.min_duration_ns:
             episode.entered = True
             label = ENTERED
+            crossed = self._line_in.get(key)
+            if crossed is not None and crossed >= episode.first.observed_mono_ns - self.zone.gap_tolerance_ns:
+                episode.began = _LINE_IN  # a confirmed crossing of the threshold line, just before or since it began
             out.append(self._observation(episode, ZonePhase.ENTERED, self._entered_reason(episode)))
         if trace is not None:
             trace.append(self._decided(key, track, anchor, label, episode))
         return out
+
+    def _at_the_line(self, key: TrackKey, track: TrackObservation, anchor: Point, why_out: str | None,
+                     episode: _Episode | None, others: Sequence[NormalizedBox]) -> None:
+        """One decided detection, for the zone's threshold line (``rules.line``): a confirmed detection is followed,
+        a tentative one breaks the evidence, and outside the zone's schedule the line is not watched. A confirmed
+        crossing inward is remembered for how this track's presence began; one outward marks its open presence."""
+        assert self._line is not None
+        if why_out == "track not confirmed":
+            self._line.tentative(key)
+            return
+        if why_out == "outside the zone's schedule":
+            self._line.forget(key)
+            self._line_in.pop(key, None)
+            return
+        event = self._line.observe(key, anchor, track.box, track.observed_mono_ns, others)
+        if event is None:
+            return
+        if event.kind == CROSSED_IN:
+            self._line_in[key] = event.at_ns
+            if episode is not None:
+                episode.line_out_ns = None  # back in
+        elif event.kind == CROSSED_OUT:
+            self._line_in.pop(key, None)
+            if episode is not None:
+                episode.line_out_ns = event.at_ns
 
     def _began(self, before: _Before | None, at_ns: int) -> str:
         """How a presence that starts with a detection at ``at_ns`` began, as the fixed clause its ENTERED
@@ -515,7 +594,9 @@ class ZoneRule:
     def _ended(self, episode: _Episode, why: str) -> list[ZoneObservation]:
         if not episode.entered:
             return []  # a presence too short to count leaves no observation
-        return [self._observation(episode, ZonePhase.ENDED, f"presence in zone {self.zone.zone_id!r} ended: {why}")]
+        crossed = _LINE_OUT if episode.line_out_ns is not None else ""
+        return [self._observation(episode, ZonePhase.ENDED,
+                                  f"presence in zone {self.zone.zone_id!r}{crossed} ended: {why}")]
 
     def _entered_reason(self, episode: _Episode) -> str:
         seconds = (episode.last.observed_mono_ns - episode.first.observed_mono_ns) / 1e9
@@ -586,6 +667,10 @@ class ZoneRules:
     def presences(self) -> list[ZonePresence]:
         """Every zone's presences that have entered and not ended."""
         return [presence for rule in self._rules for presence in rule.presences()]
+
+    def lines(self) -> dict[str, dict[str, int]]:
+        """For each enabled zone that has a threshold line: its counts since the rules began (``ZoneRule.line_view``)."""
+        return {rule.zone.zone_id: view for rule in self._rules if (view := rule.line_view()) is not None}
 
     def evaluate(
         self,

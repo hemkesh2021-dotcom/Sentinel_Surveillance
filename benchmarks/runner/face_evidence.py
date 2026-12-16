@@ -340,7 +340,8 @@ ENTRY_CAUSES = vocab("video_lost", "reconnected", "track_lost", "not_detected", 
                      "end_not_recorded", "end_unreadable", "left_unconfirmed")
 # Beta.2 doorway batch: how a presence began (rules.zones.BEGINS) and, when the video had only just begun to be
 # watched, which beginning (rules.zones.COVERAGE_*): fixed labels and numbers, never a reason text
-ENTRY_BEGINS = vocab("seen_entering", "briefly_outside", "first_seen_inside", "after_gap", "schedule_began")
+ENTRY_BEGINS = vocab("seen_entering", "briefly_outside", "first_seen_inside", "after_gap", "schedule_began",
+                     "line_in")
 ENTRY_COVERAGE = vocab("startup", "reconnect", "resumed")
 ZONE_RULES = vocab("restricted", "dwell")  # rules.zones.ZONE_KINDS
 CASE_ENTRIES = {  # incidents.entries.case_entries: counts, times and fixed labels; never a reason text or a track
@@ -349,6 +350,7 @@ CASE_ENTRIES = {  # incidents.entries.case_entries: counts, times and fixed labe
     "shown[].dwell_ms": COUNT, "shown[].unseen_ms": COUNT, "shown[].state": ENTRY_STATES,
     "shown[].cause": maybe(ENTRY_CAUSES),
     "shown[].began": maybe(ENTRY_BEGINS), "shown[].began_ms": COUNT, "shown[].coverage": maybe(ENTRY_COVERAGE),
+    "shown[].line_out": BOOL,
     # presences are not visits: the range the record supports, and how many were seen entering and leaving
     "presences": INT, "visits.at_least": INT, "visits.at_most": COUNT, "seen_entering": INT, "seen_leaving": INT,
     "began_unrecorded": INT, "coverage_interrupted": INT,

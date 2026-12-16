@@ -415,6 +415,11 @@ class EdgeCore:
             **({} if self._retention is None else {"identity_associations": self._retention.tracked}),
         }
 
+    def zone_lines(self) -> dict[str, dict[str, int]]:
+        """Beta.2 doorway batch: for each enabled zone with a threshold line, its counts since this core began
+        (confirmed crossings each way, and changes of side that were not confirmed, by reason)."""
+        return self._zones.lines()
+
     def zone_presences(self) -> tuple[MonoInstant | None, tuple[ZonePresence, ...]]:
         """What the zone rules hold now, for the runtime's status (incidents.entries): the frame time they have
         decided up to (None before their first evaluation), and the presences that have entered and not ended."""

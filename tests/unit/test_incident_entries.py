@@ -44,7 +44,7 @@ ENTERED_REASON = "confirmed track 1 in restricted zone 'door' for 1.0 s (thresho
 END_TEXT = {label: text for text, label in END_CAUSES.items()}  # the rule's own end reasons, by label
 # These observations are written as an earlier build wrote them: their ENTERED reason does not say how the presence
 # began. The page says so for each, and counts none of them as seen entering (beta.2 doorway batch).
-UNRECORDED = {"began": None, "began_ms": None, "coverage": None}
+UNRECORDED = {"began": None, "began_ms": None, "coverage": None, "line_out": False}
 BEGAN = "entry not recorded (an earlier build's observation)"
 
 

@@ -34,7 +34,8 @@ say about visits is a range, and the case states it (``visits``):
   one's track was measured in the zone for the last time before this one's first detection there, the earlier one
   was not seen leaving, and this one was not seen entering (``rules.zones.SEEN_ENTERING``). Two presences measured
   in the zone at the same time are two visits; a presence that was seen leaving ended its visit; one that was seen
-  entering began one. The fewest chains of presences that may continue one another is the bound (``_fewest_visits``).
+  entering, or crossed the zone's threshold line inward (``rules.zones.ENTRIES_SEEN``), began one; one that crossed
+  it outward was seen leaving. The fewest chains of presences that may continue one another is the bound (``_fewest_visits``).
   Times are the monotonic times of the observations' own payloads, never the wall clock; a presence whose payload
   does not give them proves nothing and is left out of the bound.
 
@@ -73,6 +74,7 @@ from pydantic import ValidationError
 from ..media.clock import MonoInstant
 from ..rules.zones import (
     BEGINS,
+    ENTRIES_SEEN,
     EXPIRED,
     NEW_EPOCH,
     NO_VIDEO,
@@ -80,7 +82,6 @@ from ..rules.zones import (
     OUTSIDE,
     OUT_UNSEEN,
     OUTSIDE_SCHEDULE,
-    SEEN_ENTERING,
     STALLED,
     UNDETECTED,
     ZONE_KINDS,
@@ -88,6 +89,7 @@ from ..rules.zones import (
     ZonePresence,
     begin_facts,
     end_cause,
+    line_exit,
 )
 
 ROWS_READ = 512  # a case's latest evidence rows read for its entries (without payloads)
@@ -200,7 +202,7 @@ def case_entries(
         # beta.2 doorway batch: presences are not visits (see the module's notes)
         "presences": len(entries),
         "visits": {"at_least": _fewest_visits(entries), "at_most": None if at_least else len(entries)},
-        "seen_entering": sum(1 for entry in entries if entry["began"] == SEEN_ENTERING),
+        "seen_entering": sum(1 for entry in entries if entry["began"] in ENTRIES_SEEN),
         "seen_leaving": sum(1 for entry in entries if entry["state"] == LEFT),
         "began_unrecorded": sum(1 for entry in entries if entry["began"] is None),
         "coverage_interrupted": sum(1 for entry in entries
@@ -229,7 +231,7 @@ def _fewest_visits(entries: Sequence[Mapping[str, Any]]) -> int:
     before its own first, unless the earlier one was seen leaving or this one was seen entering. Chains' open ends
     that lie before a presence's start are interchangeable for every later presence too, so taking any one of them
     is optimal. Presences without their monotonic times are left out: they prove nothing."""
-    timed = sorted((entry["_first_ns"], entry["_end_ns"], entry["began"] == SEEN_ENTERING, entry["state"] == LEFT)
+    timed = sorted((entry["_first_ns"], entry["_end_ns"], entry["began"] in ENTRIES_SEEN, entry["state"] == LEFT)
                    for entry in entries if entry["_first_ns"] is not None and entry["_end_ns"] is not None)
     waiting: list[float] = []  # the last moments of presences that a later one may continue, not yet before its start
     free = visits = 0
@@ -277,6 +279,7 @@ def _entry(episode_id: str, episode: Mapping[str, Any], open_as: tuple[str, str 
         "began": None if facts is None or facts.label not in BEGINS else facts.label,
         "began_ms": None if facts is None else facts.ms,
         "coverage": None if facts is None else facts.coverage,
+        "line_out": False,  # with an end: its track crossed the zone's threshold line outward, confirmed
         "_entered_seq": None if entered is None else entered[0],
         "_ended_seq": None if ended is None else ended[0],
         "_first_ns": None if known is None else known[3],
@@ -286,7 +289,10 @@ def _entry(episode_id: str, episode: Mapping[str, Any], open_as: tuple[str, str 
     }
     if ended is not None:
         how = end_cause(ended[2])
-        if how == OUTSIDE:
+        # beta.2 doorway batch: its track crossed the zone's threshold line outward, confirmed: it was seen leaving,
+        # whatever the track did next (``line_out`` says that this, not the polygon, is what was measured)
+        entry["line_out"] = line_exit(ended[2])
+        if how == OUTSIDE or entry["line_out"]:
             entry.update(state=LEFT, cause=None)
         elif how == OUTSIDE_SCHEDULE:
             entry.update(state=SCHEDULE_ENDED, cause=None)

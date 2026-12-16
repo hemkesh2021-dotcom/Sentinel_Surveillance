@@ -1237,3 +1237,83 @@ def test_the_editor_compares_recent_foot_points_with_the_active_zones_and_the_dr
         assert until(page, lambda s: s["note"].startswith("The samples were cleared"))["corners"] == lowered["corners"]
     finally:
         page.close()
+
+
+# ---------------------------------------------------------------- a zone's threshold line in the editor (beta.2
+# doorway batch, item 5)
+
+LINED = """(() => {
+  const layer = document.querySelector('#frame svg.zone-marks');
+  const what = document.getElementById('zone-line-what');
+  const side = (word) => { const t = layer ? layer.querySelector('text.zone-side-' + word) : null;
+    return t ? [Number(t.dataset.x), Number(t.dataset.y)] : null; };
+  return {what: what ? what.textContent : '', hidden: ['zone-line-add', 'zone-line-swap', 'zone-line-remove'].map((id) => document.getElementById(id).hidden),
+          lines: layer ? [...layer.querySelectorAll('line.zone-line')].map((l) => l.dataset.inside) : [],
+          inside: side('inside'), outside: side('outside'),
+          ends: [...document.querySelectorAll('#frame .zone-line-handle')].map((b) => { const r = b.getBoundingClientRect();
+            return {end: b.dataset.end, label: b.getAttribute('aria-label'), at: [r.left + r.width / 2, r.top + r.height / 2]}; })};
+})()"""
+
+
+def test_a_threshold_line_is_added_checked_swapped_moved_saved_and_removed(browser: Browser, site: dict[str, Any]) -> None:
+    """The editor adds a line to a zone, the picture shows it with the words inside and outside placed by the device
+    (the rule's own sides), Swap reverses them, its ends are dragged and nudged by a pixel, and Save writes it for the
+    next launch. The zone that was not touched stays exactly itself, and a line that is removed is written nowhere."""
+    from sentinel.rules.line import Line
+
+    page = editing(browser, site)
+    try:
+        unlock(page, site["key"])
+        look(page)
+        first = page.evaluate(LINED)
+        assert first["hidden"] == [False, True, True] and first["what"] == "This zone has no threshold line." and not first["lines"]
+        press(page, "#zone-line-add")
+        assert wait_until(lambda: page.evaluate(LINED)["inside"] is not None, 10.0), page.evaluate(LINED)
+        added = page.evaluate(LINED)
+        assert added["hidden"] == [True, False, False] and added["lines"] == ["left"]
+        assert "Line from A (0.3, 0.3) to B (0.7, 0.3); inside is to the left" in added["what"]
+        assert [end["end"] for end in added["ends"]] == ["a", "b"] and "threshold line, end A, x 0.3, y 0.3" in added["ends"][0]["label"]
+        line = Line((0.3, 0.3), (0.7, 0.3), "left", 0.01)
+        assert line.side(tuple(added["inside"])) == "in" and line.side(tuple(added["outside"])) == "out"  # the rule's sides
+        assert added["inside"][1] < 0.3 < added["outside"][1]  # above the line: not where the zone is
+        look(page)
+        press(page, "#zone-line-swap")
+        assert wait_until(lambda: (page.evaluate(LINED)["inside"] or [0, 0])[1] > 0.3, 10.0), page.evaluate(LINED)
+        swapped = page.evaluate(LINED)
+        assert swapped["lines"] == ["right"] and "inside is to the right" in swapped["what"]
+        assert Line((0.3, 0.3), (0.7, 0.3), "right", 0.01).side(tuple(swapped["inside"])) == "in"
+        # end B by a real pointer, end A by one pixel of the camera's picture
+        left, top, width, height = picture_box(page)
+        (bx, by) = next(end["at"] for end in page.evaluate(LINED)["ends"] if end["end"] == "b")
+        x1, y1 = left + 0.7 * width, top + 0.45 * height
+        mouse(page, "mouseMoved", bx, by)
+        mouse(page, "mousePressed", bx, by, down=True)
+        for step in (0.3, 0.6, 1.0):
+            mouse(page, "mouseMoved", bx + (x1 - bx) * step, by + (y1 - by) * step, down=True)
+        mouse(page, "mouseReleased", x1, y1)
+        to = [round((x1 - left) / width, 4), round((y1 - top) / height, 4)]
+        assert wait_until(lambda: f"to B ({to[0]}, {to[1]})" in page.evaluate(LINED)["what"], 8.0), (to, page.evaluate(LINED)["what"])
+        page.evaluate("document.querySelector('#frame .zone-line-handle[data-end=\"a\"]').focus()")
+        page.key("ArrowRight")
+        ax = pixel_step(0.3, 1, 640)
+        assert wait_until(lambda: f"Line from A ({ax}, 0.3)" in page.evaluate(LINED)["what"], 8.0), page.evaluate(LINED)["what"]
+        yard_before = site["running"].zones[0].revision
+        press(page, "#zone-save")
+        until(page, lambda s: s["note"].startswith("Saved for the next launch at "))
+        launch = load_config(site["path"], saved_zones=True).zones
+        assert [zone.zone_id for zone in launch] == ["Yard", "zone-1"]
+        assert launch[0].revision == yard_before and launch[0].line is None  # untouched, and it has no line
+        assert (launch[1].line.a, launch[1].line.b, launch[1].line.inside) == ([ax, 0.3], to, "right")
+        saved_text = json.loads(site["saved"].read_text())
+        assert "line" not in saved_text["zones"][0] and saved_text["zones"][1]["line"]["inside"] == "right"
+        # the saved line is the draft's own: nothing reads as changed, and the picture still shows it
+        until(page, lambda s: s["list"][1][1].startswith("zone-1 as saved"))
+        # removed again: written nowhere
+        look(page)
+        press(page, "#zone-line-remove")
+        assert wait_until(lambda: page.evaluate(LINED)["lines"] == [] and page.evaluate(LINED)["what"] == "This zone has no threshold line.", 8.0)
+        press(page, "#zone-save")
+        assert wait_until(lambda: "line" not in json.loads(site["saved"].read_text())["zones"][1], 10.0)
+        assert load_config(site["path"], saved_zones=True).zones[1].line is None
+    finally:
+        page.close()

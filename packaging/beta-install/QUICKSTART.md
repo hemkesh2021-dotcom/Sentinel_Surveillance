@@ -284,8 +284,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod4fcddf7-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod4fcddf7-r10.tar.gz && cd sentinel-personal-beta-949da67-mod4fcddf7-r10
+sha256sum -c sentinel-personal-beta-949da67-modd7456ce-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-modd7456ce-r10.tar.gz && cd sentinel-personal-beta-949da67-modd7456ce-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -735,6 +735,20 @@ nothing else on the Jetson until `OBS_exit`.
   asks for a decision. A case counts only its own presences: the first presence of a case may continue the last
   one of the case before it. And a visit while no frame arrives is not recorded at all: the line under the list
   (below) says when video was lost.
+- **A threshold line (optional).** A zone may have a line across the way in, with one side named inside: in
+  `live.yaml` as `line: {a: [x, y], b: [x, y], inside: left}` (the side as one looks from a to b on the picture), or
+  in **Edit zones** under **Threshold line**: **Add a line**, drag its ends A and B (or use the arrows: one pixel of
+  the camera's picture), and check the words on the picture; **Swap inside and outside** if the zone's side does
+  not read inside. The line raises no alert and changes nothing the zone counts. A crossing is confirmed only for
+  one confirmed person who was detected beyond the line's dead band (0.01 of the picture) on both sides, on every
+  frame in between, without a jump or another person's box over theirs, and whose path went through the line
+  itself. A person who stands on the line, walks past its end, or is lost by the tracker while crossing is counted
+  as a change of side that was **not confirmed**, with why. A confirmed inward crossing is how a stay began (`seen
+  entering: crossed the line inward`), a confirmed outward one how it ended (`then left across the line`), and
+  both count for the case's separate visits. The zone's row says how many crossings each way were confirmed in this
+  run, and how many changes of side were not. A reconnect, a new launch and a person already inside when the video
+  starts cross nothing. An earlier revision of this package refuses a saved zones file that holds a line: remove
+  the line before going back to one. Without a line a zone is exactly what it was.
 - **Framing guidance.** Under the zones, one line says whether recent measured foot points give anything to check
   (`Framing: 2 things to check`), and the lines behind it say what: how many samples it is made of and how old they
   are; that most of them lie within a few pixels of a picture edge (`34 of 35 samples lie within 5 px of the
