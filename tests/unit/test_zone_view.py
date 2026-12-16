@@ -354,6 +354,9 @@ def test_with_no_zone_the_page_says_tracking_is_active_and_none_is_configured(se
     assert code == 200 and "<p class=zone-lead data-zones=0 data-enabled=0>" in page
     assert "<li class=zone " not in page and "id=zones-toggle" in page
     document = json.loads(get(served["server"], "/status.json?page=1")[2])
+    # (with the framing guidance of the beta.2 doorway batch: no sample yet, and nothing said of a zone there is not)
+    framing = document["zones"].pop("framing")
+    assert (framing["state"], framing["samples"], framing["warnings"], framing["zones"]) == ("no_samples", 0, [], [])
     assert document["zones"] == {"state": "running", "zones": []}
     assert document["live"]["people"] == 1  # tracking goes on
     region = Layers(document["page"]["regions"]["zones"])
@@ -397,6 +400,7 @@ def test_the_page_lists_each_zone_as_saved_and_the_plain_status_document_is_as_i
             "it has one") in page
     assert "which is outside every zone that tests that point, the whole view included." in page
     document = json.loads(get(served["server"], "/status.json?page=1")[2])
+    assert document["zones"].pop("framing")["state"] in ("no_samples", "limited", "ok")  # the doorway batch's part
     assert document["zones"] == {"state": "running", "zones": saved(made.zones)}
     plain = json.loads(get(served["server"], "/status.json")[2])
     assert "zones" not in plain and "page" not in plain  # the plain document never gains them

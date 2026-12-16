@@ -17,8 +17,10 @@ Temporary folders and synthetic boxes only; no camera, no model. The page itself
 
 from __future__ import annotations
 
+import html
 import http.client
 import json
+import re
 import math
 import os
 import stat
@@ -665,3 +667,95 @@ def test_the_store_reads_the_disk_again_only_when_a_file_changed(folder: Path, m
     (folder / "live.zones.json").write_text("{}")
     assert store.next()["state"] == "problem" and "was not written by this revision" in store.next()["problem"]
     assert store.draft(json.dumps({"n": 2, "zones": []}))["problem"] == "the zones for the next launch cannot be read now"
+
+
+# ---------------------------------------------------------------- framing guidance and the calibration trail (beta.2
+# doorway batch, items 2 and 4): recent measured foot points, read for the page
+
+
+def standing(r: Rig, x: float, y: float, frames: int = 36) -> None:
+    """A confirmed person whose box's bottom centre is (x, y), for ``frames`` pictures of the live view."""
+    r.tracked.place({1: (box_at(x, y), TrackStatus.CONFIRMED)})
+    for _ in range(frames):
+        r.picture()
+
+
+def calibration(r: Rig, body: object, path: str = "/zones/calibration", **headers: Any):
+    sent = {key: value for key, value in {**r.good(), "X-Sentinel-Control": None, **headers}.items() if value is not None}
+    raw = body if isinstance(body, bytes) else json.dumps(body).encode()
+    code, _, data = r.request("POST", path, raw, sent)
+    return code, json.loads(data) if data.startswith(b"{") else {}
+
+
+def test_the_page_says_what_recent_foot_points_show_of_the_framing_with_their_count_and_age(rig, folder: Path) -> None:
+    """A person stands with their box's bottom centre three pixels above the picture's bottom edge. The page's zones
+    document carries the guidance made from the measured samples, and the dashboard says it under the zones: how
+    many samples, how old, that they lie at the bottom edge, and what to do. Before any sample it says that too."""
+    r = rig()
+    before = r.document()["zones"]["framing"]
+    assert before["state"] == "no_samples" and before["samples"] == 0
+    assert "Framing: no samples yet" in r.request("GET", "/dashboard")[2].decode()
+    standing(r, 0.50, 0.994)
+    guide = r.document()["zones"]["framing"]
+    assert guide["state"] == "ok" and guide["samples"] >= 8 and guide["frame"] == {"width": 640, "height": 480}
+    [edge] = [item for item in guide["warnings"] if item["kind"] == "edge"]
+    assert (edge["side"], edge["near"], edge["px"]) == ("bottom", guide["samples"], 5)
+    page = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", r.request("GET", "/dashboard")[2].decode())).split())
+    assert "Framing: 1 thing to check" in page
+    assert f"{guide['samples']} of {guide['samples']} samples lie within 5 px of the picture's bottom edge" in page
+    assert "aim the camera lower" in page and "measured foot points" in page and "newest" in page
+    assert "feet are visible" not in page
+    # the plain status document, which tools read, is as it was: the guidance is in the page's documents only
+    assert "zones" not in json.loads(r.request("GET", "/status.json")[2])
+
+
+def test_the_same_samples_are_compared_with_the_active_zones_and_with_the_draft(rig, folder: Path) -> None:
+    """While the editor is open the device compares its recent samples with the zones active in this run and with the
+    draft it is sent, by the rule's own test: spatial inclusion only. Only this page may ask, the operator's key is
+    not needed to look, and nothing is kept or written."""
+    r = rig()
+    standing(r, 0.70, 0.60)  # in the draft's doorway; not in Gate; Yard's rule tests the box's centre, not the foot
+    files = sorted(path.name for path in folder.iterdir())
+    draft = [*KEEP, {"zone_id": "z2", "from": None, "polygon": DOORWAY}]
+    code, answer = calibration(r, {"n": 3, "zones": draft})
+    assert code == 200 and answer["draft"] == {"n": 3, "problem": None} and answer["basis"] == "spatial_only"
+    count = answer["count"]
+    assert count >= 8 and len(answer["samples"]) == count and answer["frame"] == {"width": 640, "height": 480}
+    assert all(len(sample) == 4 and sample[:3] == [0.7, 0.6, False] for sample in answer["samples"])
+    assert isinstance(answer["newest_ms"], int) and answer["oldest_ms"] >= answer["newest_ms"]
+    active = {zone["zone_id"]: zone for zone in answer["active"]}
+    drafted = {zone["zone_id"]: zone for zone in answer["drafted"]}
+    assert set(active) == {"Yard", "Gate"} and (active["Gate"]["inside"], active["Gate"]["basis"]) == (0, "spatial_only")
+    # a zone whose rule tests the centre of the box is not compared with foot points, and says so
+    assert (active["Yard"]["inside"], active["Yard"]["basis"]) == (None, "other_point")
+    assert drafted["z2"]["inside"] == count and drafted["z2"]["basis"] == "spatial_only"
+    assert isinstance(answer["made_in_ms"], (int, float)) and answer["made_in_ms"] < 250
+    assert "accuracy" not in json.dumps(answer) and "track" not in json.dumps(answer)
+    # a draft moved off the samples: the same samples, none inside it
+    moved = [*KEEP, {"zone_id": "z2", "from": None, "polygon": [[0.1, 0.1], [0.3, 0.1], [0.3, 0.3], [0.1, 0.3]]}]
+    code, answer = calibration(r, {"n": 4, "zones": moved})
+    assert code == 200 and {zone["zone_id"]: zone["inside"] for zone in answer["drafted"]}["z2"] == 0
+    # a draft the validator refuses: the samples and the active zones' counts, and why the draft has none
+    code, answer = calibration(r, {"n": 5, "zones": [*KEEP, {"zone_id": "z2", "from": None, "polygon": [[0, 0], [1, 1]]}]})
+    assert code == 200 and answer["drafted"] is None and "at least 3 points" in answer["draft"]["problem"]
+    assert len(answer["active"]) == 2
+    # only this page, and never more than a draft
+    assert calibration(r, {"n": 6, "zones": draft}, **{"X-Sentinel-Token": "0" * 32})[0] == 403
+    assert calibration(r, {"n": 6, "zones": draft}, Origin="http://example.com")[0] == 403
+    assert calibration(r, {"n": 6, "zones": draft, "extra": 1})[0] == 400
+    assert calibration(r, b"x" * 20000)[0] in (400, 413)
+    assert sorted(path.name for path in folder.iterdir()) == files  # nothing was written
+
+
+def test_the_samples_start_again_when_the_operator_says_the_camera_was_moved(rig) -> None:
+    r = rig()
+    standing(r, 0.50, 0.994)
+    assert r.document()["zones"]["framing"]["samples"] >= 8
+    assert calibration(r, {"unexpected": 1}, path="/zones/calibration/clear")[0] == 400
+    assert calibration(r, {}, path="/zones/calibration/clear", **{"X-Sentinel-Token": "0" * 32})[0] == 403
+    assert r.document()["zones"]["framing"]["samples"] >= 8  # a refused request clears nothing
+    code, answer = calibration(r, {}, path="/zones/calibration/clear")
+    assert (code, answer) == (200, {"state": "cleared"})
+    cleared = r.document()["zones"]["framing"]
+    assert (cleared["state"], cleared["samples"], cleared["reset_why"]) == ("no_samples", 0, "operator")
+    assert "since the samples were cleared" in r.request("GET", "/dashboard")[2].decode()

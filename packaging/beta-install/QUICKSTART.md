@@ -122,6 +122,10 @@ package itself that changed since revision 9. Everything else under `app/` equal
   out; one last detection outside before the track was lost is now recorded as "measured outside the zone, then not
   detected". Beside the incident list, also an empty one, the dashboard says what this run's video covered (section
   9). Records written by an earlier build are read as before and say "entry not recorded".
+- Framing guidance (revision 10, beta.2 doorway batch; one new file, `app/src/sentinel/framing.py`, and in
+  `zone_overlay.py`, `status_page.py` and `demo_runtime.py`, all named above). The runtime keeps a short trail of
+  measured foot points in memory, and the dashboard says under the zones what they show of the framing (section 9).
+  It moves no zone and changes nothing the zone rule counts.
 - Detector health (revision 10; two new files, `app/src/sentinel/rules/detector_health.py` and
   `app/src/sentinel/incidents/health.py`, and in `demo_runtime.py` and `status_page.py`, named above): a period in
   which person detection could not report while video kept arriving is kept as one health incident on this device
@@ -280,8 +284,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod9bdb743-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod9bdb743-r10.tar.gz && cd sentinel-personal-beta-949da67-mod9bdb743-r10
+sha256sum -c sentinel-personal-beta-949da67-mod456a99b-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod456a99b-r10.tar.gz && cd sentinel-personal-beta-949da67-mod456a99b-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -720,6 +724,17 @@ nothing else on the Jetson until `OBS_exit`.
   asks for a decision. A case counts only its own presences: the first presence of a case may continue the last
   one of the case before it. And a visit while no frame arrives is not recorded at all: the line under the list
   (below) says when video was lost.
+- **Framing guidance.** Under the zones, one line says whether recent measured foot points give anything to check
+  (`Framing: 2 things to check`), and the lines behind it say what: how many samples it is made of and how old they
+  are; that most of them lie within a few pixels of a picture edge (`34 of 35 samples lie within 5 px of the
+  picture's bottom edge`: aim the camera lower, so that the floor where a person stands is inside the picture);
+  that boxes reached the picture's bottom edge (the feet may be below the picture, and such a box is in no zone
+  that tests the bottom centre); or that a zone decides by a few pixels (how many samples would change sides if
+  they lay 2 px elsewhere). A sample is where the bottom centre of a counted box was measured on one frame: not a
+  person, not a visit, and not a measure of how well a zone works. The samples are at most 512 of the last five
+  minutes, kept in memory only, and start again when the stream reconnects. Nothing is concluded from fewer than 8,
+  and with video that is not fresh the page says that the samples are from before. The guidance never moves a zone
+  and never says that feet are visible.
 - **What the video covered.** Under the incident list, also when it is empty, the dashboard says for how long this
   run's video was fresh and lists its interruptions (stale or offline video), as of the runtime's last report. No
   case does not show that nobody was there: a person in view only during an interruption, one the detector missed,

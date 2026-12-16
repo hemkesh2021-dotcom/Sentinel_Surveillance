@@ -169,6 +169,7 @@ from .incidents.service import UNRESOLVED, latest_acknowledgment
 from .incidents.snapshots import SNAPSHOT_DIR, SnapshotPolicy, file_name as snapshot_file_name
 from .live_preview import STREAM_WAIT_S, LivePreview, PreviewPicture, frame_facts, parse_token, time_label
 from .rules.scene_hazard import FIRE_SMOKE_CANDIDATE, HazardCandidate
+from . import framing
 from .rules import zones as zone_rules
 from .rules.zones import ZONE_KINDS, ZoneObservation
 from .config import (
@@ -254,6 +255,16 @@ ZONES_MAX_BODY = 32768
 # (the token, the origin), not the operator's key.
 ZONES_PREVIEW_PATH = "/zones/preview"
 ZONES_PREVIEW_MAX_BODY = 24576
+# Beta.2 doorway batch (items 2 and 4): the short trail of measured foot points the runtime keeps in memory
+# (framing.FootTrail), read for the page. Its guidance is part of the page's zones document (framing.guidance: are
+# the samples at a picture edge, were boxes cut off, does a zone decide by a few pixels). While the editor is open,
+# POST /zones/calibration answers with the samples themselves and how many lie inside each active zone and inside
+# each zone of the draft it was sent, by the rule's own test: spatial inclusion only, never dwell, a prediction or a
+# schedule. POST /zones/calibration/clear empties the trail on the operator's word (the camera was moved). Both
+# need this page (the token, the origin), not the operator's key; they keep, save and connect to nothing.
+ZONES_CALIBRATION_PATH = "/zones/calibration"
+ZONES_CALIBRATION_CLEAR_PATH = "/zones/calibration/clear"
+ZONES_CALIBRATION_MAX_BODY = 12288
 ZONE_DRAFT_HEADER = "X-Zone-Draft"
 ZONE_DRAFT_MAX = 9000
 ZONE_SAVES_PER_MINUTE = 20
@@ -2297,7 +2308,31 @@ def _zones(view: Mapping[str, Any] | None, live: Mapping[str, Any], preview: Map
     show = f" <span class=js-only>{_e(ZONES_SHOW)}</span>" if (preview or {}).get("enabled") else ""
     return (f"{head}<p class=zone-lead data-zones={len(zones)} data-enabled={enabled}>{lead}</p>"
             + (f"<ul class=zone-list>{rows}</ul>" if rows else "")
-            + f"<p class=note>{_e(ZONES_NOTE)}{show}</p>")
+            + f"<p class=note>{_e(ZONES_NOTE)}{show}</p>{_framing(view.get('framing'))}")
+
+
+def _framing(guide: Mapping[str, Any] | None) -> str:
+    """Beta.2 doorway batch, item 2: what the runtime's recent measured foot points say about the framing
+    (``framing.guidance``), as of the last report: one line that is always there, with the count of things to check,
+    and the sentences behind it (closed by default, so that the lines under it do not move as samples arrive). Empty
+    when the runtime reports none."""
+    if not isinstance(guide, Mapping):
+        return ""
+    warnings = guide.get("warnings") or []
+    count, state = guide.get("samples") or 0, guide.get("state")
+    if state == "no_samples":
+        badge = _badge("off", "Framing: no samples yet", glyph="clock")
+    elif state == "limited":
+        badge = _badge("off", f"Framing: only {count} samples", glyph="clock")
+    elif state == "stale":
+        badge = _badge("off", f"Framing: {count} samples from before (video not fresh)", glyph="clock")
+    elif warnings:
+        badge = _badge("warn", f"Framing: {len(warnings)} thing{'' if len(warnings) == 1 else 's'} to check")
+    else:
+        badge = _badge("off", f"Framing: nothing to change in {count} samples")
+    lines = "".join(f"<p class=note>{_e(line)}</p>" for line in framing.guidance_lines(dict(guide)))
+    return (f"<div class=framing data-state=\"{_e(state)}\" data-samples={_e(count)} data-warnings={len(warnings)}>"
+            f"<p class=inc-meta>{badge}</p>{_details('Framing guidance, from recent measured foot points', lines, key='framing')}</div>")
 
 
 ZONE_EDITOR_OFF = {
@@ -3498,6 +3533,8 @@ class StatusServer:
         self._zones = zones
         # beta.2 S3, the editor: what the next launch would start with, and where the page's saves go (config.save_zones)
         self._zone_store = zone_store if zones is not None else None
+        self._framing_lock = threading.Lock()
+        self._framing_cache: tuple[Any, dict[str, Any]] | None = None  # (zones, video and samples; the guidance)
         self._earlier_lock = threading.Lock()
         self._earlier: tuple[tuple[tuple[Any, ...], ...], dict[str, Any]] | None = None  # (signature, view)
         self._now = now
@@ -3539,17 +3576,22 @@ class StatusServer:
         # beta.2 doorway batch: when the video was fresh and when not (coverage.CoverageLog), in the page's documents
         # only, and only when the runtime reports it
         coverage = {} if runtime.get("coverage") is None else {"coverage": runtime["coverage"]}
-        zones = {} if self._zones is None else {"zones": self.zones_view()}
+        video = (runtime.get("live") or {}).get("video")
+        zones = {} if self._zones is None else {"zones": self.zones_view(video=video)}
         return {**status, "chat": self.chat_view(), "controls": self.controls_view(), **earlier, **zones, **coverage}
 
-    def zones_view(self) -> dict[str, Any] | None:
+    def zones_view(self, *, video: str | None = None) -> dict[str, Any] | None:
         """Beta.2 S3: the configured zones as they are saved (zone_overlay.saved), for the page's documents; None
-        without a zone source."""
+        without a zone source. Beta.2 doorway batch: with them, what the runtime's trail of measured foot points says
+        about the framing (``framing``; ``video`` is the runtime's video state, for whether the samples are current)."""
         if self._zones is None:
             return None
         try:
             view = self._zones()
             out = {"state": "starting", "zones": []} if view is None else {"state": "running", "zones": view.saved()}
+            trail = getattr(view, "trail", None)
+            if trail is not None:  # read from a copy, in this request's thread: nothing of it runs on the loop
+                out["framing"] = self._framing_guidance(trail, [z for z in view.zones if z.enabled], video)
         except Exception:  # noqa: BLE001 - never show exception text
             out = {"state": "unavailable", "zones": []}
         if self._zone_store is not None:
@@ -3592,6 +3634,78 @@ class StatusServer:
                 people.pop()
         except Exception:  # noqa: BLE001 - whatever the source gives, a picture is still sent, without marks
             return None
+
+    def _framing_guidance(self, trail: Any, zones: Sequence[Any], video: str | None) -> dict[str, Any]:
+        """The page's framing guidance. The comparison is made again only when the samples, the zones or the video
+        state changed since the last reading; the samples' ages are always this reading's own. A page that refreshes
+        every two seconds over a scene nobody stands in recompares nothing."""
+        snapshot = trail.snapshot()
+        samples = snapshot["samples"]
+        key = (tuple(zone.revision for zone in zones), video, snapshot["version"], len(samples))
+        with self._framing_lock:
+            cached = self._framing_cache
+        if cached is not None and cached[0] == key:
+            return {**cached[1], "newest_ms": samples[-1]["age_ms"] if samples else None,
+                    "oldest_ms": samples[0]["age_ms"] if samples else None, "since_ms": snapshot["since_ms"]}
+        guide = framing.guidance(snapshot, zones, video=video)
+        with self._framing_lock:
+            self._framing_cache = (key, guide)
+        return guide
+
+    def calibration(self, request: object) -> tuple[int, dict[str, Any]]:
+        """Beta.2 doorway batch, item 4: POST /zones/calibration's answer. ``request`` is {"n", "zones"}, the editor's
+        draft as a picture's request carries it. The answer holds the trail's samples (each [x, y, cut off at the
+        bottom edge, age in ms], oldest first), the size of the frames they were measured on, how many lie inside
+        each zone active in this run and inside each zone of the draft (``framing.compare``: the rule's own test on
+        the very points it tested; spatial inclusion only), and the guidance for the draft. A draft that is not
+        valid gets the samples and the active zones' counts, and its problem."""
+        if self._zones is None or self._zone_store is None:
+            return 404, {"state": "off", "reason": "this page has no zone editor"}
+        if not isinstance(request, dict) or set(request) != {"n", "zones"}:
+            return 400, {"state": "invalid", "reason": "a draft is expected"}
+        try:
+            view = self._zones()
+            trail = None if view is None else getattr(view, "trail", None)
+            if trail is None:
+                return 503, {"state": "starting", "reason": "the runtime keeps no samples yet"}
+            started = time.perf_counter()
+            drafted = self._zone_store.draft(json.dumps({"n": request["n"], "zones": request["zones"]},
+                                                        separators=(",", ":"), ensure_ascii=False))
+            snapshot = trail.snapshot()
+            video = ((self._snapshot() or {}).get("live") or {}).get("video")
+            active = framing.guidance(snapshot, list(view.zones), video=video)
+            draft_zones = drafted.get("zones")
+            draft = None if draft_zones is None else framing.guidance(snapshot, list(draft_zones), video=video)
+            return 200, {
+                "draft": {"n": drafted.get("n"), "problem": drafted.get("problem")},
+                "state": active["state"], "count": active["samples"], "frame": active["frame"],
+                "newest_ms": active["newest_ms"], "oldest_ms": active["oldest_ms"], "video": video,
+                "resets": active["resets"], "reset_why": active["reset_why"], "bounds": active["bounds"],
+                "samples": [[round(s["x"], 5), round(s["y"], 5), s["clipped"], s["age_ms"]] for s in snapshot["samples"]],
+                "active": active["zones"], "drafted": None if draft is None else draft["zones"],
+                "lines": framing.guidance_lines(draft if draft is not None else active),
+                "basis": framing.SPATIAL_ONLY,
+                # what this answer cost here, in this request's thread (never the runtime's loop)
+                "made_in_ms": round((time.perf_counter() - started) * 1000, 2),
+            }
+        except Exception:  # noqa: BLE001 - never show exception text
+            return 500, {"state": "error", "reason": "the samples could not be compared"}
+
+    def calibration_clear(self) -> tuple[int, dict[str, Any]]:
+        """POST /zones/calibration/clear: the operator says the camera was moved: the trail starts again."""
+        if self._zones is None:
+            return 404, {"state": "off", "reason": "this page shows no zones"}
+        try:
+            view = self._zones()
+            trail = None if view is None else getattr(view, "trail", None)
+            if trail is None:
+                return 503, {"state": "starting", "reason": "the runtime keeps no samples yet"}
+            trail.reset("operator")
+            with self._framing_lock:
+                self._framing_cache = None  # the page's next reading is made anew
+            return 200, {"state": "cleared"}
+        except Exception:  # noqa: BLE001 - never show exception text
+            return 500, {"state": "error", "reason": "the samples could not be cleared"}
 
     def earlier_view(self) -> dict[str, Any] | None:
         """Beta.2 phase 2: the earlier runs' latest incidents (``read_earlier``), read again only when their records
@@ -3960,7 +4074,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:  # noqa: N802 - the chat route (D74) and the feature controls (D99) only
         path = urlsplit(self.path).path
-        if path not in (CHAT_PATH, CHAT_HOLD_PATH, FEATURES_PATH, UNLOCK_PATH, ZONES_PATH, ZONES_PREVIEW_PATH):
+        if path not in (CHAT_PATH, CHAT_HOLD_PATH, FEATURES_PATH, UNLOCK_PATH, ZONES_PATH, ZONES_PREVIEW_PATH,
+                        ZONES_CALIBRATION_PATH, ZONES_CALIBRATION_CLEAR_PATH):
             self._refuse()
             return
         if not self._host_allowed():
@@ -3968,6 +4083,9 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if path == ZONES_PATH:
             self._zones_post()
+            return
+        if path in (ZONES_CALIBRATION_PATH, ZONES_CALIBRATION_CLEAR_PATH):
+            self._zones_calibration(clear=path == ZONES_CALIBRATION_CLEAR_PATH)
             return
         if path == ZONES_PREVIEW_PATH:
             self._zones_preview()
@@ -4046,6 +4164,29 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(500, {"state": "error", "reason": "the preview could not be made"})
             return
         self._json(200, {"people": people, "draft": {"n": draft["n"], "problem": draft["problem"]}})
+
+    def _zones_calibration(self, *, clear: bool) -> None:
+        """Beta.2 doorway batch: POST /zones/calibration (the samples against the active zones and a draft) and POST
+        /zones/calibration/clear (the trail emptied on the operator's word; its body is ``{}``). Only this page may
+        ask; nothing is kept, saved or echoed."""
+        length = self.headers.get("Content-Length", "")
+        length = int(length) if length.isascii() and length.isdigit() and len(length) <= 9 else None
+        problem = ((411, {"state": "invalid", "reason": "a Content-Length is required"}) if length is None
+                   else self._chat_request_problem(max_body=ZONES_CALIBRATION_MAX_BODY))
+        body = self.rfile.read(length) if length is not None and length <= ZONES_CALIBRATION_MAX_BODY else b""
+        if problem is not None:
+            self._json(*problem)
+            return
+        try:
+            request = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError, RecursionError):
+            self._json(400, {"state": "invalid", "reason": "a JSON body is expected"})
+            return
+        if clear:
+            self._json(*(self.page.calibration_clear() if request == {} else
+                         (400, {"state": "invalid", "reason": "an empty object is expected"})))
+            return
+        self._json(*self.page.calibration(request))
 
     def _zones_post(self) -> None:
         """Beta.2 S3: POST /zones saves the editor's list as the zones of the next launch. As a feature change, it

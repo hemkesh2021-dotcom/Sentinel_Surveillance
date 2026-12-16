@@ -642,7 +642,7 @@ ZONE_VIEW = ("src/sentinel/web/dashboard.css",)
 # (the launcher's offline check), never from the package's own claim and never as a figure of its own.
 # beta.2 doorway batch: the files that differ from the accepted commit for the first time (the others it changes are
 # named above: rules/zones.py, incidents/entries.py, status_page.py, demo_runtime.py)
-DOORWAY = ("src/sentinel/coverage.py",)
+DOORWAY = ("src/sentinel/coverage.py", "src/sentinel/framing.py")
 CHANGED_APPLICATION_FILES = tuple(sorted([
     GUARD, *ROUTE, VERSION_FILE, PAGE_SCRIPT, *NOTIFY, *ZONE_TIMING, *ZONE_DIAGNOSTIC, *ZONE_ENTRIES, *DETECTOR_HEALTH,
     *RECORDING_HEALTH, *OVERLAP, *RAW_CAPTURES, *ROW_ORDER, *REVOCATION, *UPGRADE_BACKUP, *ZONE_VIEW, *DURABLE_QUEUE,

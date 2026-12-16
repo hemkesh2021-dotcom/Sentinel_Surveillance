@@ -615,10 +615,13 @@ class ZoneView:
     drawing (see the module's notes). The runtime loop calls ``record``; the status page's threads call ``saved`` and
     ``marks``. Thread-safe; the loop's part is a few assignments under the lock."""
 
-    def __init__(self, zones: Sequence[ZoneConfig], *, frames_kept: int = FRAMES_KEPT) -> None:
+    def __init__(self, zones: Sequence[ZoneConfig], *, frames_kept: int = FRAMES_KEPT, trail: Any = None) -> None:
         if frames_kept < 1:
             raise ValueError("frames_kept must be at least 1")
         self.zones = tuple(zones)
+        # beta.2 doorway batch: the short trail of measured foot points (framing.FootTrail; None: none is kept). It is
+        # given each processed frame's people as this view keeps them: a few assignments on the loop, no geometry.
+        self.trail = trail
         # each scheduled zone's schedule, built once, as its rule builds it (rules.zones.ZoneRule)
         self._schedules = tuple(zone.schedule.build() if zone.schedule is not None else None for zone in self.zones)
         self._frames_kept = frames_kept
@@ -637,6 +640,8 @@ class ZoneView:
                            detected is None or person.track_id in detected) for person in people[:MAX_PEOPLE])
         kept = _Kept(frame.key, frame.stream, frame_token(frame), frame.ingest_mono_ns, frame.ingest_utc, seen,
                      len(people))
+        if self.trail is not None:
+            self.trail.record(frame, seen)
         with self._changed:
             self._kept[kept.key] = kept
             self._kept.move_to_end(kept.key)

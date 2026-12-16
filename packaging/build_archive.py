@@ -762,6 +762,26 @@ CHANGED_SINCE_ACCEPTED["src/sentinel/coverage.py"] = (
     "each later interval it was not (the latest 16 with their times, the rest counted), in memory only; the "
     "dashboard says it beside the incident list, also an empty one, so that no case is not read as nobody was "
     "there. Numbers, times and fixed labels; it decides nothing and stores nothing", _VISIT_TEST)
+# Beta.2 doorway batch, items 2 and 4 (the device's side): framing guidance and the calibration trail.
+_FRAMING = (
+    "beta.2 doorway batch: the runtime keeps a short trail of measured foot points in memory (the bottom centre of "
+    "each box the zone rules count: at most 512 samples of the last 5 minutes, one a track every 200 ms; numbers "
+    "only, nothing written; emptied by a reconnect, another picture size, or the operator's word), and the "
+    "dashboard reads it: under the zones it says, with the samples' count and age, whether they lie at a picture "
+    "edge, whether boxes reached the bottom edge (the feet may be below the picture) and whether a zone decides by "
+    "a few pixels, with what to do; for the editor it compares the same samples with the active zones and with a "
+    "draft, by the rule's own test, as spatial inclusion only. It moves no zone, never says that feet are visible, "
+    "and changes nothing the rule counts")
+_FRAMING_TEST = ("synthetic samples only (the 640 x 480 trial's 35 points as a synthetic equivalent: 2, 8, 32, 33 "
+                 "and 33 inside as the lower edge moves from 476 to 480 px), and a measured cost on the reference "
+                 "device. No run with a camera has used it")
+for _component in ("zone_overlay", "status_page", "demo_runtime"):
+    _filename = "src/sentinel/" + _component + ".py"
+    _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_filename]
+    CHANGED_SINCE_ACCEPTED[_filename] = (_old_reason + ". Also " + _FRAMING, _old_tests + ". " + _FRAMING_TEST)
+CHANGED_SINCE_ACCEPTED["src/sentinel/framing.py"] = (
+    "a new file (beta.2 doorway batch): the trail of measured foot points, the comparison of its samples with a "
+    "list of zones and the framing guidance made from them. " + _FRAMING[0].upper() + _FRAMING[1:], _FRAMING_TEST)
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]

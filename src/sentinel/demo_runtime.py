@@ -216,6 +216,7 @@ from .rules.zones import ZonePhase
 from .identity.continuity import ContinuityPolicy
 from .identity.retention import ESTABLISHED, NONE as NO_ASSOCIATION, RetentionPolicy, reported_numbers
 from .coverage import CoverageLog
+from .framing import FootTrail
 from .history import RecentHistory
 from .page_reads import ASSOCIATION, IDENTITY, PageReadLatency, page_read_record
 from .runtime import (
@@ -501,7 +502,7 @@ class DemoRuntime:
         # Beta.2 S3: the zones as saved, and each processed frame's published people with the point each zone's rule
         # tests, for the dashboard's own drawing (zone_overlay.ZoneView: numbers in memory, bounded; no decision, no
         # picture and no record changes)
-        self._zone_view = ZoneView(config.zones)
+        self._zone_view = ZoneView(config.zones, trail=FootTrail(clock))  # with the trail of measured foot points
         self._core = EdgeCore(
             config,
             clock,

@@ -16,6 +16,7 @@ from typing import Any
 
 from sentinel.config import SentinelConfig
 from sentinel.contracts import FrameRef, NormalizedBox, TrackObservation, TrackStatus
+from sentinel.framing import FootTrail
 from sentinel.rules.zones import ZoneDecision
 from sentinel.runtime import EdgeCore
 from sentinel.zone_overlay import ZoneView, frame_token
@@ -106,7 +107,8 @@ class Tracked:
     its own frame is processed only afterwards. Otherwise its own frame is processed first."""
 
     def __init__(self, config: SentinelConfig, camera: Any, *, kept: int = 256) -> None:
-        self.view = ZoneView(config.zones)
+        # with the short trail of measured foot points, as the runtime's own view has it (beta.2 doorway batch)
+        self.view = ZoneView(config.zones, trail=FootTrail(camera.clock))
         self.decisions: OrderedDict[str, tuple[ZoneDecision, ...]] = OrderedDict()  # by the frame's token
         self.late = False
         self._people: People | Callable[[FrameRef], People] = {}
@@ -122,6 +124,14 @@ class Tracked:
 
     def saved(self) -> list[dict[str, Any]]:
         return self.view.saved()
+
+    @property
+    def zones(self) -> tuple[Any, ...]:
+        return self.view.zones
+
+    @property
+    def trail(self) -> FootTrail:
+        return self.view.trail
 
     def _process(self, frame: FrameRef) -> None:
         if (frame.stream_epoch, frame.frame_seq) <= self._newest:
