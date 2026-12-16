@@ -1,6 +1,6 @@
 # Sentinel v2 — implementation status
 
-## Beta.2 fix handoff — 2026-11-22 to 2026-12-15 (Claude Code)
+## Beta.2 fix handoff — 2026-11-22 to 2026-12-16 (Claude Code)
 
 Branch `codex/beta2-core`, base `2f99eec44b887b554a4cb4442c654d8e9c77bddf` (public `master`; its `src/` and
 `packaging/` equal the tag `v2.0.0-beta.1`, `59be406`). Source of the work: the beta.2 fix handoff and release plan
@@ -11,7 +11,7 @@ system was touched; nothing is pushed, tagged, built for release or published.**
 Selected packages, in the order committed: (1) S1/T2, a model-only smoke warning stays local; (2) E22 with S3, a
 zone edit opens a linked successor incident; (3) P1/E26/O2/O1, enrollment-free core monitoring; (4) the
 follow-ups from two independent reviews of those three commits, one commit per area; (5) the release plan's phase
-2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29); (12) stage 2: O2, a launch that fits around the operator's work, and R7, validation runs kept out of monitoring history (2026-11-30); (13) stage 3: S3, the zones shown where the rule uses them and an optional zone editor on the dashboard (2026-12-02); (14) stage 4: S3's two drawing details (a held frame, a zone moved whole), one independent review of E1, E16, O2, R7 and S3 together with its repairs, and the full suites (2026-12-02); (15) the overview comparison's two undercounts of the operator's work (2026-12-03); (16) Codex's E16 and R7 repairs (branch `codex/fable-beta2-dec03`), reviewed and integrated, with the release checks (2026-12-03); (17) S9's lost rule observations made visible with their time span, entry 16's two follow-ups repaired (R7, E16), and two costed storage options for durable replay (2026-12-14 and 15); (18) S9's durable replay as the maintainer's Option A: a queue file per launch before the record, ordered replay, recovery at the next start, two read-only reviews, and a read-only look at NVMe timeouts on the reference device (2026-12-15). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
+2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29); (12) stage 2: O2, a launch that fits around the operator's work, and R7, validation runs kept out of monitoring history (2026-11-30); (13) stage 3: S3, the zones shown where the rule uses them and an optional zone editor on the dashboard (2026-12-02); (14) stage 4: S3's two drawing details (a held frame, a zone moved whole), one independent review of E1, E16, O2, R7 and S3 together with its repairs, and the full suites (2026-12-02); (15) the overview comparison's two undercounts of the operator's work (2026-12-03); (16) Codex's E16 and R7 repairs (branch `codex/fable-beta2-dec03`), reviewed and integrated, with the release checks (2026-12-03); (17) S9's lost rule observations made visible with their time span, entry 16's two follow-ups repaired (R7, E16), and two costed storage options for durable replay (2026-12-14 and 15); (18) S9's durable replay as the maintainer's Option A: a queue file per launch before the record, ordered replay, recovery at the next start, two read-only reviews, and a read-only look at NVMe timeouts on the reference device (2026-12-15); (19) the owner trial, integrated from `codex/beta2-ptz-continuity`: manual camera positioning outside a monitoring session and a confirmed ByteTrack association followed without repeat face comparisons, with a conflict between the launcher's new lock and the zone editor's save found and repaired (2026-12-16). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
 be wrong is marked *Corrected*, and entry 4 says what changed. Hardware checks and the next task are at the end.
 
 ### 1. S1/T2: a scene-model-only smoke warning stays on the device
@@ -2609,6 +2609,135 @@ dropped and counted with their times, as before the queue existed.
 
 **Owner decisions from this entry** (recorded, not taken): the provisional 16 MiB, which holds about 8,000 observations and not the 13,900 estimated (keep, raise, or make rows smaller: compression is not built); below the volume's reserve the queue keeps its working size and takes no backlog (built), or should take nothing at all there (on this device that would often mean no queue); the starting values of the 4 MiB log bound, the 32 rows in 20 ms a step, the 2 s at the stop, and the recovery's 20 folders in 5 s; the alert rows queued for an earlier run's replayed observations, which stay pending in that run's database and are delivered by no launch (leave, mark, or deliver late); whether an alert for an observation replayed after a restart on the same data directory should still be sent, as the delivery contract has it now; a command that recovers a queue (none); folders without a launch record are never written to; whether the queue's removal should be batched into the next insert (0.3 ms an observation); whether observations left queued at a stop should change the launcher's exit code (they do not); what deletion under R5 must do for the queue's witness; and for the device, the NVMe timeouts: the remedies that need root, and whether commits should leave the frame loop. Retention, deletion, cloud archiving and release scope were not touched.
 
+### 19. The owner trial: manual camera positioning and a followed ByteTrack association, integrated; the launcher's lock against the zone editor, found and repaired; the release checks
+
+**Request and decision (the maintainer, 2026-12-15 and 16).** An owner trial on his own Jetson: manual pan, tilt,
+supported zoom, Stop and Home only, and no repeat face comparisons on a continuously confirmed, unambiguous ByteTrack
+association. The software and its tests were on `codex/beta2-ptz-continuity` (`db9714b`, `276b66b`, `0e8bce1`, on
+`4bae5fb`); this entry integrates them into `codex/beta2-core` from `2a36400`. Independent reproduction stays
+unmeasured and no outside tester was contacted. The durable queue, its 16 MiB trial limit and its behaviour are
+unchanged (`storage/spool.py`, `incidents/recovery.py` and their tests are byte for byte entry 18's); the storage,
+alert-delivery, recovery and NVMe decisions stay open. The owner-trial installation on the second NVMe drive was not
+read, started or changed. One writer; synthetic data and stand-ins only; no camera, movement, model, notification,
+sudo, push or publication; the 12,388,792,320-byte reserve and the 32 MiB margin kept.
+
+**The merge (`ee69bc8`).** `src/` and `packaging/` are the feature's, unchanged by the merge. Both sides had changed
+two installer tests. Kept from this branch: the independent list of changed application files
+(`test_beta_install_review.CHANGED_APPLICATION_FILES`), now with the four files that differ from the accepted code for
+the first time (`identity/legacy_deepface.py`, `identity/window_stage.py`, `identity/worker.py`, `ptz.py`; 38 in
+all), and the launcher's offline check that takes its number from that list. No count is stated anywhere any more:
+the review compares the declared files with the list itself, and the offline check compares the *installed* package
+with git (each changed file's accepted checksum is git's own for `949da67` or "absent", its packaged checksum is the
+installed file's, exactly the listed files differ from the accepted commit) and with the mark the package states and
+carries in its name. Kept from the feature: its two tests of positioning's exclusion.
+
+**The review that did not happen, and the one that did.** A three-part read-only review (positioning safety,
+identity continuity, integration and disclosure) was started as a workflow; all three reviewers stopped at the usage
+limit before writing a finding, so there is no output of it. The three areas were then read here, in the diff
+`4bae5fb..0e8bce1`, by one reader. Read and found as described: no request reaches a device before the operator has
+typed `POSITION`, and none goes anywhere but the one private IPv4 service address typed (a service address the camera
+advertises elsewhere is refused); every movement is a timed step of at most 0.30 of the generic velocity range and
+ends in an explicit Stop; a Stop that is not acknowledged disarms movement until one is; a control the camera does
+not report is absent from the page and refused by the server; the pending mark is on disk before the first movement
+request and only `ALIGNED`, typed at the terminal after a Stop, removes it; the page binds to loopback and its
+commands need the session key, the exact Host and the exact Origin. For runs without the rule (core monitoring, a
+face run without retention, a face run on the substream) each changed hunk leaves the earlier path as it was.
+
+**Four findings, each shown first.**
+
+1. *A track-once run's status did not fit the strict evidence profile* (`fa8f348`, benchmarks and tests). Every
+   packaged face launch now runs the rule, and its status says `components.face.policy.track_once` and an association
+   without a time bound (`max_since_match_ms` null). `benchmarks/runner/face_evidence.py`, through which the privacy
+   counts read evidence, declared neither: two nonconforming parts in every status sample. Now the flag fits only as
+   true, and the bound is null in a status with the flag and a number of milliseconds in one without it, never the
+   other way round (a rule over the whole document). 21 negative and legacy cases; on the unrepaired profile the
+   regression and 16 of them fail, and a weaker repair (any boolean, null or a number, no tie) fails 8.
+2. *The launcher's new lock stopped the zone editor from saving* (`5094d38`). The feature's launcher locks the
+   installation for the whole of a run, and took that lock on `<data>/config`. The runtime saves the dashboard's
+   zones under its own exclusive lock on that same folder (`config.save_zones`, entry 13) and waits for it. Each
+   branch was right alone; together every Save in a packaged run waited until the run ended, and the page said "No
+   answer from the device". Found by the packaged zone-editor journey in a browser
+   (`test_a_zone_drawn_on_the_packaged_dashboard_is_the_zone_the_next_launch_runs`), then shown without one
+   (`test_a_runs_lock_does_not_keep_its_runtime_from_saving_zones`: no answer in 20 s on the merged launcher). The
+   lock is now taken on the data directory itself, which nothing else locks. **An installation made from `0e8bce1`
+   has this defect** (the owner trial's, if it was built from that commit; it was not examined). The lock had no test
+   at all; it has four now, with fixtures: neither mode starts while it is held and the offline check still runs;
+   positioning holds it until it ends; a run holds it from its prompts to its end and nothing it started keeps it
+   afterwards; a dangling link as the pending mark refuses monitoring. With the lock removed, three fail.
+3. *A time bound was still stated where none applies* (`445d03e`). The launcher's summary told the operator at every
+   packaged face launch that a name "is kept ... for at most 300 s after its last match", and the run's starting
+   line carried only the retention marker, which states `max_since_match_s`. The starting line now carries
+   `identity_track_once` beside the marker (which stays exact: the admission check compares it), the run profile
+   declares it as exactly true, the summary says what the rule does and names no limit (and describes the time-bound
+   rule word for word as before when the flag is absent), and the help of `--identity-retention` names both rules.
+   Mark `688924b` → `a0e709e`.
+4. *The revocation tests did not run the selection the package now starts* (`74371bf`, tests). A third mode,
+   "followed", for every test of `test_identity_revocation.py` (a revocation, an unloadable gallery, another
+   enrollment, turning recognition off and on, a reconnect, a reused track number): all pass. Two of them waited for
+   a comparison in flight between known people, which that selection never offers (my first run of them did not end
+   and was stopped); a stranger stands in the room there and the waits are bounded.
+
+**What the request asked to be rechecked, and where.** Manual Stop, unsupported actions, the framing confirmation:
+`tests/unit/test_manual_ptz.py` (7, a synthetic device object: no discovery move and unsupported controls
+unavailable; no remote or credential-bearing address; no target from a camera's reply and no unbounded move; pan and
+zoom end in Stop and need the view confirmed across restarts; a move that times out attempts Stop and a failed Stop
+blocks motion; the page's commands need this origin and the key) and the launcher's two exclusion tests. The
+installation lock: finding 2's tests. The physical-person scoring, with the rule on
+(`test_tracked_names_do_not_jump_to_other_people`, 12 scenes: numbers held and swapped at a crossing, with faces
+away, with different sizes; a first match during overlap; occlusion; a delayed result before a crossing; a reused
+number; a stream reset): a first match in each and no wrong label for a single step, in the published rows and in
+what a page reads. No repeat recognition: in the overlapping-bodies scene the known person's track gets exactly the
+two confirming matches; in finding 4's own test a known person in view for six seconds is not compared once. The
+neighbour: the stranger beside them is compared about once a second throughout and never gets a name. Revocation and
+gallery changes: finding 4.
+
+**Left as found, for the maintainer** (read, not changed): Home is the camera's own travel, not a bounded step (it is
+stopped after 6 s if the camera does not report idle); `start.sh --check` passes while a framing check is pending (a
+launch then refuses); if the launcher and the guard are both killed the runtime goes on without the lock (the
+positioning page uses the dashboard's port and cannot open while the runtime serves it); the worker counts a job
+dropped because everyone in view is followed under `discarded_off`, the label of recognition turned off; the
+positioning page names one vendor's app. With the time bound gone, nothing ends a wrong association on a track that
+never breaks: that is the rule as decided, and the live crossing check is what tests it.
+
+**The test environment changed under the batch.** At 02:25 on 2026-12-16 snapd's automatic refresh replaced the
+Chromium snap and removed revision 3584 (Chromium 157), the browser the suites had been pinned to since entry 10; the
+revisions left (3606, 3611: Chromium 158) need glibc 2.43 and do not start on this host. Without a browser the
+browser tests skip and the suite still exits 0, and finding 2 would not have been seen. The suites below ran the
+installed revision 3611 (Chromium 158.0.8127.88) in a private user and mount namespace with the core26 base's C
+library, for that process tree only (no sudo; nothing on the system changed; the script is with the logs). This is
+another browser version than entries 10 to 18 used. Free space above the reserve fell from 694 MB to about 200 MB
+(a Claude Code update, 337 MB, and the snap, 199 MB); every run started above the runner's 64 MiB and none was
+stopped.
+
+**Verification** (on a clean clone at `74371bf`, one run at a time; logs outside the repository):
+
+Before the commits, on the working tree (Python 3.10.14): the affected installer, positioning, identity, evidence, queue and browser files together, 1 failed (finding 2's journey), 1,626 passed, 1 skipped (numpy); after the repair, every installer test, positioning, the two packaged journeys and the zone editor in the browser: 375 passed. Then, on the clean clone:
+
+| Check | Python | Result | Exit |
+|---|---|---|---|
+| Full suite | 3.10.14 | **5,082 passed, 10 skipped, 0 failed** (1:15:52) | 0 |
+| CI-style package check | 3.10.14 | 290 passed, 49 skipped (12:53) | 0 |
+| Full suite | 3.12.3 | **5,082 passed, 10 skipped, 0 failed** (1:13:25) | 0 |
+| CI-style package check | 3.12.3 | 290 passed, 49 skipped (13:05) | 0 |
+| Labelled replays, `--require-success` | 3.10.14, 3.12.3 | the criterion met on every required replay; each output byte for byte entry 18's | 0, 0 |
+| Seven-check operator-workload verifier | 3.10.14, 3.12.3 | 7 of 7, mismatching cases 0; the same output on both | 0, 0 |
+
+The suites' 10 skips are the optional imports the portable environments do not install (numpy 5, cv2 4, torch 1), as in entry 18, and no browser test skipped; the package check's 49 are its build step stopping where the CUDA 12.6 compiler's path does not exist, as before. Against entry 18's 5,016 and 282: 66 and 8 more tests, the feature's and this entry's. Free space stayed above the reserve throughout: at its lowest 70,952,960 bytes above it (during the 3.12 suite), and no run was stopped. The kernel log shows no NVMe timeout during the runs.
+
+**The package.** Built from the clean clone at `74371bf` with `packaging/build_archive.py` (revision 10): `sentinel-personal-beta-949da67-moda0e709e-r10.tar.gz`, 937,952 bytes, 140 files, SHA-256 `05dbe5b4446486c93cdee9b163ca514ca568b681399d90a4e8433d24218f5a3b`; a second build is byte for byte the same. Checked from the outside, apart from the tests: its 105 application files are that commit's; exactly the 38 declared files differ from the accepted `949da67`, and its VERSION names exactly those, each with git's checksum for the accepted commit (or "absent") and the packaged file's own; the mark made from the packaged files is `a0e709e`, the one it states, carries in its name and the guide names; its own 139 checksum lines hold. It is kept with the logs: not installed, not transferred, not published, and not the owner-trial installation.
+
+**What this does not show.** Nothing here ran with a camera, a real ONVIF device, a model or a notification
+provider: positioning ran against a synthetic device object and a loopback page, the rule against synthetic scenes
+through the real loop. Whether the owner's camera offers a compatible profile, bounded velocity spaces, a timeout in
+range, Home, and an acknowledged Stop is not known; physical movement has not been tested. Independent reproduction
+is unmeasured. Mac or device replay success establishes no camera, GPU, memory or throughput result.
+
+**Decisions left open by this entry (the maintainer's).** Whether `--check` should say that a framing check is
+pending; whether Home should be offered at all, or only with a confirmation; a label of its own for a job dropped
+because everyone is followed; whether a followed name should have any upper bound in time; the positioning page's
+vendor wording; and whether the owner-trial installation is rebuilt from this entry's commit before zones are edited
+on its dashboard.
+
 **Decisions left open (maintainer's), from all entries.**
 
 - *Core's memory figure* (entry 3). No run of core monitoring alone has been measured. The launcher uses the guard's
@@ -2673,6 +2802,10 @@ dropped and counted with their times, as before the queue existed.
   the alert rows of an earlier run's replayed observations, which stay pending; a recovery command; folders without
   a launch record; the queue's witness once deletion exists; and, for the device, the NVMe timeouts: the remedies
   that need root, and whether commits should leave the frame loop).
+- *Entry 19's:* listed at the end of entry 19 (whether `--check` should say that a framing check is pending; whether
+  Home is offered, or only with a confirmation; a label of its own for a face job dropped because everyone in view is
+  followed; whether a followed name should have any upper bound in time; the positioning page's vendor wording;
+  rebuilding the owner-trial installation from entry 19's commit before zones are edited on its dashboard).
 - *Entry 14's:* listed at the end of entry 14 (the held frame's preview from the boxes the page sends back; an
   enrollment changed by the identity commands during a face launch no longer failing its exit; the headless step's
   restore never acting on a changing or unreadable desktop).
@@ -2739,12 +2872,23 @@ dropped and counted with their times, as before the queue existed.
     the ended process; the queue on a really full and a read-only volume. And, with root, the read-only diagnosis of
     the NVMe timeouts (the drive's power-state table, APST, SMART and error logs), watching the kernel log for
     `timeout, completion polled` during a supervised run.
+17. Entry 19's, the owner trial, each with the operator at the camera: (a) the real camera's capability, read by
+    `bash start.sh --position` after `POSITION` and before any movement (a compatible Media profile, a same-origin
+    PTZ address, bounded generic velocity spaces for pan, tilt and zoom, a timeout range that fits, Home, UsernameToken
+    accepted), then Stop acknowledged, one step per available control watched in the camera's own app, Home, the
+    framing restored and `ALIGNED`; a launch refused while the framing check is pending, and positioning refused
+    during a run; (b) the live crossing: two consenting people, one enrolled, crossing and standing apart again, with
+    the numbers held and swapped (with check 10): no name on the other person at any moment, a fresh match required
+    after the break, the stranger still compared; a zone saved from the dashboard during that run; (c) launch memory:
+    the face launch's memory with the rule on, against the guard's limits and the 5,000,000,000-byte steady and
+    5,400,000,000-byte peak targets (targets, not measurements); (d) the first incident of such a run: its record,
+    its entries and what the dashboard and the closing lines say.
 
 **Next concrete task.** Offline, and the maintainer's first: which of the review's implementation steps 2 and 3 the
 release condition requires (they set the denominator of 24 in-scope fixes; asked after entry 10, still undecided), and
 the owner questions of entries 8 to 13 and of the register (`register/owner-questions.txt`, private). Then the in-scope
 fixes not yet verified, one commit each with a test that fails first, and both full suites on the last commit (the last
-full suites are entry 18's, on `5136a01`): E2 and
+full suites are entry 19's, on `74371bf`): E2 and
 E16 (entry 11 lists what E16 does not build: a restore command, replaying later operations, pruning; with O3/E2's staged
 versions and lifecycle lock); open O3, R8 and E9; S9 stays partial after entry 18 (the durable queue and its replay
 are built and shown offline; what is not proven is its storage budget under R5, a real power cut, a really full
@@ -2752,7 +2896,7 @@ volume, and any run on a device: check 16). O2's remaining parts are a device ru
 supervised comparison that could validate a lighter profile (checks 3 and 12); R7's are R5's case retention and a
 storage budget. S3 is verified offline (entries 13 and 14; its device check is 13). E1 is verified offline (entry 11, and entry 14's review found no path on which a revoked name reappears; its device check is 11). P1 and E26 lack only device evidence (entries
 9 and 10), X1 only the maintainer's pointer on the public release entry, T3 only the push that lets its hosted job run,
-and O1 its measurement. Outside the 105 IDs, the demo finding F1 waits for its live two-person retest (check 10). The
+and O1 its measurement. Outside the 105 IDs, the demo finding F1 waits for its live two-person retest (check 10); since entry 19 the packaged face launch follows a confirmed track without further comparisons, so that retest is also the live crossing of check 17, and the owner trial's four device checks (17) are all pending. The
 product batch (a shift summary, incident lookup, a picture-quality advisory) starts only when that condition is met; it
 is not started.
 
