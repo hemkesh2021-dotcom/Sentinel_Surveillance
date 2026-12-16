@@ -608,6 +608,7 @@ class _Kept:
     ingest_utc: datetime
     people: tuple[_Seen, ...]
     total: int
+    size: tuple[int, int] = (0, 0)  # the frame's own size in source pixels (native width, native height)
 
 
 class ZoneView:
@@ -639,7 +640,7 @@ class ZoneView:
         seen = tuple(_Seen(person.track_id, person.box, person.status is TrackStatus.CONFIRMED, bool(person.predicted),
                            detected is None or person.track_id in detected) for person in people[:MAX_PEOPLE])
         kept = _Kept(frame.key, frame.stream, frame_token(frame), frame.ingest_mono_ns, frame.ingest_utc, seen,
-                     len(people))
+                     len(people), (frame.native_width, frame.native_height))
         if self.trail is not None:
             self.trail.record(frame, seen)
         with self._changed:
@@ -700,7 +701,10 @@ class ZoneView:
         active = [schedule is None or schedule.active_at(found.ingest_utc) for schedule in schedules]
         return {"frame": found.token, "own": own, "lag_ms": lag_ms,
                 "people": [person_marks(person, zones, active) for person in found.people],
-                "more": max(0, found.total - len(found.people))}
+                "more": max(0, found.total - len(found.people)),
+                # beta.2 doorway batch: the frame's size in source pixels, for the editor's one-pixel steps and its
+                # magnified corner (every other number here stays a fraction of the whole picture)
+                "size": [found.size[0], found.size[1]]}
 
 
 def marks_of_held(people: object, zones: Sequence[ZoneConfig], at: datetime) -> list[dict[str, Any]]:

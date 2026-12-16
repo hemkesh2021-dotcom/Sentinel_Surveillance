@@ -322,6 +322,35 @@ html[data-focus=live] .live .frame img, html[data-focus=live] .live .frame canva
 .zone-corner-row input { width: 6.4em; padding: 5px 8px; border: 1px solid var(--deep-clear, var(--border));
   border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; }
 .zone-editor-note { margin: 0; min-height: 1.5em; font-weight: 650; overflow-wrap: anywhere; }
+/* beta.2 doorway batch: fine adjustment in the camera's own pixels (a magnified corner of a fixed size, the arrow
+   buttons) and the recent measured foot points (dots on the picture, their counts in a box of a fixed height, so
+   that nothing under it moves while samples arrive). The dots and the magnifier's marks lie over the picture and keep
+   their own colours in both themes; everything else takes the theme's. */
+.zone-precise { display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 10px 14px; align-items: start; margin: 0;
+  padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-s); }
+.zone-precise legend { padding: 0 6px; color: var(--muted); font-size: .86rem; }
+.zone-loupe { width: 176px; height: 176px; border-radius: 6px; background: #20242b; image-rendering: pixelated; }
+.zone-nudge { display: grid; gap: 8px; min-width: 0; }
+.zone-nudge .row { margin: 0; }
+.zone-nudge-what { margin: 0; min-height: 4.4em; font-size: .86rem; line-height: 1.45; overflow-wrap: anywhere; }
+.zone-nudge-keys { display: grid; grid-template-columns: repeat(3, minmax(44px, 5.5em)); gap: 6px;
+  grid-template-areas: ". up ." "left . right" ". down ."; }
+.zone-nudge-keys button { min-height: 44px; padding: 6px 8px; }
+#zone-nudge-up { grid-area: up; }
+#zone-nudge-left { grid-area: left; }
+#zone-nudge-right { grid-area: right; }
+#zone-nudge-down { grid-area: down; }
+.zone-coarse { display: flex; align-items: center; gap: 8px; font-size: .86rem; }
+.zone-samples { display: grid; gap: 6px; }
+.zone-samples-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0; }
+.zone-samples-lines { height: 11.5em; overflow: auto; padding: 8px 12px; border: 1px solid var(--line);
+  border-radius: var(--radius-s); font-size: .86rem; line-height: 1.45; overflow-wrap: anywhere; }
+.zone-samples-lines p { margin: 0 0 4px; }
+.zone-sample { fill: #fff; fill-opacity: .6; stroke: #000; stroke-opacity: .75; stroke-width: 1; }
+.zone-sample[data-in="1"] { fill: #00dc6e; fill-opacity: .95; }
+.zone-sample[data-clipped="1"] { stroke: #ff5a4f; stroke-opacity: 1; stroke-width: 1.5; }
+.zone-handle[data-active="1"]::after { box-shadow: 0 0 0 2px #000, 0 0 0 4px #fff; }
+@media (max-width: 560px) { .zone-precise { grid-template-columns: minmax(0, 1fr); } }
 .zones h3 { display: flex; align-items: center; gap: 8px; margin: 14px 0 6px; font-size: 1rem; }
 .zone-next { display: grid; gap: 3px; padding: 9px 12px; border-radius: var(--radius-s); border: 1px dashed var(--border); }
 .zone-lead { margin: 0 0 8px; font-weight: 650; }

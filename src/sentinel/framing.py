@@ -160,9 +160,12 @@ class FootTrail:
         }
 
 
-def compare(samples: Sequence[dict[str, Any]], zones: Sequence[ZoneConfig]) -> list[dict[str, Any]]:
+def compare(samples: Sequence[dict[str, Any]], zones: Sequence[ZoneConfig], *,
+            members: bool = False) -> list[dict[str, Any]]:
     """For each zone, how many of ``samples`` lie inside its polygon, by the rule's own test. Spatial inclusion only
-    (see the module's notes): a disabled zone and one outside its schedule are compared like any other."""
+    (see the module's notes): a disabled zone and one outside its schedule are compared like any other. ``members``:
+    also which ones, as a string of 0 and 1, one a sample in the samples' order (for the page's dots: the page tests
+    no geometry itself)."""
     points = [(sample["x"], sample["y"]) for sample in samples]
     out = []
     for zone in zones:
@@ -172,8 +175,10 @@ def compare(samples: Sequence[dict[str, Any]], zones: Sequence[ZoneConfig]) -> l
                         "inside": None})
             continue
         box = _bounds(zone.points)
+        inside = [_within(box, point) and contains(zone.points, point) for point in points]
         out.append({"zone_id": zone.zone_id, "enabled": zone.enabled, "basis": SPATIAL_ONLY, "of": len(points),
-                    "inside": sum(1 for point in points if _within(box, point) and contains(zone.points, point))})
+                    "inside": sum(inside),
+                    **({"members": "".join("1" if one else "0" for one in inside)} if members else {})})
     return out
 
 
@@ -207,7 +212,8 @@ def _flips(points: Sequence[tuple[float, float]], zone: ZoneConfig, width: int, 
     return count
 
 
-def guidance(snapshot: dict[str, Any], zones: Sequence[ZoneConfig], *, video: str | None) -> dict[str, Any]:
+def guidance(snapshot: dict[str, Any], zones: Sequence[ZoneConfig], *, video: str | None,
+             members: bool = False) -> dict[str, Any]:
     """What a trail's ``snapshot`` says about the framing (see the module's notes), for ``zones``. ``video``: the
     runtime's video state now; anything but ``fresh`` makes the reading ``stale`` (the samples are from before)."""
     samples = snapshot["samples"]
@@ -219,7 +225,7 @@ def guidance(snapshot: dict[str, Any], zones: Sequence[ZoneConfig], *, video: st
         "oldest_ms": samples[0]["age_ms"] if samples else None,
         "resets": snapshot.get("resets", 0), "reset_why": snapshot.get("reset_why"),
         "since_ms": snapshot.get("since_ms"), "bounds": snapshot.get("bounds"),
-        "zones": compare(samples, zones), "warnings": [],
+        "zones": compare(samples, zones, members=members), "warnings": [],
     }
     if not count or frame is None:
         out["state"] = "stale" if video != "fresh" and count else "no_samples"

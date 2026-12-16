@@ -782,6 +782,30 @@ for _component in ("zone_overlay", "status_page", "demo_runtime"):
 CHANGED_SINCE_ACCEPTED["src/sentinel/framing.py"] = (
     "a new file (beta.2 doorway batch): the trail of measured foot points, the comparison of its samples with a "
     "list of zones and the framing guidance made from them. " + _FRAMING[0].upper() + _FRAMING[1:], _FRAMING_TEST)
+# Beta.2 doorway batch, items 3 and 4 (the page's side): fine adjustment in the camera's own pixels, and the samples.
+_PRECISE = (
+    "beta.2 doorway batch: in the zone editor an arrow key, or an arrow button, moves the selected corner or the "
+    "whole zone by one pixel of the camera's own picture (ten as the coarse step), on the pixel grid, so that "
+    "steps never drift and a corner's fractions are the same at every shown size; a magnified view of a fixed size "
+    "shows the picture around the selected corner with the pixel grid, the picture's edge, the draft's outline and "
+    "the recent samples; the device's recent measured foot points are shown as dots and as counts inside the "
+    "active zones and inside the draft (the device's numbers and verdicts: the page tests no geometry), in a box of "
+    "a fixed height; the samples can be cleared. Before, a key step was 0.005 of the picture")
+_PRECISE_TEST = ("browser tests on the reference device only (headless Chromium 158: keyboard, a real pointer and "
+                 "touch, on a 640 x 480 picture and on a 16:9 one sent at half size, in Fit, Actual size, Focus, a "
+                 "resized window and a held frame, light and dark; one key test in WebKitGTK). No run with a camera "
+                 "has used it")
+for _name in ("web/dashboard.js", "web/dashboard.css"):
+    _filename = "src/sentinel/" + _name
+    _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_filename]
+    CHANGED_SINCE_ACCEPTED[_filename] = (_old_reason + ". Also " + _PRECISE, _old_tests + ". " + _PRECISE_TEST)
+for _component in ("status_page", "zone_overlay", "framing"):
+    _filename = "src/sentinel/" + _component + ".py"
+    _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_filename]
+    CHANGED_SINCE_ACCEPTED[_filename] = (
+        _old_reason + ". Also, for the editor's fine adjustment: every live picture and its marks state the "
+        "camera's own picture size in source pixels, and the comparison says which samples lie inside each zone of "
+        "a draft", _old_tests)
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]

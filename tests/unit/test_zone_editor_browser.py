@@ -15,6 +15,8 @@ from __future__ import annotations
 import base64
 import contextlib
 import json
+import math
+import re
 import stat
 import threading
 import time
@@ -104,6 +106,25 @@ def browser() -> Iterator[Browser]:
         yield connection
 
 
+_STRIPED: list[bytes] = []
+
+
+def striped_16x9(browser: Browser) -> bytes:
+    """A 640 x 360 JPEG of vertical grey stripes, made once in the test browser itself (no picture file is kept): a
+    16:9 picture whose own pixels can be told apart under the editor's magnifier."""
+    if not _STRIPED:
+        page = browser.page(width=700, height=400)
+        try:
+            data = page.evaluate(
+                "(() => { const c = document.createElement('canvas'); c.width = 640; c.height = 360; const x = c.getContext('2d');"
+                "for (let i = 0; i < 640; i += 8) { x.fillStyle = (i / 8) % 2 ? '#a0a0a0' : '#606060'; x.fillRect(i, 0, 8, 360); }"
+                "return c.toDataURL('image/jpeg', 0.8).split(',')[1]; })()")
+        finally:
+            page.close()
+        _STRIPED.append(base64.b64decode(data))
+    return _STRIPED[0]
+
+
 def moving(frame: Any) -> dict[int, Any]:
     """A person who stands a little elsewhere on every frame (inside x 0.66 to 0.74, feet at y 0.60)."""
     return {1: (box_at(0.66 + 0.002 * (frame.frame_seq % 40), 0.60), TrackStatus.CONFIRMED)}
@@ -115,6 +136,7 @@ def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fixtur
     ``changing`` (an indirect parameter): a picture that changes from frame to frame (two greys in turn) and a person
     who moves on every frame."""
     changing = getattr(request, "param", None) == "changing"
+    wide = getattr(request, "param", None) == "wide"  # a 16:9 camera (1280 x 720), its picture sent at half that size
     monkeypatch.setattr(status_page, "REFRESH_S", 1)
     Database.open(tmp_path / "sentinel.db").close()
     folder = tmp_path / "config"
@@ -122,7 +144,8 @@ def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fixtur
     path = folder / "live.yaml"
     path.write_text(YAML + (DOOR if getattr(request, "param", None) == "edge" else ""))
     running = load_with_zones(path).config
-    camera = Camera(picture=PICTURE_4X3, size=(640, 480))
+    camera = (Camera(picture=striped_16x9(request.getfixturevalue("browser")), size=(640, 360), native=(1280, 720))
+              if wide else Camera(picture=PICTURE_4X3, size=(640, 480)))
     tracked = Tracked(running, camera)
     tracked.place(moving if changing else {1: (PERSON, TrackStatus.CONFIRMED)})
     stop = threading.Event()
@@ -144,7 +167,8 @@ def site(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.Fixtur
     server.start()
     try:
         yield {"url": f"http://127.0.0.1:{server.address[1]}/dashboard", "path": path, "saved": folder / "live.zones.json",
-               "key": key, "running": running, "yaml": path.read_bytes(), "frames": made, "tracked": tracked}
+               "key": key, "running": running, "yaml": path.read_bytes(), "frames": made, "tracked": tracked,
+               "native": camera.native, "window": (1366, 768) if wide else (1280, 900)}
     finally:
         stop.set()
         assert server.stop(3.0)
@@ -334,8 +358,19 @@ def test_a_tester_draws_a_zone_adjusts_names_previews_and_saves_it_for_the_next_
         assert marked["corners"][1] == [2, seen["corners"][1][1]]  # the refused number is still in its field, marked
         assert [marked["corners"][index] for index in (0, 2, 3)] == [seen["corners"][index] for index in (0, 2, 3)]
         page.evaluate("document.querySelectorAll('#frame .zone-handle')[0].focus()")
+        # an arrow key moves the corner to the next whole pixel of the camera's own picture; from there a step and a
+        # step back change nothing, however often (no drift)
         page.key("ArrowUp")
-        page.key("ArrowDown")
+        gridded = [seen["corners"][0][0], pixel_step(seen["corners"][0][1], -1, 480)]
+        until(page, lambda s: s["invalid"] == 0 and s["corners"][0] == gridded)
+        for _ in range(25):
+            page.key("ArrowDown")
+        for _ in range(25):
+            page.key("ArrowUp")
+        back = until(page, lambda s: s["corners"][0] == gridded)
+        assert back["corners"][1:] == seen["corners"][1:]
+        page.evaluate("(() => { const i = document.querySelector('#zone-corner-list input[data-corner=\"0\"][data-axis=\"1\"]');"
+                      f"i.focus(); i.value = '{seen['corners'][0][1]}'; i.dispatchEvent(new Event('change', {{bubbles: true}})); i.blur(); }})()")
         until(page, lambda s: s["invalid"] == 0 and s["corners"] == seen["corners"])
         # adjust by typing: the lower edge up to 0.5, above the person's feet: outside
         for corner in (2, 3):
@@ -349,12 +384,19 @@ def test_a_tester_draws_a_zone_adjusts_names_previews_and_saves_it_for_the_next_
         _, to = drag(page, (raised["corners"][2][0], 0.5), (raised["corners"][2][0], 0.95))
         until(page, lambda s: s["corners"][2] == [to[0], to[1]])
         page.evaluate("document.querySelectorAll('#frame .zone-handle')[3].focus()")
-        for _ in range(9):
-            page.key("ArrowDown", shift=True)  # nine larger steps of 0.05
-        page.key("ArrowLeft")
-        page.key("ArrowRight")  # a small step there and back
+        for _ in range(21):
+            page.key("ArrowDown", shift=True)  # twenty-one coarse steps of ten pixels: from pixel row 240 to 450
+        for _ in range(6):
+            page.key("ArrowDown")  # and six of one pixel: row 456 of 480, which is 0.95
         lowered = until(page, lambda s: s["corners"][3][1] == 0.95)
         assert lowered["corners"][3][0] == start[0] and rule_says(lowered["corners"]) is True
+        page.key("ArrowLeft")  # to the next whole pixel column to the left, then a step there and back
+        column = pixel_step(start[0], -1, 640)
+        until(page, lambda s: s["corners"][3] == [column, 0.95])
+        page.key("ArrowLeft")
+        page.key("ArrowRight")
+        time.sleep(0.3)
+        assert editor(page)["corners"][3] == [column, 0.95] and rule_says(editor(page)["corners"]) is True
         until(page, lambda s: previewed(s, "Doorway", True))
         # a shape the rule cannot use is said in the validator's words, and no verdict is shown for it
         page.evaluate("(() => { const i = document.querySelector('#zone-corner-list input[data-corner=\"0\"][data-axis=\"0\"]');"
@@ -422,8 +464,8 @@ def test_a_saved_zone_is_edited_and_disabled_and_a_draft_is_never_lost_or_saved_
         picked = until(page, lambda s: s["name"] == "Doorway" and len(s["handles"]) == 4)
         assert picked["undo"] == [False, True] and picked["remove"] is True  # a saved zone: undo, never remove
         page.evaluate("document.querySelectorAll('#frame .zone-handle')[0].focus()")
-        page.key("ArrowLeft", shift=True)
-        moved = until(page, lambda s: s["corners"][0] == [0.5, 0.25])
+        page.key("ArrowLeft", shift=True)  # ten pixels of the camera's 640: from column 352 to 342
+        moved = until(page, lambda s: s["corners"][0] == [0.5344, 0.25])
         assert moved["list"][1] == [True, "Doorway changed, not saved, enabled"] and moved["undo"] == [False, False]
         press(page, "#zone-enabled")
         off = until(page, lambda s: s["enabled"] is False)
@@ -447,14 +489,14 @@ def test_a_saved_zone_is_edited_and_disabled_and_a_draft_is_never_lost_or_saved_
         until(page, lambda s: s["name"] == "Doorway" and s["corners"][0] == [0.55, 0.25])  # the zone last edited
         page.evaluate("document.querySelectorAll('#frame .zone-handle')[0].focus()")
         page.key("ArrowLeft", shift=True)
-        until(page, lambda s: s["corners"][0] == [0.5, 0.25])
+        until(page, lambda s: s["corners"][0] == [0.5344, 0.25])
         press(page, "#zone-enabled")
         until(page, lambda s: s["enabled"] is False)
         press(page, "#zone-save")
         saved = until(page, lambda s: s["note"].startswith("Saved for the next launch at "))
         assert ": 2 zones, 1 enabled (Yard). Not active in this run" in saved["note"]
         launch = load_config(site["path"], saved_zones=True).zones
-        assert (launch[1].zone_id, launch[1].enabled, launch[1].polygon[0]) == ("Doorway", False, [0.5, 0.25])
+        assert (launch[1].zone_id, launch[1].enabled, launch[1].polygon[0]) == ("Doorway", False, [0.5344, 0.25])
         assert launch[0].revision == site["running"].zones[0].revision
         until(page, lambda s: "Doorway Next launch: disabled" in s["next"] and "2 zones saved for the next launch, 1 enabled." in s["next"])
         # closed and opened again at once, before the page's own list is renewed (its updates are held): the editor
@@ -529,6 +571,17 @@ def centre_on(frame: str) -> tuple[float, float]:
     """The centre of that person's box on that frame: the point Yard, which tests the centre, is asked about."""
     box = moving(type("Frame", (), {"frame_seq": int(frame.split("-")[1])})())[1][0]
     return anchor_point(box, Anchor.CENTER)
+
+
+def pixel_step(value: float, by: int, extent: int) -> float:
+    """This test's own arithmetic for an arrow key (beta.2 doorway batch): `by` pixels of the camera's own picture
+    (640 x 480 here) from the pixel the coordinate names; a coordinate between two pixels first goes to the next whole
+    pixel in that direction. Written as the page writes a coordinate, to four decimals."""
+    exact = value * extent
+    near = math.floor(exact + 0.5)
+    on_grid = abs(exact - near) <= extent * 0.00005 + 1e-9
+    pixel = near if on_grid else (math.floor(exact) if by > 0 else math.ceil(exact))
+    return math.floor(min(extent, max(0, pixel + by)) / extent * 10000 + 0.5) / 10000
 
 
 def offsets(corners: list[list[float]], start: list[list[float]]) -> set[tuple[float, float]]:
@@ -609,7 +662,14 @@ def test_a_frame_is_held_while_drawing_and_a_whole_zone_is_dragged_within_the_pi
         for _ in range(4):
             page.key("ArrowLeft", shift=True)
         page.key("ArrowUp")
-        keyed = until(page, lambda s: offsets(s["corners"], edged["corners"]) == {(-0.2, -0.005)})
+        # forty pixels left and one up, from the pixel its first corner names: every corner by exactly that much
+        first = edged["corners"][0]
+        left = first[0]
+        for _ in range(4):
+            left = pixel_step(left, -10, 640)
+        by = (round(left - first[0], 4), round(pixel_step(first[1], -1, 480) - first[1], 4))
+        assert -0.0641 <= by[0] <= -0.0609 and -0.0021 <= by[1] < 0
+        keyed = until(page, lambda s: offsets(s["corners"], edged["corners"]) == {by})
         # and a corner still moves by itself
         drag(page, tuple(keyed["corners"][2]), (keyed["corners"][2][0] - 0.05, keyed["corners"][2][1] - 0.1))
         cornered = until(page, lambda s: s["corners"][2] != keyed["corners"][2])
@@ -736,7 +796,8 @@ def test_a_key_that_moves_nothing_leaves_a_hand_written_zone_as_saved(browser: B
         page.evaluate("document.querySelector('#frame .zone-grab-shape').focus()")
         page.key("ArrowUp")
         moved = until(page, lambda s: s["corners"] != door)
-        assert offsets(moved["corners"], door) == {(0.0, -0.005)} and moved["list"][1] == [True, "Door changed, not saved, enabled"]
+        # one pixel row of the camera's 480 up: from row 240 to 239
+        assert offsets(moved["corners"], door) == {(0.0, -0.0021)} and moved["list"][1] == [True, "Door changed, not saved, enabled"]
         press(page, "#zone-undo")
         until(page, lambda s: s["corners"] == door and s["list"][1] == [True, "Door as saved, enabled"])
         # a save of another change: Door is the very zone it was, its revision with it
@@ -848,4 +909,331 @@ def test_closing_the_editor_while_a_held_frames_preview_is_on_its_way_raises_not
     finally:
         with contextlib.suppress(Exception):
             page.call("Fetch.disable", {})
+        page.close()
+
+
+# ---------------------------------------------------------------- fine adjustment in the camera's own pixels, and the
+# recent measured foot points (beta.2 doorway batch, items 3 and 4)
+
+PRECISE = """(() => {
+  const $ = (id) => document.getElementById(id);
+  const rect = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };
+  const loupe = $('zone-loupe');
+  const layer = document.querySelector('#frame svg.zone-marks');
+  const lines = $('zone-samples-lines');
+  const centre = (id) => { const r = $(id).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+  return {
+    what: $('zone-nudge-what').textContent, coarse: $('zone-coarse').checked,
+    target: $('zone-nudge-zone').checked ? 'zone' : 'corner',
+    labels: [...document.querySelectorAll('[data-nudge]')].map((b) => b.getAttribute('aria-label')),
+    disabled: [...document.querySelectorAll('[data-nudge]')].map((b) => b.disabled),
+    loupe: {state: loupe.dataset.state || '', pixel: loupe.dataset.pixel || '', corner: loupe.dataset.corner || '', box: rect(loupe),
+            size: [loupe.width, loupe.height],
+            middle: [...loupe.getContext('2d').getImageData(20, 20, 1, 1).data].slice(0, 3)},
+    samples: {text: lines.innerText.replace(/\\s+/g, ' ').trim(), count: lines.dataset.samples || '', box: rect(lines)},
+    dots: layer ? [...layer.querySelectorAll('circle.zone-sample')].map((c) => c.dataset.in) : [],
+    panel: rect($('zone-editor')), precise: rect($('zone-precise')),
+    active: (() => { const b = document.querySelector('#frame .zone-handle[data-active="1"]'); return b ? b.dataset.corner : null; })(),
+    zonesRegion: rect(document.querySelector('[data-region=zones]')),
+    colours: {ink: getComputedStyle($('zone-nudge-what')).color, ground: getComputedStyle($('zone-editor')).backgroundColor,
+              page: getComputedStyle(document.body).backgroundColor},
+    at: {right: centre('zone-nudge-right'), left: centre('zone-nudge-left'), up: centre('zone-nudge-up'),
+         down: centre('zone-nudge-down'), coarse: centre('zone-coarse'), whole: centre('zone-nudge-zone'),
+         next: centre('zone-corner-next'), clear: centre('zone-samples-clear')},
+  };
+})()"""
+
+
+def precise(page: Page) -> dict[str, Any]:
+    return page.evaluate(PRECISE)
+
+
+def editing(browser: Browser, site: dict[str, Any], *, mobile: bool = False, theme: str | None = None) -> Page:
+    """The page with the editor open and one new box added: corners 0.3 and 0.7 of the picture."""
+    url = site["url"] + (f"?theme={theme}" if theme else "")
+    if mobile:
+        page = browser.page(width=412, height=915, mobile=True)
+        page.call("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 2})
+        page.navigate(url)
+        assert wait_until(lambda: page.evaluate("document.readyState") == "complete", 30.0), "the page did not load"
+        assert wait_until(lambda: page.evaluate("!!document.querySelector('#frame canvas.pic[data-drawn]')"), 30.0)
+    else:
+        page = opened(browser, url, *site["window"])
+    until(page, lambda s: s["pageEditor"] == "on" and not s["opener"]["disabled"])
+    press(page, "#zones-edit")
+    until(page, lambda s: s["open"])
+    press(page, "#zone-add-box")
+    until(page, lambda s: len(s["handles"]) == 4 and s["corners"][2] == [0.7, 0.7])
+    page.evaluate("document.activeElement && document.activeElement.blur()")
+    return page
+
+
+def handle_lies_on_its_corner(shown: dict[str, Any], index: int) -> bool:
+    """The corner's handle is drawn where its fractions put it in the picture's own box, whatever that box is."""
+    left, top, width, height = box_of(shown)
+    x, y = shown["corners"][index]
+    at = shown["handles"][index]["at"]
+    return abs(at[0] - (left + x * width)) <= 1.5 and abs(at[1] - (top + y * height)) <= 1.5
+
+
+@pytest.mark.parametrize("site", [None, "wide"], indirect=True, ids=["640x480", "16x9"])
+def test_an_arrow_key_moves_a_corner_by_one_pixel_of_the_cameras_own_picture_at_any_shown_size(
+        browser: Browser, site: dict[str, Any]) -> None:
+    """The step is one pixel of the camera's own picture (640 x 480, or 1280 x 720 sent at half size), not a fraction
+    of the picture and not a pixel of the window: the same in Fit, in Actual size, in Focus, after the window is
+    resized and on a held frame. The corner's fractions change by exactly that step, the other corners not at all,
+    and the handle stays on its corner. Forty steps there and forty back end where they began."""
+    wide, high = site["native"]
+    page = editing(browser, site)
+    try:
+        expected = [0.7, 0.7]
+        untouched = [[0.3, 0.3], [0.7, 0.3], [0.3, 0.7]]
+
+        def key(name: str, dx: int, dy: int, *, shift: bool = False) -> dict[str, Any]:
+            page.evaluate("document.querySelectorAll('#frame .zone-handle')[2].focus()")
+            page.key(name, shift=shift)
+            steps = 10 if shift else 1
+            if dx:
+                expected[0] = pixel_step(expected[0], dx * steps, wide)
+            if dy:
+                expected[1] = pixel_step(expected[1], dy * steps, high)
+            shown = until(page, lambda s: s["corners"][2] == expected)
+            assert [shown["corners"][i] for i in (0, 1, 3)] == untouched
+            return shown
+
+        def check_view(name: str) -> None:
+            look(page)
+            time.sleep(0.4)
+            right = key("ArrowRight", 1, 0)
+            assert handle_lies_on_its_corner(right, 2), (name, right["handles"][2], box_of(right))
+            down = key("ArrowDown", 0, 1)
+            assert handle_lies_on_its_corner(down, 2), name
+            said = precise(page)
+            assert f"pixel {round(expected[0] * wide)}, {round(expected[1] * high)} of the camera's {wide} x {high} picture" \
+                in said["what"], (name, said["what"])
+            assert said["active"] == "2" and said["loupe"]["pixel"] == f"{round(expected[0] * wide)},{round(expected[1] * high)}"
+
+        check_view("fit")
+        assert expected == [round((round(0.7 * wide) + 1) / wide, 4), round((round(0.7 * high) + 1) / high, 4)]
+        press(page, "[data-view=actual]")
+        check_view("actual size")
+        press(page, "[data-view=fit]")
+        page.evaluate("document.getElementById('focus-toggle').click()")
+        check_view("focus")
+        page.evaluate("document.getElementById('focus-toggle').click()")
+        page.viewport(900, 700)
+        check_view("a smaller window")
+        page.viewport(*site["window"])
+        look(page)
+        press(page, "#zone-hold")
+        until(page, lambda s: s["hold"][0] == "true" and s["player"].startswith("HELD"))
+        check_view("a held frame")
+        press(page, "#zone-hold")
+        until(page, lambda s: s["hold"][0] == "false")
+        # the coarse step, with Shift: ten pixels
+        before = list(expected)
+        key("ArrowLeft", -1, 0, shift=True)
+        assert round((before[0] - expected[0]) * wide) == 10
+        # no drift: forty steps there and forty back, twice, end on the very same numbers
+        here = list(expected)
+        for _ in range(2):
+            for _ in range(40):
+                page.key("ArrowRight")
+            for _ in range(40):
+                page.key("ArrowLeft")
+            for _ in range(40):
+                page.key("ArrowUp")
+            for _ in range(40):
+                page.key("ArrowDown")
+        time.sleep(0.5)
+        assert editor(page)["corners"][2] == here
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("site", [None, "wide"], indirect=True, ids=["640x480", "16x9"])
+def test_the_arrow_buttons_move_a_corner_or_the_whole_zone_by_pixels_under_a_real_pointer(
+        browser: Browser, site: dict[str, Any]) -> None:
+    """The same steps without a keyboard: the arrow buttons under a real pointer. They say what they will move and
+    by how much, pick the corner, take the coarse step of ten pixels, and move the whole zone with its shape kept."""
+    wide, high = site["native"]
+    page = editing(browser, site)
+    try:
+        def click(where: str) -> None:
+            page.evaluate("document.getElementById('zone-precise').scrollIntoView({block: 'center', behavior: 'instant'})")
+            time.sleep(0.2)
+            x, y = precise(page)["at"][where]
+            mouse(page, "mouseMoved", x, y)
+            mouse(page, "mousePressed", x, y, down=True)
+            mouse(page, "mouseReleased", x, y)
+
+        first = precise(page)
+        assert first["labels"] == [f"Move corner 1 {way} by 1 pixel" for way in ("up", "left", "right", "down")]
+        assert first["disabled"] == [False] * 4 and first["target"] == "corner" and not first["coarse"]
+        click("next")
+        click("next")  # the third corner: (0.7, 0.7)
+        assert "Corner 3 of 4" in precise(page)["what"] and precise(page)["active"] == "2"
+        click("right")
+        x1 = pixel_step(0.7, 1, wide)
+        until(page, lambda s: s["corners"][2] == [x1, 0.7])
+        click("down")
+        y1 = pixel_step(0.7, 1, high)
+        until(page, lambda s: s["corners"][2] == [x1, y1])
+        click("coarse")
+        coarse = precise(page)
+        assert coarse["coarse"] and coarse["labels"][1] == "Move corner 3 left by 10 pixels"
+        click("left")
+        x2 = pixel_step(x1, -10, wide)
+        stepped = until(page, lambda s: s["corners"][2] == [x2, y1])
+        assert [stepped["corners"][i] for i in (0, 1, 3)] == [[0.3, 0.3], [0.7, 0.3], [0.3, 0.7]]
+        click("coarse")
+        # the whole zone: every corner by the same whole pixels, from the pixel its first corner names
+        click("whole")
+        assert precise(page)["target"] == "zone" and precise(page)["labels"][0] == "Move the whole zone up by 1 pixel"
+        start = editor(page)["corners"]
+        click("up")
+        by = round(pixel_step(start[0][1], -1, high) - start[0][1], 4)
+        moved = until(page, lambda s: offsets(s["corners"], start) == {(0.0, by)})
+        click("down")
+        until(page, lambda s: s["corners"][0][1] == round(round(start[0][1] * high) / high, 4)
+              and len(offsets(s["corners"], moved["corners"])) == 1)
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("site", [None, "wide"], indirect=True, ids=["640x480", "16x9"])
+def test_a_finger_moves_a_corner_by_a_pixel_with_the_buttons_and_drags_it_on_the_picture(
+        browser: Browser, site: dict[str, Any]) -> None:
+    """On a touch screen at a phone's width: a tap on an arrow button moves the corner by one pixel of the camera's
+    picture, and a finger on a corner's handle drags it to where the finger goes, in fractions of the picture's own
+    box."""
+    wide, high = site["native"]
+    page = editing(browser, site, mobile=True)
+    try:
+        def touch(kind: str, x: float, y: float) -> None:
+            points = [] if kind == "touchEnd" else [{"x": x, "y": y, "id": 1}]
+            page.call("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+
+        def tap(where: str) -> None:
+            page.evaluate("document.getElementById('zone-precise').scrollIntoView({block: 'center', behavior: 'instant'})")
+            time.sleep(0.3)
+            x, y = precise(page)["at"][where]
+            touch("touchStart", x, y)
+            touch("touchEnd", x, y)
+
+        tap("right")
+        until(page, lambda s: s["corners"][0] == [pixel_step(0.3, 1, wide), 0.3])
+        tap("down")
+        tapped = until(page, lambda s: s["corners"][0] == [pixel_step(0.3, 1, wide), pixel_step(0.3, 1, high)])
+        assert precise(page)["labels"][2] == "Move corner 1 right by 1 pixel"
+        # a finger on the third corner's handle, dragged up and to the left
+        left, top, width, height = picture_box(page)
+        fx, fy = tapped["corners"][2]
+        x0, y0 = left + fx * width, top + fy * height
+        x1, y1 = left + 0.55 * width, top + 0.5 * height
+        touch("touchStart", x0, y0)
+        for step in (0.3, 0.6, 1.0):
+            touch("touchMove", x0 + (x1 - x0) * step, y0 + (y1 - y0) * step)
+        touch("touchEnd", x1, y1)
+        to = [round((x1 - left) / width, 4), round((y1 - top) / height, 4)]
+        dragged = until(page, lambda s: s["corners"][2] == to)
+        assert dragged["corners"][0] == tapped["corners"][0] and handle_lies_on_its_corner(dragged, 2)
+        assert precise(page)["active"] == "2"  # the corner last touched is the one the buttons are about
+    finally:
+        page.close()
+
+
+def contrast(a: str, b: str) -> float:
+    """The contrast ratio of two colours as the page states them (rgb or rgba)."""
+    def luminance(colour: str) -> float:
+        parts = [float(part) for part in re.findall(r"[0-9.]+", colour)[:3]]
+        linear = [v / 255 / 12.92 if v / 255 <= 0.03928 else ((v / 255 + 0.055) / 1.055) ** 2.4 for v in parts]
+        return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+    high, low = sorted((luminance(a), luminance(b)), reverse=True)
+    return (high + 0.05) / (low + 0.05)
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_the_magnified_corner_shows_the_pictures_own_pixels_and_nothing_around_it_moves(
+        browser: Browser, site: dict[str, Any], theme: str) -> None:
+    """The magnifier draws the picture around the selected corner at a fixed size, in both themes; while samples
+    arrive and the draft changes, the editor's panel, the magnifier and the samples' box keep their size, so nothing
+    under them moves."""
+    page = editing(browser, site, theme=theme)
+    try:
+        assert wait_until(lambda: precise(page)["loupe"]["state"] == "pictured", 8.0), precise(page)["loupe"]
+        first = precise(page)
+        assert first["loupe"]["size"] == [176, 176] and first["loupe"]["box"][2:] == [176, 176]
+        assert first["loupe"]["pixel"] == "192,144" and first["loupe"]["corner"] == "0"  # corner 1: (0.3, 0.3) of 640 x 480
+        assert first["loupe"]["middle"] != [32, 36, 43]  # the picture's own grey, not the empty ground
+        ink, ground = first["colours"]["ink"], first["colours"]["ground"]
+        assert contrast(ink, ground if "rgba(0, 0, 0, 0)" not in ground else first["colours"]["page"]) >= 4.5, first["colours"]
+        dark = contrast("rgb(255, 255, 255)", first["colours"]["page"]) > 4.5
+        assert dark is (theme == "dark"), first["colours"]
+        # a person walks about: samples arrive; the draft is nudged: the boxes keep their size
+        site["tracked"].place(moving)
+        sizes = set()
+        for step in range(10):
+            look(page)  # (this test's camera is processed only for pictures the page asks for, which it does in view)
+            page.evaluate("document.querySelectorAll('#frame .zone-handle')[0].focus({preventScroll: true})")
+            page.key("ArrowRight")
+            time.sleep(0.5)
+            now = precise(page)
+            sizes.add((tuple(now["loupe"]["box"][2:]), tuple(round(v, 1) for v in now["samples"]["box"][2:]),
+                       round(now["panel"][3], 1), round(now["precise"][3], 1)))
+        assert len(sizes) == 1, sizes
+        assert wait_until(lambda: int(precise(page)["samples"]["count"] or 0) >= 3, 8.0), precise(page)["samples"]
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("site", ["edge"], indirect=True)
+def test_the_editor_compares_recent_foot_points_with_the_active_zones_and_the_draft_as_the_edge_moves_by_pixels(
+        browser: Browser, site: dict[str, Any]) -> None:
+    """The trial's finding, on the page (a synthetic equivalent): a person stands with the bottom centre of their box
+    at pixel row 477 of 480. A doorway drawn with its lower edge at row 476 holds none of the samples; two presses of
+    Down on each lower corner put the edge at row 478, and the device says that every sample is inside. The counts
+    are the device's, made by the rule's own test, and the dots follow them. Clear samples starts again."""
+    site["tracked"].place({1: (box_at(0.50, 0.994), TrackStatus.CONFIRMED)})
+    page = editing(browser, site)
+    try:
+        doorway = [[0.447, 0.9208], [0.5578, 0.9167], [0.5484, 0.9917], [0.4359, 0.9917]]
+        for corner, (x, y) in enumerate(doorway):
+            for axis, value in ((0, x), (1, y)):
+                page.evaluate(f"(() => {{ const i = document.querySelector('#zone-corner-list input[data-corner=\"{corner}\"][data-axis=\"{axis}\"]');"
+                              f"i.focus(); i.value = '{value}'; i.dispatchEvent(new Event('change', {{bubbles: true}})); i.blur(); }})()")
+        until(page, lambda s: s["corners"] == doorway)
+        look(page)
+
+        def compared(inside: str) -> bool:
+            now = precise(page)
+            count = int(now["samples"]["count"] or 0)
+            return (count >= 8 and f"This draft, zone-1: {count if inside == 'all' else 0} of {count} samples inside" in now["samples"]["text"]
+                    and len(now["dots"]) == count and set(now["dots"]) == {"1" if inside == "all" else "0"})
+
+        assert wait_until(lambda: compared("none"), 15.0), precise(page)["samples"]
+        said = precise(page)["samples"]["text"]
+        assert "measured foot points" in said and "newest" in said and "640 x 480 picture" in said
+        assert "Active now, Door: 0 of" in said  # a zone this run started with, beside the draft
+        assert "within 5 px of the picture's bottom edge" in said and "aim the camera lower" in said
+        assert "not a person, not a visit" in said and "accuracy" not in said
+        for corner in (2, 3):  # each lower corner two pixel rows down: 476 -> 478
+            page.evaluate(f"document.querySelectorAll('#frame .zone-handle')[{corner}].focus()")
+            page.key("ArrowDown")
+            page.key("ArrowDown")
+        lowered = until(page, lambda s: s["corners"][2][1] == 0.9958 and s["corners"][3][1] == 0.9958)
+        assert lowered["corners"][2][0] == 0.5484 and lowered["corners"][3][0] == 0.4359  # nothing else moved
+        assert wait_until(lambda: compared("all"), 15.0), precise(page)["samples"]
+        assert "would change sides if they lay 2 px elsewhere" in precise(page)["samples"]["text"]
+        # the operator says the camera was moved: the samples start again
+        before = int(precise(page)["samples"]["count"])
+        site["tracked"].place({})
+        page.evaluate("document.getElementById('zone-samples-clear').scrollIntoView({block: 'center', behavior: 'instant'})")
+        press(page, "#zone-samples-clear")
+        assert wait_until(lambda: precise(page)["samples"]["count"] == "0", 8.0), (before, precise(page)["samples"])
+        cleared = precise(page)
+        assert "No measured foot point yet since the samples were cleared" in cleared["samples"]["text"] and cleared["dots"] == []
+        assert until(page, lambda s: s["note"].startswith("The samples were cleared"))["corners"] == lowered["corners"]
+    finally:
         page.close()

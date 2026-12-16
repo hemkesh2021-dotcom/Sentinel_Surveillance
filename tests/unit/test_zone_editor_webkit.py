@@ -139,9 +139,16 @@ def test_the_zones_and_the_editor_s_drawing_in_webkit(site: dict[str, Any]) -> N
         [by] = offsets(moved["corners"], start)
         assert near(by[0], -0.3, 0.004) and near(by[1], 0.05, 0.004) and not contains([tuple(c) for c in moved["corners"]], foot)
         until(page, lambda s: "would be OUT of zone-1" in s["said"])
-        page.evaluate("(() => { const g = document.querySelector('#frame .zone-grab-shape'); g.focus(); for (let i = 0; i < 6; i += 1) "
-                      "g.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', shiftKey: true, bubbles: true, cancelable: true})); return true; })()")
-        keyed = until(page, lambda s: offsets(s["corners"], moved["corners"]) == {(0.3, 0.0)})
+        # by the keyboard, in pixels of the camera's own 640 x 480 picture (beta.2 doorway batch): nineteen coarse steps
+        # of ten pixels and two of one are 192 pixels, 0.3 of its width (the first step goes to a whole pixel column)
+        page.evaluate("(() => { const g = document.querySelector('#frame .zone-grab-shape'); g.focus(); for (let i = 0; i < 21; i += 1) "
+                      "g.dispatchEvent(new KeyboardEvent('keydown', {key: 'ArrowRight', shiftKey: i < 19, bubbles: true, cancelable: true})); return true; })()")
+
+        def back(shown: dict) -> bool:
+            moved_by = offsets(shown["corners"], moved["corners"])
+            return len(moved_by) == 1 and near(next(iter(moved_by))[0], 0.3, 0.004) and next(iter(moved_by))[1] == 0.0
+
+        keyed = until(page, back)
         assert contains([tuple(c) for c in keyed["corners"]], foot)
         until(page, lambda s: "would be IN zone-1" in s["said"] and s["frame"] == frame)
         # return to live view, then save with the operator's key: what the next launch reads is what the page showed

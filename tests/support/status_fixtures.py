@@ -107,7 +107,9 @@ class Runtime:
 class Camera:
     """A live view over a real FrameStamper and RecentFrames on a FakeClock; the encoder returns ``picture``."""
 
-    def __init__(self, picture: bytes = PICTURE, size: tuple[int, int] = (8, 8)) -> None:
+    def __init__(self, picture: bytes = PICTURE, size: tuple[int, int] = (8, 8),
+                 native: tuple[int, int] = (640, 480)) -> None:
+        self.native = native  # the camera's own picture size; ``size`` is that of the picture sent (maybe a scaled copy)
         self.clock = FakeClock()
         self.stamper = FrameStamper("cam-1", self.clock)
         self.frames = RecentFrames()
@@ -119,7 +121,8 @@ class Camera:
 
     def frame(self, dt: float = 1 / 15) -> None:
         self.clock.advance(dt)
-        frame = self.stamper.stamp(native_width=640, native_height=480, pixel_format=PixelFormat.BGR)
+        frame = self.stamper.stamp(native_width=self.native[0], native_height=self.native[1],
+                                   pixel_format=PixelFormat.BGR)
         self.frames.put(frame, object())
 
     def run(self, interval_s: float = 0.25) -> threading.Event:

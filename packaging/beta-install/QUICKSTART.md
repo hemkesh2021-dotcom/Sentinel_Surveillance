@@ -284,8 +284,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod456a99b-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod456a99b-r10.tar.gz && cd sentinel-personal-beta-949da67-mod456a99b-r10
+sha256sum -c sentinel-personal-beta-949da67-mod4fcddf7-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod4fcddf7-r10.tar.gz && cd sentinel-personal-beta-949da67-mod4fcddf7-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -544,7 +544,18 @@ included.
 next launch* on the picture itself: **Draw a zone** and drag across the area (or **Add a box**, which needs no
 pointer), move its corners (drag them, or focus one and use the arrow keys, Shift for larger steps, or type the
 numbers), move the zone whole (drag it by its inside, or focus it and use the arrow keys: its shape is kept and it
-stops at the picture's edges), name it, and switch **Enabled from the next launch** on or off. **Add a whole-view
+stops at the picture's edges), name it, and switch **Enabled from the next launch** on or off. An arrow key moves
+by **one pixel of the camera's own picture** (ten with Shift), whatever size the picture is shown at, in Fit, Actual
+size or Focus and on a held frame: a corner that lay between two pixels first goes to the next whole pixel in that
+direction, and from then on a step back undoes a step exactly. **Fine adjustment** under the corners does the same
+without a keyboard: arrow buttons for the selected corner or the whole zone, a **Coarse steps** switch, and a
+magnified view of the picture around the selected corner with the pixel grid, the picture's edge in red, the
+draft's outline and the recent samples. **Recent measured foot points** lists how many samples the device holds
+(the bottom centre of counted boxes of the last five minutes, at most 512, in memory only), how many of them lie
+inside each active zone and inside each zone of the draft, by the zone rule's own test, and what they say of the
+framing; the same samples are dots on the picture, green when inside the selected zone of the draft. They are
+samples: not persons, not visits, and not a measure of how well a zone works; a count is where the point lay, not
+whether the rule counted a stay. **Clear samples** starts them again after the camera was moved. **Add a whole-view
 zone** makes the whole view a zone: it is never assumed. **Hold this picture** keeps the frame now shown still while
 you draw: it is labelled HELD with its frame and time, its marks are that frame's own, it is kept in the page only
 (nothing is saved, and monitoring goes on), and **Return to live view** shows new pictures again. While the editor

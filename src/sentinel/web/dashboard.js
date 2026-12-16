@@ -667,7 +667,12 @@
       if (width < 1 || height < 1 || width > 4096 || height > 4096) return null;
       const [epoch, seq] = id.split("-").map(Number);
       const marks = zoneLayer ? zoneLayer.read(headers.get("X-Zone-Marks")) : null;  // beta.2 S3
-      return {id, epoch, seq, age, width, height, ingest, sent, marks, received: 0, decoded: 0, drawn: 0, presented: 0};
+      // beta.2 doorway batch: the camera's own picture size in source pixels (null from a device that does not say)
+      const native = SIZE.exec(headers.get("X-Frame-Source-Size") || "");
+      const source = native && Number(native[1]) >= 1 && Number(native[2]) >= 1 && Number(native[1]) <= 16384
+        && Number(native[2]) <= 16384 ? [Number(native[1]), Number(native[2])] : null;
+      return {id, epoch, seq, age, width, height, ingest, sent, marks, source, received: 0, decoded: 0, drawn: 0,
+              presented: 0};
     }
 
     // ------------------------------------------------ asking
@@ -910,7 +915,7 @@
     if (!toggle || !slot || !readout) return null;
     const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
     const z = {on: false, meta: null, layer: null, watched: [], observer: null, text: "", draft: null,
-               held: null, asking: false, again: false};
+               held: null, asking: false, again: false, size: null};
 
     function svg(tag, attributes) {
       const node = document.createElementNS(SVG, tag);
@@ -946,9 +951,12 @@
       }
       const draft = doc.draft && typeof doc.draft === "object" && Number.isSafeInteger(doc.draft.n)
         ? {n: doc.draft.n, problem: typeof doc.draft.problem === "string" ? doc.draft.problem.slice(0, 400) : ""} : null;
+      // beta.2 doorway batch: the frame's own size in source pixels (the picture shown may be a scaled copy)
+      const size = Array.isArray(doc.size) && doc.size.length === 2 && doc.size.every((n) => Number.isSafeInteger(n)
+        && n >= 1 && n <= 16384) ? [doc.size[0], doc.size[1]] : null;
       return {frame: doc.frame, own: doc.own === true, lag: Number.isSafeInteger(doc.lag_ms) ? doc.lag_ms : 0,
               more: Number.isSafeInteger(doc.more) && doc.more > 0 ? doc.more : 0, people, draft,
-              none: doc.none === true};
+              none: doc.none === true, size};
     }
 
     // The configured zones, from the server's list: each as it is saved.
@@ -1058,6 +1066,12 @@
         const name = z.draft ? `${zone.name} (draft)` : zone.zone;
         label.textContent = zone.enabled ? name : `${name} (disabled)`;
         labels.push(label);
+      }
+      // the editor's recent measured foot points (beta.2 doorway batch): dots placed by the device's own numbers; which
+      // of them lie in the selected draft zone is the device's verdict too (this script tests no geometry)
+      for (const dot of z.draft && z.draft.samples ? z.draft.samples() : []) {
+        nodes.push(svg("circle", {class: "zone-sample", "data-in": dot.inside === null ? "" : dot.inside ? "1" : "0",
+                                  "data-clipped": dot.clipped ? "1" : "0", cx: dot.x * width, cy: dot.y * height, r: 3}));
       }
       const marks = layer.dataset.marks && z.meta ? z.meta.marks : null;
       const draft = drafted(marks);
@@ -1262,8 +1276,19 @@
       },
       shown(meta) {  // the picture now shown (null: none): its marks are its own, an earlier picture's are dropped
         z.meta = meta;
+        if (meta && meta.source) z.size = meta.source;
+        else if (meta && meta.marks && meta.marks.size) z.size = meta.marks.size;
         if (z.on || z.draft) layout();
       },
+      // The camera's own picture size in source pixels, once a picture's marks or the samples have said it (null
+      // before): the editor's one-pixel steps and its magnified corner are in these pixels, at whatever size the
+      // picture is shown.
+      sourceSize: () => z.size,
+      setSize(size) {
+        if (!z.size && Array.isArray(size) && size.length === 2 && size.every((n) => Number.isSafeInteger(n) && n >= 1
+            && n <= 16384)) z.size = [size[0], size[1]];
+      },
+      picture: () => slot.querySelector("figure.frame .pic"),
     };
   }
 
@@ -1285,8 +1310,10 @@
     const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,31}$/;
     const MOST = 16;
     const STEP = 0.005;
+    const LOUPE = {cells: 22, scale: 8};  // the magnified corner: 22 x 22 source pixels at 8x, a 176 px canvas
     const e = {open: false, base: "", zones: [], selected: -1, n: 0, drawing: false, handles: null, box: null,
-               drag: null, sending: false, corners: -1, picked: null, last: null, named: null};
+               drag: null, sending: false, corners: -1, picked: null, last: null, named: null,
+               corner: 0, target: "corner", cal: null, calTimer: 0, calAsking: false, calAgain: false};
     const source = () => $("zone-draft-source");
     const fraction4 = (value) => Math.round(Math.min(1, Math.max(0, value)) * 10000) / 10000;
     const same = (a, b) => a.length === b.length && a.every((corner, i) => corner[0] === b[i][0] && corner[1] === b[i][1]);
@@ -1299,6 +1326,287 @@
     function tell(text) {
       const note = $("zone-editor-note");
       if (note.textContent !== text) note.textContent = text;
+    }
+
+    // ------------------------------------------------ fine adjustment, in the camera's own pixels (beta.2 doorway batch)
+
+    // One coordinate moved by `by` source pixels on the camera's own pixel grid, written as the four-decimal fraction
+    // that names the pixel it lands on. A coordinate that names a pixel moves by exactly `by` pixels; one that lies
+    // between two pixels first goes to the next whole pixel in the direction asked for. From then on every step is a
+    // whole pixel, and a step back undoes a step exactly: repeated steps never drift.
+    function onGrid(value, by, extent) {
+      const exact = value * extent;
+      const near = Math.round(exact);
+      // (a four-decimal fraction names a pixel when it lies within half of its own last digit of it)
+      const pixel = Math.abs(exact - near) <= extent * 0.00005 + 1e-9 ? near : (by > 0 ? Math.floor(exact) : Math.ceil(exact));
+      return fraction4(Math.min(extent, Math.max(0, pixel + by)) / extent);
+    }
+
+    function stepsOf(event) {
+      return (event && event.shiftKey) || $("zone-coarse").checked ? 10 : 1;
+    }
+
+    function nudgeCorner(index, dx, dy, steps) {
+      const zone = current();
+      if (!zone || !zone.polygon[index]) return;
+      const size = zoneLayer.sourceSize();
+      const [x, y] = zone.polygon[index];
+      // (before the picture's size is known, a step is the earlier fraction of the picture)
+      if (!size) moveCorner(index, x + dx * steps * STEP, y + dy * steps * STEP);
+      else moveCorner(index, dx ? onGrid(x, dx * steps, size[0]) : x, dy ? onGrid(y, dy * steps, size[1]) : y);
+    }
+
+    // The whole zone by whole pixels: its first corner goes to the pixel grid, and every corner moves by exactly
+    // that much, so the shape is kept and a step back undoes a step.
+    function nudgeZone(dx, dy, steps) {
+      const zone = current();
+      if (!zone || !zone.polygon.length) return;
+      const size = zoneLayer.sourceSize();
+      const [x, y] = zone.polygon[0];
+      const moved = size
+        ? shifted(zone.polygon, dx ? onGrid(x, dx * steps, size[0]) - x : 0, dy ? onGrid(y, dy * steps, size[1]) - y : 0)
+        : shifted(zone.polygon, dx * steps * STEP, dy * steps * STEP);
+      if (same(moved, zone.polygon)) return;  // at the edge: nothing moves, nothing changes
+      zone.polygon = moved;
+      bump();
+    }
+
+    function renderPrecise() {
+      const zone = current();
+      const has = Boolean(zone && zone.polygon.length && !e.drawing);
+      if (has && e.corner >= zone.polygon.length) e.corner = 0;
+      const size = zoneLayer.sourceSize();
+      const steps = $("zone-coarse").checked ? 10 : 1;
+      const whole = e.target === "zone";
+      const what = whole ? "the whole zone" : `corner ${e.corner + 1}`;
+      const unit = size ? `${steps} pixel${steps === 1 ? "" : "s"}` : `${Math.round(steps * STEP * 1000) / 1000} of the picture`;
+      let text = "No corner is selected.";
+      if (has) {
+        const [x, y] = zone.polygon[e.corner];
+        text = `Corner ${e.corner + 1} of ${zone.polygon.length}: x ${x}, y ${y}`
+          + (size ? `, pixel ${Math.round(x * size[0])}, ${Math.round(y * size[1])} of the camera's ${size[0]} x ${size[1]} picture. `
+            : ". The camera's picture size is not known yet (it comes with the next picture). ")
+          + `Each press moves ${what} by ${unit}.`;
+      }
+      const said = $("zone-nudge-what");
+      if (said.textContent !== text) said.textContent = text;
+      for (const button of panel.querySelectorAll("[data-nudge]")) {
+        button.disabled = !has;
+        const label = `Move ${what} ${button.textContent.trim().toLowerCase()} by ${unit}`;
+        if (button.getAttribute("aria-label") !== label) button.setAttribute("aria-label", label);
+      }
+      for (const id of ["zone-corner-prev", "zone-corner-next"]) $(id).disabled = !has || whole;
+      if (e.handles) {
+        for (const button of e.handles.querySelectorAll("button.zone-handle")) {
+          button.dataset.active = has && Number(button.dataset.corner) === e.corner ? "1" : "0";
+        }
+      }
+      drawLoupe();
+    }
+
+    // The magnified corner: the picture's own pixels around the selected corner (from the picture as it is shown,
+    // which may be a scaled copy of the camera's), the pixel grid, the picture's edges, the draft's outline, the
+    // recent samples and the corner itself. A fixed size, so nothing around it moves.
+    function drawLoupe() {
+      const canvas = $("zone-loupe");
+      const context = canvas && canvas.getContext ? canvas.getContext("2d") : null;
+      if (!context) return;
+      context.setTransform(1, 0, 0, 1, 0, 0);
+      context.fillStyle = "#20242b";
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      const zone = current();
+      const size = zoneLayer.sourceSize();
+      if (!e.open || !zone || !zone.polygon[e.corner] || !size || e.drawing) {
+        canvas.dataset.state = "empty";
+        return;
+      }
+      const [width, height] = size;
+      const [cx, cy] = zone.polygon[e.corner];
+      const left = cx * width - LOUPE.cells / 2;
+      const top = cy * height - LOUPE.cells / 2;
+      const place = (x, y) => [(x * width - left) * LOUPE.scale, (y * height - top) * LOUPE.scale];
+      const picture = zoneLayer.picture();
+      let pictured = false;
+      if (picture && picture.tagName === "CANVAS" && picture.width > 0 && picture.height > 0) {
+        const [kx, ky] = [picture.width / width, picture.height / height];
+        const [x0, y0] = [Math.max(0, left), Math.max(0, top)];
+        const [x1, y1] = [Math.min(width, left + LOUPE.cells), Math.min(height, top + LOUPE.cells)];
+        if (x1 > x0 && y1 > y0) {
+          context.imageSmoothingEnabled = false;
+          try {
+            context.drawImage(picture, x0 * kx, y0 * ky, (x1 - x0) * kx, (y1 - y0) * ky, (x0 - left) * LOUPE.scale,
+                              (y0 - top) * LOUPE.scale, (x1 - x0) * LOUPE.scale, (y1 - y0) * LOUPE.scale);
+            pictured = true;
+          } catch (error) {
+            pictured = false;  // a picture that cannot be read: the geometry alone is drawn
+          }
+        }
+      }
+      context.lineWidth = 1;
+      context.strokeStyle = "rgba(255, 255, 255, .2)";
+      context.beginPath();
+      for (let n = Math.ceil(left); n <= left + LOUPE.cells; n += 1) {
+        const at = Math.round((n - left) * LOUPE.scale) + 0.5;
+        context.moveTo(at, 0);
+        context.lineTo(at, canvas.height);
+      }
+      for (let n = Math.ceil(top); n <= top + LOUPE.cells; n += 1) {
+        const at = Math.round((n - top) * LOUPE.scale) + 0.5;
+        context.moveTo(0, at);
+        context.lineTo(canvas.width, at);
+      }
+      context.stroke();
+      context.lineWidth = 3;
+      context.strokeStyle = "#ff5a4f";  // the picture's own edges: nothing is measured beyond them
+      context.beginPath();
+      for (const [a, b] of [[[0, 0], [1, 0]], [[1, 0], [1, 1]], [[1, 1], [0, 1]], [[0, 1], [0, 0]]]) {
+        context.moveTo(...place(...a));
+        context.lineTo(...place(...b));
+      }
+      context.stroke();
+      if (zone.polygon.length >= 2) {
+        context.lineWidth = 2;
+        context.strokeStyle = "#5ce1ff";
+        context.beginPath();
+        zone.polygon.forEach(([x, y], index) => (index ? context.lineTo(...place(x, y)) : context.moveTo(...place(x, y))));
+        context.closePath();
+        context.stroke();
+      }
+      for (const dot of samples()) {
+        const [x, y] = place(dot.x, dot.y);
+        if (x < -4 || y < -4 || x > canvas.width + 4 || y > canvas.height + 4) continue;
+        context.beginPath();
+        context.arc(x, y, 4, 0, 2 * Math.PI);
+        context.fillStyle = dot.inside ? "#00dc6e" : "rgba(255, 255, 255, .85)";
+        context.fill();
+        context.lineWidth = 1.5;
+        context.strokeStyle = dot.clipped ? "#ff5a4f" : "#000";
+        context.stroke();
+      }
+      const [mx, my] = place(cx, cy);
+      context.lineWidth = 2;
+      context.strokeStyle = "#fff";
+      context.beginPath();
+      context.moveTo(mx - 12, my);
+      context.lineTo(mx + 12, my);
+      context.moveTo(mx, my - 12);
+      context.lineTo(mx, my + 12);
+      context.stroke();
+      canvas.dataset.state = pictured ? "pictured" : "outline";
+      canvas.dataset.corner = String(e.corner);
+      canvas.dataset.pixel = `${Math.round(cx * width)},${Math.round(cy * height)}`;
+    }
+
+    // ------------------------------------------------ recent measured foot points (beta.2 doorway batch)
+
+    // The device's recent samples against the zones active now and against this draft: its numbers and its
+    // verdicts (POST /zones/calibration). Only a document of the expected shape is shown.
+    function readCalibration(doc) {
+      if (!doc || typeof doc !== "object" || !Array.isArray(doc.samples) || doc.samples.length > 512
+          || !doc.draft || !Number.isSafeInteger(doc.draft.n) || !Array.isArray(doc.active) || doc.active.length > MOST
+          || !Array.isArray(doc.lines) || doc.lines.length > 24) return null;
+      const dots = [];
+      for (const sample of doc.samples) {
+        if (!Array.isArray(sample) || sample.length !== 4 || !fraction(sample[0]) || !fraction(sample[1])
+            || typeof sample[2] !== "boolean" || !Number.isSafeInteger(sample[3])) return null;
+        dots.push({x: sample[0], y: sample[1], clipped: sample[2]});
+      }
+      const zone = (item) => (item && typeof item.zone_id === "string" && NAME.test(item.zone_id)
+        && (item.inside === null || Number.isSafeInteger(item.inside)) && Number.isSafeInteger(item.of)
+        ? {zone: item.zone_id, inside: item.inside, of: item.of, enabled: item.enabled === true,
+           members: typeof item.members === "string" && /^[01]*$/.test(item.members)
+             && item.members.length === dots.length ? item.members : null} : null);
+      const active = doc.active.map(zone);
+      const drafted = Array.isArray(doc.drafted) && doc.drafted.length <= MOST ? doc.drafted.map(zone) : null;
+      if (active.includes(null) || (drafted && drafted.includes(null))) return null;
+      const frame = doc.frame && Number.isSafeInteger(doc.frame.width) && Number.isSafeInteger(doc.frame.height)
+        ? [doc.frame.width, doc.frame.height] : null;
+      return {n: doc.draft.n, problem: typeof doc.draft.problem === "string" ? doc.draft.problem.slice(0, 400) : "",
+              dots, active, drafted, frame, state: typeof doc.state === "string" ? doc.state : "",
+              lines: doc.lines.filter((line) => typeof line === "string").map((line) => line.slice(0, 700))};
+    }
+
+    function samples() {  // the dots, each with the device's verdict for the selected zone of the draft (null: none)
+      const cal = e.cal;
+      if (!cal) return [];
+      const chosen = cal.drafted && cal.n === e.n && e.selected >= 0 ? cal.drafted[e.selected] : null;
+      const members = chosen ? chosen.members : null;
+      return cal.dots.map((dot, index) => ({...dot, inside: members ? members[index] === "1" : null}));
+    }
+
+    function renderSamples() {
+      const box = $("zone-samples-lines");
+      const cal = e.cal;
+      const lines = [];
+      if (cal === null) lines.push("The samples come with the device's next answer.");
+      else if (cal === false) lines.push("The device did not answer for the samples; the editor asks again.");
+      else {
+        lines.push(cal.lines[0] || "");
+        for (const zone of cal.active.filter((item) => item.enabled).slice(0, 6)) {
+          lines.push(zone.inside === null ? `Active now, ${zone.zone}: not compared (its rule tests the centre of the box).`
+            : `Active now, ${zone.zone}: ${zone.inside} of ${zone.of} samples inside.`);
+        }
+        if (cal.problem) lines.push(`This draft cannot be compared as it is: ${cal.problem}.`);
+        else if (cal.drafted && cal.n === e.n) {
+          cal.drafted.forEach((zone, index) => {
+            const name = (e.zones[index] && e.zones[index].name) || `zone ${index + 1}`;
+            const now = e.zones[index] && e.zones[index].from
+              ? cal.active.find((item) => item.zone === e.zones[index].from) : null;
+            lines.push(zone.inside === null ? `This draft, ${name}: not compared (its rule tests the centre of the box).`
+              : `This draft, ${name}: ${zone.inside} of ${zone.of} samples inside`
+                + (now && now.inside !== null ? ` (active now: ${now.inside}).` : "."));
+          });
+        } else lines.push("Comparing the draft as it is now…");
+        lines.push(...cal.lines.slice(1));
+      }
+      const text = lines.join("\n");
+      if (box.dataset.text === text) return;
+      box.dataset.text = text;
+      box.dataset.samples = cal ? String(cal.dots.length) : "";
+      box.replaceChildren(...lines.filter(Boolean).map((line) => el("p", {}, [line])));
+    }
+
+    function askCalibrationSoon(delay) {
+      if (!e.open) return;
+      clearTimeout(e.calTimer);
+      e.calTimer = setTimeout(askCalibration, delay === undefined ? 350 : delay);
+    }
+
+    async function askCalibration() {
+      if (!e.open) return;
+      if (e.calAsking) {
+        e.calAgain = true;
+        return;
+      }
+      e.calAsking = true;
+      try {
+        do {
+          e.calAgain = false;
+          let doc = null;
+          try {
+            const body = JSON.stringify({n: e.n, zones: entries(false)});
+            if (body.length <= 9000) {
+              const response = await fetch("/zones/calibration", {
+                method: "POST", cache: "no-store", credentials: "same-origin", redirect: "error",
+                headers: {"Content-Type": "application/json",
+                          "X-Sentinel-Token": state.token || $("frame").dataset.token || ""}, body});
+              const text = response.status === 200 ? await response.text() : "";
+              doc = text && text.length < 80000 ? JSON.parse(text) : null;
+            }
+          } catch (error) {
+            doc = null;
+          }
+          if (!e.open) break;
+          e.cal = readCalibration(doc) || false;
+          if (e.cal && e.cal.frame) zoneLayer.setSize(e.cal.frame);
+          renderSamples();
+          renderPrecise();
+          zoneLayer.layout();
+        } while (e.calAgain);
+      } finally {
+        e.calAsking = false;
+        if (e.open) askCalibrationSoon(2500);  // the samples go on arriving while the editor is open
+      }
     }
 
     // The list as the server gave it (the page's own region, or a save's answer): the draft starts from it.
@@ -1383,7 +1691,10 @@
       }));
       if (held && e.selected >= 0) $(`zone-pick-${e.selected}`).focus();
       $("zone-fields").hidden = !zone;
-      if (!zone) return;
+      if (!zone) {
+        renderPrecise();
+        return;
+      }
       const name = $("zone-name");
       // another zone's name replaces what the field shows; the same zone's is never rewritten under the typist
       if ((e.named !== zone || document.activeElement !== name) && name.value !== zone.name) name.value = zone.name;
@@ -1413,6 +1724,7 @@
           input.removeAttribute("aria-invalid");
         }
       }
+      renderPrecise();
     }
 
     // A change of the draft: a new number (the device's verdicts for the old one are no longer shown), the panel
@@ -1422,6 +1734,8 @@
       render();
       zoneLayer.layout();
       zoneLayer.changed();  // a held frame's marks are made again for the draft as it is now
+      renderSamples();  // the counts shown are for the draft as it was: said until the device has compared this one
+      askCalibrationSoon();
     }
 
     // ------------------------------------------------ on the picture: the selected zone's corners, and drawing
@@ -1500,11 +1814,7 @@
         }
         if (!by || !current()) return;
         event.preventDefault();
-        const size = event.shiftKey ? 10 * STEP : STEP;
-        const moved = shifted(current().polygon, by[0] * size, by[1] * size);
-        if (same(moved, current().polygon)) return;  // at the edge: nothing moves, nothing changes
-        current().polygon = moved;
-        bump();
+        nudgeZone(by[0], by[1], stepsOf(event));  // by whole pixels of the camera's own picture
       });
       svg.append(shape);
       return svg;
@@ -1531,6 +1841,7 @@
       button.addEventListener("pointerdown", (event) => {
         if ((event.button !== 0 && event.pointerType === "mouse") || e.drag) return;
         event.preventDefault();
+        e.corner = index;
         button.focus();
         capture(button, event);
         e.drag = {index, start: copy(current().polygon), pointer: event.pointerId};
@@ -1560,9 +1871,12 @@
         }
         if (!by) return;
         event.preventDefault();
-        const size = event.shiftKey ? 10 * STEP : STEP;
-        const [x, y] = current().polygon[index];
-        moveCorner(index, x + by[0] * size, y + by[1] * size);
+        nudgeCorner(index, by[0], by[1], stepsOf(event));  // one pixel of the camera's own picture (ten with Shift)
+      });
+      button.addEventListener("focus", () => {  // the corner the fine adjustment and the magnifier are about
+        if (e.corner === index) return;
+        e.corner = index;
+        renderPrecise();
       });
       return button;
     }
@@ -1572,6 +1886,7 @@
     function placed(box, frame) {
       if (!box || !frame || !e.open) {
         if (e.handles) e.handles.remove();
+        drawLoupe();
         return;
       }
       if (!e.handles) {
@@ -1610,7 +1925,9 @@
         button.style.top = `${y * 100}%`;
         const label = `${zone.name || "zone"} corner ${Number(button.dataset.corner) + 1} of ${count}, x ${x}, y ${y}`;
         if (button.getAttribute("aria-label") !== label) button.setAttribute("aria-label", label);
+        button.dataset.active = Number(button.dataset.corner) === e.corner ? "1" : "0";
       }
+      drawLoupe();  // the picture under the magnifier is the one now shown
     }
 
     function startBox(event) {
@@ -1682,7 +1999,10 @@
       opener.setAttribute("aria-expanded", "true");
       for (const id of ["zone-reload", "zone-unlock", "zone-discard"]) $(id).hidden = true;
       tell(e.zones.length ? "" : "No zone yet: press Draw a zone and drag on the picture, or press Add a box.");
-      zoneLayer.setDraft({n: () => e.n, placed, dirty,
+      e.cal = null;
+      renderSamples();
+      askCalibrationSoon(0);
+      zoneLayer.setDraft({n: () => e.n, placed, dirty, samples,
                           zones: () => e.zones.map((zone, index) => ({zone: `z${index}`, name: zone.name || "(no name)",
                                                                        enabled: zone.enabled, polygon: zone.polygon,
                                                                        selected: index === e.selected})),
@@ -1699,6 +2019,8 @@
       e.open = false;
       e.drawing = false;
       e.drag = null;
+      clearTimeout(e.calTimer);
+      e.cal = null;
       panel.hidden = true;
       opener.setAttribute("aria-expanded", "false");
       if (e.handles) e.handles.remove();
@@ -1858,6 +2180,50 @@
       tell("The new zone was removed from the draft.");
       bump();
       (e.selected >= 0 ? $(`zone-pick-${e.selected}`) : $("zone-draw")).focus();
+    });
+    // fine adjustment: the arrow buttons, which corner they are about, and what they move
+    for (const button of panel.querySelectorAll("[data-nudge]")) {
+      button.addEventListener("click", () => {
+        const [dx, dy] = button.dataset.nudge.split(",").map(Number);
+        if (e.target === "zone") nudgeZone(dx, dy, stepsOf(null));
+        else nudgeCorner(e.corner, dx, dy, stepsOf(null));
+      });
+    }
+    for (const [id, by] of [["zone-corner-prev", -1], ["zone-corner-next", 1]]) {
+      $(id).addEventListener("click", () => {
+        const zone = current();
+        if (!zone || !zone.polygon.length) return;
+        e.corner = (e.corner + by + zone.polygon.length) % zone.polygon.length;
+        renderPrecise();
+      });
+    }
+    for (const id of ["zone-nudge-corner", "zone-nudge-zone"]) {
+      $(id).addEventListener("change", () => {
+        e.target = $("zone-nudge-zone").checked ? "zone" : "corner";
+        renderPrecise();
+      });
+    }
+    $("zone-coarse").addEventListener("change", renderPrecise);
+    $("zone-corner-list").addEventListener("focusin", (event) => {  // a corner's typed numbers: that corner
+      const index = event.target && event.target.dataset ? Number(event.target.dataset.corner) : NaN;
+      if (!Number.isInteger(index) || index === e.corner) return;
+      e.corner = index;
+      renderPrecise();
+    });
+    $("zone-samples-clear").addEventListener("click", async () => {
+      let cleared = false;
+      try {
+        const response = await fetch("/zones/calibration/clear", {
+          method: "POST", cache: "no-store", credentials: "same-origin", redirect: "error",
+          headers: {"Content-Type": "application/json", "X-Sentinel-Token": state.token || $("frame").dataset.token || ""},
+          body: "{}"});
+        cleared = response.status === 200;
+      } catch (error) {
+        cleared = false;
+      }
+      tell(cleared ? "The samples were cleared: new ones are kept from now on. Nothing else was changed."
+        : "The samples could not be cleared: the device did not answer.");
+      askCalibrationSoon(0);
     });
     $("zone-save").addEventListener("click", save);
     $("zone-reload").addEventListener("click", () => {

@@ -2397,7 +2397,7 @@ def _zone_editor() -> str:
     tester typed): shown by the script when Edit zones is pressed. The zones are drawn on the live picture above."""
     return f"""<div id=zone-editor class="zone-editor js-only" role=group aria-labelledby=h-zone-editor hidden>
 <h3 id=h-zone-editor tabindex=-1>{icon("scan")}Edit the zones for the next launch</h3>
-<p class=note>Draw and adjust on the live picture above; Hold this picture keeps one frame still while you draw (in this page only: nothing is saved). Drag a corner to move it, or drag the zone itself to move it whole. Nothing here changes this run: saved zones take effect the next time Sentinel is launched. While this is open, the picture shows this draft, not the zones that are active now, and the lines under the picture say what the zone rule would decide for it; they follow the draft while the picture is in view.</p>
+<p class=note>Draw and adjust on the live picture above; Hold this picture keeps one frame still while you draw (in this page only: nothing is saved). Drag a corner to move it, or drag the zone itself to move it whole. An arrow key, or an arrow button below, moves the selected corner by one pixel of the camera's own picture, whatever size it is shown at. The dots are recent measured foot points (the bottom centre of counted boxes): samples, not persons or visits. Nothing here changes this run: saved zones take effect the next time Sentinel is launched. While this is open, the picture shows this draft, not the zones that are active now, and the lines under the picture say what the zone rule would decide for it; they follow the draft while the picture is in view.</p>
 <div class="row zone-new"><button type=button class=ghost id=zone-hold aria-pressed=false>{icon("image")}<span>Hold this picture</span></button><button type=button class=ghost id=zone-draw aria-pressed=false>{icon("scan")}Draw a zone</button><button type=button class=ghost id=zone-add-box>Add a box</button><button type=button class=ghost id=zone-add-whole>Add a whole-view zone</button><span class=muted id=zone-count></span></div>
 <fieldset class=zone-pick id=zone-pick><legend>Zone to edit</legend><p class=muted id=zone-pick-empty>No zone yet. Press Draw a zone and drag on the picture, or press Add a box. No zone is needed for tracking: a zone only adds alerts.</p><div id=zone-pick-list></div></fieldset>
 <div id=zone-fields class=zone-fields hidden>
@@ -2405,8 +2405,19 @@ def _zone_editor() -> str:
 <div class=field><input id=zone-name type=text maxlength=32 autocomplete=off spellcheck=false></div>
 <label class=zone-enabled><input type=checkbox id=zone-enabled> Enabled from the next launch</label>
 <fieldset class=zone-corners-edit><legend id=zone-corners-legend>Corners, as fractions of the picture (x to the right, y downwards)</legend><div id=zone-corner-list></div></fieldset>
+<fieldset class=zone-precise id=zone-precise><legend>Fine adjustment, in the camera's own pixels</legend>
+<canvas id=zone-loupe class=zone-loupe width=176 height=176 role=img aria-label="The picture around the selected corner, magnified"></canvas>
+<div class=zone-nudge>
+<p id=zone-nudge-what class=zone-nudge-what>No corner is selected.</p>
+<div class=row role=radiogroup aria-label="What the arrows move"><label><input type=radio name=zone-nudge-target id=zone-nudge-corner value=corner checked> This corner</label><label><input type=radio name=zone-nudge-target id=zone-nudge-zone value=zone> The whole zone</label></div>
+<div class="row zone-nudge-pick"><button type=button class=ghost id=zone-corner-prev>Previous corner</button><button type=button class=ghost id=zone-corner-next>Next corner</button></div>
+<div class=zone-nudge-keys><button type=button class=ghost id=zone-nudge-up data-nudge="0,-1">Up</button><button type=button class=ghost id=zone-nudge-left data-nudge="-1,0">Left</button><button type=button class=ghost id=zone-nudge-right data-nudge="1,0">Right</button><button type=button class=ghost id=zone-nudge-down data-nudge="0,1">Down</button></div>
+<label class=zone-coarse><input type=checkbox id=zone-coarse> Coarse steps (10 pixels; Shift with an arrow key does the same)</label>
+</div>
+</fieldset>
 <div class=row><button type=button class=ghost id=zone-undo>Undo changes to this zone</button><button type=button class=ghost id=zone-remove>Remove this new zone</button></div>
 </div>
+<div class=zone-samples id=zone-samples><p class=zone-samples-head><strong>Recent measured foot points</strong> <button type=button class=ghost id=zone-samples-clear>Clear samples (the camera was moved)</button></p><div id=zone-samples-lines class=zone-samples-lines tabindex=0 role=group aria-label="Recent measured foot points against the active zones and this draft"></div></div>
 <p class=note>{_e(ZONE_EDGE_NOTE)} {_e(ZONE_NO_REMOVE)}</p>
 <p id=zone-editor-note class=zone-editor-note role=status></p>
 <div class="row zone-actions"><button type=button class=button id=zone-save>{icon("check")}Save for the next launch</button><button type=button class=ghost id=zone-reload hidden>Load the saved zones</button><button type=button class=ghost id=zone-unlock data-open-settings=features hidden>Open Features to unlock</button><button type=button class=ghost id=zone-close>Close</button><button type=button class=ghost id=zone-discard hidden>Discard changes and close</button></div>
@@ -3675,7 +3686,8 @@ class StatusServer:
             video = ((self._snapshot() or {}).get("live") or {}).get("video")
             active = framing.guidance(snapshot, list(view.zones), video=video)
             draft_zones = drafted.get("zones")
-            draft = None if draft_zones is None else framing.guidance(snapshot, list(draft_zones), video=video)
+            draft = None if draft_zones is None else framing.guidance(snapshot, list(draft_zones), video=video,
+                                                                      members=True)
             return 200, {
                 "draft": {"n": drafted.get("n"), "problem": drafted.get("problem")},
                 "state": active["state"], "count": active["samples"], "frame": active["frame"],
@@ -4043,6 +4055,9 @@ class _Handler(BaseHTTPRequestHandler):
                 self._send(200, "image/jpeg", picture.jpeg, extra={
                     "X-Frame": picture.token, "X-Frame-Ingest": frame_facts(picture.frame)["ingest_utc"],
                     "X-Frame-Age-Ms": str(answer.age_ms), "X-Frame-Size": f"{picture.width}x{picture.height}",
+                    # beta.2 doorway batch: the camera's own picture size (the picture sent may be a scaled copy),
+                    # for the zone editor's one-pixel steps and its magnified corner
+                    "X-Frame-Source-Size": f"{picture.frame.native_width}x{picture.frame.native_height}",
                     "X-Time-Quality": picture.frame.source_time_quality.value,
                     "X-Stale-After-Ms": str(stale_after_ms),
                     **({} if marks is None else {ZONE_MARKS_HEADER: marks})})
