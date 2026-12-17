@@ -394,8 +394,15 @@ say_guard_refusal() {
   local out label short sample used
   out="$(python3 -I -B "$PKG/lib/launch_gate.py" --app "$APP" --judged "$OBS/guard/result.json" 2>/dev/null)" || true
   label="$(sed -n 's/^guard_refusal=//p' <<<"$out" | head -n 1)"
+  case "$label" in
+    initial_headroom_refused|memory_guard_already_met) ;;  # the guard's two memory conditions: READY was about these
+    *)  # a refusal for another reason (its folder exists, a port is in use, a model server runs): READY said nothing of it
+      echo "GUARD CHECK: the memory guard refused to start (${label:-its reason is not recorded}). That is not one of its memory conditions, and no memory reading decided it."
+      echo "The camera was not opened. Nothing is retried for you, and the camera address you typed is not kept."
+      return 0 ;;
+  esac
   short="$(sed -n 's/^guard_refusal_short=//p' <<<"$out" | paste -sd '|' - | sed 's/|/; /g')"
-  echo "GUARD CHECK: the provisional READY did not hold. The memory guard read memory itself, after this launcher had started it, and refused to start (${label:-its reason is not recorded})${short:+: $short}."
+  echo "GUARD CHECK: the provisional READY did not hold. The memory guard read memory itself, after this launcher had started it, and refused to start ($label)${short:+: $short}."
   sample="$(sed -n 's/^guard_refusal_sample=//p' <<<"$out" | head -n 1)"
   if [[ "$sample" =~ ^memfree_bytes=([0-9]+)\ memavailable_bytes=([0-9]+)\ in_use_bytes=([0-9]+)$ ]]; then
     used="${BASH_REMATCH[3]}"

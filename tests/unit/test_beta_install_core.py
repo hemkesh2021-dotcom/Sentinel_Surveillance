@@ -1040,7 +1040,7 @@ class _Backend:
     taken = []
     def thp_self(self): return 1
     def llama_pids(self): return []
-    def listeners(self): return []
+    def listeners(self): return [{"port": 18090}] if (_fixture / "guard.port-in-use").exists() else []
     def sample(self):
         later = _fixture / "meminfo.guard"
         sample = {**_profile.read_meminfo(later if later.exists() else _fixture / "meminfo"), "pswpin": 0, "pswpout": 0,
@@ -1054,7 +1054,8 @@ _refused = _real.preflight(_backend, _out, "--step4-headroom" in _head)
 if _refused:
     _json.dump({"guard_args": _head}, open(_fixture / "guard.json", "w"))
     _out.mkdir(mode=0o700)
-    _json.dump({"status": f"refused:{_refused}", "preflight_sample": _oc.safe_sample(_backend.taken[0])},
+    _json.dump({"status": f"refused:{_refused}",
+                "preflight_sample": _oc.safe_sample(_backend.taken[0] if _backend.taken else _backend.sample())},
                open(_out / "result.json", "w"))
     _sys.exit(2)
 """
@@ -1207,6 +1208,28 @@ def test_the_start_limit_is_strict_at_the_launcher_and_at_the_guard(blank: Blank
     assert "Observation ended: status=refused:initial_headroom_refused" in text
     assert f"{WHAT_IN_USE} is 2000000000 B; the guard starts with it below 2000000000 B." in text
     assert "1024 B more than at the final check" in text and not (launch.tmp / "runtime.json").exists()
+
+
+def test_a_guard_refusal_that_is_not_about_memory_is_not_called_a_ready_that_did_not_hold(blank: Blank) -> None:
+    """The guard also refuses when a port it needs is in use, a model server already runs or its folder exists. READY
+    was a statement about memory: such a refusal is named as what it is, with no memory reading beside it."""
+    launch = blank
+    record = launch.core_ready()
+    guard_reads_later(launch, ENOUGH)
+    launch.fixture("guard.port-in-use", "")
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    assert terminal.wait_for(r"camera SUB-stream URL \(hidden, never saved\): "), terminal.text()
+    terminal.type(SUB_URL)
+    assert terminal.wait_for(r"type START to open the camera now, or press Enter to stop without opening it: ")
+    terminal.type("START")
+    assert terminal.finish() == 1
+    text = " ".join(terminal.text().split())
+    assert "Observation ended: status=refused:port_in_use" in text and "camera_opened=no" in text
+    assert ("GUARD CHECK: the memory guard refused to start (port_in_use). That is not one of its memory conditions, "
+            "and no memory reading decided it.") in text
+    assert "the provisional READY did not hold" not in text and "The guard's reading:" not in text
+    assert "The camera was not opened." in text and not (launch.tmp / "runtime.json").exists()
+    assert SUB_URL not in text and launch.secrets_in_files() == []
 
 
 def test_a_launch_with_room_to_spare_starts_although_the_guard_reads_more_than_the_launcher_did(blank: Blank) -> None:
