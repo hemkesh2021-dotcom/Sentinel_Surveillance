@@ -594,13 +594,16 @@ def test_the_runtime_reports_what_its_video_covered_whether_or_not_anyone_was_th
         h.idle(0.25)
     during = h.runtime.snapshot()["coverage"]
     assert during["gaps_total"] == 1 and during["lasting"]["worst"] == "stale" and during["gaps"] == []
-    assert 2500 <= during["lasting"]["ms"] <= 3300
+    # measured from the last frame, not from the moment the state turned stale (the review of 17 December 2026,
+    # finding 4; this pinned 2.5 to 3.3 s, and 2.9 to 3.4 s below)
+    assert 4900 <= during["lasting"]["ms"] <= 5100 and during["stall_after_ms"] == 1000
     for _ in range(10):
         h.frame([], dt=0.07)
     after = h.runtime.snapshot()["coverage"]
     assert after["lasting"] is None and after["gaps_total"] == 1
     [gap] = after["gaps"]
-    assert gap["worst"] == "stale" and 2900 <= gap["ms"] <= 3400 and after["gap_ms_total"] == gap["ms"]
+    assert gap["worst"] == "stale" and 5000 <= gap["ms"] <= 5200 and after["gap_ms_total"] == gap["ms"]
+    assert after["watched_ms"] - (after["startup_ms"] + after["fresh_ms"] + after["gap_ms_total"]) in range(0, 3)
     assert not h.rows("SELECT 1 FROM incidents")  # and no case: the figures are there all the same
     assert "coverage" not in h.runtime.snapshot()["components"]
 

@@ -2614,6 +2614,8 @@ ENTRIES_NOTE = (
     "presences that cannot continue one another (two measured in the zone at once; one seen leaving before the next "
     "began; one seen entering). A person who was never detected, or whose feet were below the picture's edge, is in no "
     "presence at all.")
+# The worst state an interruption of the video reached (coverage.CoverageLog), as the page says it.
+COVERAGE_WORST = {"stalled": "no frame was processed", "stale": "stale", "offline": "offline", "starting": "starting"}
 # How a presence began (rules.zones.BEGINS), as a clause; "{t}" is its measured time, when the record gives one.
 BEGAN_TEXT = {
     zone_rules.SEEN_ENTERING: "seen entering",
@@ -2817,21 +2819,26 @@ def _coverage_lines(coverage: Mapping[str, Any] | None, cases: int) -> str:
         return ""
     total, lost = coverage.get("gaps_total") or 0, coverage.get("gap_ms_total") or 0
     lasting = coverage.get("lasting")
+    # what counts as an interruption (coverage.CoverageLog): the threshold it was measured with, when the runtime says
+    stall = coverage.get("stall_after_ms")
+    meant = (f" An interruption is any time longer than {_e(_dwell_text(stall))} without a processed frame, or with "
+             "video that was not fresh, measured from the last fresh frame." if isinstance(stall, int) else "")
     if coverage.get("first_fresh_utc") is None:
         said = f"No fresh video yet since this run started at {_clock(coverage.get('since_utc'))}: nothing can be recorded."
     elif not total:
         said = (f"Video coverage in this run, as of the last report: fresh since {_clock(coverage.get('first_fresh_utc'))}, "
-                "with no interruption.")
+                f"with no interruption.{meant}")
     else:
         latest = lasting or (coverage.get("gaps") or [None])[-1]
         when = ""
         if isinstance(latest, Mapping):
             when = (f"; the latest from {_clock(latest.get('began_utc'))}"
                     + (" and still lasting" if lasting else f" to {_clock(latest.get('ended_utc'))}")
-                    + f" ({_e(latest.get('worst'))})")
+                    + f" ({_e(COVERAGE_WORST.get(latest.get('worst'), latest.get('worst')))})")
         said = (f"Video coverage in this run, as of the last report: fresh for {_e(_dwell_text(fresh))} of "
                 f"{_e(_dwell_text(watched))} watched; {_e(total)} interruption{'' if total == 1 else 's'}, "
-                f"{_e(_dwell_text(lost))} in all{when}. A person in view only during an interruption is not recorded.")
+                f"{_e(_dwell_text(lost))} in all{when}. A person in view only during an interruption is not recorded."
+                f"{meant}")
     kind = "k-warn" if lasting else ""
     return (f"<p class='note coverage {kind}' data-gaps={_e(total)}>{said} "
             + (_e(COVERAGE_NOTE) if not cases else "") + "</p>")

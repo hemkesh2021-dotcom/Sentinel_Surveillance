@@ -601,7 +601,9 @@ class DemoRuntime:
         self._last_frame_problem: str | None = None  # the latest tracker failure, until a frame succeeds
         # Beta.2 S11: periods in which the detector could not report on live frames, one health incident each
         self._health = DetectorHealth(DetectorHealthPolicy.from_config(config.freshness, config.incidents))
-        self._coverage = CoverageLog(clock)  # beta.2 doorway batch: fresh video and its interruptions, in memory
+        # beta.2 doorway batch: fresh video and its interruptions, in memory, measured between processed frames with
+        # the threshold after which the tracks expire and the zone rules call a gap a stall
+        self._coverage = CoverageLog(clock, config.freshness.track_expiry_ns)
         self._live: LiveState | None = None
         self.counters: Counter[str] = Counter()
         self._samples: deque[tuple[int, int, int, int]] = deque()

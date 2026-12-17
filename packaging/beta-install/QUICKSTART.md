@@ -290,8 +290,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-moddee7b0b-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-moddee7b0b-r10.tar.gz && cd sentinel-personal-beta-949da67-moddee7b0b-r10
+sha256sum -c sentinel-personal-beta-949da67-modc7a12cd-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-modc7a12cd-r10.tar.gz && cd sentinel-personal-beta-949da67-modc7a12cd-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -793,7 +793,11 @@ nothing else on the Jetson until `OBS_exit`.
   and with video that is not fresh the page says that the samples are from before. The guidance never moves a zone
   and never says that feet are visible.
 - **What the video covered.** Under the incident list, also when it is empty, the dashboard says for how long this
-  run's video was fresh and lists its interruptions (stale or offline video), as of the runtime's last report. No
+  run's video was fresh and lists its interruptions, as of the runtime's last report. An **interruption** is any
+  time longer than the track expiry (1 s) without a processed frame, or with video that was not fresh (a
+  disconnect, stale or offline video), measured from the last fresh frame to the next: the same gap after which the
+  zone rule ends a presence as "video stalled", so a case and this line name the same interval. A freeze of under
+  two seconds is one (`no frame was processed`), and so is a pause of the device itself. No
   case does not show that nobody was there: a person in view only during an interruption, one the detector missed,
   and one whose feet are below the picture's edge are not recorded. These figures are kept in memory for the run
   only.

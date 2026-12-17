@@ -359,7 +359,7 @@ class EdgeCore:
         self._hazard = SceneHazardRule(
             confirmations=config.hazard.confirmations, max_gap_ns=config.hazard.max_gap_ns
         )
-        self._zones = ZoneRules(config.zones)
+        self._zones = ZoneRules(config.zones, config.freshness.track_expiry_ns)
         self._zone_trace = zone_trace  # the live view's zone diagnostic (zone_overlay): each step's decisions, recorded
         self._scene_problem = None if analyzer is not None else scene_problem
         self._detector = detector

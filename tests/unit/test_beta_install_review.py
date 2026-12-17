@@ -1129,3 +1129,21 @@ def test_the_package_says_what_a_record_may_claim_of_an_entry_or_an_exit_since_t
     for stated in ("further from its edge than the **edge margin**", "followed without a break",
                    "at least half the gap tolerance", "a foot point over the edge by less than the margin"):
         assert stated in " ".join(guide.split()), stated
+
+
+def test_the_package_says_how_the_runs_video_coverage_is_measured_since_the_review_of_17_december() -> None:
+    """The independent review of 17 December 2026 (finding 4): the coverage log's file and the files that feed and
+    word it say that coverage is measured between processed frames with the track expiry, and the guide says what
+    an interruption is."""
+    build = builder()
+    _, members = build.package_members(0, worktree=True)
+    version = members["VERSION"].decode().splitlines()
+    for path in ("src/sentinel/coverage.py", "src/sentinel/demo_runtime.py", "src/sentinel/status_page.py"):
+        reason = next(line for line in version if line.startswith(f"changed_file_reason=app/{path}: "))
+        for stated in ("measured between processed frames, from the last fresh frame",
+                       "the time between two reports is never credited as fresh beyond that threshold",
+                       "a pause of the loop itself counted as fresh video"):
+            assert stated in reason, (path, stated)
+    guide = " ".join(members["QUICKSTART.md"].decode().split())
+    assert ("An **interruption** is any time longer than the track expiry (1 s) without a processed frame, or with "
+            "video that was not fresh") in guide

@@ -417,8 +417,12 @@ class _Before:
 class ZoneRule:
     """One configured zone. Bounded: one episode per current track."""
 
-    def __init__(self, zone: ZoneConfig) -> None:
+    def __init__(self, zone: ZoneConfig, stall_after_ns: int | None = None) -> None:
         self.zone = zone
+        # After how long without a frame the runtime's tracks expire (``config.FreshnessConfig.track_expiry_s``): a
+        # presence that begins on the first frames after such a stall began when the video resumed, although the
+        # published stream never stopped being live (that takes the stale threshold). None: not told, never said.
+        self._stall_ns = stall_after_ns
         self._kind = ZONE_KINDS[zone.rule]
         self._polygon = zone.points
         self._anchor = zone.anchor_kind
@@ -511,7 +515,8 @@ class ZoneRule:
     def _note_coverage(self, live: StreamIdentity | None, now: MonoInstant) -> None:
         """Keeps when the video last began to be watched: at the first decision with a live stream (the start), with
         another stream than the last live one (a reconnect), or with the same one after decisions without live video
-        (it resumed)."""
+        or after longer than the stall threshold without a frame (it resumed: the tracks expired meanwhile, as the
+        coverage log counts the same gap, ``coverage.CoverageLog``)."""
         if live is not None:
             if self._live != live:
                 stream = (live.camera_id, live.boot_id, live.run_id, live.stream_epoch)
@@ -519,6 +524,9 @@ class ZoneRule:
                         else COVERAGE_RECONNECT if stream != self._last_stream else COVERAGE_RESUMED)
                 self._last_stream = stream
                 self._coverage_since_ns, self._coverage_kind = now.ns, kind
+            elif (self._stall_ns is not None and self._frame_ns is not None
+                  and now.ns - self._frame_ns > self._stall_ns):
+                self._coverage_since_ns, self._coverage_kind = now.ns, COVERAGE_RESUMED
         self._live = live
 
     def _gap_reason(self, episode: _Episode, now_ns: int) -> str:
@@ -836,8 +844,8 @@ class ZoneRule:
 class ZoneRules:
     """All enabled zones of one camera."""
 
-    def __init__(self, zones: Sequence[ZoneConfig]) -> None:
-        self._rules = [ZoneRule(zone) for zone in zones if zone.enabled]
+    def __init__(self, zones: Sequence[ZoneConfig], stall_after_ns: int | None = None) -> None:
+        self._rules = [ZoneRule(zone, stall_after_ns) for zone in zones if zone.enabled]
         self._evaluated: MonoInstant | None = None
 
     @property

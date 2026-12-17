@@ -203,7 +203,30 @@ def test_no_case_is_not_no_visit_when_coverage_was_interrupted(tmp_path: Path, s
     assert "No incidents recorded" in run.overview
     assert "1 interruption" in run.overview and "not recorded" in run.overview
     coverage = run.snapshot["coverage"]
-    assert coverage["gaps_total"] == 1 and 3500 <= coverage["gap_ms_total"] <= 4500  # stale 2 s after the last frame
+    # from the last frame before the stall (2.970 s) to the first after it (9.042 s). (Until the review of 17 December
+    # 2026 this pinned 3.5 to 4.5 s: the log began to count when the state turned stale, 2 s after the last frame.)
+    assert coverage["gaps_total"] == 1 and coverage["gap_ms_total"] == 6072 and coverage["gaps"][0]["worst"] == "stale"
+
+
+def test_a_freeze_of_under_two_seconds_is_an_interruption_on_the_empty_page_and_in_a_case(tmp_path: Path) -> None:
+    """The independent review of 17 December 2026, finding 4. Frames stop from 3.0 to 4.9 s: the published state
+    never turns stale (that takes two seconds), and the page said "fresh since ..., with no interruption". The zone
+    rule ends a presence as "video stalled" one second into the same freeze. The coverage line now agrees with it:
+    one interruption of about 1.9 s, with nobody in view (the empty page) and with a person in the zone."""
+    empty = run_scene(Scene("short-freeze").stall(3000, 4900), tmp_path / "empty", end_ms=8000)
+    assert not empty.cases and "No incidents recorded" in empty.overview
+    coverage = empty.snapshot["coverage"]
+    assert coverage["gaps_total"] == 1 and coverage["lasting"] is None
+    [gap] = coverage["gaps"]
+    assert (gap["ms"], gap["worst"]) == (1980, "stalled")  # from the frame at 2.970 s to the one at 4.950 s
+    assert "1 interruption" in empty.overview and "no interruption" not in empty.overview
+    assert "2.0 s in all" in empty.overview and "no frame was processed" in empty.overview
+    occupied = run_scene(Scene("freeze-inside").see(1, INSIDE, 0, 8000).stall(3000, 4900), tmp_path / "in", end_ms=8000)
+    first, second = occupied.entries()["shown_all"]
+    assert (first["state"], first["cause"]) == (entries.DEPARTURE_UNKNOWN, entries.VIDEO_LOST)  # the rule: a stall
+    assert second["coverage"] == "resumed"
+    assert [(gap["ms"], gap["worst"]) for gap in occupied.snapshot["coverage"]["gaps"]] == [(1980, "stalled")]
+    assert "1 interruption" in occupied.overview and "no interruption" not in occupied.overview
 
 
 def test_no_case_with_unbroken_coverage_still_names_the_blind_spots(tmp_path: Path) -> None:

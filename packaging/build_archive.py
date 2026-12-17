@@ -878,6 +878,24 @@ CHANGED_SINCE_ACCEPTED["src/sentinel/rules/geometry.py"] = (
     "one function added (the review of 17 December 2026): the distance from a point to a polygon's nearest edge, "
     "which the zone rule compares with its edge margin. The polygon test itself is unchanged. "
     + _EDGE_MARGIN[0].upper() + _EDGE_MARGIN[1:], _EDGE_MARGIN_TEST)
+# The independent review of 17 December 2026, finding 4: the coverage log is measured between processed frames.
+_COVERAGE_BY_FRAMES = (
+    "the review of 17 December 2026: the run's video coverage is measured between processed frames, from the last "
+    "fresh frame, with the threshold after which the tracks expire and the zone rule calls a gap a stall (the track "
+    "expiry, 1 s). A time longer than that without a processed frame, or with video that was not fresh, is one "
+    "interruption from the last fresh frame to the next, counted once; the time between two reports is never "
+    "credited as fresh beyond that threshold. Before, an interruption began when the state turned stale, 2 s after "
+    "the last frame: a shorter gap was not counted, a counted one was 2 s short, and a pause of the loop itself "
+    "counted as fresh video. A presence that begins on the first frames after such a gap says that the video had "
+    "resumed. Numbers, times and fixed labels; it decides nothing and stores nothing")
+_COVERAGE_TEST = ("synthetic states on a fake clock only (a normal cadence, a freeze of 1.9 s, a stall of 6 s, half a "
+                  "minute between two fresh reports, a reconnect, more interruptions than are kept). No run with a "
+                  "camera has used it")
+for _name in ("coverage.py", "demo_runtime.py", "runtime.py", "rules/zones.py", "status_page.py"):
+    _filename = "src/sentinel/" + _name
+    _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_filename]
+    CHANGED_SINCE_ACCEPTED[_filename] = (_old_reason + ". Also " + _COVERAGE_BY_FRAMES,
+                                        _old_tests + ". " + _COVERAGE_TEST)
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]
