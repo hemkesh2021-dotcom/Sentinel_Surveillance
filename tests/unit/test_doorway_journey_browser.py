@@ -18,7 +18,7 @@ Side, disabled. One launch, then a second:
   5. A re-entry: two presences, two separate visits, both seen entering.
   6. A missed-frame interval while the person stands inside: the feed is lost and returns. The presence before it
      ends without an observed departure; the one after it was first seen in the zone after the stream reconnected,
-     and invents no entry. Three presences; at least two and at most three visits. The page names the interruption.
+     and invents no entry. Three presences; at least two visits, one presence undecided. The page names the interruption.
   7. After stop and a new launch, the old case is reopened from Earlier runs: its page lists the three presences
      with how each began and ended, as a finished record, and its stored rule observations are as they were.
 
@@ -146,7 +146,10 @@ def test_the_doorway_journey_from_an_outside_pass_to_reopening_the_case_after_a_
     entry = reads(page, TITLE, "1 presence recorded", "seen entering: crossed the line inward", seconds=15.0)
     measured["entry_recorded_after_arriving_s"] = round(recorded_s, 2)
     measured["entry_shown_after_arriving_s"] = round(time.monotonic() - arrived, 2)
-    assert "1 separate visit" in entry and "still in the zone at the last report" in entry
+    assert "at least 1 separate visit" in entry and "across the line: 1 inward, 0 outward" in entry
+    # the person stands there: the page says so as of a report in which they were measured within the last half
+    # second (one report can fall later than that; the next one says it)
+    reads(page, "1 presence recorded", "still in the zone at the last report", seconds=15.0)
     ((case,),) = rows(db, "SELECT incident_id FROM incidents")
     assert lines_of(port)["Doorway"]["crossed_in"] == 1
     shot(page, "doorway-03-entry", "incidents")
@@ -155,7 +158,7 @@ def test_the_doorway_journey_from_an_outside_pass_to_reopening_the_case_after_a_
     time.sleep(1.0)
     stroll(launch, 4, (0.70, 0.80), (0.30, 0.80), 2.0)
     stay(launch, 4, (0.30, 0.80), 2.5)
-    left = reads(page, "then left across the line", "seen entering: 1; seen leaving: 1", "1 separate visit", seconds=15.0)
+    left = reads(page, "then left across the line", "seen entering: 1; seen leaving: 1", "at least 1 separate visit", seconds=15.0)
     assert "Needs review" not in left
     assert rows(db, ENDED) == [("presence in zone 'Doorway' (crossed the line outward in view) ended: left the zone",)]
     assert (lines_of(port)["Doorway"]["crossed_in"], lines_of(port)["Doorway"]["crossed_out"]) == (1, 1)
@@ -164,9 +167,10 @@ def test_the_doorway_journey_from_an_outside_pass_to_reopening_the_case_after_a_
     # 5. a re-entry: the same walk in again
     stroll(launch, 4, (0.30, 0.80), (0.70, 0.80), 2.0)
     stay(launch, 4, (0.70, 0.80), 2.5)
-    again = reads(page, "2 presences recorded", "2 separate visits", "seen entering: 2; seen leaving: 1", seconds=15.0)
+    again = reads(page, "2 presences recorded", "at least 2 separate visits", "seen entering: 2; seen leaving: 1", seconds=15.0)
     assert rows(db, ENTERED) == [(2,)] and rows(db, "SELECT count(*) FROM incidents") == [(1,)]  # one case
-    assert "at least" not in again.split("2 presences recorded", 1)[1].split("seen entering", 1)[0]
+    assert "more presence" not in again  # a minimum that leaves nothing undecided; never an exact count
+    assert "across the line: 2 inward, 1 outward" in again
 
     # 6. a missed-frame interval while the person stands inside: the feed is lost, and returns
     feed(launch, False)
@@ -176,7 +180,7 @@ def test_the_doorway_journey_from_an_outside_pass_to_reopening_the_case_after_a_
     assert waited(lambda: (status(port).get("live") or {}).get("video") == "fresh", 40.0), terminal.text()
     stay(launch, 4, (0.70, 0.80), 3.0)
     assert waited(lambda: rows(db, ENTERED) == [(3,)], 15.0), rows(db, ENTERED)
-    after_gap = reads(page, "3 presences recorded", "at least 2 and at most 3 separate visits",
+    after_gap = reads(page, "3 presences recorded", "at least 2 separate visits; 1 more presence may be further visits or continuations (the record cannot tell)",
                       "entry not observed: first seen in the zone", "1 interruption", seconds=20.0)
     assert "seen entering: 2" in after_gap and rows(db, "SELECT count(*) FROM incidents") == [(1,)]
     assert (lines_of(port)["Doorway"]["crossed_in"], lines_of(port)["Doorway"]["crossed_out"]) == (2, 1)  # nothing invented
@@ -205,7 +209,7 @@ def test_the_doorway_journey_from_an_outside_pass_to_reopening_the_case_after_a_
     reads(page, "No incidents recorded.", "Earlier runs", first.name, case)
     clicked(page, f'.earlier a.inc[href$="/incidents/{case}"]')
     old = reads(page, f"Incident {case}", "(an earlier run)", "3 presences recorded",
-                "at least 2 and at most 3 separate visits")
+                "at least 2 separate visits; 1 more presence may be further visits or continuations (the record cannot tell)")
     assert "seen entering: crossed the line inward" in old and "then left across the line" in old
     assert "departure unknown: the record ends without one" in old  # the last presence: no closing observation
     assert rows(db, "SELECT observation_id, phase, reason, payload FROM incident_evidence ORDER BY evidence_seq")[:len(evidence)] == evidence

@@ -354,8 +354,11 @@ CASE_ENTRIES = {  # incidents.entries.case_entries: counts, times and fixed labe
     "shown[].cause": maybe(ENTRY_CAUSES),
     "shown[].began": maybe(ENTRY_BEGINS), "shown[].began_ms": COUNT, "shown[].coverage": maybe(ENTRY_COVERAGE),
     "shown[].line_out": BOOL, "shown[].began_lapse": ENTRY_LAPSES, "shown[].lapse": ENTRY_LAPSES,
-    # presences are not visits: the range the record supports, and how many were seen entering and leaving
-    "presences": INT, "visits.at_least": INT, "visits.at_most": COUNT, "seen_entering": INT, "seen_leaving": INT,
+    "shown[].margin": BOOL,
+    # presences are not visits: what was observed (presences, crossings of the line), the minimum the record
+    # supports and how many presences it leaves undecided, and how many were seen entering and leaving
+    "presences": INT, "visits.at_least": INT, "visits.undecided": COUNT, "seen_entering": INT, "seen_leaving": INT,
+    "line_in": INT, "line_out": INT, "earlier_rule": INT,
     "began_unrecorded": INT, "coverage_interrupted": INT,
     "review": NULL, "review.question": vocab("departure_unknown"), "review.entries": INT,
     "review.cause": ENTRY_CAUSES, "review.lapse": ENTRY_LAPSES, "review.last_in_zone_utc": maybe(ISO)}
@@ -1086,6 +1089,7 @@ STATUS = JsonProfile({  # demo_runtime.DemoRuntime.snapshot through status_page.
     "incidents.zones[].episodes": INT, "incidents.zones[].at_least": BOOL, "incidents.zones[].cases": INT,
     "incidents.zones[].review": INT, "incidents.review": INT,
     "incidents.zones[].seen_entering": INT, "incidents.zones[].seen_leaving": INT,
+    "incidents.zones[].line_in": INT, "incidents.zones[].line_out": INT,
     "delivery.totals.*": INT, "delivery.recent[].outbox_id": INT, "delivery.recent[].incident_id": INCIDENT_ID,
     "delivery.recent[].channel": TEXT, "delivery.recent[].message_kind": TEXT, "delivery.recent[].state": TEXT,
     "delivery.recent[].attempts": INT, "delivery.recent[].in_flight": BOOL, "delivery.recent[].ambiguous": BOOL,

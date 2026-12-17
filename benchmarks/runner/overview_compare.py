@@ -790,8 +790,11 @@ def measure(run: Run, kind: str) -> dict[str, Any]:
         "visit_range_holds": (None if visits_stated is None else
                               visits_stated[0] <= seen_truth and (visits_stated[1] is None
                                                                   or seen_truth <= visits_stated[1])),
-        "visit_uncertainty": (None if visits_stated is None or visits_stated[1] is None
-                              else visits_stated[1] - visits_stated[0]),
+        # how many presences the statement leaves undecided: the most less the fewest while a build stated a most;
+        # since the review of 17 December 2026 no most is stated, and it is the presences less the fewest
+        "visit_uncertainty": (None if visits_stated is None
+                              else visits_stated[1] - visits_stated[0] if visits_stated[1] is not None
+                              else max(0, sum(case.count or 0 for case in final) - visits_stated[0])),
         "seen_entering_stated": sum(1 for case in final for e in case.entries if e.began == "seen_entering"),
         **result,
         "qualifying_expected": len(key),

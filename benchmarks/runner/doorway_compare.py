@@ -89,7 +89,11 @@ def read(result: dict[str, Any]) -> dict[str, Any]:
         "entries_stored": side["entries_recorded"], "stated": "entries" if entries is not None else "presences",
         "stated_count": entries if entries is not None else presences, "visits_stated": stated_range,
         "visit_statement_holds": holds,
-        "visit_uncertainty": None if stated_range is None or stated_range[1] is None else stated_range[1] - stated_range[0],
+        # presences the statement leaves undecided: the most less the fewest where a build states a most, else the
+        # presences less the fewest (the same number: a build's most was its presences)
+        "visit_uncertainty": (None if stated_range is None else stated_range[1] - stated_range[0]
+                              if stated_range[1] is not None else None if presences is None
+                              else max(0, presences - stated_range[0])),
         "visit_overcount": None if stated_range is None else max(0, stated_range[0] - truth),
         "exits_in_view_labelled": exits_in_view, "exits_stated_seen": exits,
         "false_exits": max(0, exits - exits_in_view), "missed_exits": max(0, exits_in_view - exits),
@@ -133,6 +137,8 @@ def _stated(row: dict[str, Any]) -> str:
     said = f"{row['stated_count']} presence{'' if row['stated_count'] == 1 else 's'}"
     if low is None:
         return said
+    if high is None:
+        return f"{said}; at least {low} visit{'' if low == 1 else 's'}"
     return f"{said}; {low} visit{'' if low == 1 else 's'}" if low == high else f"{said}; {low} to {high} visits"
 
 

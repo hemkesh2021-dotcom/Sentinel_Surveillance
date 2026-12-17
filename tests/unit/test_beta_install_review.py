@@ -1177,3 +1177,24 @@ def test_the_package_says_that_the_guards_own_later_reading_decides_since_the_re
     commands = "\n".join(line for line in members["start.sh"].decode().splitlines() if not line.lstrip().startswith("#"))
     for never in ("drop_caches", "swapoff", "swapon", "systemctl stop", "pkill ", "sudo "):
         assert never not in commands, never
+
+
+def test_the_package_states_visits_as_a_minimum_and_never_as_a_count_or_a_maximum_since_the_review_of_17_december() -> None:
+    """The independent review of 17 December 2026 (finding 5): the files that make and word a case's summary say
+    that no exact number and no maximum is stated, and the guide tells an operator what the first line states."""
+    build = builder()
+    _, members = build.package_members(0, worktree=True)
+    version = members["VERSION"].decode().splitlines()
+    for path in ("src/sentinel/incidents/entries.py", "src/sentinel/status_page.py"):
+        reason = next(line for line in version if line.startswith(f"changed_file_reason=app/{path}: "))
+        for stated in ("no longer states an exact number of separate visits or a maximum",
+                       "how many presences that leaves undecided", "is shown as recorded and said to be so"):
+            assert stated in reason, (path, stated)
+    guide = " ".join(members["QUICKSTART.md"].decode().split())
+    for stated in ("always as a minimum (`at least 2 separate visits`)",
+                   "It never states an exact number of visits or a maximum",
+                   "a count of crossings is not a count of visits", "`N recorded by an earlier build`"):
+        assert stated in guide, stated
+    assert "at most 4 separate" not in guide and "certainly two visits" not in guide
+    page = members["app/src/sentinel/status_page.py"].decode()
+    assert "and at most {most} separate visits" not in page

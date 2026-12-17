@@ -40,13 +40,17 @@ def test_what_this_build_states_of_each_replay_holds_against_its_labels(table: d
     stated = {name: (row["stated_count"], row["visits_stated"], row["visits_a_detector_could_see"]) for name, row in table.items()}
     assert stated == {
         "outside_pass": (None, [0, 0], 0),
-        "entry_and_exit": (1, [1, 1], 1),
-        "re_entry": (2, [2, 2], 2),
-        "four_presences_two_visits": (4, [2, 4], 2),  # four presences; two visits, and it says at least two
-        "missed_frames_during_visit": (2, [1, 2], 1),  # the track after the gap may be the same visit, and is
-        "two_people": (2, [2, 2], 2),
-        "number_change_while_standing": (2, [1, 2], 1),
+        # a minimum, and no most (the review of 17 December 2026: a number of presences is no maximum of visits)
+        "entry_and_exit": (1, [1, None], 1),
+        "re_entry": (2, [2, None], 2),
+        "four_presences_two_visits": (4, [2, None], 2),  # four presences; two visits, and it says at least two
+        "missed_frames_during_visit": (2, [1, None], 1),  # the track after the gap may be the same visit, and is
+        "two_people": (2, [2, None], 2),
+        "number_change_while_standing": (2, [1, None], 1),
     }
+    undecided = {name: row["visit_uncertainty"] for name, row in table.items()}
+    assert undecided == {"outside_pass": 0, "entry_and_exit": 0, "re_entry": 0, "four_presences_two_visits": 2,
+                         "missed_frames_during_visit": 1, "two_people": 0, "number_change_while_standing": 1}
     assert all(row["visit_statement_holds"] for row in table.values())
     assert all(row["visit_overcount"] == 0 for row in table.values())
     # nothing false, duplicated or missed, and no exit stated that was not in view
@@ -62,8 +66,8 @@ def test_what_this_build_states_of_each_replay_holds_against_its_labels(table: d
 def test_the_comparison_writes_its_table(table: dict[str, dict], tmp_path: Path, capsys) -> None:
     assert doorway_compare.main(["--out", str(tmp_path)]) == 0
     text = (tmp_path / "compare.md").read_text()
-    assert "| four_presences_two_visits | after | 2 | 4 presences; 2 to 4 visits | yes | 2 |" in text
-    assert "| re_entry | after | 2 | 2 presences; 2 visits | yes | 0 |" in text
+    assert "| four_presences_two_visits | after | 2 | 4 presences; at least 2 visits | yes | 2 |" in text
+    assert "| re_entry | after | 2 | 2 presences; at least 2 visits | yes | 0 |" in text
     document = json.loads((tmp_path / "compare.json").read_text())
     assert document["totals"]["after"]["visit_overcount"] == 0 and document["totals"]["before"] == {}
     assert capsys.readouterr().out.strip().startswith("# The doorway batch, before and after")

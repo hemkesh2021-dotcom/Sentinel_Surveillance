@@ -29,9 +29,11 @@ zone taken into use anew start from nothing: a track first seen on the inside cr
 **What a crossing is used for.** It raises no alert and opens no case: the zone's rule is unchanged (a presence of
 the zone's minimum time in its polygon). The line is where the operator drew it, on the zone's edge or not, so a
 crossing alone says nothing of the polygon: a confirmed inward crossing is how a presence *began* only for a track
-that came into the polygon from outside it, and a confirmed outward crossing is how one *ended* only if the track
-was then measured outside the polygon and not on the line's inside again (``rules.zones``). The counts are
-published with the runtime's status.
+that came into the polygon from clear of the zone (outside it by more than the zone rule's edge margin), followed
+without a break, and a confirmed outward crossing is how one *ended* only if the track was then measured clear of
+the zone and not on the line's inside again (``rules.zones``). Every other crossing is counted as a crossing and
+says nothing of entering or leaving, and a count of crossings is not a count of visits: one presence can hold two
+inward crossings. The counts are published with the runtime's status.
 
 Geometry is in fractions of the whole picture, x to the right, y downwards, as zones are. A side is named as one
 looks along the line from ``a`` to ``b`` *on the picture*. Not thread-safe: the zone rule calls it on the runtime's

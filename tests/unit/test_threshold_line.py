@@ -14,6 +14,7 @@ zone's rule, its observations and its IDs are what they are without a line.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -62,7 +63,7 @@ def test_a_walk_in_and_a_walk_out_are_one_confirmed_crossing_each_way_and_one_al
     case = run.entries()
     [presence] = case["shown_all"]
     assert (presence["began"], presence["state"], presence["line_out"]) == (zone_rules.LINE_IN, entries.LEFT, True)
-    assert case["seen_entering"] == 1 and case["seen_leaving"] == 1 and case["visits"] == {"at_least": 1, "at_most": 1}
+    assert case["seen_entering"] == 1 and case["seen_leaving"] == 1 and case["visits"] == {"at_least": 1, "undecided": 0}
     assert run.alerts == 1 and len(run.cases) == 1  # the line adds no alert, no case and no observation
     [page] = run.pages.values()
     assert "seen entering: crossed the line inward" in page and "then left across the line" in page
@@ -170,7 +171,7 @@ def test_two_people_who_walk_in_apart_are_two_crossings_and_two_visits(tmp_path:
     run = run_scene(scene, tmp_path, end_ms=5000, zones=lined())
     assert run.lines == {"door": {"crossed_in": 2, "crossed_out": 0}}
     case = run.entries()
-    assert case["presences"] == 2 and case["seen_entering"] == 2 and case["visits"] == {"at_least": 2, "at_most": 2}
+    assert case["presences"] == 2 and case["seen_entering"] == 2 and case["visits"] == {"at_least": 2, "undecided": 0}
     assert run.alerts == 1  # one case, one alert: the second presence joined it
 
 
@@ -352,7 +353,7 @@ def test_a_new_track_in_the_zone_that_crosses_a_line_through_it_was_not_seen_ent
     case = run.entries()
     assert run.lines["door"]["crossed_in"] == 1  # the line was crossed, and is counted as crossed
     assert [presence["began"] for presence in case["shown_all"]] == [zone_rules.FIRST_SEEN_INSIDE] * 2
-    assert case["seen_entering"] == 0 and case["visits"] == {"at_least": 1, "at_most": 2}
+    assert case["seen_entering"] == 0 and case["visits"] == {"at_least": 1, "undecided": 1}
 
 
 def test_a_line_drawn_before_the_zone_still_says_how_a_presence_began_and_ended(tmp_path: Path) -> None:
@@ -365,7 +366,7 @@ def test_a_line_drawn_before_the_zone_still_says_how_a_presence_began_and_ended(
     assert zone_rules.begin_facts(entered.reason).label == zone_rules.LINE_IN
     assert ended.reason == "presence in zone 'door' (crossed the line outward in view) ended: left the zone"
     case = run.entries()
-    assert (case["seen_entering"], case["seen_leaving"], case["visits"]) == (1, 1, {"at_least": 1, "at_most": 1})
+    assert (case["seen_entering"], case["seen_leaving"], case["visits"]) == (1, 1, {"at_least": 1, "undecided": 0})
 
 
 # ------------------------------------------------------- finding 6 of the independent review of 17 December 2026
@@ -391,11 +392,39 @@ def test_a_track_first_seen_a_pixel_outside_the_zone_that_crosses_a_line_through
     assert "1 confirmed inward" in zones_text(run)
 
 
-def zones_text(run) -> str:
+def zones_text(run, listed: list[dict] | None = None) -> str:
     """The zones panel's words for this run's line counts, as the page writes them."""
     from sentinel import status_page
 
-    zones = parse_config({"config_version": 1, "camera": {"id": "cam-1"}, "zones": [door(line=INNER)]}).zones
+    zones = parse_config({"config_version": 1, "camera": {"id": "cam-1"},
+                          "zones": listed or [door(line=INNER)]}).zones
     markup = status_page._zones({"state": "running", "zones": saved(zones), "lines": run.lines}, {"occupancy": "occupied"},
                                 {"enabled": True})
     return " ".join(__import__("html").unescape(__import__("re").sub(r"<[^>]+>", " ", markup)).split())
+
+
+# ------------------------------------------------------- finding 5 of the independent review of 17 December 2026
+
+def test_one_presence_that_holds_two_inward_crossings_is_never_stated_as_exactly_one_visit(tmp_path: Path) -> None:
+    """The out-and-back scene above: in across the line, out across it and in again within the gap tolerance. The
+    rule records one presence, as it must; the line counted two inward crossings in view. The case said "1 separate
+    visit", exactly, with "at most 1": a number of presences is not a maximum of visits. It now states what was
+    observed (one presence; what its record says of the line), the minimum that can be defended (at least one
+    visit) and nothing more, and the line's own count of the run's crossings stands beside it under Zones."""
+    scene = Scene("out-and-back").path(1, [(0, 0.3, 0.8), (1500, 0.63, 0.8), (3500, 0.63, 0.8), (3800, 0.57, 0.8),
+                                           (4100, 0.63, 0.8), (7000, 0.63, 0.8)])
+    run = run_scene(scene, tmp_path, end_ms=7000, zones=lined())
+    assert run.lines == {"door": {"crossed_in": 2, "crossed_out": 1}}
+    case = run.entries()
+    assert case["presences"] == 1 and len(run.observations) == 1 and run.alerts == 1  # the raw record, as before
+    assert case["visits"] == {"at_least": 1, "undecided": 0}, case["visits"]  # a minimum; no "at_most" at all
+    assert (case["line_in"], case["line_out"]) == (1, 0)  # what this presence's own record says of the line
+    [page] = run.pages.values()
+    for shown in (run.overview, page):
+        said = shown.split("A presence is one continuous stay")[0]  # (the note under the table explains the words)
+        assert "at least 1 separate visit" in said, said
+        assert re.search(r"(?<!at least )1 separate visit", said) is None, said
+        assert re.search(r"at most \d+ separate visit", said) is None, said
+        assert "across the line: 1 inward, 0 outward" in said, said
+    assert "never as an exact number or a maximum" in page and "can be more than one visit" in page
+    assert "2 confirmed inward and 1 outward crossings in this run" in zones_text(run, lined())

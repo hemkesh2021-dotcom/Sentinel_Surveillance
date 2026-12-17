@@ -52,7 +52,7 @@ def test_the_four_episode_sequence_is_four_presences_and_not_four_visits(tmp_pat
     assert len(run.cases) == 1
     case = run.entries()
     assert case["presences"] == 4
-    assert case["visits"] == {"at_least": 2, "at_most": 4}  # the observed exit separates the last presence; no more is known
+    assert case["visits"] == {"at_least": 2, "undecided": 2}  # the observed exit separates the last presence; no more is known
     assert case["seen_entering"] == 0 and case["seen_leaving"] == 1
     began = [entry["began"] for entry in case["shown_all"]]
     assert began == [zone_rules.FIRST_SEEN_INSIDE] * 4  # no entry was measured: each track was first seen in the zone
@@ -62,7 +62,7 @@ def test_the_four_episode_sequence_is_four_presences_and_not_four_visits(tmp_pat
         (entries.LEFT, None), (entries.PRESENT, None)]
     # what the overview says: presences and a range of visits, never a count of entries or visits it cannot know
     assert "4 presences" in run.overview
-    assert "at least 2 and at most 4 separate visits" in run.overview
+    assert "at least 2 separate visits; 2 more presences may be further visits or continuations (the record cannot tell)" in run.overview
     assert "qualifying entr" not in run.overview and "4 visits" not in run.overview and "4 entries" not in run.overview
     # the drill-down: the case's page lists every presence with how it began and how it ended
     [page] = run.pages.values()
@@ -74,7 +74,7 @@ def test_the_four_episode_sequence_is_four_presences_and_not_four_visits(tmp_pat
 def test_a_finished_record_says_the_last_presence_has_no_closing_observation(tmp_path: Path) -> None:
     run = run_scene(four_episodes(), tmp_path, end_ms=23000, finished=True)
     case = run.entries()
-    assert case["presences"] == 4 and case["visits"] == {"at_least": 2, "at_most": 4}
+    assert case["presences"] == 4 and case["visits"] == {"at_least": 2, "undecided": 2}
     assert (case["shown_all"][-1]["state"], case["shown_all"][-1]["cause"]) == (entries.DEPARTURE_UNKNOWN,
                                                                                entries.RECORD_ENDS)
 
@@ -103,7 +103,7 @@ def test_two_people_in_the_zone_at_once_are_two_visits(tmp_path: Path) -> None:
     scene = Scene("two-at-once").see(1, INSIDE, 0, 5000).see(2, INSIDE_2, 1000, 5000)
     case = run_scene(scene, tmp_path, end_ms=8000).entries()
     assert case["presences"] == 2
-    assert case["visits"] == {"at_least": 2, "at_most": 2}  # both tracks were measured in the zone at the same time
+    assert case["visits"] == {"at_least": 2, "undecided": 0}  # both tracks were measured in the zone at the same time
     assert case["seen_leaving"] == 0  # and neither was seen leaving
 
 
@@ -116,8 +116,8 @@ def test_a_reused_track_number_is_a_new_presence_and_is_not_joined_by_its_number
     assert case["presences"] == 2
     assert len({o.episode_id for _, o in run.observations}) == 2
     assert [entry["began"] for entry in case["shown_all"]] == [zone_rules.FIRST_SEEN_INSIDE] * 2
-    assert case["visits"] == {"at_least": 1, "at_most": 2}  # the same number proves nothing either way
-    assert "at least 1 and at most 2 separate visits" in run.overview
+    assert case["visits"] == {"at_least": 1, "undecided": 1}  # the same number proves nothing either way
+    assert "at least 1 separate visit; 1 more presence may be further visits or continuations (the record cannot tell)" in run.overview
 
 
 def test_a_real_second_visit_is_counted_as_one(tmp_path: Path) -> None:
@@ -127,11 +127,13 @@ def test_a_real_second_visit_is_counted_as_one(tmp_path: Path) -> None:
                                                  (13500, 0.25)]), **PERSON)
     run = run_scene(scene, tmp_path, end_ms=14000)
     case = run.entries()
-    assert case["presences"] == 2 and case["visits"] == {"at_least": 2, "at_most": 2}
+    assert case["presences"] == 2 and case["visits"] == {"at_least": 2, "undecided": 0}
     assert case["seen_entering"] == 2 and case["seen_leaving"] == 2
     assert [entry["began"] for entry in case["shown_all"]] == [zone_rules.SEEN_ENTERING] * 2
-    assert "2 presences" in run.overview and "2 separate visits" in run.overview
-    assert "at least" not in run.overview.split("separate visits")[0].rsplit("presences", 1)[1]
+    # each presence is a visit of its own, and the page says so as a minimum with nothing left undecided: never as
+    # an exact count (until the review of 17 December 2026 this pinned "2 separate visits" without "at least")
+    assert "2 presences" in run.overview and "at least 2 separate visits seen entering: 2" in run.overview
+    assert "more presence" not in run.overview
 
 
 def test_one_detection_outside_the_zone_before_a_lost_track_is_not_an_observed_exit(tmp_path: Path) -> None:
@@ -145,7 +147,7 @@ def test_one_detection_outside_the_zone_before_a_lost_track_is_not_an_observed_e
     first = case["shown_all"][0]
     assert first["state"] == entries.DEPARTURE_UNKNOWN and first["cause"] == entries.LEFT_UNCONFIRMED
     assert case["seen_leaving"] == 0
-    assert case["visits"] == {"at_least": 1, "at_most": 2}
+    assert case["visits"] == {"at_least": 1, "undecided": 1}
     ended = [o for _, o in run.observations if o.phase is ZonePhase.ENDED]
     assert zone_rules.end_cause(ended[0].reason) == zone_rules.OUT_UNSEEN
 
@@ -169,7 +171,7 @@ def test_a_track_seen_outside_only_briefly_is_not_a_confirmed_entry(tmp_path: Pa
     case = run_scene(scene, tmp_path, end_ms=8000).entries()
     assert [entry["began"] for entry in case["shown_all"]] == [zone_rules.FIRST_SEEN_INSIDE,
                                                               zone_rules.BRIEFLY_OUTSIDE]
-    assert case["seen_entering"] == 0 and case["visits"] == {"at_least": 1, "at_most": 2}
+    assert case["seen_entering"] == 0 and case["visits"] == {"at_least": 1, "undecided": 1}
 
 
 def test_a_reconnect_with_a_person_in_the_zone_invents_no_entry_and_no_exit(tmp_path: Path) -> None:
@@ -181,7 +183,7 @@ def test_a_reconnect_with_a_person_in_the_zone_invents_no_entry_and_no_exit(tmp_
     assert (first["state"], first["cause"]) in ((entries.DEPARTURE_UNKNOWN, entries.RECONNECTED),
                                                 (entries.DEPARTURE_UNKNOWN, entries.VIDEO_LOST))
     assert second["began"] == zone_rules.FIRST_SEEN_INSIDE and second["coverage"] == "reconnect"
-    assert case["visits"] == {"at_least": 1, "at_most": 2}
+    assert case["visits"] == {"at_least": 1, "undecided": 1}
     assert case["coverage_interrupted"] == 2  # both presences touch the interruption: one ended by it, one began after it
 
 
@@ -244,7 +246,7 @@ def test_the_zone_under_test_is_the_harness_zone() -> None:
 #
 # The lower bound of a case's visits must never exceed the truth. "Outside" by any distance, on any detection, was
 # taken for a departure and an entry: a foot point that sits a pixel over the zone's edge, two tracks that exchange
-# their boxes, and one detection outside after a gap each made "2 separate visits" of one person's stay. And a
+# their boxes, and one detection outside after a gap each made "at least 2 separate visits" of one person's stay. And a
 # departure measured through the whole tolerance was dropped when the one frame that ends the presence had no
 # detection. Scenes are scripted walks and stands (boxes that overlap from frame to frame, as a person's do).
 

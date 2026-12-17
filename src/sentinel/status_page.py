@@ -2610,10 +2610,16 @@ ENTRIES_NOTE = (
     "outward and was then measured clear of the zone. A foot point over the edge by less than the margin, a box "
     "that jumped and a track under another person's box are neither. An earlier build's record says left, or seen "
     "entering, for any distance outside the zone, and is shown as recorded without separating two presences. "
-    "Separate visits are a range: at most one for each presence, and at least as many as the "
+    "Separate visits are stated as a minimum, never as an exact number or a maximum: at least as many as the "
     "presences that cannot continue one another (two measured in the zone at once; one seen leaving before the next "
-    "began; one seen entering). A person who was never detected, or whose feet were below the picture's edge, is in no "
-    "presence at all.")
+    "began; one seen entering). The other presences may each be a further visit or the continuation of one: the "
+    "record cannot tell. And one presence can be more than one visit: a person who steps out and back within the gap "
+    "tolerance, or a track that passes from one person to another, stays one presence (a zone's threshold line counts "
+    "every confirmed crossing of the run under Zones). A person who was never detected, or whose feet were below the "
+    "picture's edge, is in no presence at all.")
+# For a presence whose record states no edge margin and still says that it was seen entering or that it left (an
+# earlier build's: any distance outside the zone counted): shown as recorded, and said to be so.
+EARLIER_RULE = "as an earlier build recorded it: any distance outside the zone counted"
 # The worst state an interruption of the video reached (coverage.CoverageLog), as the page says it.
 COVERAGE_WORST = {"stalled": "no frame was processed", "stale": "stale", "offline": "offline", "starting": "starting"}
 # How a presence began (rules.zones.BEGINS), as a clause; "{t}" is its measured time, when the record gives one.
@@ -2656,6 +2662,8 @@ def _entry_text(entry: Mapping[str, Any]) -> str:
     state, dwell = entry.get("state"), _dwell_text(entry.get("dwell_ms"))
     if state == zone_entries.LEFT:
         how = "then left across the line" if entry.get("line_out") else "then left"
+        if entry.get("began") is not None and not entry.get("margin"):
+            how += f" ({EARLIER_RULE})"  # (a record without a statement of how it began says so in that column)
         return f"in zone {dwell}, {how}" if dwell else "left; its time in the zone is not readable"
     if state == zone_entries.PRESENT:
         unseen = entry.get("unseen_ms")
@@ -2679,6 +2687,8 @@ def _began_text(entry: Mapping[str, Any]) -> str:
         return BEGAN_UNRECORDED
     measured = _dwell_text(entry.get("began_ms")) or "an unrecorded time"
     text = BEGAN_TEXT[began].format(t=measured, lapse=LAPSE_TEXT.get(entry.get("began_lapse"), "the break is not stated"))
+    if began in zone_rules.ENTRIES_SEEN and not entry.get("margin"):
+        return f"entry recorded as seen ({EARLIER_RULE})"
     if began == zone_rules.LINE_IN:
         return text
     if began == zone_rules.SEEN_ENTERING and entry.get("began_ms") is not None:
@@ -2689,17 +2699,22 @@ def _began_text(entry: Mapping[str, Any]) -> str:
 
 
 def _visits_text(entries: Mapping[str, Any]) -> str:
-    """How many separate visits a case's presences can be, as a range (``incidents.entries``): never a count the
-    record cannot support."""
+    """The fewest separate visits a case's presences can be (``incidents.entries``), and how many presences that
+    leaves undecided: never an exact count and never a maximum, which the record cannot support."""
     visits = entries.get("visits") or {}
-    least, most = visits.get("at_least"), visits.get("at_most")
+    least, undecided = visits.get("at_least"), visits.get("undecided")
     if not isinstance(least, int):
         return "separate visits: not stated"
-    if most is None:
-        return f"at least {least} separate visit{'' if least == 1 else 's'} (the case holds more rows than are read)"
-    if least == most:
-        return f"{least} separate visit{'' if least == 1 else 's'}"
-    return f"at least {least} and at most {most} separate visits (the record cannot tell which)"
+    said = f"at least {least} separate visit{'' if least == 1 else 's'}"
+    if not isinstance(undecided, int) or isinstance(undecided, bool):
+        if isinstance(visits.get("at_most"), int):  # a document of the build before: its most was its presences
+            undecided = visits["at_most"] - least
+        else:
+            return f"{said} (the case holds more rows than are read)"
+    if undecided > 0:
+        return (f"{said}; {undecided} more presence{'' if undecided == 1 else 's'} may be further visits or "
+                "continuations (the record cannot tell)")
+    return said
 
 
 def _entry_start(entry: Mapping[str, Any]) -> str:
@@ -2715,8 +2730,17 @@ def _entries_count(entries: Mapping[str, Any]) -> str:
 
 
 def _seen_text(entries: Mapping[str, Any]) -> str:
-    """How many of a case's presences were seen entering and seen leaving."""
-    return f"seen entering: {entries.get('seen_entering') or 0}; seen leaving: {entries.get('seen_leaving') or 0}"
+    """How many of a case's presences were seen entering and seen leaving; apart from them, how many began or ended
+    with a confirmed crossing of the zone's threshold line, and how many an earlier build recorded (their entry and
+    exit are shown as recorded, and are in neither count)."""
+    said = f"seen entering: {entries.get('seen_entering') or 0}; seen leaving: {entries.get('seen_leaving') or 0}"
+    crossed_in, crossed_out = entries.get("line_in") or 0, entries.get("line_out") or 0
+    if crossed_in or crossed_out:
+        said += f"; across the line: {crossed_in} inward, {crossed_out} outward"
+    earlier = entries.get("earlier_rule") or 0
+    if earlier:
+        said += f"; {earlier} recorded by an earlier build"
+    return said
 
 
 def _review_text(entries: Mapping[str, Any], zone_id: object) -> str:

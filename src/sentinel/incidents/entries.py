@@ -26,10 +26,17 @@ its page. This module derives those facts for the overview, from what is already
 **Presences, not visits (beta.2 doorway batch).** An entry of this module is one *presence*: one track's continuous
 stay of at least the zone's minimum time. It is not a person and not a visit: a tracker that loses a person and
 finds them again makes two, and nothing here joins presences by track number, nearness or time. What the record can
-say about visits is a range, and the case states it (``visits``):
+say about visits is a minimum, and the case states it (``visits``), apart from what it observed:
 
-- ``at_most`` is the number of presences (None when the case holds more rows than are read): every observed visit
-  made at least one. A visit nobody detected made none, so this is never a count of the people who were there.
+- **No exact number and no upper bound (the independent review of 17 December 2026, finding 5).** The number of
+  presences was given as the most visits there can be, and a case whose fewest and most were equal read as an
+  exact count. Neither holds: one presence can be more than one visit (a person who steps out of the zone and back
+  within the gap tolerance stays one presence; so does a track that passes from one person to another; a zone's
+  threshold line can count two inward crossings within one presence), and a visit nobody detected made none. So
+  the case states what was observed (``presences``; ``line_in`` and ``line_out``: the presences whose record says
+  that they began or ended with a confirmed crossing of the zone's line), the minimum that can be defended
+  (``visits.at_least``), and how many presences that minimum leaves undecided (``visits.undecided``: each may be a
+  visit of its own or the continuation of another; None when the case holds more rows than are read).
 - ``at_least`` is the fewest visits the presences can be. A presence may continue an earlier one only if the earlier
   one's track was measured in the zone for the last time before this one's first detection there, the earlier one
   was not seen leaving, and this one was not seen entering (``rules.zones.SEEN_ENTERING``). Two presences measured
@@ -51,7 +58,10 @@ say about visits is a range, and the case states it (``visits``):
 
 How each presence began comes from its ENTERED observation's reason (``rules.zones.begin_facts``): ``began`` is one of
 ``rules.zones.BEGINS``, or None for an observation of an earlier build, which claims nothing. ``seen_entering`` and
-``seen_leaving`` count the presences with a measured entry and a measured exit; ``coverage_interrupted`` those that
+``seen_leaving`` count the presences with a measured entry and a measured exit, as a record that states its edge
+margin measured them; ``earlier_rule`` counts the presences recorded without that statement (an earlier build's:
+their "left the zone" and "seen entering" are shown as recorded, are not counted as seen, and separate nothing; an
+entry of this build carries ``margin``: True); ``coverage_interrupted`` those that
 began when the video had only just started, reconnected or resumed, or that ended with the video.
 
 **Still in the zone, or never recorded?** The database alone cannot tell an entry whose presence continues from one
@@ -86,6 +96,7 @@ from ..rules.zones import (
     BEGINS,
     ENTRIES_SEEN,
     EXPIRED,
+    LINE_IN,
     NEW_EPOCH,
     NO_VIDEO,
     NOT_CONFIRMED,
@@ -201,6 +212,7 @@ def case_entries(
     listed = entries[-ENTRIES_DETAILED:] if detail else []
     _add_measured(c, listed or shown)
     unknown = [entry for entry in entries if entry["state"] == DEPARTURE_UNKNOWN]
+    fewest = _fewest_visits(entries)
     review = None
     if unknown and status in REVIEWED_STATUSES:
         latest = unknown[-1]
@@ -218,11 +230,15 @@ def case_entries(
         "departure_unknown": len(unknown),
         "shown": public(shown),
         "review": review,
-        # beta.2 doorway batch: presences are not visits (see the module's notes)
+        # beta.2 doorway batch: presences are not visits (see the module's notes): what was observed, the minimum
+        # that can be defended, and how many presences it leaves undecided; never an exact count or a maximum
         "presences": len(entries),
-        "visits": {"at_least": _fewest_visits(entries), "at_most": None if at_least else len(entries)},
-        "seen_entering": sum(1 for entry in entries if entry["began"] in ENTRIES_SEEN),
-        "seen_leaving": sum(1 for entry in entries if entry["state"] == LEFT),
+        "visits": {"at_least": fewest, "undecided": None if at_least else len(entries) - fewest},
+        "seen_entering": sum(1 for entry in entries if entry["_margin"] and entry["began"] in ENTRIES_SEEN),
+        "seen_leaving": sum(1 for entry in entries if entry["_margin"] and entry["state"] == LEFT),
+        "line_in": sum(1 for entry in entries if entry["_margin"] and entry["began"] == LINE_IN),
+        "line_out": sum(1 for entry in entries if entry["_margin"] and entry["line_out"]),
+        "earlier_rule": sum(1 for entry in entries if not entry["_margin"]),
         "began_unrecorded": sum(1 for entry in entries if entry["began"] is None),
         "coverage_interrupted": sum(1 for entry in entries
                                     if entry["coverage"] is not None or entry["cause"] in COVERAGE_CAUSES),
@@ -307,8 +323,9 @@ def _entry(episode_id: str, episode: Mapping[str, Any], open_as: tuple[str, str 
         # (rules.zones.LAPSES); "lapse": likewise for an end of cause LEFT_BROKEN
         **({} if facts is None or facts.lapse is None else {"began_lapse": facts.lapse}),
         # its ENTERED observation states the edge margin it was decided under: only then are its "seen entering" and
-        # its "left" what this build measures (see the module's notes)
+        # its "left" what this build measures (see the module's notes); such an entry says so ("margin": True)
         "_margin": facts is not None and facts.margin is not None,
+        **({"margin": True} if facts is not None and facts.margin is not None else {}),
         "_entered_seq": None if entered is None else entered[0],
         "_ended_seq": None if ended is None else ended[0],
         "_first_ns": None if known is None else known[3],
@@ -386,7 +403,9 @@ def zone_rollup(incidents: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
             continue
         total = totals.setdefault((incident.get("zone_id"), entries["rule"]), {
             "zone_id": incident.get("zone_id"), "rule": entries["rule"], "episodes": 0, "at_least": False, "cases": 0,
-            "review": 0, "seen_entering": 0, "seen_leaving": 0})
+            "review": 0, "seen_entering": 0, "seen_leaving": 0, "line_in": 0, "line_out": 0})
+        total["line_in"] += entries.get("line_in") or 0
+        total["line_out"] += entries.get("line_out") or 0
         total["seen_entering"] += entries.get("seen_entering") or 0
         total["seen_leaving"] += entries.get("seen_leaving") or 0
         total["episodes"] += entries["episodes"]

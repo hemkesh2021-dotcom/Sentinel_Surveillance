@@ -117,7 +117,8 @@ package itself that changed since revision 9. Everything else under `app/` equal
   `rules/zones.py`, `incidents/entries.py`, `status_page.py` and `demo_runtime.py`, all named above). The alert rule
   is unchanged: a confirmed person measured in a zone for its minimum time is recorded once, with the same IDs.
   What a case says about it changed. It counts **presences** (one track's continuous stay), states how each began
-  and ended only as it was measured, and gives the **separate visits** the presences can be as a range. An entry
+  and ended only as it was measured, and gives the fewest **separate visits** the presences can be, as a minimum
+  with what it leaves undecided, never as an exact number or a maximum. An entry
   or a departure is stated only for a track that was measured **clear of the zone** and followed without a break
   (section 9 says what both mean; the zone's edge has a margin of one hundredth of the picture, in
   `rules/zones.py`, and `rules/geometry.py` measures the distance): "left the zone" when that was measured for at
@@ -290,8 +291,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod97ceaea-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod97ceaea-r10.tar.gz && cd sentinel-personal-beta-949da67-mod97ceaea-r10
+sha256sum -c sentinel-personal-beta-949da67-mod56f7042-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod56f7042-r10.tar.gz && cd sentinel-personal-beta-949da67-mod56f7042-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -755,11 +756,19 @@ nothing else on the Jetson until `OBS_exit`.
 - **What a zone's case says in the list.** Each case of a zone states its presences without being opened. A
   **presence** is one continuous stay of one track in the zone that lasted the zone's minimum time. It is not a
   person and not a visit: a tracker that loses a person and finds them again records two presences, and nothing
-  joins presences by track number, nearness or time. The case's first line gives the number of presences, the
-  **separate visits** they can be (`2 separate visits`, or a range such as `at least 2 and at most 4 separate
-  visits (the record cannot tell which)`), and how many were seen entering and seen leaving. Two presences are
-  certainly two visits when both tracks were measured in the zone at the same time, when the earlier one was seen
-  leaving before the later one began, or when the later one was seen entering. **Outside the zone, for an entry or
+  joins presences by track number, nearness or time. The case's first line states four things apart: the number of
+  **presences** observed; the fewest **separate visits** they can be, always as a minimum (`at least 2 separate
+  visits`), with how many presences that leaves undecided (`; 2 more presences may be further visits or
+  continuations (the record cannot tell)`); how many presences were seen entering and seen leaving; and, for a
+  zone with a threshold line, how many began or ended with a confirmed crossing of it (`across the line: 1 inward,
+  1 outward`). It never states an exact number of visits or a maximum: one presence can be more than one visit (a
+  person who steps out and back within the gap tolerance, or a track that passes from one person to another, stays
+  one presence, and a line can count two inward crossings within it), and a person who was never detected is in
+  none. Two presences count as two visits for the minimum when both tracks were measured in the zone at the same
+  time, when the earlier one was seen leaving before the later one began, or when the later one was seen entering.
+  A case recorded by an earlier build is shown as it was recorded (`then left`, `entry not recorded (an earlier
+  build's observation)`), with `N recorded by an earlier build` in its first line: none of it is counted as seen
+  entering or leaving, and it separates no two presences. **Outside the zone, for an entry or
   a departure, means clear of it**: the person's foot point further from its edge than the **edge margin** (one
   hundredth of the picture: about 5 px of a 480-line picture), on a track that was followed without a break: no
   gap longer than the gap tolerance, no jump of its box from one frame to the next, and no other person's box over
@@ -793,7 +802,8 @@ nothing else on the Jetson until `OBS_exit`.
   as a change of side that was **not confirmed**, with why. A confirmed inward crossing is how a stay began (`seen
   entering: crossed the line inward`) for a person who came into the zone from clear of it, a confirmed outward one
   how it ended (`then left across the line`) for a person who was then measured clear of the zone and not in it
-  again, and both count for the case's separate visits. Draw the line on the zone's edge across the way in: a line
+  again, and both count for the case's fewest separate visits. The zone's row counts every confirmed crossing of
+  the run; a count of crossings is not a count of visits. Draw the line on the zone's edge across the way in: a line
   through the middle of a zone still counts its crossings as crossings, and says nothing of entering or leaving the
   zone, also for a person first seen a pixel outside it. The zone's row says how many crossings each way were confirmed in this
   run, and how many changes of side were not. A reconnect, a new launch and a person already inside when the video

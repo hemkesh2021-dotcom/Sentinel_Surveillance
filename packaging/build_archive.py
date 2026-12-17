@@ -922,6 +922,20 @@ PACKAGE_FILES_CHANGED["lib/launch_gate.py"] += (
 PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (". Also the review of 17 December 2026: what outside a zone means for an "
                                            "entry or an exit, how video coverage is measured, and that the memory "
                                            "guard's own later reading decides")
+# The independent review of 17 December 2026, finding 5: no exact number of visits and no maximum.
+_VISITS_A_MINIMUM = (
+    "the review of 17 December 2026: a case no longer states an exact number of separate visits or a maximum (the "
+    "number of presences was given as the most there can be; one presence can be more than one visit, as when a "
+    "person steps out and back within the gap tolerance or a line counts two inward crossings within it). It states "
+    "apart what was observed (the presences; how many began or ended with a confirmed crossing of the zone's line), "
+    "the fewest visits the record supports, and how many presences that leaves undecided. A presence recorded by "
+    "an earlier build is shown as recorded and said to be so; it is not counted as seen entering or leaving")
+for _name in ("incidents/entries.py", "status_page.py", "rules/line.py"):
+    _filename = "src/sentinel/" + _name
+    _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_filename]
+    CHANGED_SINCE_ACCEPTED[_filename] = (
+        _old_reason + ". Also " + _VISITS_A_MINIMUM + (". In this file: the line's notes say so" if _name ==
+                                                      "rules/line.py" else ""), _old_tests)
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]
