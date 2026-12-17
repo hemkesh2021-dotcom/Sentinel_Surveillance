@@ -643,10 +643,12 @@ ZONE_VIEW = ("src/sentinel/web/dashboard.css",)
 # beta.2 doorway batch: the files that differ from the accepted commit for the first time (the others it changes are
 # named above: rules/zones.py, incidents/entries.py, status_page.py, demo_runtime.py)
 DOORWAY = ("src/sentinel/coverage.py", "src/sentinel/framing.py", "src/sentinel/rules/line.py")
+# the independent review of 17 December 2026: the zone rule's edge margin measures with one function added here
+EDGE_MARGIN = ("src/sentinel/rules/geometry.py",)
 CHANGED_APPLICATION_FILES = tuple(sorted([
     GUARD, *ROUTE, VERSION_FILE, PAGE_SCRIPT, *NOTIFY, *ZONE_TIMING, *ZONE_DIAGNOSTIC, *ZONE_ENTRIES, *DETECTOR_HEALTH,
     *RECORDING_HEALTH, *OVERLAP, *RAW_CAPTURES, *ROW_ORDER, *REVOCATION, *UPGRADE_BACKUP, *ZONE_VIEW, *DURABLE_QUEUE,
-    *POSITION_AND_TRACK, *DOORWAY, "src/sentinel/config.py"]))
+    *POSITION_AND_TRACK, *DOORWAY, *EDGE_MARGIN, "src/sentinel/config.py"]))
 NEW_PACKAGE_FILES: tuple = ("lib/launch_gate.py",  # since revision 9: the read-only reading of the guard's start conditions
                             "manifest/profiles.json", "prepare-headless.sh")  # beta.2 O2: lighter profiles; headless step
 REMOVED_PACKAGE_FILES: tuple = ("lib/hostprep.py",)  # beta.2 O2: the list of programs closed by name
@@ -1104,3 +1106,26 @@ def test_the_builder_never_replaces_an_archive_and_builds_the_same_bytes_again(
     assert {entry.name: entry.mode for entry in entries} == {
         "a-package-r9/VERSION": 0o644, "a-package-r9/install.sh": 0o755, "a-package-r9/lib/beta.py": 0o644}
     assert len({entry.mtime for entry in entries}) == 1
+
+
+def test_the_package_says_what_a_record_may_claim_of_an_entry_or_an_exit_since_the_review_of_17_december() -> None:
+    """The independent review of 17 December 2026 (findings 1, 2 and 6): the changed files say that an entry or an
+    exit is stated only for a track measured clear of the zone's edge margin and followed without a break, the one
+    file changed for it is named, and the guide tells an operator the same."""
+    build = builder()
+    _, members = build.package_members(0, worktree=True)
+    version = members["VERSION"].decode().splitlines()
+    [geometry] = EDGE_MARGIN
+    packaged = members[f"app/{geometry}"]
+    assert packaged == (REPO / geometry).read_bytes() and b"def edge_distance(" in packaged
+    assert packaged != build.git("show", f"{build.ACCEPTED}:{geometry}")
+    for path in (geometry, "src/sentinel/rules/zones.py", "src/sentinel/incidents/entries.py", "src/sentinel/status_page.py"):
+        reason = next(line for line in version if line.startswith(f"changed_file_reason=app/{path}: "))
+        for stated in ("further than one hundredth of the picture from its nearest edge", "no jump of its box",
+                       "at least half the tolerance", "does not undo a measured departure",
+                       "only such a record's seen entry or exit separates two presences"):
+            assert stated in reason, (path, stated)
+    guide = members["QUICKSTART.md"].decode()
+    for stated in ("further from its edge than the **edge margin**", "followed without a break",
+                   "at least half the gap tolerance", "a foot point over the edge by less than the margin"):
+        assert stated in " ".join(guide.split()), stated

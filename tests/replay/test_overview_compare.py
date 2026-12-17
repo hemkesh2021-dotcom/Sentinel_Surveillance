@@ -337,15 +337,24 @@ def two_people_overlapping(tmp_path: Path) -> oc.Fixture:
     """Two people in the door zone at once, both detected: one from 2.0 to 5.2 s, the other from 2.5 to 5.7 s; each
     walks in from outside it and leaves in view. Built here, frame by frame every 100 ms, with its labels."""
     control = FIXTURES["qualifying_entry"]
-    near, inside = [0.05, 0.2, 0.25, 0.9], [0.65, 0.2, 0.85, 0.9]
-    beside, inside_too = [0.30, 0.25, 0.50, 0.95], [0.70, 0.25, 0.90, 0.95]
+
+    def box(at: int, enters: int, leaves: int, away: float, inside: float, top: float) -> list[float]:
+        """A person 0.2 of the picture wide who walks in from ``away`` and back out, 0.08 a frame at most: their foot
+        point is in the zone (its edge is x = 0.6) exactly from ``enters`` up to ``leaves``, and they stand at
+        ``inside``. The two stand side by side in the zone, their boxes apart, and walk out one after the other."""
+        if enters <= at < leaves:
+            x = min(inside, 0.61 + 0.08 * min((at - enters) // 100, (leaves - 100 - at) // 100))
+        else:
+            x = max(away, 0.53 - 0.08 * ((enters - 100 - at) // 100 if at < enters else (at - leaves) // 100))
+        return [round(x - 0.1, 4), top, round(x + 0.1, 4), round(top + 0.7, 4)]
+
     frames = []
     for at in range(0, 12000, 100):
         persons = []
         if 1000 <= at < 8000:
-            persons.append({"track": 1, "box": inside if 2000 <= at < 5200 else near})
+            persons.append({"track": 1, "box": box(at, 2000, 5200, 0.15, 0.70, 0.2)})
         if 1500 <= at < 8500:
-            persons.append({"track": 2, "box": inside_too if 2500 <= at < 5700 else beside})
+            persons.append({"track": 2, "box": box(at, 2500, 5700, 0.40, 0.90, 0.25)})
         frames.append({"at_ms": at, "event": "frame", "repeat": 1, "every_ms": 100, "persons": persons})
     data_title = "Two people in the door zone at once, both detected, each leaving in view"
     data = {"name": "two_people_overlapping", "title": data_title, "order": 99, "required": True,

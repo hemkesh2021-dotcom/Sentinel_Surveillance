@@ -366,3 +366,36 @@ def test_a_line_drawn_before_the_zone_still_says_how_a_presence_began_and_ended(
     assert ended.reason == "presence in zone 'door' (crossed the line outward in view) ended: left the zone"
     case = run.entries()
     assert (case["seen_entering"], case["seen_leaving"], case["visits"]) == (1, 1, {"at_least": 1, "at_most": 1})
+
+
+# ------------------------------------------------------- finding 6 of the independent review of 17 December 2026
+
+def test_a_track_first_seen_a_pixel_outside_the_zone_that_crosses_a_line_through_it_was_not_seen_entering(tmp_path: Path) -> None:
+    """As the test before the last, but the new track's first detection lies one pixel outside the polygon (the zone's
+    left edge is x = 0.6; the detection is at 383 of 640 px) and its next one is in it. One noisy detection a pixel
+    outside the zone is no evidence that anyone came into it: the line's crossing is counted as a crossing, and the
+    presence does not say "seen entering"."""
+    scene = (Scene("inner-edge").stand(1, 0.7, 0.8, 0, 3000)
+             .path(2, [(4290, 383 / 640, 0.8), (5500, 0.9, 0.8), (8000, 0.9, 0.8)]))
+    run = run_scene(scene, tmp_path, end_ms=8000, zones=[door(line=INNER)])
+    frames = [line for line in scene.lines(8000) if line.get("event") == "frame" and line["at_ms"] in (4290, 4356)]
+    first, second = (next(p["box"] for p in frame["persons"] if p["track"] == 2) for frame in frames)
+    assert 0.6 - 2 / 640 < (first[0] + first[2]) / 2 < 0.6 < (second[0] + second[2]) / 2  # a pixel outside, then inside
+    case = run.entries()
+    assert run.lines["door"]["crossed_in"] == 1  # the crossing of the line is counted, as a crossing
+    second = case["shown_all"][1]
+    assert second["began"] != zone_rules.LINE_IN, second
+    assert case["seen_entering"] == 0 and case["visits"]["at_least"] == 1, case
+    [page] = run.pages.values()
+    assert "seen entering" not in page.split("how it ended")[1].split("A presence is one")[0], page
+    assert "1 confirmed inward" in zones_text(run)
+
+
+def zones_text(run) -> str:
+    """The zones panel's words for this run's line counts, as the page writes them."""
+    from sentinel import status_page
+
+    zones = parse_config({"config_version": 1, "camera": {"id": "cam-1"}, "zones": [door(line=INNER)]}).zones
+    markup = status_page._zones({"state": "running", "zones": saved(zones), "lines": run.lines}, {"occupancy": "occupied"},
+                                {"enabled": True})
+    return " ".join(__import__("html").unescape(__import__("re").sub(r"<[^>]+>", " ", markup)).split())

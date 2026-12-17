@@ -849,6 +849,35 @@ PACKAGE_FILES_CHANGED["lib/launch_gate.py"] += (
 PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (". Also the beta.2 doorway batch: presences and visits, framing guidance, "
                                            "the editor's pixel steps and samples, the threshold line, and a "
                                            "provisional READY")
+# The independent review of 17 December 2026, findings 1, 2 and 6: what a record may say of an entry or an exit.
+_EDGE_MARGIN = (
+    "the review of 17 December 2026: a record says that a person entered or left a zone only when the track, "
+    "followed without a break (no gap longer than the gap tolerance, no jump of its box, no other person's box "
+    "over it, no tentative detection), was measured clear of the zone: outside the polygon and further than one "
+    "hundredth of the picture from its nearest edge. Seen entering needs that for at least the gap tolerance "
+    "before the first detection in the zone; left the zone needs it for at least half the tolerance after the last "
+    "one, decided from what was measured and no longer from the one step that ends the presence (a frame without a "
+    "detection there does not undo a measured departure, and one detection after a gap makes none). Otherwise the "
+    "reason says what was measured: outside the zone only within its edge margin, only briefly, then not detected, "
+    "or not followed without a break, and which break. A threshold line's crossing is how a presence began or "
+    "ended only for a track that came from, or was then measured, clear of the zone. Every entry observation's "
+    "reason states the margin, and only such a record's seen entry or exit separates two presences in a case's "
+    "fewest visits; a record without it is shown as recorded. The alert rule and the observations' IDs, times and "
+    "dwell are unchanged")
+_EDGE_MARGIN_TEST = ("synthetic scenes on a fake clock only (a foot point a pixel over the edge and back, two tracks "
+                     "that exchange their boxes, one detection after a gap, a departure whose last frame has no "
+                     "detection, a track a pixel outside the zone that crosses a line through it). No run with a "
+                     "camera has used it")
+for _name in ("rules/zones.py", "incidents/entries.py", "status_page.py"):
+    _filename = "src/sentinel/" + _name
+    _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_filename]
+    CHANGED_SINCE_ACCEPTED[_filename] = (
+        _old_reason + ". Also " + _EDGE_MARGIN,
+        _old_tests if _name == "incidents/entries.py" else _old_tests + ". " + _EDGE_MARGIN_TEST)
+CHANGED_SINCE_ACCEPTED["src/sentinel/rules/geometry.py"] = (
+    "one function added (the review of 17 December 2026): the distance from a point to a polygon's nearest edge, "
+    "which the zone rule compares with its edge margin. The polygon test itself is unchanged. "
+    + _EDGE_MARGIN[0].upper() + _EDGE_MARGIN[1:], _EDGE_MARGIN_TEST)
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]

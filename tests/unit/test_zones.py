@@ -15,14 +15,18 @@ from sentinel.media.frames import FrameStamper
 from sentinel.rules.geometry import Anchor, anchor_point, contains, polygon_problem
 from sentinel.rules.schedule import Schedule, load_timezone, parse_hhmm
 from sentinel.rules.zones import OUTSIDE as MEASURED_OUTSIDE  # the label; OUTSIDE below is this file's box
-from sentinel.rules.zones import (END_CAUSES, EXPIRED, NEW_EPOCH, NO_VIDEO, NOT_CONFIRMED, OUT_UNSEEN,
-                                  OUTSIDE_SCHEDULE, STALLED, UNDETECTED, ZonePhase, ZonePresence, ZoneRule, ZoneRules,
-                                  end_cause)
+from sentinel.rules.zones import (END_CAUSES, EXPIRED, GAP, NEW_EPOCH, NO_VIDEO, NOT_CONFIRMED, OUT_BRIEF, OUT_BROKEN,
+                                  OUT_EDGE, OUT_UNSEEN, OUTSIDE_SCHEDULE, STALLED, UNDETECTED, ZonePhase, ZonePresence,
+                                  ZoneRule, ZoneRules, end_cause, end_lapse)
 from sentinel.runtime import EdgeCore
 
 SQUARE = [(0.6, 0.6), (1.0, 0.6), (1.0, 1.0), (0.6, 1.0)]
 IN_ZONE = NormalizedBox(x1=0.65, y1=0.2, x2=0.85, y2=0.9)
 OUTSIDE = NormalizedBox(x1=0.05, y1=0.2, x2=0.25, y2=0.9)
+# A person at the zone's left edge (x = 0.6): a step apart, their boxes overlap as one person's do from frame to frame
+# (intersection over union 0.54). The foot point of the first is in the zone; the second's is clear of it (0.03 away).
+EDGE_IN = NormalizedBox(x1=0.53, y1=0.2, x2=0.73, y2=0.9)
+EDGE_OUT = NormalizedBox(x1=0.47, y1=0.2, x2=0.67, y2=0.9)
 
 
 def utc(*args: int) -> datetime:
@@ -171,33 +175,75 @@ def test_predictions_neither_build_nor_extend_a_presence(
     assert fresh.active_episodes == 0
 
 
-def test_left_the_zone_is_said_only_for_a_track_detected_outside_on_the_step_that_ends_its_presence(
+def test_left_the_zone_is_decided_from_what_was_measured_outside_it_and_not_from_one_step(
     clock: FakeClock, stamper: FrameStamper, next_frame: Callable[..., FrameRef]
 ) -> None:
-    """Beta.2 doorway batch (review of 17a24f2..fa1e672): one detection outside the zone, then no frame for 0.7 s and
-    a track that is only predicted, was not seen leaving, however far apart the frames were. A track detected
-    outside on every frame until the tolerance ran out was."""
+    """The independent review of 17 December 2026, finding 2 (replacing the rule of the review before it, which
+    looked at the one step that ends a presence and was wrong in both directions). A departure is what was measured
+    after the last detection in the zone: the track, followed without a break, clear of the zone on detections that
+    span at least half the gap tolerance. One detection proves none, least of all after a gap; a departure that was
+    measured stands when the frame on which the tolerance runs out has no detection; a prediction never makes one."""
     def stay(rule: ZoneRule) -> list:
         out = []
-        for _ in range(30):  # two seconds in the zone
-            out += rule.evaluate([_detect(next_frame())], stamper.current_stream, clock.mono())
+        for _ in range(30):  # two seconds in the zone, at its edge
+            out += rule.evaluate([_detect(next_frame(), EDGE_IN)], stamper.current_stream, clock.mono())
         return out
 
-    sparse = _rule(gap_tolerance_s=0.5)
-    out = stay(sparse)
-    outside = _detect(next_frame(dt=0.1), OUTSIDE)
-    out += sparse.evaluate([outside], stamper.current_stream, clock.mono())
-    late = next_frame(dt=0.7)
-    out += sparse.evaluate([outside.predicted_on(late, box=OUTSIDE)], stamper.current_stream, clock.mono())
-    assert [o.phase for o in out] == [ZonePhase.ENTERED, ZonePhase.ENDED]
-    assert end_cause(out[-1].reason) == OUT_UNSEEN, out[-1].reason
+    def ended(out: list) -> str:
+        assert [o.phase for o in out] == [ZonePhase.ENTERED, ZonePhase.ENDED]
+        return out[-1].reason
 
+    # one detection clear of the zone, then a track that is only predicted: no departure was measured
+    once = _rule(gap_tolerance_s=0.5)
+    out = stay(once)
+    outside = _detect(next_frame(dt=0.1), EDGE_OUT)
+    out += once.evaluate([outside], stamper.current_stream, clock.mono())
+    late = next_frame(dt=0.7)
+    out += once.evaluate([outside.predicted_on(late, box=EDGE_OUT)], stamper.current_stream, clock.mono())
+    assert end_cause(ended(out)) == OUT_UNSEEN, out[-1].reason
+
+    # (a) nothing for 0.7 s, longer than the tolerance, then one detection clear of the zone on the step that ends the
+    # presence: before, "left the zone"; it is one detection after a gap
+    gap = _rule(gap_tolerance_s=0.5)
+    out = stay(gap)
+    out += gap.evaluate([_detect(next_frame(dt=0.7), EDGE_OUT)], stamper.current_stream, clock.mono())
+    assert (end_cause(ended(out)), end_lapse(out[-1].reason)) == (OUT_BROKEN, GAP), out[-1].reason
+
+    # detected clear of the zone on every frame until the tolerance runs out: left, at the same step as before
     steady = _rule(gap_tolerance_s=0.5)
     out = stay(steady)
-    for _ in range(12):  # 0.8 s outside, detected on every frame
-        out += steady.evaluate([_detect(next_frame(), OUTSIDE)], stamper.current_stream, clock.mono())
-    assert [o.phase for o in out] == [ZonePhase.ENTERED, ZonePhase.ENDED]
-    assert out[-1].reason == "presence in zone 'door' ended: left the zone"
+    steps = 0
+    while len(out) < 2:
+        steps += 1
+        out += steady.evaluate([_detect(next_frame(), EDGE_OUT)], stamper.current_stream, clock.mono())
+    assert ended(out) == "presence in zone 'door' ended: left the zone" and steps == 8  # 8 frames: 0.53 s > 0.5 s
+
+    # (b) the same, but the eighth frame, on which the tolerance runs out, has only a prediction: before, "measured
+    # outside the zone, then not detected"; the departure was measured on the seven frames before it, and stands
+    missed = _rule(gap_tolerance_s=0.5)
+    out = stay(missed)
+    for _ in range(7):
+        seen = _detect(next_frame(), EDGE_OUT)
+        out += missed.evaluate([seen], stamper.current_stream, clock.mono())
+    assert len(out) == 1  # not ended yet: 0.47 s
+    out += missed.evaluate([seen.predicted_on(next_frame(), box=EDGE_OUT)], stamper.current_stream, clock.mono())
+    assert ended(out) == "presence in zone 'door' ended: left the zone"
+
+    # over the edge by less than the margin for the whole tolerance: outside the polygon, and no departure
+    on_edge = NormalizedBox(x1=0.497, y1=0.2, x2=0.697, y2=0.9)  # the foot point at x = 0.597: 0.003 outside the zone
+    near = _rule(gap_tolerance_s=0.5)
+    out = stay(near)
+    while len(out) < 2:
+        out += near.evaluate([_detect(next_frame(), on_edge)], stamper.current_stream, clock.mono())
+    assert end_cause(ended(out)) == OUT_EDGE, out[-1].reason
+
+    # clear of the zone only on the last two frames before the tolerance runs out: too briefly, and still detected
+    brief = _rule(gap_tolerance_s=0.5)
+    out = stay(brief)
+    for index in range(8):
+        out += brief.evaluate([_detect(next_frame(), on_edge if index < 6 else EDGE_OUT)], stamper.current_stream,
+                              clock.mono())
+    assert end_cause(ended(out)) == OUT_BRIEF, out[-1].reason
 
 
 def test_sparse_evaluation_still_splits_presences_at_a_gap(
@@ -338,15 +384,15 @@ def test_a_person_who_is_only_no_longer_detected_is_not_recorded_as_having_left(
     goes on predicting them there. fbd6fbc ended that presence as "left the zone": a departure nobody measured."""
     undetected, walked_out = _rule(min_duration_s=0.5, gap_tolerance_s=0.5), _rule(min_duration_s=0.5, gap_tolerance_s=0.5)
     seen, out = None, []
-    for _ in range(12):  # 0.8 s in the zone: both rules record the entry
-        seen = _detect(next_frame())
+    for _ in range(12):  # 0.8 s in the zone, at its edge: both rules record the entry
+        seen = _detect(next_frame(), EDGE_IN)
         out += [rule.evaluate([seen], stamper.current_stream, clock.mono()) for rule in (undetected, walked_out)]
     assert [[o.phase for o in found] for found in out if found] == [[ZonePhase.ENTERED], [ZonePhase.ENTERED]]
     ended_undetected, ended_out = [], []
     for _ in range(9):  # 0.6 s: longer than the gap tolerance, shorter than the track expiry
         frame = next_frame()
-        ended_undetected += undetected.evaluate([seen.predicted_on(frame, box=IN_ZONE)], stamper.current_stream, clock.mono())
-        ended_out += walked_out.evaluate([_detect(frame, OUTSIDE)], stamper.current_stream, clock.mono())
+        ended_undetected += undetected.evaluate([seen.predicted_on(frame, box=EDGE_IN)], stamper.current_stream, clock.mono())
+        ended_out += walked_out.evaluate([_detect(frame, EDGE_OUT)], stamper.current_stream, clock.mono())  # a step out
     [left] = ended_out
     assert left.phase is ZonePhase.ENDED and left.reason == "presence in zone 'door' ended: left the zone"
     [lost] = ended_undetected
@@ -388,7 +434,7 @@ def test_end_cause_reads_back_every_reason_the_rule_writes_and_nothing_else() ->
     """The dashboard states how a visit ended from this label alone, so each text the rule can end a presence with has
     one, and a text it does not write (another build's, or an entry's reason) has none."""
     assert set(END_CAUSES.values()) == {MEASURED_OUTSIDE, NOT_CONFIRMED, OUTSIDE_SCHEDULE, UNDETECTED, NO_VIDEO,
-                                        NEW_EPOCH, EXPIRED, STALLED, OUT_UNSEEN}
+                                        NEW_EPOCH, EXPIRED, STALLED, OUT_UNSEEN, OUT_BRIEF, OUT_EDGE, OUT_BROKEN}
     for text, label in END_CAUSES.items():
         assert end_cause(f"presence in zone 'door' ended: {text}") == label
     assert end_cause("presence in zone 'a ended: b' ended: left the zone") == MEASURED_OUTSIDE  # the last one counts

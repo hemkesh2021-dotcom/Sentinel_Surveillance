@@ -71,6 +71,22 @@ def contains(polygon: Sequence[Point], point: Point) -> bool:
     return inside
 
 
+def edge_distance(polygon: Sequence[Point], point: Point) -> float:
+    """How far ``point`` is from the polygon's nearest edge, in fractions of the picture (0.0 on an edge). The same
+    for a point inside and one outside: ``contains`` says which. A zone's rule uses it to tell a point that is clear
+    of the zone from one that is over its edge by less than the measurement can be trusted for (``rules.zones``)."""
+    x, y = point
+    nearest = float("inf")
+    n = len(polygon)
+    for i in range(n):
+        (x1, y1), (x2, y2) = polygon[i], polygon[(i + 1) % n]
+        dx, dy = x2 - x1, y2 - y1
+        length = dx * dx + dy * dy
+        along = 0.0 if length == 0 else min(1.0, max(0.0, ((x - x1) * dx + (y - y1) * dy) / length))
+        nearest = min(nearest, ((x - (x1 + along * dx)) ** 2 + (y - (y1 + along * dy)) ** 2) ** 0.5)
+    return nearest
+
+
 def _signed_area(points: Sequence[Point]) -> float:
     n = len(points)
     return sum(points[i][0] * points[(i + 1) % n][1] - points[(i + 1) % n][0] * points[i][1] for i in range(n)) / 2

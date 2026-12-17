@@ -225,14 +225,19 @@ def test_an_earlier_builds_left_the_zone_does_not_prove_two_visits(store: Store)
     assert old["began_unrecorded"] == 2 and old["visits"] == {"at_least": 1, "at_most": 2}
 
 
-def test_this_builds_left_the_zone_separates_two_visits(tmp_path: Path) -> None:
+@pytest.mark.parametrize("margin, at_least", [("; edge margin 0.01", 2), ("", 1)])
+def test_this_builds_left_the_zone_separates_two_visits(tmp_path: Path, margin: str, at_least: int) -> None:
+    """A record whose ENTERED observation states the edge margin it was decided under is this build's: its "left the
+    zone" was measured clear of the zone on a track followed without a break, and ends a visit. The same record
+    without it (the independent review of 17 December 2026) is the build before the margin's, which wrote "left the
+    zone" for a foot point a pixel over the edge: it separates nothing."""
     made = Store(tmp_path)
     try:
-        began = "; began: first seen in the zone (no entry observed)"
+        began = "; began: first seen in the zone (no entry observed)" + margin
         made.record(*[o.model_copy(update={"reason": o.reason + began}) if o.phase is ZonePhase.ENTERED else o
                       for o in (entered(1, at_s=0.0), ended(1, at_s=0.0, dwell_s=3.0), entered(2, at_s=4.3))])
         case = made.case()["entries"]
-        assert case["began_unrecorded"] == 0 and case["visits"] == {"at_least": 2, "at_most": 2}
+        assert case["began_unrecorded"] == 0 and case["visits"] == {"at_least": at_least, "at_most": 2}
     finally:
         made.db.close()
 

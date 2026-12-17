@@ -20,6 +20,11 @@ from sentinel.scene.lane import SceneAnalyzer
 DOOR_ZONE = [[0.6, 0.6], [1.0, 0.6], [1.0, 1.0], [0.6, 1.0]]
 IN_ZONE = [0.65, 0.2, 0.85, 0.9]  # feet (bottom centre 0.75, 0.9) inside the zone
 OUTSIDE = [0.05, 0.2, 0.25, 0.9]  # elsewhere in the room
+# A person at the zone's left edge (x = 0.6) and the same person one step out of it: the boxes overlap as one
+# person's do from frame to frame, and the second's feet (0.57, 0.9) are clear of the zone. (A box that changes place
+# between two frames, as IN_ZONE to OUTSIDE does, is a jump: the rule says nothing of an exit or an entry across one.)
+AT_EDGE = [0.53, 0.2, 0.73, 0.9]
+STEPPED_OUT = [0.47, 0.2, 0.67, 0.9]
 # Upper body overlaps the zone, feet (0.575, 0.95) outside it: standing beside the door.
 BESIDE_ZONE = [0.45, 0.3, 0.7, 0.95]
 

@@ -516,8 +516,11 @@ def test_the_overview_follows_an_entry_from_the_rule_firing_to_the_departure(tmp
     stale = overview_case(h, before_entry)["entries"]
     assert (stale["shown"][0]["state"], stale["review"]) == ("no_end_yet", None)
     stepping_out = []
-    for _ in range(20):  # walks out: measured outside the zone for longer than the gap tolerance
-        h.frame(standing(0.8, 0.7), dt=0.07)
+    # steps out of the doorway, away from the camera, and stands there: measured clear of the zone (0.06 of the
+    # picture from its edge) for longer than the gap tolerance, the box a step from where it was (a box that changed
+    # place across the picture between two frames, as this scene had it, is a jump and proves no departure)
+    for _ in range(20):
+        h.frame(standing(0.45, 0.85), dt=0.07)
         stepping_out.append(overview_case(h)["entries"]["shown"][0])
     held = [entry for entry in stepping_out if entry["state"] == "present"]  # kept for the gap tolerance, and it says
     assert [entry["unseen_ms"] for entry in held] == [70 * n for n in range(1, len(held) + 1)] and len(held) == 14
@@ -543,7 +546,7 @@ def test_an_end_that_is_still_waiting_to_be_recorded_is_not_an_unknown_departure
     h.incidents.before = 1000  # every write fails from here
     seen = []
     for _ in range(20):
-        h.frame(standing(0.8, 0.7), dt=0.07)
+        h.frame(standing(0.45, 0.85), dt=0.07)  # a step out of the doorway, as in the test above
         seen.append(overview_case(h)["entries"])
     waiting = h.runtime.snapshot()
     assert waiting["zone_presence"]["present"] == {} and waiting["zone_presence"]["unrecorded"] == 1

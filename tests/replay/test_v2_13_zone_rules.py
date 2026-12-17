@@ -18,7 +18,7 @@ import pytest
 from b0_v1_snapshot import v1_intruder_alert, v1_is_restricted_time
 from identity_harness import ALICE_FACE, ENROLLMENT
 from timeline_builder import FRAME_MS, TimelineBuilder, frame_at
-from zone_harness import BESIDE_ZONE, IN_ZONE, OUTSIDE, person, run_zones, zone
+from zone_harness import AT_EDGE, BESIDE_ZONE, IN_ZONE, OUTSIDE, STEPPED_OUT, person, run_zones, zone
 
 from sentinel.identity.state import IdentityState
 from sentinel.live_state import Capability
@@ -43,8 +43,8 @@ def test_presence_across_midnight_is_one_episode() -> None:
     timeline = (
         TimelineBuilder()
         .connect(0)
-        .frames_until(leaves, persons=person(IN_ZONE))
-        .frames_until(leaves + 3000, persons=person(OUTSIDE))
+        .frames_until(leaves, persons=person(AT_EDGE))
+        .frames_until(leaves + 3000, persons=person(STEPPED_OUT))  # one step out of the zone, and stays in view
         .build()
     )
     run = run_zones(timeline, zones=[zone(schedule=NIGHT)], utc_start=local(2026, 10, 3, 23, 59, 0))

@@ -2579,7 +2579,13 @@ DEPARTURE_NOT_OBSERVED = {
     zone_entries.NOT_DETECTED: "the person was no longer detected (longer than the gap tolerance)",
     zone_entries.TRACK_UNCONFIRMED: "the track was no longer confirmed",
     zone_entries.LEFT_UNCONFIRMED: "last measured outside the zone, then no longer detected (no exit was seen)",
+    zone_entries.LEFT_BRIEFLY: "measured outside the zone's edge margin only briefly (no exit was seen)",
+    zone_entries.EDGE_ONLY: "measured outside the zone only within its edge margin (the person may not have left)",
+    zone_entries.LEFT_BROKEN: "measured outside the zone, but the track was not followed without a break ({lapse})",
 }
+# Why a track was not followed from one detection to the next (rules.zones.LAPSES), as the page says it.
+LAPSE_TEXT = {zone_rules.GAP: "a detection gap", zone_rules.JUMP: "its box jumped",
+              zone_rules.OVERLAP: "another person's box overlapped it", zone_rules.TENTATIVE: "a tentative detection"}
 DEPARTURE_NOT_RECORDED = {
     zone_entries.RECORD_ENDS: "the record ends without one",
     zone_entries.END_NOT_RECORDED: "no end was recorded, and the rule no longer follows this presence",
@@ -2595,12 +2601,16 @@ ENTRIES_NOTE = (
     "person and not a visit: a tracker that loses a person and finds them again records two presences, and nothing "
     "here joins presences by track number, nearness or time. Time in zone is measured between a presence's first and "
     "latest detections in the zone; it is the whole stay only for a presence that was seen leaving, and a lower bound "
-    "otherwise. Seen entering: its track had been measured outside the zone for at least the zone's gap tolerance "
-    "before its first detection in it, or it crossed the zone's threshold line inward, measured on both sides "
-    "without a break, coming from outside the zone. Seen leaving: its track was still being measured outside the zone "
-    "when that tolerance ran out, or it crossed the line outward and was then measured outside the zone. An earlier "
-    "build's record says left for any track last detected outside the zone, and is shown as recorded without "
-    "separating two presences. Separate visits are a range: at most one for each presence, and at least as many as the "
+    "otherwise. Outside the zone means clear of it: further from its edge than the edge margin (one hundredth of "
+    "the picture), on a track followed without a break (no gap longer than the gap tolerance, no jump of its box, no "
+    "other person's box over it). Seen entering: its track had been measured clear of the zone for at least the "
+    "zone's gap tolerance before its first detection in it, or it crossed the zone's threshold line inward, "
+    "measured on both sides without a break, coming from clear of the zone. Seen leaving: after its last detection "
+    "in the zone its track was measured clear of the zone for at least half that tolerance, or it crossed the line "
+    "outward and was then measured clear of the zone. A foot point over the edge by less than the margin, a box "
+    "that jumped and a track under another person's box are neither. An earlier build's record says left, or seen "
+    "entering, for any distance outside the zone, and is shown as recorded without separating two presences. "
+    "Separate visits are a range: at most one for each presence, and at least as many as the "
     "presences that cannot continue one another (two measured in the zone at once; one seen leaving before the next "
     "began; one seen entering). A person who was never detected, or whose feet were below the picture's edge, is in no "
     "presence at all.")
@@ -2608,6 +2618,8 @@ ENTRIES_NOTE = (
 BEGAN_TEXT = {
     zone_rules.SEEN_ENTERING: "seen entering",
     zone_rules.BRIEFLY_OUTSIDE: "entry not confirmed: measured outside the zone for only {t} before",
+    zone_rules.NEAR_EDGE: "entry not confirmed: measured outside the zone before only within its edge margin",
+    zone_rules.NOT_FOLLOWED: "entry not confirmed: not followed into the zone without a break ({lapse})",
     zone_rules.FIRST_SEEN_INSIDE: "entry not observed: first seen in the zone",
     zone_rules.AFTER_GAP: "entry not observed: detected in the zone again after {t} without a detection",
     zone_rules.SCHEDULE_BEGAN: "entry not observed: already in the zone when its schedule began",
@@ -2630,9 +2642,10 @@ def _dwell_text(ms: object) -> str | None:
     return f"{ms / 1000:.1f} s" if ms < 120_000 else f"{ms // 60_000} min {ms % 60_000 // 1000:02d} s"
 
 
-def _departure_clause(cause: object) -> str:
+def _departure_clause(cause: object, lapse: object = None) -> str:
     if cause in DEPARTURE_NOT_OBSERVED:
-        return f"departure not observed: {DEPARTURE_NOT_OBSERVED[cause]}"
+        said = DEPARTURE_NOT_OBSERVED[cause].format(lapse=LAPSE_TEXT.get(lapse, "the break is not stated"))
+        return f"departure not observed: {said}"
     return f"departure unknown: {DEPARTURE_NOT_RECORDED.get(cause, 'not stated in the record')}"
 
 
@@ -2654,7 +2667,7 @@ def _entry_text(entry: Mapping[str, Any]) -> str:
     measured = f"in zone at least {dwell}" if dwell else "time in the zone not readable"
     if state == zone_entries.NO_END_YET:
         return f"{measured}; no departure recorded yet"
-    return f"{measured}; {_departure_clause(entry.get('cause'))}"
+    return f"{measured}; {_departure_clause(entry.get('cause'), entry.get('lapse'))}"
 
 
 def _began_text(entry: Mapping[str, Any]) -> str:
@@ -2663,7 +2676,7 @@ def _began_text(entry: Mapping[str, Any]) -> str:
     if began not in BEGAN_TEXT:
         return BEGAN_UNRECORDED
     measured = _dwell_text(entry.get("began_ms")) or "an unrecorded time"
-    text = BEGAN_TEXT[began].format(t=measured)
+    text = BEGAN_TEXT[began].format(t=measured, lapse=LAPSE_TEXT.get(entry.get("began_lapse"), "the break is not stated"))
     if began == zone_rules.LINE_IN:
         return text
     if began == zone_rules.SEEN_ENTERING and entry.get("began_ms") is not None:
@@ -2711,7 +2724,7 @@ def _review_text(entries: Mapping[str, Any], zone_id: object) -> str:
     last = review.get("last_in_zone_utc")
     return ((f"{_e(review['entries'])} presences have no observed departure from {_e(zone_id)}. The latest: "
              if several else f"Did this person leave {_e(zone_id)}? ")
-            + _e(_departure_clause(review.get("cause")).capitalize())
+            + _e(_departure_clause(review.get("cause"), review.get("lapse")).capitalize())
             + (f"; last measured in the zone {_clock(last)}." if last else "."))
 
 

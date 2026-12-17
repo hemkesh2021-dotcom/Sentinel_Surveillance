@@ -18,10 +18,20 @@ from pathlib import Path
 
 import pytest
 
-from doorway_runs import DOOR, INSIDE, INSIDE_2, JUST_OUTSIDE, OUTSIDE, Scene, door, run_scene
+from doorway_runs import DOOR, INSIDE, INSIDE_2, Scene, door, run_scene
 from sentinel.incidents import entries
 from sentinel.rules import zones as zone_rules
 from sentinel.rules.zones import ZonePhase
+
+
+PERSON = {"width": 0.2, "height": 0.7}  # a walker's box, as INSIDE's: where INSIDE stands, their foot point is (0.75, 0.9)
+
+
+def walk(track: int, points: list[tuple[int, float]]) -> tuple[int, list[tuple[int, float, float]]]:
+    """A person who walks along y = 0.9 between ``points`` (ms, x), a quarter of the picture's width a second at
+    most: their box overlaps from frame to frame, as a person's does. (A box that changed place between two frames
+    was these scenes' rendering of a walk until the review of 17 December 2026; it is a jump, and proves nothing.)"""
+    return track, [(at, x, 0.9) for at, x in points]
 
 
 def four_episodes() -> Scene:
@@ -32,8 +42,8 @@ def four_episodes() -> Scene:
             .see(1, INSIDE, 0, 4000)            # in the zone from the first frame; detections stop at 4.0 s
             .see(2, INSIDE, 6200, 9000)         # a new track, about 1.2 s after track 1 expired (at about 5.0 s)
             .stall(9000, 12000)                 # no frame for 3 s: track 2 is lost with the video
-            .see(3, INSIDE, 12000, 15000)       # in the zone when frames return
-            .see(3, OUTSIDE, 15000, 17500)      # and walks out of it in view
+            # in the zone when frames return, and walks out of it in view (over the edge at 15.0 s)
+            .path(*walk(3, [(12000, 0.75), (14400, 0.75), (16400, 0.25), (17500, 0.25)]), **PERSON)
             .see(4, INSIDE, 20000, 23000))      # still in the zone when the record ends
 
 
@@ -99,8 +109,8 @@ def test_two_people_in_the_zone_at_once_are_two_visits(tmp_path: Path) -> None:
 
 def test_a_reused_track_number_is_a_new_presence_and_is_not_joined_by_its_number(tmp_path: Path) -> None:
     scene = (Scene("id-reuse").see(1, INSIDE, 0, 3000)   # track 1, lost at 3.0 s (expired at about 4.0 s)
-             .see(1, INSIDE, 6000, 9000)                  # the tracker gives the number 1 again, 2 s later
-             .see(1, OUTSIDE, 9000, 11500))               # and this one walks out in view
+             # the tracker gives the number 1 again, 2 s later, and this one walks out in view
+             .path(*walk(1, [(6000, 0.75), (8400, 0.75), (10400, 0.25), (11500, 0.25)]), **PERSON))
     run = run_scene(scene, tmp_path, end_ms=12000)
     case = run.entries()
     assert case["presences"] == 2
@@ -112,8 +122,9 @@ def test_a_reused_track_number_is_a_new_presence_and_is_not_joined_by_its_number
 
 def test_a_real_second_visit_is_counted_as_one(tmp_path: Path) -> None:
     """Seen walking in, seen walking out, and seen walking in again: two visits, stated exactly."""
-    scene = (Scene("second-visit").see(1, OUTSIDE, 0, 2000).see(1, INSIDE, 2000, 5000).see(1, OUTSIDE, 5000, 8000)
-             .see(1, INSIDE, 8000, 11000).see(1, OUTSIDE, 11000, 13500))
+    scene = Scene("second-visit").path(*walk(1, [(0, 0.25), (1400, 0.25), (3400, 0.75), (4400, 0.75), (6400, 0.25),
+                                                 (7400, 0.25), (9400, 0.75), (10400, 0.75), (12400, 0.25),
+                                                 (13500, 0.25)]), **PERSON)
     run = run_scene(scene, tmp_path, end_ms=14000)
     case = run.entries()
     assert case["presences"] == 2 and case["visits"] == {"at_least": 2, "at_most": 2}
@@ -126,8 +137,9 @@ def test_a_real_second_visit_is_counted_as_one(tmp_path: Path) -> None:
 def test_one_detection_outside_the_zone_before_a_lost_track_is_not_an_observed_exit(tmp_path: Path) -> None:
     """A box that flickers out of the zone on its last detection and is then lost was not seen leaving: the next
     track in the zone may be the same person, and the record must not say two visits."""
-    scene = (Scene("flicker-out").see(1, INSIDE, 0, 3000).see(1, JUST_OUTSIDE, 3000, 3100)  # one frame outside
-             .see(2, INSIDE, 4300, 8000))
+    scene = (Scene("flicker-out").stand(1, 0.63, 0.9, 0, 3000, **PERSON)  # at the zone's edge (x = 0.6)
+             .stand(1, 0.57, 0.9, 3000, 3100, **PERSON)  # one frame clear of the zone, the box a step to the left
+             .stand(2, 0.63, 0.9, 4300, 8000, **PERSON))
     run = run_scene(scene, tmp_path, end_ms=8000)
     case = run.entries()
     first = case["shown_all"][0]
@@ -140,7 +152,7 @@ def test_one_detection_outside_the_zone_before_a_lost_track_is_not_an_observed_e
 
 def test_a_track_measured_outside_for_the_tolerance_is_seen_leaving_as_before(tmp_path: Path) -> None:
     """The control: an exit that was measured stays an observed exit, at the same moment and with the same text."""
-    scene = Scene("leaves").see(1, INSIDE, 0, 3000).see(1, OUTSIDE, 3000, 6000)
+    scene = Scene("leaves").path(*walk(1, [(0, 0.75), (2400, 0.75), (4400, 0.25), (6000, 0.25)]), **PERSON)  # over the edge at 3.0 s
     run = run_scene(scene, tmp_path, end_ms=6000)
     [(ended_ms, ended)] = [(ms, o) for ms, o in run.observations if o.phase is ZonePhase.ENDED]
     assert ended.reason == "presence in zone 'door' ended: left the zone"
@@ -152,7 +164,8 @@ def test_a_track_seen_outside_only_briefly_is_not_a_confirmed_entry(tmp_path: Pa
     """Measured outside the zone for less than the gap tolerance before its first detection in it: the entry is
     stated as it was measured, and it does not separate this presence from an earlier one."""
     scene = (Scene("brief").see(1, INSIDE, 0, 3000)                # an earlier presence, its track lost
-             .see(2, JUST_OUTSIDE, 4500, 4800).see(2, INSIDE, 4800, 8000))  # 0.3 s outside, then in
+             # first seen 0.07 of the picture outside the zone, walking in: clear of it for 0.2 s, then in
+             .path(*walk(2, [(4488, 0.53), (5368, 0.75), (8000, 0.75)]), **PERSON))
     case = run_scene(scene, tmp_path, end_ms=8000).entries()
     assert [entry["began"] for entry in case["shown_all"]] == [zone_rules.FIRST_SEEN_INSIDE,
                                                               zone_rules.BRIEFLY_OUTSIDE]
@@ -202,3 +215,121 @@ def test_no_case_with_unbroken_coverage_still_names_the_blind_spots(tmp_path: Pa
 
 def test_the_zone_under_test_is_the_harness_zone() -> None:
     assert door()["polygon"] == DOOR
+
+
+# ------------------------------------------------- findings 1 and 2 of the independent review of 17 December 2026
+#
+# The lower bound of a case's visits must never exceed the truth. "Outside" by any distance, on any detection, was
+# taken for a departure and an entry: a foot point that sits a pixel over the zone's edge, two tracks that exchange
+# their boxes, and one detection outside after a gap each made "2 separate visits" of one person's stay. And a
+# departure measured through the whole tolerance was dropped when the one frame that ends the presence had no
+# detection. Scenes are scripted walks and stands (boxes that overlap from frame to frame, as a person's do).
+
+EDGE_ZONE = [[0.6, 0.6], [1.0, 0.6], [1.0, 0.9], [0.6, 0.9]]  # the doorway with its lower edge at y = 0.9 (432 of 480 px)
+A_PIXEL_INSIDE, A_PIXEL_OUTSIDE = 431 / 480, 433 / 480  # a foot point one pixel above and one below that edge
+
+
+def causes(run) -> list[str | None]:
+    return [zone_rules.end_cause(o.reason) for _, o in run.observations if o.phase is ZonePhase.ENDED]
+
+
+def test_a_foot_point_a_pixel_over_the_zones_edge_and_back_is_two_presences_and_one_visit_at_least(tmp_path: Path) -> None:
+    """One person stands on the zone's lower edge: a pixel inside it for 1.2 s, a pixel outside for 1.2 s, a pixel
+    inside again for 1.2 s, then a pixel outside for 2.5 s. Nobody left and nobody entered: two presences are
+    recorded, as before, and the record must not say that they are two visits."""
+    scene = (Scene("on-the-edge").stand(1, 0.8, A_PIXEL_INSIDE, 0, 1200).stand(1, 0.8, A_PIXEL_OUTSIDE, 1200, 2400)
+             .stand(1, 0.8, A_PIXEL_INSIDE, 2400, 3600).stand(1, 0.8, A_PIXEL_OUTSIDE, 3600, 6100))
+    run = run_scene(scene, tmp_path, end_ms=6100, zones=[door(polygon=EDGE_ZONE)])
+    # the raw record is what it was: two presences, each entered after the zone's second and ended, one case, one alert
+    assert [o.phase for _, o in run.observations] == [ZonePhase.ENTERED, ZonePhase.ENDED] * 2
+    assert len({o.episode_id for _, o in run.observations}) == 2 and run.alerts == 1 and len(run.cases) == 1
+    assert [o.duration_ms for _, o in run.observations] == [1056, 1122, 1056, 1122]  # frames at 66 ms; the dwell as before
+    case = run.entries()
+    assert case["presences"] == 2
+    assert case["visits"]["at_least"] == 1, case["visits"]  # never 2: nothing was measured clear of the zone's edge
+    assert case["seen_entering"] == 0 and case["seen_leaving"] == 0
+    assert zone_rules.OUTSIDE not in causes(run)  # neither end is "left the zone"
+
+
+def test_two_tracks_that_exchange_their_boxes_are_two_presences_and_one_visit_at_least(tmp_path: Path) -> None:
+    """One person stands in the zone, another has stood across the room for three seconds. On one frame the tracker's
+    two numbers change hands. Nobody moved: the number that is now in the zone did not enter it, and the number that
+    is now across the room did not leave it."""
+    scene = (Scene("exchange").stand(1, 0.8, 0.8, 0, 3036).stand(2, 0.3, 0.8, 0, 3036)
+             .stand(1, 0.3, 0.8, 3036, 8000).stand(2, 0.8, 0.8, 3036, 8000))
+    run = run_scene(scene, tmp_path, end_ms=8000)
+    case = run.entries()
+    assert case["presences"] == 2 and len({o.episode_id for _, o in run.observations}) == 2  # both kept, as recorded
+    assert case["visits"]["at_least"] == 1, case["visits"]
+    assert case["seen_entering"] == 0 and case["seen_leaving"] == 0
+    assert zone_rules.OUTSIDE not in causes(run)
+    assert run.alerts == 1
+
+
+def test_numbers_that_change_hands_for_one_frame_leave_one_presence_and_a_later_walk_out_is_still_an_exit(tmp_path: Path) -> None:
+    """The control: the exchange lasts one frame. The presence goes on as before (a detection outside the zone for
+    less than the tolerance never ended one), and when the person then walks out in view, that is a departure."""
+    scene = (Scene("one-frame").stand(1, 0.8, 0.8, 0, 3036).stand(2, 0.3, 0.6, 0, 3036)
+             .stand(1, 0.3, 0.6, 3036, 3102).stand(2, 0.8, 0.8, 3036, 3102)
+             .path(1, [(3102, 0.8, 0.8), (5000, 0.8, 0.8), (7000, 0.3, 0.8), (9500, 0.3, 0.8)])
+             .stand(2, 0.3, 0.6, 3102, 9500))
+    run = run_scene(scene, tmp_path, end_ms=9500)
+    case = run.entries()
+    assert case["presences"] == 1 and case["visits"]["at_least"] == 1
+    assert causes(run) == [zone_rules.OUTSIDE] and case["seen_leaving"] == 1
+
+
+HALF_SECOND = {"gap_tolerance_s": 0.5}  # shorter than the track expiry (1 s), as the zone tests use it
+
+
+def test_one_detection_outside_the_zone_after_a_gap_longer_than_the_tolerance_proves_no_departure(tmp_path: Path) -> None:
+    """Two seconds in the zone; no frame for 0.7 s; the first frame after it has the track outside the zone, once;
+    then it is in the zone again for two seconds. One detection after a gap longer than the tolerance measured no
+    departure: the two presences may be one visit."""
+    scene = (Scene("gap-then-out").stand(1, 0.63, 0.8, 0, 2000, width=0.2).stall(2000, 2700)
+             .stand(1, 0.57, 0.8, 2700, 2772, width=0.2).stand(1, 0.63, 0.8, 2772, 4800, width=0.2))
+    run = run_scene(scene, tmp_path, end_ms=4800, zones=[door(**HALF_SECOND)])
+    case = run.entries()
+    assert case["presences"] == 2
+    assert causes(run)[0] != zone_rules.OUTSIDE, run.observations[1][1].reason
+    assert case["shown_all"][0]["state"] == entries.DEPARTURE_UNKNOWN
+    assert case["visits"]["at_least"] == 1, case["visits"]
+
+
+def test_a_departure_measured_through_the_tolerance_is_kept_when_the_frame_that_ends_it_has_no_detection(tmp_path: Path) -> None:
+    """Two seconds in the zone; then the track is detected outside it, clear of its edge, on seven frames in a row;
+    the eighth frame, on which the tolerance runs out, has no detection of it (the tracker predicts); then it is
+    detected outside again. The departure was measured, and one missing detection does not undo it."""
+    scene = (Scene("measured-out").stand(1, 0.63, 0.8, 0, 2000, width=0.2).stand(1, 0.57, 0.8, 2000, 2500, width=0.2)
+             .stand(1, 0.57, 0.8, 2560, 5000, width=0.2))
+    run = run_scene(scene, tmp_path, end_ms=5000, zones=[door(**HALF_SECOND)])
+    [(ended_ms, ended)] = [(ms, o) for ms, o in run.observations if o.phase is ZonePhase.ENDED]
+    assert ended_ms == 2508  # on the frame without a detection, as before
+    assert ended.reason == "presence in zone 'door' ended: left the zone", ended.reason
+    case = run.entries()
+    assert case["shown_all"][0]["state"] == entries.LEFT and case["seen_leaving"] == 1 and case["review"] is None
+
+
+def test_predictions_alone_never_make_an_exit(tmp_path: Path) -> None:
+    """The controls: a track that is in the zone and then only predicted was not measured anywhere, and one detection
+    clear of the zone followed by predictions measured no departure."""
+    only_predicted = Scene("predicted").stand(1, 0.63, 0.8, 0, 2000, width=0.2).stand(2, 0.2, 0.5, 0, 5000)
+    run = run_scene(only_predicted, tmp_path / "a", end_ms=5000, zones=[door(**HALF_SECOND)])
+    assert causes(run) == [zone_rules.UNDETECTED]
+    once = (Scene("once").stand(1, 0.63, 0.8, 0, 2000, width=0.2).stand(1, 0.57, 0.8, 2000, 2060, width=0.2)
+            .stand(2, 0.2, 0.5, 0, 5000))
+    run = run_scene(once, tmp_path / "b", end_ms=5000, zones=[door(**HALF_SECOND)])
+    assert causes(run) == [zone_rules.OUT_UNSEEN]
+    assert run.entries()["seen_leaving"] == 0
+
+
+def test_a_walk_in_a_walk_out_and_a_walk_in_again_are_two_visits(tmp_path: Path) -> None:
+    """The control for genuine movement: a person walks in, walks out in view and stays in view, and walks in again.
+    Two presences, each seen entering, the first seen leaving: two visits at least."""
+    scene = Scene("walks").path(1, [(0, 0.3, 0.8), (2000, 0.8, 0.8), (5000, 0.8, 0.8), (7000, 0.3, 0.8),
+                                    (10000, 0.3, 0.8), (12000, 0.8, 0.8), (15000, 0.8, 0.8)])
+    run = run_scene(scene, tmp_path, end_ms=15000)
+    case = run.entries()
+    assert case["presences"] == 2 and case["visits"]["at_least"] == 2
+    assert case["seen_entering"] == 2 and case["seen_leaving"] == 1
+    assert [entry["began"] for entry in case["shown_all"]] == [zone_rules.SEEN_ENTERING] * 2

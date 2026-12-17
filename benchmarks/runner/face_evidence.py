@@ -337,11 +337,14 @@ ZONE_DECISIONS = vocab(  # rules.zones.DECISIONS: what a zone rule did with a tr
 # Beta.2 incident analytics: a zone rule's case as the status page states it (incidents.entries: STATES, CAUSES)
 ENTRY_STATES = vocab("left", "present", "no_end_yet", "schedule_ended", "departure_unknown")
 ENTRY_CAUSES = vocab("video_lost", "reconnected", "track_lost", "not_detected", "track_unconfirmed", "record_ends",
-                     "end_not_recorded", "end_unreadable", "left_unconfirmed")
+                     "end_not_recorded", "end_unreadable", "left_unconfirmed", "left_briefly", "edge_only",
+                     "left_broken")
+# why a track was not followed from one detection to the next (rules.zones.LAPSES; the review of 17 December 2026)
+ENTRY_LAPSES = vocab("gap", "jump", "overlap", "tentative")
 # Beta.2 doorway batch: how a presence began (rules.zones.BEGINS) and, when the video had only just begun to be
 # watched, which beginning (rules.zones.COVERAGE_*): fixed labels and numbers, never a reason text
-ENTRY_BEGINS = vocab("seen_entering", "briefly_outside", "first_seen_inside", "after_gap", "schedule_began",
-                     "line_in")
+ENTRY_BEGINS = vocab("seen_entering", "briefly_outside", "near_edge", "not_followed", "first_seen_inside",
+                     "after_gap", "schedule_began", "line_in")
 ENTRY_COVERAGE = vocab("startup", "reconnect", "resumed")
 ZONE_RULES = vocab("restricted", "dwell")  # rules.zones.ZONE_KINDS
 CASE_ENTRIES = {  # incidents.entries.case_entries: counts, times and fixed labels; never a reason text or a track
@@ -350,12 +353,12 @@ CASE_ENTRIES = {  # incidents.entries.case_entries: counts, times and fixed labe
     "shown[].dwell_ms": COUNT, "shown[].unseen_ms": COUNT, "shown[].state": ENTRY_STATES,
     "shown[].cause": maybe(ENTRY_CAUSES),
     "shown[].began": maybe(ENTRY_BEGINS), "shown[].began_ms": COUNT, "shown[].coverage": maybe(ENTRY_COVERAGE),
-    "shown[].line_out": BOOL,
+    "shown[].line_out": BOOL, "shown[].began_lapse": ENTRY_LAPSES, "shown[].lapse": ENTRY_LAPSES,
     # presences are not visits: the range the record supports, and how many were seen entering and leaving
     "presences": INT, "visits.at_least": INT, "visits.at_most": COUNT, "seen_entering": INT, "seen_leaving": INT,
     "began_unrecorded": INT, "coverage_interrupted": INT,
     "review": NULL, "review.question": vocab("departure_unknown"), "review.entries": INT,
-    "review.cause": ENTRY_CAUSES, "review.last_in_zone_utc": maybe(ISO)}
+    "review.cause": ENTRY_CAUSES, "review.lapse": ENTRY_LAPSES, "review.last_in_zone_utc": maybe(ISO)}
 # Beta.2 S11: the detector's health (rules.detector_health.VIEW_STATES, DetectorHealth.view) and a health case's
 # period (incidents.health.STATES, case_health): numbers, times and fixed labels; problem is the tracker's label
 DETECTOR_HEALTH_STATES = vocab("reporting", "failing", "recovering")

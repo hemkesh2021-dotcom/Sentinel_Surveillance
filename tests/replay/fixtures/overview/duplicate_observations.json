@@ -12,9 +12,17 @@
     {"event": "timeline", "name": "duplicate-observations", "description": "Duplicate observations: one 4.5 s entry whose observations the runtime hands over twice each, and all once more at the end (a retry and a restart)"},
     {"at_ms": 0, "event": "connect"},
     {"at_ms": 0, "event": "frame", "repeat": 20, "every_ms": 100, "persons": []},
-    {"at_ms": 2000, "event": "frame", "repeat": 10, "every_ms": 100, "persons": [{"track": 1, "box": [0.3, 0.2, 0.5, 0.9]}]},
-    {"at_ms": 3000, "event": "frame", "repeat": 45, "every_ms": 100, "persons": [{"track": 1, "box": [0.65, 0.2, 0.85, 0.9]}]},
-    {"at_ms": 7500, "event": "frame", "repeat": 25, "every_ms": 100, "persons": [{"track": 1, "box": [0.3, 0.2, 0.5, 0.9]}]},
+    {"at_ms": 2000, "event": "frame", "repeat": 8, "every_ms": 100, "persons": [{"track": 1, "box": [0.3, 0.2, 0.5, 0.9]}]},
+    {"at_ms": 2800, "event": "frame", "repeat": 1, "every_ms": 100, "persons": [{"track": 1, "box": [0.35, 0.2, 0.55, 0.9]}]},
+    {"at_ms": 2900, "event": "frame", "repeat": 1, "every_ms": 100, "persons": [{"track": 1, "box": [0.43, 0.2, 0.63, 0.9]}]},
+    {"at_ms": 3000, "event": "frame", "repeat": 1, "every_ms": 100, "persons": [{"track": 1, "box": [0.51, 0.2, 0.71, 0.9]}]},
+    {"at_ms": 3100, "event": "frame", "repeat": 1, "every_ms": 100, "persons": [{"track": 1, "box": [0.59, 0.2, 0.79, 0.9]}]},
+    {"at_ms": 3200, "event": "frame", "repeat": 41, "every_ms": 100, "persons": [{"track": 1, "box": [0.65, 0.2, 0.85, 0.9]}]},
+    {"at_ms": 7300, "event": "frame", "repeat": 1, "every_ms": 100, "persons": [{"track": 1, "box": [0.59, 0.2, 0.79, 0.9]}]},
+    {"at_ms": 7400, "event": "frame", "repeat": 1, "every_ms": 100, "persons": [{"track": 1, "box": [0.51, 0.2, 0.71, 0.9]}]},
+    {"at_ms": 7500, "event": "frame", "repeat": 1, "every_ms": 100, "persons": [{"track": 1, "box": [0.43, 0.2, 0.63, 0.9]}]},
+    {"at_ms": 7600, "event": "frame", "repeat": 1, "every_ms": 100, "persons": [{"track": 1, "box": [0.35, 0.2, 0.55, 0.9]}]},
+    {"at_ms": 7700, "event": "frame", "repeat": 23, "every_ms": 100, "persons": [{"track": 1, "box": [0.3, 0.2, 0.5, 0.9]}]},
     {"at_ms": 10000, "event": "frame", "repeat": 40, "every_ms": 100, "persons": []}
   ]
 }

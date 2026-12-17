@@ -117,13 +117,17 @@ package itself that changed since revision 9. Everything else under `app/` equal
   `rules/zones.py`, `incidents/entries.py`, `status_page.py` and `demo_runtime.py`, all named above). The alert rule
   is unchanged: a confirmed person measured in a zone for its minimum time is recorded once, with the same IDs.
   What a case says about it changed. It counts **presences** (one track's continuous stay), states how each began
-  and ended only as it was measured, and gives the **separate visits** the presences can be as a range. A departure
-  is "left the zone" only for a track that was still being measured outside the zone when the gap tolerance ran
-  out; one last detection outside before the track was lost is now recorded as "measured outside the zone, then not
-  detected". Beside the incident list, also an empty one, the dashboard says what this run's video covered (section
-  9). Records written by an earlier build are read as before and say "entry not recorded"; that build wrote "left
-  the zone" for any last detection outside the zone, so its "then left" is shown as recorded and does not make two
-  presences two visits.
+  and ended only as it was measured, and gives the **separate visits** the presences can be as a range. An entry
+  or a departure is stated only for a track that was measured **clear of the zone** and followed without a break
+  (section 9 says what both mean; the zone's edge has a margin of one hundredth of the picture, in
+  `rules/zones.py`, and `rules/geometry.py` measures the distance): "left the zone" when that was measured for at
+  least half the gap tolerance after the last detection in the zone, decided from what was measured and not from
+  the one frame that ends the presence. Otherwise the record says what was measured: outside the zone only within
+  its edge margin, only briefly, then not detected, or not followed without a break. Beside the incident list, also
+  an empty one, the dashboard says what this run's video covered (section 9). Records written by an earlier build
+  are read as before; a build that wrote "left the zone" or "seen entering" for any distance outside the zone
+  states no margin in its records, so its "then left" and its "seen entering" are shown as recorded and do not make
+  two presences two visits.
 - Framing guidance (revision 10, beta.2 doorway batch; one new file, `app/src/sentinel/framing.py`, and in
   `zone_overlay.py`, `status_page.py` and `demo_runtime.py`, all named above). The runtime keeps a short trail of
   measured foot points in memory, and the dashboard says under the zones what they show of the framing (section 9).
@@ -286,8 +290,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod4214f2b-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod4214f2b-r10.tar.gz && cd sentinel-personal-beta-949da67-mod4214f2b-r10
+sha256sum -c sentinel-personal-beta-949da67-moddee7b0b-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-moddee7b0b-r10.tar.gz && cd sentinel-personal-beta-949da67-moddee7b0b-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -737,13 +741,22 @@ nothing else on the Jetson until `OBS_exit`.
   **separate visits** they can be (`2 separate visits`, or a range such as `at least 2 and at most 4 separate
   visits (the record cannot tell which)`), and how many were seen entering and seen leaving. Two presences are
   certainly two visits when both tracks were measured in the zone at the same time, when the earlier one was seen
-  leaving before the later one began, or when the later one was seen entering. For the latest three presences it
-  says when each began, what its record says of its end, and how it began: `in zone 3.1 s, then left` (still
-  measured outside the zone when the gap tolerance ran out: the whole stay was measured); `still in the zone at the
+  leaving before the later one began, or when the later one was seen entering. **Outside the zone, for an entry or
+  a departure, means clear of it**: the person's foot point further from its edge than the **edge margin** (one
+  hundredth of the picture: about 5 px of a 480-line picture), on a track that was followed without a break: no
+  gap longer than the gap tolerance, no jump of its box from one frame to the next, and no other person's box over
+  it. A person who stands on the zone's edge, with a foot point over the edge by less than the margin, has
+  neither left nor entered, however long it lasts; a box that jumps across the picture, and two people whose boxes
+  overlap, prove neither. For the latest three presences it
+  says when each began, what its record says of its end, and how it began: `in zone 3.1 s, then left` (measured
+  clear of the zone for at least half the gap tolerance after the last detection in it: the whole stay was
+  measured, and a frame without a detection at the end does not undo it); `still in the zone at the
   last report, 12.4 s so far`; or `in zone at least 2.9 s; departure not observed: video was lost` (also: the track
   was lost, the stream reconnected, the person was no longer detected, last measured outside the zone and then no
-  longer detected, or the record ends); then `seen entering` (measured outside the zone for at least the gap
-  tolerance before), `entry not confirmed: measured outside the zone for only 0.3 s before`, or `entry not
+  longer detected, measured outside the zone only within its edge margin, outside its edge margin only briefly, not
+  followed without a break, or the record ends); then `seen entering` (measured clear of the zone for at least the
+  gap tolerance before), `entry not confirmed: measured outside the zone for only 0.3 s before` (or only within
+  its edge margin, or not followed into the zone without a break), or `entry not
   observed: first seen in the zone` (with `after video started`, `after the stream reconnected` or `after video
   resumed` when that was just before: the person may have been there already). A time given as "at least" is what was measured, not the length of the visit. The case's own page lists every presence this way, above the stored
   rule observations, which are unchanged. **Needs review** appears only on a case that nobody has acknowledged and
@@ -760,10 +773,11 @@ nothing else on the Jetson until `OBS_exit`.
   frame in between, without a jump or another person's box over theirs, and whose path went through the line
   itself. A person who stands on the line, walks past its end, or is lost by the tracker while crossing is counted
   as a change of side that was **not confirmed**, with why. A confirmed inward crossing is how a stay began (`seen
-  entering: crossed the line inward`) for a person who came into the zone from outside it, a confirmed outward one
-  how it ended (`then left across the line`) for a person who was then measured outside the zone and not in it
+  entering: crossed the line inward`) for a person who came into the zone from clear of it, a confirmed outward one
+  how it ended (`then left across the line`) for a person who was then measured clear of the zone and not in it
   again, and both count for the case's separate visits. Draw the line on the zone's edge across the way in: a line
-  through the middle of a zone still counts its crossings, and says nothing of entering or leaving the zone. The zone's row says how many crossings each way were confirmed in this
+  through the middle of a zone still counts its crossings as crossings, and says nothing of entering or leaving the
+  zone, also for a person first seen a pixel outside it. The zone's row says how many crossings each way were confirmed in this
   run, and how many changes of side were not. A reconnect, a new launch and a person already inside when the video
   starts cross nothing. An earlier revision of this package refuses a saved zones file that holds a line: remove
   the line before going back to one. Without a line a zone is exactly what it was.

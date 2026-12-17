@@ -29,35 +29,64 @@ reported a disconnect). ``presences`` lists the presences that have entered and
 not ended, as the rule holds them now, for a reader that must tell "still in
 the zone" from "its end was never recorded".
 
-**How a presence began, and when an exit counts as seen (beta.2 doorway batch).** A presence is a presence however
-it began: the alert rule above is unchanged. What the record may say *about* it is narrower. Its ENTERED
-observation's reason ends with a fixed clause that ``begin_facts`` reads back: the track was "seen entering" only
-when it had been measured outside the zone, on confirmed detections no further apart than ``gap_tolerance``, for at
-least ``gap_tolerance`` before its first detection in it. Measured outside for less than that, it was outside "only
-briefly" (a new track's first, jittered detections look the same). A track whose first confirmed detection was
-already in the zone was "first seen in the zone", with how long after the video started, reconnected or resumed when
-that was within ``gap_tolerance`` (the person may have been there before the camera could show it); the same track
-found in the zone again after longer than ``gap_tolerance`` without a detection was not observed in between; and a
-track in the zone when its schedule began entered nothing then. None of these invents an entry. Likewise an exit:
-"left the zone" is written only for a track that was still being measured outside the zone when the tolerance ran
-out: detected there on the very step that ends its presence, however far apart the frames were. A track whose latest
-detection was outside the zone and that was then no longer detected ended "measured outside the zone, then not
-detected": one flickered box before a lost track is not a departure.
-The rule keeps, per current track, the time and kind of its latest decided
-detection and the start of its unbroken stretch outside the zone; nothing else, and nothing of an expired track.
+**How a presence began, and when an entry or an exit counts as seen (beta.2 doorway batch; made stricter after the
+independent review of 17 December 2026).** A presence is a presence however it began: the alert rule above is
+unchanged, and so are its observations' IDs, times and dwell. What the record may say *about* it is narrower, because
+a case's fewest visits are counted from it (``incidents.entries``): an entry or an exit that was not measured must
+never separate two presences.
+
+- *Clear of the zone.* The polygon's edge is not a measurement to a pixel: a foot point jitters by a few pixels on a
+  person who stands still. A detection counts as outside the zone *for these statements* only when its tested point
+  is outside the polygon and further than ``EDGE_MARGIN`` from its nearest edge. A point outside the polygon within
+  the margin is neither in the zone (the alert rule's test is the polygon, as before) nor evidence that anyone left
+  or came.
+- *Followed without a break.* A track number is the tracker's, not evidence that the box still covers the same
+  person. From one decided detection to the next the track was followed only if they are no further apart than
+  ``gap_tolerance``, their boxes overlap by at least the identity rule's ``min_step_iou`` (else the box jumped), and
+  no other confirmed person's box, detected on the same frame, overlaps the new one by ``overlap_iou`` or more (else
+  whose box is whose is not certain); a tentative detection breaks it too. The values are
+  ``identity.continuity.ContinuityPolicy``'s own, as the threshold line uses them. A frame without a detection (a
+  prediction) breaks nothing by itself, and measures nothing.
+- *Seen entering:* before its first detection in the zone the track was measured clear of the zone from a first to
+  a latest detection at least ``gap_tolerance`` apart, outside the polygon on every detection in between, and
+  followed without a break from the first of them into the zone. Shorter than that, it was clear of the zone "only
+  briefly" (a new track's first detections look the same); never clear, it was outside "only within the edge
+  margin"; with a break, it was "not followed into the zone". A track whose first confirmed detection was already
+  in the zone was "first seen in the zone", with how long after the video started, reconnected or resumed when that
+  was within ``gap_tolerance``; the same track found in the zone again after longer than ``gap_tolerance`` without
+  a detection was not observed in between; and a track in the zone when its schedule began entered nothing then.
+  None of these invents an entry.
+- *Left the zone* is decided from what was measured after the presence's last detection in the zone, not from the
+  one step that ends it: followed without a break from that detection, the track was measured clear of the zone
+  from a first to a latest detection at least ``EXIT_SHARE`` of ``gap_tolerance`` apart, and outside the polygon in
+  between. Once that is measured it stands, whatever the frame that ends the presence holds: a frame without a
+  detection there, or a lost track, does not undo a departure that was measured, and a prediction never makes one.
+  (An entry's stretch must span the whole tolerance. An exit's cannot: the ENDED observation is written when the
+  tolerance runs out, as before, and by then the track has also had to get clear of the margin.) Otherwise the end
+  says what was measured: outside the zone "only within its edge margin"; outside its margin "only briefly";
+  outside, "then not detected"; or outside but "not followed without a break", with which break.
+
+Every ENTERED reason of this build ends with the margin it was decided under ("; edge margin 0.01"), so that a
+reader can tell these statements from an earlier build's, which wrote "left the zone" and "seen entering" for any
+distance outside the polygon (``BeginFacts.margin``). The rule keeps, per current track, its latest decided
+detection (time, kind and box), the stretch it was last measured clear of the zone in, and whether that stretch
+is still connected to it without a break; nothing else, and nothing of an expired track.
 
 **A threshold line (beta.2 doorway batch; optional, ``rules.line``).** A zone may have a finite line across the way
 in, with one side named inside. It changes nothing above: no alert, no presence and no ID comes from it. A crossing
 is confirmed only for a track measured without a break on both sides of the line's dead band whose path went
 through the segment. The line is where the operator drew it, on the polygon's edge or not, so a crossing is tied to
-the polygon before it says anything of a presence. A confirmed inward crossing shortly before a presence's first
-detection in the zone, or before the presence qualifies, is how that presence began ("crossed the line inward in
-view") only when its track came into the polygon from a detection outside it; a track first seen in the polygon
-that crosses a line drawn through it was not seen entering the zone. A confirmed outward crossing during a presence
-is written into its ENDED observation's reason, before " ended: " (``line_exit`` reads it back), only when the track
-was afterwards measured outside the polygon and neither in the polygon nor on the line's inside again: then the
-person was seen leaving, however the track ended. The rule counts confirmed crossings each way and changes of side
-that were not confirmed, by reason (``line_view``).
+the polygon before it says anything of a presence: a crossing of the line is a crossing of the line, counted as
+one, and nothing more unless the polygon's own measurement says that the zone was entered or left. A confirmed
+inward crossing shortly before a presence's first detection in the zone, or before the presence qualifies, is how
+that presence began ("crossed the line inward in view") only when its track came into the polygon from a detection
+clear of the zone (outside it by more than ``EDGE_MARGIN``), followed without a break; a track first seen in the
+polygon, or a pixel outside it, that crosses a line drawn through it was not seen entering the zone. A confirmed
+outward crossing during a presence is written into its ENDED observation's reason, before " ended: " (``line_exit``
+reads it back), only when the track, followed without a break, was afterwards measured clear of the zone and
+neither in the polygon nor on the line's inside again: then the person was seen leaving, however the track ended.
+The rule counts confirmed crossings each way and changes of side that were not confirmed, by reason
+(``line_view``).
 
 Durations come from source ingest times on the monotonic clock, so they do not
 move with wall-clock steps: the runtime (``EdgeCore``) passes the ingest time of
@@ -104,13 +133,25 @@ from ..contracts import (
     TrackStatus,
     UtcDatetime,
 )
+from ..identity.continuity import ContinuityPolicy, iou
 from ..media.clock import MonoInstant
-from .geometry import Point, anchor_point, contains
+from .geometry import Point, anchor_point, contains, edge_distance
 from .line import CROSSED_IN, CROSSED_OUT, SIDE_IN, Line, LineWatch
 from .scene_hazard import Severity
 
 NS_PER_MS = 1_000_000
 ZONE_KINDS = {"restricted": "zone.restricted_entry", "dwell": "zone.dwell"}
+# How far outside the polygon a tested point must lie to count as clear of the zone, for what a record says of an
+# entry or an exit (never for the alert rule, whose test is the polygon): a fraction of the picture, the distance to
+# the polygon's nearest edge. A PROPOSED starting value, not tuned on a device: one hundredth, the threshold line's
+# default dead band (``config.LineConfig``) and the framing guidance's "at the edge" (``framing.EDGE_FRACTION``),
+# which is about 5 px of a 480-line picture: the owner trial of 16 December had 34 of 35 foot points within 5 px of
+# the picture's bottom edge, and in its synthetic equivalent 31 of 35 change sides when a zone's edge moves by 4 px.
+EDGE_MARGIN = 0.01
+# The share of the gap tolerance that a track's detections clear of the zone must span, after its presence's last
+# detection in it, for "left the zone" (see the module's notes; PROPOSED). The whole tolerance cannot be asked: the
+# presence ends when the tolerance runs out, and the track first has to get clear of the margin.
+EXIT_SHARE = 0.5
 
 
 class ZonePhase(str, Enum):
@@ -165,27 +206,42 @@ _GONE = {"no fresh video (stall, outage or disconnect)": NO_VIDEO, "stream recon
 # track was still current (predicted), so nothing was measured outside the zone. Not a departure.
 UNDETECTED = "undetected"
 _UNDETECTED = "not detected for longer than the gap tolerance"
-# A presence that ended after the gap tolerance with its track's latest detection outside the zone, but not measured
-# there any more when the tolerance ran out (beta.2 doorway batch): one or a few detections outside, then nothing. Not
-# a departure either: a box that flickers over the zone's edge before its track is lost looks exactly like this.
-OUT_UNSEEN = "out_unseen"
+# A presence that ended after the gap tolerance with its track's latest detection outside the polygon, but without
+# a measured departure (see the module's notes): nothing here is "left the zone", and none separates two presences.
+# OUT_UNSEEN: measured clear of the zone on too short a stretch, and no longer detected when the tolerance ran out (a
+# box that flickers out before its track is lost). OUT_BRIEF: likewise too short, and still detected. OUT_EDGE: outside
+# the polygon only within its edge margin (a person standing on the edge). OUT_BROKEN: outside, but the track was not
+# followed without a break since its last detection in the zone (``end_lapse`` says which break).
+OUT_UNSEEN, OUT_BRIEF, OUT_EDGE, OUT_BROKEN = "out_unseen", "out_brief", "out_edge", "out_broken"
 _OUT_UNSEEN = "measured outside the zone, then not detected"
-# How a presence that had entered ended, by the text its ENDED observation's reason ends with (end_cause): OUTSIDE (it
-# was measured outside the zone until the tolerance ran out: it left), NOT_CONFIRMED, OUTSIDE_SCHEDULE, UNDETECTED,
-# OUT_UNSEEN, NO_VIDEO, NEW_EPOCH, EXPIRED, STALLED.
-END_CAUSES = {**_NOT_IN_ZONE, **_GONE, _UNDETECTED: UNDETECTED, _OUT_UNSEEN: OUT_UNSEEN}
+_OUT_BRIEF = "measured outside the zone's edge margin only briefly"
+_OUT_EDGE = "measured outside the zone only within its edge margin"
+# Why a track was not followed from one decided detection to the next (see the module's notes), and the words for it.
+JUMP, OVERLAP, TENTATIVE = "jump", "overlap", "tentative"
+LAPSES = (GAP, JUMP, OVERLAP, TENTATIVE)
+_LAPSE_WORDS = {GAP: "a detection gap", JUMP: "the box jumped", OVERLAP: "another person's box overlapped it",
+                TENTATIVE: "a tentative detection"}
+_OUT_BROKEN = {lapse: f"measured outside the zone, not followed without a break ({words})"
+               for lapse, words in _LAPSE_WORDS.items()}
+# How a presence that had entered ended, by the text its ENDED observation's reason ends with (end_cause): OUTSIDE (a
+# departure was measured: it left), NOT_CONFIRMED, OUTSIDE_SCHEDULE, UNDETECTED, OUT_UNSEEN, OUT_BRIEF, OUT_EDGE,
+# OUT_BROKEN, NO_VIDEO, NEW_EPOCH, EXPIRED, STALLED.
+END_CAUSES = {**_NOT_IN_ZONE, **_GONE, _UNDETECTED: UNDETECTED, _OUT_UNSEEN: OUT_UNSEEN, _OUT_BRIEF: OUT_BRIEF,
+              _OUT_EDGE: OUT_EDGE, **{text: OUT_BROKEN for text in _OUT_BROKEN.values()}}
 _ENDED = " ended: "
 
 # How a presence began (beta.2 doorway batch; see the module's notes), as its ENTERED observation's reason says after
 # "; began: " and ``begin_facts`` reads back. Only SEEN_ENTERING is a measured entry.
-SEEN_ENTERING = "seen_entering"  # measured outside the zone for at least the gap tolerance, then in it, without a break
-BRIEFLY_OUTSIDE = "briefly_outside"  # measured outside the zone before, for less than the gap tolerance
+SEEN_ENTERING = "seen_entering"  # measured clear of the zone for at least the gap tolerance, then in it, without a break
+BRIEFLY_OUTSIDE = "briefly_outside"  # measured clear of the zone before, for less than the gap tolerance
+NEAR_EDGE = "near_edge"  # measured outside the polygon before, only within its edge margin
+NOT_FOLLOWED = "not_followed"  # measured outside the zone before, not followed into it without a break (``lapse``)
 FIRST_SEEN_INSIDE = "first_seen_inside"  # the track's first confirmed detection was in the zone
 AFTER_GAP = "after_gap"  # the same track, in the zone again after longer than the gap tolerance without a detection
 SCHEDULE_BEGAN = "schedule_began"  # already in the zone when its schedule began
-LINE_IN = "line_in"  # crossed the zone's threshold line inward, confirmed (rules.line): a measured entry
-BEGINS = (SEEN_ENTERING, BRIEFLY_OUTSIDE, FIRST_SEEN_INSIDE, AFTER_GAP, SCHEDULE_BEGAN, LINE_IN)
-ENTRIES_SEEN = (SEEN_ENTERING, LINE_IN)  # the beginnings that are a measured entry
+LINE_IN = "line_in"  # crossed the zone's threshold line inward, confirmed (rules.line), coming from clear of the zone
+BEGINS = (SEEN_ENTERING, BRIEFLY_OUTSIDE, NEAR_EDGE, NOT_FOLLOWED, FIRST_SEEN_INSIDE, AFTER_GAP, SCHEDULE_BEGAN, LINE_IN)
+ENTRIES_SEEN = (SEEN_ENTERING, LINE_IN)  # the beginnings that are a measured entry (for a record that states its margin)
 _LINE_IN = "crossed the line inward in view"
 _LINE_OUT = " (crossed the line outward in view)"  # in an ENDED observation's reason, before " ended: "
 # For FIRST_SEEN_INSIDE: the video had only just begun to be watched when the track was first detected (within the
@@ -194,8 +250,19 @@ COVERAGE_STARTUP, COVERAGE_RECONNECT, COVERAGE_RESUMED = "startup", "reconnect",
 _COVERAGE_WORDS = {COVERAGE_STARTUP: "video started", COVERAGE_RECONNECT: "the stream reconnected",
                    COVERAGE_RESUMED: "video resumed"}
 _BEGAN = "; began: "
+_MARGIN = "; edge margin "  # after the clause: the margin this build decided it under (BeginFacts.margin)
+_MARGIN_STATED = re.compile(r"(.*); edge margin (\d\.\d+)", re.DOTALL)
 _SECONDS = r"(\d+(?:\.\d)?) s"
+_LAPSE = "(" + "|".join(re.escape(words) for words in _LAPSE_WORDS.values()) + ")"
 _BEGAN_TEXTS = (
+    (SEEN_ENTERING, re.compile(
+        rf"seen entering \(measured outside the zone's edge margin for {_SECONDS} before, without a break\)")),
+    (BRIEFLY_OUTSIDE, re.compile(
+        rf"measured outside the zone's edge margin for only {_SECONDS} before \(entry not confirmed\)")),
+    (NEAR_EDGE, re.compile(r"measured outside the zone before only within its edge margin \(entry not confirmed\)")),
+    (NOT_FOLLOWED, re.compile(
+        rf"measured outside the zone before, not followed into it without a break \({_LAPSE}\) \(entry not confirmed\)")),
+    # as the build before the edge margin wrote them (any distance outside the polygon counted; it states no margin)
     (SEEN_ENTERING, re.compile(rf"seen entering \(measured outside the zone for {_SECONDS} before\)")),
     (BRIEFLY_OUTSIDE, re.compile(rf"measured outside the zone for only {_SECONDS} before \(entry not confirmed\)")),
     (AFTER_GAP, re.compile(rf"detected in the zone again after {_SECONDS} without a detection \(no entry observed\)")),
@@ -210,13 +277,18 @@ _BEGAN_TEXTS = (
 @dataclass(frozen=True)
 class BeginFacts:
     """How a presence began, read back from its ENTERED observation's reason (``begin_facts``): a BEGINS label; for
-    SEEN_ENTERING and BRIEFLY_OUTSIDE how long the track had been measured outside the zone, for AFTER_GAP how long it
-    had not been detected (``ms``); for FIRST_SEEN_INSIDE soon after the video began to be watched, which beginning
-    (``coverage``) and how long after it (``ms``)."""
+    SEEN_ENTERING and BRIEFLY_OUTSIDE how long the track had been measured clear of the zone, for AFTER_GAP how long
+    it had not been detected (``ms``); for FIRST_SEEN_INSIDE soon after the video began to be watched, which beginning
+    (``coverage``) and how long after it (``ms``); for NOT_FOLLOWED which break (``lapse``, one of LAPSES).
+    ``margin``: the edge margin the observation says it was decided under; None for an observation of a build before
+    the margin, whose "seen entering" and whose presence's "left the zone" were written for any distance outside the
+    polygon and so prove no entry and no departure."""
 
     label: str
     ms: int | None = None
     coverage: str | None = None
+    margin: float | None = None
+    lapse: str | None = None
 
 
 def line_exit(reason: str) -> bool:
@@ -233,15 +305,22 @@ def begin_facts(reason: str) -> BeginFacts | None:
     _, found, said = reason.rpartition(_BEGAN)
     if not found:
         return None
+    margin = None
+    stated = _MARGIN_STATED.fullmatch(said)
+    if stated is not None:
+        said, margin = stated[1], float(stated[2]) or None  # (a reason cut off inside the number states none)
     for label, pattern in _BEGAN_TEXTS:
         match = pattern.fullmatch(said)
         if match is None:
             continue
+        if label == NOT_FOLLOWED:
+            lapse = next(kind for kind, words in _LAPSE_WORDS.items() if words == match[1])
+            return BeginFacts(label, margin=margin, lapse=lapse)
         ms = None if not match.groups() or match[1] is None else round(float(match[1]) * 1000)
         coverage = None
         if label == FIRST_SEEN_INSIDE and match[2] is not None:
             coverage = next(kind for kind, words in _COVERAGE_WORDS.items() if words == match[2])
-        return BeginFacts(label, ms, coverage)
+        return BeginFacts(label, ms, coverage, margin)
     return None
 
 
@@ -250,6 +329,12 @@ def end_cause(reason: str) -> str | None:
     build does not write (another build's, or not an ENDED reason)."""
     _, found, why = reason.rpartition(_ENDED)
     return END_CAUSES.get(why) if found else None
+
+
+def end_lapse(reason: str) -> str | None:
+    """For an ENDED reason whose cause is OUT_BROKEN: which break (one of LAPSES); None for every other reason."""
+    _, found, why = reason.rpartition(_ENDED)
+    return next((lapse for lapse, text in _OUT_BROKEN.items() if found and text == why), None)
 
 
 @dataclass(frozen=True)
@@ -298,12 +383,19 @@ class _Episode:
     # latest one in the zone (it is in the zone, or only predicted: nothing was measured outside it).
     out_reason: str | None = None
     out_last_ns: int | None = None  # when that latest detection was (with out_reason)
-    out_step: int = -1  # the rule's step on which that detection was decided (with out_reason)
+    # Since its latest detection in the zone (see the module's notes): why its track was not followed without a break
+    # (one of LAPSES; None: it was); the first detection clear of the zone while it was; and whether its detections
+    # clear of the zone have spanned EXIT_SHARE of the gap tolerance: a departure was measured, and stands.
+    out_lapse: str | None = None
+    out_clear_since_ns: int | None = None
+    left_seen: bool = False
     began: str = ""  # the fixed clause of how it began, for its ENTERED observation's reason
-    from_outside: bool = False  # its track's detection before its first one in the zone was measured outside the polygon
+    # its track came into the polygon from a detection clear of the zone, followed from there without a break
+    from_outside: bool = False
     # its track crossed the threshold line outward, confirmed, then (None: not, or measured on the line's inside since)
     line_out_ns: int | None = None
-    line_left: bool = False  # since that crossing its track was measured outside the polygon, and not in it again
+    # since that crossing its track, followed without a break, was measured clear of the zone, and not in it again
+    line_left: bool = False
 
 
 @dataclass
@@ -311,8 +403,15 @@ class _Before:
     """A current track's latest decided detection, kept for how its next presence begins."""
 
     last_ns: int  # when it was
-    kind: str  # "in", "out" (confirmed, outside the polygon), "unconfirmed" or "unscheduled"
-    out_since_ns: int | None = None  # the start of its unbroken stretch of "out" detections, while kind is "out"
+    kind: str  # "in", "clear" (confirmed, clear of the zone), "edge" (outside the polygon within the margin), "unconfirmed" or "unscheduled"
+    box: NormalizedBox  # its box (the next detection's is compared with it: a jump)
+    # While kind is "clear" or "edge": the first and the latest detection clear of the zone of the stretch outside
+    # the polygon that this detection belongs to, followed without a break up to it (None: none was clear).
+    clear_since_ns: int | None = None
+    clear_last_ns: int | None = None
+    # why what was measured outside the zone before is not connected to this detection (one of LAPSES), until a
+    # detection clear of the zone starts a stretch anew
+    lapse: str | None = None
 
 
 class ZoneRule:
@@ -329,9 +428,8 @@ class ZoneRule:
         self._episodes: dict[TrackKey, _Episode] = {}
         self._seen: dict[TrackKey, int] = {}  # latest processed detection time per current track
         self._before: dict[TrackKey, _Before] = {}  # each current track's latest decided detection (how a presence begins)
-        # The rule's steps, counted: an exit is "seen" only if its track was detected outside the zone on the very
-        # step that ends its presence (still measured there when the tolerance ran out), however far apart frames are.
-        self._step = 0
+        self._policy = ContinuityPolicy()  # when a box jumped, and when two boxes overlap too much to tell them apart
+        self._exit_ns = round(zone.gap_tolerance_ns * EXIT_SHARE)  # what a measured departure's detections must span
         # When the video last began to be watched (the first decision with a live stream after none), and as what.
         self._live: StreamIdentity | None = None  # the stream of the latest decision (None: no live video then)
         self._last_stream: tuple[str, str, str, int] | None = None  # the latest live stream, whatever came since
@@ -371,7 +469,6 @@ class ZoneRule:
         ``trace``: a list to append this step's decisions to (the opt-in diagnostic); None records nothing."""
         out: list[ZoneObservation] = []
         current = {track.key: track for track in tracks}
-        self._step += 1
         self._note_coverage(live, now)
         for key in list(self._episodes):
             if key not in current:
@@ -386,11 +483,11 @@ class ZoneRule:
         if self._line is not None:
             self._line.retain_only(current)
             self._line_in = {key: ns for key, ns in self._line_in.items() if key in current}
-        # the confirmed people really detected on this step: whose box overlaps whose, at the line
-        others = [] if self._line is None else [
-            (key, track.box) for key, track in current.items()
-            if not track.predicted and track.status is TrackStatus.CONFIRMED
-            and track.last_measured_mono_ns > self._seen.get(key, -1)]
+        # the confirmed people really detected on this step: whose box overlaps whose (at the line, and for whether a
+        # track was followed without a break)
+        others = [(key, track.box) for key, track in current.items()
+                  if not track.predicted and track.status is TrackStatus.CONFIRMED
+                  and track.last_measured_mono_ns > self._seen.get(key, -1)]
         new_frame = self._frame_ns is None or now.ns > self._frame_ns
         if live is not None:
             self._frame_ns = now.ns
@@ -406,7 +503,7 @@ class ZoneRule:
         for key, episode in list(self._episodes.items()):
             if now.ns - episode.last.observed_mono_ns > self.zone.gap_tolerance_ns:
                 del self._episodes[key]
-                out += self._ended(episode, self._gap_reason(episode))
+                out += self._ended(episode, self._gap_reason(episode, now.ns))
                 if trace is not None:
                     trace.append(self._stopped(key, episode, GAP, now.ns))
         return out
@@ -424,18 +521,36 @@ class ZoneRule:
                 self._coverage_since_ns, self._coverage_kind = now.ns, kind
         self._live = live
 
-    def _gap_reason(self, episode: _Episode) -> str:
+    def _gap_reason(self, episode: _Episode, now_ns: int) -> str:
         """Why a presence ends after the gap tolerance: nothing was detected of its track since (undetected), or its
-        latest detection did not count as in the zone, and why. "Left the zone" only for a track still measured
-        outside the zone when the tolerance ran out: detected there on the very step that ends its presence. A
-        detection outside on an earlier step, however recent that step, was followed by a step without one."""
+        latest detection did not count as in the zone, and why. "Left the zone" only when a departure was measured
+        since its last detection in the zone (``_measured_out``); otherwise what was measured outside the polygon,
+        and why that is no departure (see the module's notes)."""
+        if episode.left_seen:
+            return "left the zone"  # measured, and it stands whatever the track's latest detection was
         if episode.out_reason is None:
             return _UNDETECTED
         if episode.out_reason != "left the zone":
             return episode.out_reason
-        if episode.out_step != self._step:
-            return _OUT_UNSEEN
-        return episode.out_reason
+        if episode.out_lapse is not None:
+            return _OUT_BROKEN[episode.out_lapse]
+        if episode.out_clear_since_ns is None:
+            return _OUT_EDGE
+        # clear of the zone, on too short a stretch: still detected there now, or no longer detected
+        return _OUT_BRIEF if episode.out_last_ns is not None and episode.out_last_ns >= now_ns else _OUT_UNSEEN
+
+    def _step_break(self, before: _Before | None, track: TrackObservation,
+                    beside: Sequence[NormalizedBox]) -> str | None:
+        """Why this decided detection does not continue the track's one before it without a break (one of LAPSES);
+        None when it does, or when it is the track's first and no other person's box overlaps it."""
+        if before is not None:
+            if track.observed_mono_ns - before.last_ns > self.zone.gap_tolerance_ns:
+                return GAP
+            if iou(before.box, track.box) < self._policy.min_step_iou:
+                return JUMP
+        if any(iou(track.box, other) >= self._policy.overlap_iou for other in beside):
+            return OVERLAP
+        return None
 
     def _detection(
         self, key: TrackKey, track: TrackObservation, trace: list[ZoneDecision] | None = None,
@@ -447,43 +562,43 @@ class ZoneRule:
         episode = self._episodes.get(key)
         before = self._before.get(key)
         at = track.observed_mono_ns
+        beside = [box for other, box in others if other != key]
         if self._line is not None:
-            self._at_the_line(key, track, anchor, why_out, episode, [box for other, box in others if other != key])
+            self._at_the_line(key, track, anchor, why_out, episode, beside)
+        step = self._step_break(before, track, beside)
         if why_out is not None:
+            # clear of the zone: outside the polygon by more than the edge margin (only that is evidence of an exit
+            # or, later, of an entry; the alert rule's own test stays the polygon)
+            clear = why_out == "left the zone" and edge_distance(self._polygon, anchor) > EDGE_MARGIN
             if episode is not None:
-                episode.out_reason, episode.out_last_ns, episode.out_step = why_out, at, self._step
-                if why_out == "left the zone" and episode.line_out_ns is not None:
-                    episode.line_left = True  # measured outside the polygon after crossing the line outward
-            kind = {"left the zone": "out", "track not confirmed": "unconfirmed"}.get(why_out, "unscheduled")
-            since = None
-            if kind == "out":  # the stretch outside goes on only from an "out" detection within the gap tolerance
-                unbroken = (before is not None and before.kind == "out" and before.out_since_ns is not None
-                            and at - before.last_ns <= self.zone.gap_tolerance_ns)
-                since = before.out_since_ns if unbroken else at
-            self._before[key] = _Before(at, kind, since)
+                episode.out_reason, episode.out_last_ns = why_out, at
+                self._measured_out(episode, why_out, clear, step, at)
+            self._before[key] = self._outside(before, why_out, clear, step, track)
             if trace is not None:
                 trace.append(self._decided(key, track, anchor, _NOT_IN_ZONE[why_out], episode))
             return out
         if episode is not None and at - episode.last.observed_mono_ns > self.zone.gap_tolerance_ns:
             del self._episodes[key]
-            out += self._ended(episode, self._gap_reason(episode))
+            out += self._ended(episode, self._gap_reason(episode, at))
             if trace is not None:
                 trace.append(self._stopped(key, episode, GAP, at))
             episode = None
         label = COUNTING
         if episode is None:
             episode = _Episode(episode_id=self._episode_id(track), first=track, last=track,
-                               began=self._began(before, at),
-                               from_outside=(before is not None and before.kind == "out"
-                                             and at - before.last_ns <= self.zone.gap_tolerance_ns))
+                               began=self._began(before, at, step),
+                               from_outside=(before is not None and before.kind in ("clear", "edge")
+                                             and before.clear_since_ns is not None and before.lapse is None
+                                             and step is None))
             self._episodes[key] = episode
             label = STARTED
         elif episode.entered:
             label = INSIDE
-        self._before[key] = _Before(at, "in")
+        self._before[key] = _Before(at, "in", track.box)
         episode.last = track
-        episode.out_reason = episode.out_last_ns = None
-        episode.line_left = False  # in the polygon (again): whatever it crossed, it has not left the zone
+        # in the polygon (again): whatever was measured outside it, and whatever it crossed, it has not left the zone
+        episode.out_reason = episode.out_last_ns = episode.out_lapse = episode.out_clear_since_ns = None
+        episode.left_seen = episode.line_left = False
         if not episode.entered and track.observed_mono_ns - episode.first.observed_mono_ns >= self.zone.min_duration_ns:
             episode.entered = True
             label = ENTERED
@@ -491,13 +606,54 @@ class ZoneRule:
             if (episode.from_outside and crossed is not None
                     and crossed >= episode.first.observed_mono_ns - self.zone.gap_tolerance_ns):
                 # a confirmed crossing of the threshold line, just before or since it began, by a track that came
-                # into the polygon from outside it (a line may run through the polygon: a track first seen in the
-                # polygon that crosses it was not seen entering the zone)
+                # into the polygon from clear of it, followed without a break (a line may run through the polygon: a
+                # track first seen in the polygon, or a pixel outside it, that crosses it was not seen entering)
                 episode.began = _LINE_IN
             out.append(self._observation(episode, ZonePhase.ENTERED, self._entered_reason(episode)))
         if trace is not None:
             trace.append(self._decided(key, track, anchor, label, episode))
         return out
+
+    def _measured_out(self, episode: _Episode, why_out: str, clear: bool, step: str | None, at_ns: int) -> None:
+        """One decided detection of a presence's track that is not in the zone: what it adds to the measurement of a
+        departure (see the module's notes). A break since the presence's last detection in the zone ends the
+        measurement, and what was measured before the break stands."""
+        if why_out == "track not confirmed":
+            episode.out_lapse = episode.out_lapse or TENTATIVE
+            return
+        if why_out != "left the zone":
+            return  # outside its schedule: the rule is not counting
+        if episode.out_lapse is None and step is not None:
+            episode.out_lapse = step
+        if episode.out_lapse is not None or not clear:
+            return
+        if episode.line_out_ns is not None:
+            episode.line_left = True  # clear of the zone after crossing the line outward, followed without a break
+        if episode.out_clear_since_ns is None:
+            episode.out_clear_since_ns = at_ns
+        if at_ns - episode.out_clear_since_ns >= self._exit_ns:
+            episode.left_seen = True
+
+    def _outside(self, before: _Before | None, why_out: str, clear: bool, step: str | None,
+                 track: TrackObservation) -> _Before:
+        """A track's decided detection that is not in the zone, as its latest (``_Before``): the stretch it has been
+        measured clear of the zone in, if it is still connected to this detection without a break."""
+        at = track.observed_mono_ns
+        if why_out == "track not confirmed":
+            return _Before(at, "unconfirmed", track.box, lapse=TENTATIVE)
+        if why_out != "left the zone":
+            return _Before(at, "unscheduled", track.box)
+        since = last = None
+        lapse = step
+        if before is not None and before.kind in ("clear", "edge") and step is None:
+            since, last, lapse = before.clear_since_ns, before.clear_last_ns, before.lapse  # the stretch goes on
+        elif before is not None and before.kind == "unconfirmed" and step is None:
+            lapse = TENTATIVE
+        if clear and step != OVERLAP:
+            if since is None:
+                since, lapse = at, None  # clear of the zone from here on: a break before this detection is behind it
+            last = at
+        return _Before(at, "clear" if clear else "edge", track.box, since, last, lapse)
 
     def _at_the_line(self, key: TrackKey, track: TrackObservation, anchor: Point, why_out: str | None,
                      episode: _Episode | None, others: Sequence[NormalizedBox]) -> None:
@@ -528,10 +684,11 @@ class ZoneRule:
             if episode is not None:
                 episode.line_out_ns = event.at_ns
 
-    def _began(self, before: _Before | None, at_ns: int) -> str:
+    def _began(self, before: _Before | None, at_ns: int, step: str | None = None) -> str:
         """How a presence that starts with a detection at ``at_ns`` began, as the fixed clause its ENTERED
         observation's reason ends with (``begin_facts`` reads it back): from the track's latest decided detection
-        before it (``before``; None: this is its first)."""
+        before it (``before``; None: this is its first) and whether this detection continues that one without a
+        break (``step``: why not)."""
         tolerance = self.zone.gap_tolerance_ns
 
         def seconds(ns: int) -> str:
@@ -539,11 +696,18 @@ class ZoneRule:
 
         if before is not None and at_ns - before.last_ns > tolerance:
             return f"detected in the zone again after {seconds(at_ns - before.last_ns)} without a detection (no entry observed)"
-        if before is not None and before.kind == "out" and before.out_since_ns is not None:
-            outside = before.last_ns - before.out_since_ns
+        if before is not None and before.kind in ("clear", "edge"):
+            lapse = step or before.lapse
+            if lapse is not None:  # what was measured outside the zone is not connected to this detection
+                return (f"measured outside the zone before, not followed into it without a break "
+                        f"({_LAPSE_WORDS[lapse]}) (entry not confirmed)")
+            if before.clear_since_ns is None or before.clear_last_ns is None:
+                return "measured outside the zone before only within its edge margin (entry not confirmed)"
+            outside = before.clear_last_ns - before.clear_since_ns
             if outside >= tolerance:
-                return f"seen entering (measured outside the zone for {seconds(outside)} before)"
-            return f"measured outside the zone for only {seconds(outside)} before (entry not confirmed)"
+                return (f"seen entering (measured outside the zone's edge margin for {seconds(outside)} before, "
+                        "without a break)")
+            return f"measured outside the zone's edge margin for only {seconds(outside)} before (entry not confirmed)"
         if before is not None and before.kind == "unscheduled":
             return "already in the zone when its schedule began (no entry observed)"
         # its first confirmed detection (or its first after a detection in the zone, which cannot be): where the person
@@ -614,8 +778,8 @@ class ZoneRule:
     def _ended(self, episode: _Episode, why: str) -> list[ZoneObservation]:
         if not episode.entered:
             return []  # a presence too short to count leaves no observation
-        # across the line: a confirmed outward crossing after which the track was measured outside the polygon, and
-        # neither in the polygon nor on the line's inside again
+        # across the line: a confirmed outward crossing after which the track, followed without a break, was measured
+        # clear of the zone, and neither in the polygon nor on the line's inside again
         crossed = _LINE_OUT if episode.line_out_ns is not None and episode.line_left else ""
         return [self._observation(episode, ZonePhase.ENDED,
                                   f"presence in zone {self.zone.zone_id!r}{crossed} ended: {why}")]
@@ -627,7 +791,7 @@ class ZoneRule:
         return (
             f"confirmed track {episode.last.track_id} in {what} {self.zone.zone_id!r}{when} "
             f"for {seconds:.1f} s (threshold {self.zone.min_duration_s:g} s); identity not considered"
-            f"{_BEGAN}{episode.began}"
+            f"{_BEGAN}{episode.began}{_MARGIN}{EDGE_MARGIN:g}"
         )
 
     def _episode_id(self, first: TrackObservation) -> str:

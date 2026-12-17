@@ -35,10 +35,15 @@ say about visits is a range, and the case states it (``visits``):
   was not seen leaving, and this one was not seen entering (``rules.zones.SEEN_ENTERING``). Two presences measured
   in the zone at the same time are two visits; a presence that was seen leaving ended its visit; one that was seen
   entering, or crossed the zone's threshold line inward (``rules.zones.ENTRIES_SEEN``), began one; one that crossed
-  it outward and was then measured outside the zone was seen leaving. The fewest chains of presences that may
-  continue one another is the bound (``_fewest_visits``). An earlier build wrote "left the zone" for any track whose
-  latest detection was outside the zone, were it one frame before the track was lost: its presences are shown as
-  recorded, and its "left" does not separate the next presence from this one. A presence the running rule still
+  it outward and was then measured clear of the zone was seen leaving. The fewest chains of presences that may
+  continue one another is the bound (``_fewest_visits``). **Seen, for the bound, is what the rule measured clear of
+  the zone's edge margin on a track it followed without a break** (``rules.zones``, the review of 17 December 2026):
+  a record says so by stating its margin in its ENTERED observation (``BeginFacts.margin``). A presence that ended
+  outside the polygon only within the margin, only briefly, after a gap, a jump of its box or under another
+  person's box was not seen leaving, and the next one may continue it. A build before the margin wrote "left the
+  zone" and "seen entering" for any distance outside the polygon, and a build before that for any last detection
+  outside it, were it one frame before the track was lost: their presences are shown as recorded, and neither
+  their "left" nor their "seen entering" separates two presences. A presence the running rule still
   holds was last measured in the zone at its latest detection there, which may be up to the gap tolerance ago: one
   that began after that may continue it.
   Times are the monotonic times of the observations' own payloads, never the wall clock; a presence whose payload
@@ -85,6 +90,9 @@ from ..rules.zones import (
     NO_VIDEO,
     NOT_CONFIRMED,
     OUTSIDE,
+    OUT_BRIEF,
+    OUT_BROKEN,
+    OUT_EDGE,
     OUT_UNSEEN,
     OUTSIDE_SCHEDULE,
     STALLED,
@@ -94,6 +102,7 @@ from ..rules.zones import (
     ZonePresence,
     begin_facts,
     end_cause,
+    end_lapse,
     line_exit,
 )
 
@@ -116,13 +125,17 @@ STATES = (LEFT, PRESENT, NO_END_YET, SCHEDULE_ENDED, DEPARTURE_UNKNOWN)
 VIDEO_LOST, RECONNECTED, TRACK_LOST, NOT_DETECTED, TRACK_UNCONFIRMED = (
     "video_lost", "reconnected", "track_lost", "not_detected", "track_unconfirmed")
 LEFT_UNCONFIRMED = "left_unconfirmed"  # last measured outside the zone, then no longer detected: no exit was seen
+LEFT_BRIEFLY = "left_briefly"  # measured clear of the zone's edge only briefly before the tolerance ran out
+EDGE_ONLY = "edge_only"  # measured outside the zone only within its edge margin: it may not have left at all
+LEFT_BROKEN = "left_broken"  # measured outside the zone on a track that was not followed without a break (``lapse``)
 RECORD_ENDS = "record_ends"  # no end is recorded and the rule that observed it is gone (a finished run, another start)
 END_NOT_RECORDED = "end_not_recorded"  # no end is recorded and the running rule no longer holds the presence
 END_UNREADABLE = "end_unreadable"  # an end is recorded with a reason this build does not read
-CAUSES = (VIDEO_LOST, RECONNECTED, TRACK_LOST, NOT_DETECTED, TRACK_UNCONFIRMED, LEFT_UNCONFIRMED, RECORD_ENDS,
-          END_NOT_RECORDED, END_UNREADABLE)
+CAUSES = (VIDEO_LOST, RECONNECTED, TRACK_LOST, NOT_DETECTED, TRACK_UNCONFIRMED, LEFT_UNCONFIRMED, LEFT_BRIEFLY,
+          EDGE_ONLY, LEFT_BROKEN, RECORD_ENDS, END_NOT_RECORDED, END_UNREADABLE)
 _UNKNOWN_BY = {NO_VIDEO: VIDEO_LOST, STALLED: VIDEO_LOST, NEW_EPOCH: RECONNECTED, EXPIRED: TRACK_LOST,
-               UNDETECTED: NOT_DETECTED, NOT_CONFIRMED: TRACK_UNCONFIRMED, OUT_UNSEEN: LEFT_UNCONFIRMED}
+               UNDETECTED: NOT_DETECTED, NOT_CONFIRMED: TRACK_UNCONFIRMED, OUT_UNSEEN: LEFT_UNCONFIRMED,
+               OUT_BRIEF: LEFT_BRIEFLY, OUT_EDGE: EDGE_ONLY, OUT_BROKEN: LEFT_BROKEN}
 COVERAGE_CAUSES = (VIDEO_LOST, RECONNECTED)  # a presence that ended with the video: coverage was interrupted
 DEPARTURE_QUESTION = "departure_unknown"  # review: did the person of this entry leave the zone?
 
@@ -192,7 +205,8 @@ def case_entries(
     if unknown and status in REVIEWED_STATUSES:
         latest = unknown[-1]
         review = {"question": DEPARTURE_QUESTION, "entries": len(unknown), "cause": latest["cause"],
-                  "last_in_zone_utc": latest["last_in_zone_utc"]}
+                  "last_in_zone_utc": latest["last_in_zone_utc"],
+                  **({"lapse": latest["lapse"]} if latest.get("lapse") else {})}
 
     def public(items: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
         return [{key: value for key, value in entry.items() if not key.startswith("_")} for entry in items]
@@ -233,14 +247,14 @@ def _whole(text: object) -> int | None:
 def _fewest_visits(entries: Sequence[Mapping[str, Any]]) -> int:
     """The fewest visits these presences can be (see the module's notes): the fewest chains in which each presence
     may continue the one before it. A presence may continue an earlier one whose last measured moment in the zone is
-    before its own first, unless the earlier one was seen leaving (as this build states it) or this one was seen
-    entering. Chains' open ends
+    before its own first, unless the earlier one was seen leaving or this one was seen entering, as a build that
+    states its edge margin measured it. Chains' open ends
     that lie before a presence's start are interchangeable for every later presence too, so taking any one of them
     is optimal. Presences without their monotonic times are left out: they prove nothing."""
-    # seen leaving, for the bound: stated by this build (its ENTERED observation says how the presence began, or its
-    # end says that it crossed the line); an earlier build's "left the zone" was written for one detection outside too
-    timed = sorted((entry["_first_ns"], entry["_end_ns"], entry["began"] in ENTRIES_SEEN,
-                    entry["state"] == LEFT and (entry["began"] is not None or bool(entry["line_out"])))
+    # seen, for the bound: only in a record whose ENTERED observation states the margin it was decided under; an
+    # earlier build's "left the zone" and "seen entering" were written for any distance outside the polygon
+    timed = sorted((entry["_first_ns"], entry["_end_ns"], entry["_margin"] and entry["began"] in ENTRIES_SEEN,
+                    entry["_margin"] and entry["state"] == LEFT)
                    for entry in entries if entry["_first_ns"] is not None and entry["_end_ns"] is not None)
     waiting: list[float] = []  # the last moments of presences that a later one may continue, not yet before its start
     free = visits = 0
@@ -289,6 +303,12 @@ def _entry(episode_id: str, episode: Mapping[str, Any], open_as: tuple[str, str 
         "began_ms": None if facts is None else facts.ms,
         "coverage": None if facts is None else facts.coverage,
         "line_out": False,  # with an end: its track crossed the zone's threshold line outward, confirmed
+        # (only when there is one) "began_lapse": for a beginning that was not followed into the zone, which break
+        # (rules.zones.LAPSES); "lapse": likewise for an end of cause LEFT_BROKEN
+        **({} if facts is None or facts.lapse is None else {"began_lapse": facts.lapse}),
+        # its ENTERED observation states the edge margin it was decided under: only then are its "seen entering" and
+        # its "left" what this build measures (see the module's notes)
+        "_margin": facts is not None and facts.margin is not None,
         "_entered_seq": None if entered is None else entered[0],
         "_ended_seq": None if ended is None else ended[0],
         "_first_ns": None if known is None else known[3],
@@ -307,6 +327,8 @@ def _entry(episode_id: str, episode: Mapping[str, Any], open_as: tuple[str, str 
             entry.update(state=SCHEDULE_ENDED, cause=None)
         else:
             entry.update(state=DEPARTURE_UNKNOWN, cause=_UNKNOWN_BY.get(how, END_UNREADABLE))
+            if end_lapse(ended[2]) is not None:
+                entry["lapse"] = end_lapse(ended[2])
         return entry
     held = (presence or {}).get("present") or {}
     if presence is not None and episode_id in held and open_as != (DEPARTURE_UNKNOWN, RECORD_ENDS):
