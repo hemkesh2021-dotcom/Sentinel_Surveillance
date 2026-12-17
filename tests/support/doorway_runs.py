@@ -164,7 +164,10 @@ def run_scene(scene: Scene | Timeline, work: Path, *, end_ms: int, zones: list[d
     run = DoorwayRun()
     try:  # the runtime's coverage log (beta.2 doorway batch), fed each step's video state as the runtime feeds it
         from sentinel.coverage import CoverageLog
-        coverage = CoverageLog(clock, config.freshness.track_expiry_ns)  # as the runtime makes it
+        try:
+            coverage = CoverageLog(clock, config.freshness.track_expiry_ns)  # as the runtime makes it
+        except TypeError:  # the build before the review of 17 December 2026: its log took no stall threshold
+            coverage = CoverageLog(clock)
     except ImportError:  # a build before it: its snapshot has no coverage
         coverage = None
 

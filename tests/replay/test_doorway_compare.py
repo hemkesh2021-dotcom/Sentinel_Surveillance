@@ -71,3 +71,23 @@ def test_the_comparison_writes_its_table(table: dict[str, dict], tmp_path: Path,
     document = json.loads((tmp_path / "compare.json").read_text())
     assert document["totals"]["after"]["visit_overcount"] == 0 and document["totals"]["before"] == {}
     assert capsys.readouterr().out.strip().startswith("# The doorway batch, before and after")
+
+
+def test_the_calibration_benchmark_measures_the_request_as_it_is_served_and_adds_nothing_twice() -> None:
+    """The independent review of 17 December 2026, finding 7. The benchmark of entry 21 timed one guidance() call and,
+    beside it, one compare() call that the guidance already contains, and the status record added them as "a page's
+    request", while the route makes the guidance twice. The request is now measured through the status server's own
+    route and over HTTP, with the workload stated; the parts are for reading, and the one comparison is named as
+    contained in each guidance figure. (Structure only: the figures are a machine's, and no test pins them.)"""
+    import calibration_cost
+
+    measured = calibration_cost.request_cost(samples=64, zone_count=2, repeat=2)
+    assert measured["workload"] == {"samples_kept": 64, "zones_active": 2, "zones_drafted": 2, "picture": [640, 480],
+                                    "repeats_each": 2, "answer_bytes": measured["workload"]["answer_bytes"]}
+    assert measured["workload"]["answer_bytes"] > 1000  # the answer carries every sample
+    assert set(measured["handler_ms"]) == {"draft_changed", "draft_unchanged"} and measured["http_ms"]["median"] > 0
+    parts = measured["parts_ms"]
+    assert set(parts) == {"trail_copy", "guidance_active_zones", "guidance_draft_zones", "one_comparison"}
+    assert measured["parts_sum_ms"] == round(parts["trail_copy"]["median"] + parts["guidance_active_zones"]["median"]
+                                             + parts["guidance_draft_zones"]["median"], 3)  # the comparison is not added
+    assert "is not added" in measured["parts_note"] and "frame loop" in measured["not_measured"]
