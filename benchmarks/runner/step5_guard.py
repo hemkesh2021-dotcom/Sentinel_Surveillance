@@ -702,7 +702,9 @@ def last_error_label(path: Path) -> str | None:
 # ---------------------------------------------------------------- supervision
 
 
-def preflight(backend, out: Path, step4_headroom: bool = False) -> str | None:
+def preflight(backend, out: Path, step4_headroom: bool = False, judged: list | None = None) -> str | None:
+    """Why this run may not start, or None. ``judged``: a list to which the memory reading the two memory checks are
+    decided on is appended (the launcher reports it with a refusal); the checks themselves are as they were."""
     if out.exists():
         return "out_exists"
     if backend.thp_self() != 1:
@@ -712,6 +714,8 @@ def preflight(backend, out: Path, step4_headroom: bool = False) -> str | None:
     if backend.listeners():
         return "port_in_use"
     sample = backend.sample()
+    if judged is not None:
+        judged.append(sample)
     if oc.memory_problem(sample):
         return "memory_guard_already_met"
     if step4_headroom and oc.baseline_problem(sample):  # step 4's admission headroom, its values unchanged
@@ -794,10 +798,13 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bo
                               "limits": {"pressure_stop_bytes": oc.PRESSURE_STOP, "mem_free_floor_bytes": oc.FREE_FLOOR,
                                          "mem_available_floor_bytes": oc.AVAILABLE_FLOOR,
                                          "swap_counters": "unchanged", "max_sample_gap_s": 0.5}}
-    refused = preflight(backend, out, step4_headroom) or backend.own()  # no launch without ownership of its leftovers
+    judged: list = []
+    refused = preflight(backend, out, step4_headroom, judged) or backend.own()  # no launch without ownership of its leftovers
     if refused:
         result["status"] = f"refused:{refused}"
-        result["preflight_sample"] = oc.safe_sample(backend.sample())
+        # the reading the preflight judged, when it took one: a sample taken now would be another reading (the
+        # launcher reports this one as the guard's deciding reading); a refusal before any reading records one now
+        result["preflight_sample"] = oc.safe_sample(judged[0] if judged else backend.sample())
         if refused != "out_exists":  # keep the refusal as evidence; never write into an existing directory
             out.mkdir(mode=0o700, parents=False)
         return result

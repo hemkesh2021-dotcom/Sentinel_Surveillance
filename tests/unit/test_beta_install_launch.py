@@ -877,7 +877,8 @@ def test_with_visual_chat_the_guards_stop_limits_are_read_once_however_often_rea
     start, and the guard's stop limits come from the gate helper for the provisional lines only. They are constants
     of the packaged guard: the helper is started for them once, not at every READY and RECHECK."""
     counted = launch.tmp / "gate-helper-starts"  # the fixture's python3 is a script that runs the system's interpreter
-    launch.command("python3", f'case " $* " in *launch_gate.py*) echo started >> "{counted}" ;; esac\n'
+    launch.command("python3", 'case " $* " in *launch_gate.py*--earlier-launches*) echo earlier >> "' + str(counted) + '" ;;\n'
+                              '  *launch_gate.py*) echo started >> "' + str(counted) + '" ;; esac\n'
                               'exec "$REAL_SYSTEM_PYTHON" "$@"')
     terminal = Terminal(launch)
     assert terminal.wait_for(r"camera MAIN-stream URL \(hidden, never saved\): "), terminal.text()
@@ -889,6 +890,8 @@ def test_with_visual_chat_the_guards_stop_limits_are_read_once_however_often_rea
     limits = re.findall(r"Stop limits while it runs are other figures, the guard's own: ([^.]+)\.", text)
     assert len(limits) == 2 and limits[0] == limits[1] and "4800000000" in limits[0], text
     assert counted.read_text().count("started") == 1
+    # (the review of 17 December 2026: what earlier launches measured is read from their records, also once)
+    assert counted.read_text().count("earlier") == 1
     assert not (launch.tmp / "runtime.json").exists() and not (launch.tmp / "guard.json").exists()  # nothing started
 
 

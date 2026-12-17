@@ -4,6 +4,8 @@
 usage: python3 -I -B launch_gate.py --app APP_DIR [--meminfo FILE]
        python3 -I -B launch_gate.py --app APP_DIR [--meminfo FILE] --profiles FILE --lighter-for FEATURES
                                     --desktop STATE
+       python3 -I -B launch_gate.py --app APP_DIR --judged GUARD_RESULT_JSON
+       python3 -I -B launch_gate.py --app APP_DIR --earlier-launches RUNS_DIR
 
 The launcher asks this before it lets the operator start, and again immediately before the camera is opened. The
 answer is the guard's own: this helper reads the memory once (/proc/meminfo, or FILE for the package's tests, and
@@ -27,6 +29,21 @@ MB to spare, and nothing said so. For each start figure this helper therefore al
 from its limit (guard_gate_margin=what|bytes; negative: over it), and the guard's own conditions for stopping a run
 that is under way (guard_stop_limit=what|comparison threshold), which are other figures and are never start
 limits. It still defines no limit: every number is the guard's.
+
+The reading that decides is the guard's own, and it comes later (the independent review of 17 December 2026). Those
+two launches passed the launcher's final check and were refused by the guard itself ("initial_headroom_refused"),
+which reads memory after the launcher has started its helpers and the guard: 37,494,784 and 38,273,024 bytes more
+than the launcher had read. What added them is not known. Two read-only modes put that into the launcher's words,
+and decide nothing:
+
+- --judged GUARD_RESULT_JSON: a refusal the guard recorded, in words. The reading it was decided on
+  (guard_refusal_sample=) and each start condition that reading does not meet (guard_refusal_short=), worded by the
+  same function as a refusal here, from the guard's own conditions. Nothing is read from the device.
+- --earlier-launches RUNS_DIR: what this installation's own earlier launches measured between the launcher's final
+  reading (launch.txt, in_use_before_launch_bytes) and the guard's own first reading (guard/result.json: the
+  reading of a refusal, or the baseline of a run that started): launch_rise=launcher|guard|rise|outcome for each of
+  the latest RUNS_READ launches that recorded both, among the newest FOLDERS_SEEN folders, then launch_rises=N.
+  Measurements of this device, read from its own records; no figure for the rise is defined anywhere.
 
 With --lighter-for (beta.2 O2): is a lighter profile offered instead of the selection FEATURES, on this one reading?
 The package's own profile record (manifest/profiles.json, checked with every other file of the package) lists each
@@ -132,6 +149,97 @@ def _whole(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
+RUNS_READ = 8  # the latest earlier launches whose measured rise is said
+FOLDERS_SEEN = 64  # the newest run folders looked at for them
+RECORD_BYTES = 1 << 20  # no record of a launch is read beyond this
+LABEL_CHARS = frozenset("abcdefghijklmnopqrstuvwxyz0123456789_")
+
+
+def guard_modules(app: Path):
+    """The guard's own module (its conditions and limits), from the packaged application."""
+    runner = str(app / "benchmarks" / "runner")
+    if runner not in sys.path:
+        sys.path.insert(0, runner)
+    import operator_check as guard
+
+    return guard
+
+
+def _record(path: Path):
+    """A small JSON record, or None when it cannot be read as one."""
+    try:
+        with open(path, errors="replace") as handle:
+            raw = handle.read(RECORD_BYTES + 1)
+        return json.loads(raw) if len(raw) <= RECORD_BYTES else None
+    except (OSError, ValueError):
+        return None
+
+
+def _in_use(sample) -> int | None:
+    """Memory in use (MemTotal - MemAvailable) of a sample the guard recorded, or None."""
+    if not isinstance(sample, dict):
+        return None
+    total, available = sample.get("MemTotal"), sample.get("MemAvailable")
+    if _whole(total) and _whole(available) and available <= total:
+        return total - available
+    return sample["pressure_bytes"] if _whole(sample.get("pressure_bytes")) else None
+
+
+def judged(args) -> int:
+    """A refusal the guard recorded, in words (see the module's notes). Exit 0 also when the record holds none."""
+    result = _record(args.judged)
+    if not isinstance(result, dict):
+        print("guard_refusal=unreadable")
+        return 1
+    status = str(result.get("status") or "")
+    if not status.startswith("refused:"):
+        print("guard_refusal=none")
+        return 0
+    label = status[len("refused:"):]
+    print(f"guard_refusal={label if label and set(label) <= LABEL_CHARS else 'unnamed'}")
+    sample = result.get("preflight_sample")
+    if not isinstance(sample, dict) or not all(_whole(sample.get(key)) for key in ("MemTotal", "MemFree", "MemAvailable")):
+        return 0
+    print(f"guard_refusal_sample=memfree_bytes={sample['MemFree']} memavailable_bytes={sample['MemAvailable']} "
+          f"in_use_bytes={sample['MemTotal'] - sample['MemAvailable']}")
+    try:
+        guard = guard_modules(args.app)
+        _, said = unmet(guard, {key: sample.get(key) for key in guard.MEMORY_KEYS})
+    except (OSError, ImportError, KeyError, TypeError):
+        return 0
+    for item in said:
+        print(f"guard_refusal_short={item}")
+    return 0
+
+
+def earlier_launches(root: Path) -> list[tuple[int, int, str]]:
+    """(the launcher's final reading of memory in use, the guard's own first reading, "refused" or "started") for
+    the latest RUNS_READ launches on record under ``root`` that hold both, newest first."""
+    try:
+        folders = sorted((path.name for path in root.iterdir() if path.name.startswith("obs-") and path.is_dir()),
+                         reverse=True)[:FOLDERS_SEEN]
+    except OSError:
+        return []
+    found: list[tuple[int, int, str]] = []
+    for name in folders:
+        if len(found) == RUNS_READ:
+            break
+        try:
+            with open(root / name / "launch.txt", errors="replace") as handle:
+                lines = handle.read(RECORD_BYTES).splitlines()
+        except OSError:
+            continue
+        launcher = next((line.partition("=")[2] for line in lines if line.startswith("in_use_before_launch_bytes=")), "")
+        result = _record(root / name / "guard" / "result.json")
+        if not (launcher.isdigit() and len(launcher) <= 15) or not isinstance(result, dict):
+            continue
+        refused = str(result.get("status") or "").startswith("refused:")
+        guard_read = _in_use(result.get("preflight_sample") if refused else result.get("baseline"))
+        if guard_read is not None:
+            found.append((int(launcher), guard_read, "refused" if refused else "started"))
+    return found
+
+
 def lighter_profiles(path: Path, selected: str) -> tuple[list[dict], str | None]:
     """(the lighter profiles listed instead of ``selected``, in the record's order; why none can be used, or None)."""
     try:
@@ -210,9 +318,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--profiles", type=Path)
     parser.add_argument("--lighter-for")
     parser.add_argument("--desktop", default="unknown")
+    parser.add_argument("--judged", type=Path)
+    parser.add_argument("--earlier-launches", type=Path)
     args = parser.parse_args(argv)
     if (args.profiles is None) is not (args.lighter_for is None):
         parser.error("--profiles and --lighter-for go together")
+    if args.judged is not None:
+        return judged(args)
+    if args.earlier_launches is not None:
+        rises = earlier_launches(args.earlier_launches)
+        for launcher, guard_read, outcome in rises:
+            print(f"launch_rise={launcher}|{guard_read}|{guard_read - launcher}|{outcome}")
+        print(f"launch_rises={len(rises)}")
+        return 0
     try:
         guard, sample = reading(args.app, args.meminfo)
     except (OSError, ImportError) as error:

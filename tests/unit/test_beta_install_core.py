@@ -1020,6 +1020,265 @@ def test_the_gate_prints_each_start_figures_margin_and_the_guards_own_stop_limit
     assert over.returncode == 3 and f"guard_gate_margin={WHAT_IN_USE}|-6630400" in over.stdout.splitlines()
 
 
+# ---------------------------------------------------------------- the reading that decides is the guard's, and it comes
+# later (the independent review of 17 December 2026, finding 3). The owner's two launches of 16 December passed this
+# launcher's own final check and were refused by the guard, which reads memory itself after the launcher has started
+# its helpers and the guard: 1,969,135,616 then 2,006,630,400 bytes in use (+37,494,784), and 1,965,555,712 then
+# 2,003,828,736 (+38,273,024), both "refused:initial_headroom_refused" before the camera was opened. What added the
+# memory is not known. The tests of entry 21 changed the memory file before the launcher's final check, which is not
+# the check that refused. Here the guard stand-in decides with the package's own preflight on the memory the fixture
+# gives when the guard reads (meminfo.guard), while the launcher's readings stay what they were.
+GUARD_BY_PREFLIGHT = r"""import json as _json, os as _os, sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, _os.path.join(_os.getcwd(), "benchmarks", "runner"))
+import demo_profile as _profile
+import operator_check as _oc
+import step5_guard as _real
+_fixture = _Path(_os.environ["FIXTURE"])
+class _Backend:
+    # the guard's own start conditions (step5_guard.preflight, unchanged) on the fixture's memory at this moment
+    taken = []
+    def thp_self(self): return 1
+    def llama_pids(self): return []
+    def listeners(self): return []
+    def sample(self):
+        later = _fixture / "meminfo.guard"
+        sample = {**_profile.read_meminfo(later if later.exists() else _fixture / "meminfo"), "pswpin": 0, "pswpout": 0,
+                  "t_mono": 1.0}
+        self.taken.append(sample)
+        return sample
+_head = _sys.argv[1:_sys.argv.index("--")]
+_out = _Path(_head[_head.index("--out") + 1])
+_backend = _Backend()
+_refused = _real.preflight(_backend, _out, "--step4-headroom" in _head)
+if _refused:
+    _json.dump({"guard_args": _head}, open(_fixture / "guard.json", "w"))
+    _out.mkdir(mode=0o700)
+    _json.dump({"status": f"refused:{_refused}", "preflight_sample": _oc.safe_sample(_backend.taken[0])},
+               open(_out / "result.json", "w"))
+    _sys.exit(2)
+"""
+
+
+def guard_reads_later(launch: Blank, reading: str) -> None:
+    """From here on the guard decides as the package's guard does, on ``reading`` (the memory once the launcher has
+    started it); when it starts, the run is the plain stand-in's."""
+    from test_beta_install_launch import GUARD as plain
+
+    (launch.tmp / "standin/step5_guard.py").write_text(GUARD_BY_PREFLIGHT + plain)
+    launch.fixture("meminfo.guard", reading)
+
+
+def earlier_launch(launch: Blank, name: str, launcher_in_use: int, guard_in_use: int, refused: bool = True) -> None:
+    """A synthetic record of an earlier launch of this installation, as start.sh and the guard leave it: the launcher's
+    final reading in launch.txt, the guard's own first reading in guard/result.json."""
+    run = launch.data / "observe" / name
+    (run / "guard").mkdir(parents=True, mode=0o700)
+    (run / "launch.txt").write_text("kind=live_observation_validates_nothing\nhistory=monitoring\n"
+                                    f"memfree_before_launch_bytes=5120000000\nin_use_before_launch_bytes={launcher_in_use}\n")
+    sample = {"MemTotal": 7_990_001_664, "MemFree": 5_120_000_000, "MemAvailable": 7_990_001_664 - guard_in_use,
+              "pswpin": 0, "pswpout": 0, "t_mono": 1.0, "pressure_bytes": guard_in_use}
+    result = ({"status": "refused:initial_headroom_refused", "preflight_sample": sample} if refused
+              else {"status": "operator_interrupt", "baseline": sample, "child": {"returncode": 0}})
+    (run / "guard" / "result.json").write_text(json.dumps(result))
+
+
+@pytest.mark.parametrize("ready, guard_read", [(1_969_135_616, 2_006_630_400), (1_965_555_712, 2_003_828_736)])
+def test_the_guards_own_later_reading_refuses_and_the_launcher_says_what_the_guard_read_and_by_how_much_it_rose(
+        blank: Blank, ready: int, guard_read: int) -> None:
+    """The owner's two launches, as they happened: READY, RECHECK and this launcher's final check all read the
+    earlier figure and pass; the guard reads later, more, and refuses. READY must have said that the guard's reading
+    comes after this launcher has started its helpers and the guard; the closing must say that the provisional READY
+    did not hold, give the guard's own reading with the condition that refused, and the measured rise since this
+    launcher's final check, without naming a cause."""
+    launch = blank
+    record = launch.core_ready()
+    launch.fixture("meminfo", in_use(ready))
+    guard_reads_later(launch, in_use(guard_read))
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    assert terminal.wait_for(r"camera SUB-stream URL \(hidden, never saved\): "), terminal.text()
+    said_ready = " ".join(terminal.text().split())
+    assert "PROVISIONAL: this is one reading, not a reservation" in said_ready
+    assert ("The memory guard takes its own reading after START, once this launcher has started its helpers and the "
+            "guard itself: later than every reading here, and it alone decides") in said_ready
+    assert f"{START_LIMIT_IN_USE - ready} B to spare." in said_ready
+    terminal.type("RECHECK")  # reads the same: a recheck cannot see what the launch itself will add
+    assert terminal.wait_for(r"camera SUB-stream URL \(hidden, never saved\): "), terminal.text()
+    terminal.type(SUB_URL)
+    assert terminal.wait_for(r"type START to open the camera now, or press Enter to stop without opening it: ")
+    terminal.type("START")
+    assert terminal.finish() == 1
+    text = " ".join(terminal.text().split())
+    assert "FINAL CHECK:" not in text  # this launcher's own final check passed, as on the device
+    assert "Observation ended: status=refused:initial_headroom_refused" in text and "camera_opened=no" in text
+    assert ("GUARD CHECK: the provisional READY did not hold. The memory guard read memory itself, after this launcher "
+            "had started it, and refused to start (initial_headroom_refused): "
+            f"{WHAT_IN_USE} is {guard_read} B; the guard starts with it below {START_LIMIT_IN_USE} B.") in text
+    assert (f"The guard's reading: MemFree 5120000000 B, MemAvailable {7802736 * 1024 - guard_read} B, memory in use "
+            f"{guard_read} B.") in text
+    assert (f"Measured: memory in use was {ready} B at READY, {ready} B at this launcher's final check and {guard_read} B "
+            f"in the guard's reading: {guard_read - ready} B more than at the final check. These readings do not say "
+            "what added it.") in text
+    assert "The camera was not opened." in text and "Nothing is retried for you" in text
+    assert not (launch.tmp / "runtime.json").exists() and launch.nothing_changed_on_the_device()
+    assert SUB_URL not in text and launch.secrets_in_files() == []
+    for never in ("sudo", "drop_caches", "swapoff", "pkill", "systemctl stop"):
+        assert never not in text, never
+
+
+def test_ready_says_what_this_installations_earlier_launches_measured_and_warns_when_such_a_rise_exceeds_the_margin(
+        blank: Blank) -> None:
+    """Nothing is assumed about what a launch adds: the launcher reads what this installation's own earlier launches
+    recorded (its final reading, and the guard's own first reading) and says the measured rises. It warns, from those
+    measurements alone, when the largest is as large as what is now to spare; with room to spare it only says them;
+    with no launch on record it says that nothing was measured here."""
+    launch = blank
+    record = launch.core_ready()
+    launch.fixture("meminfo", in_use(1_969_135_616))  # 30,864,384 B to spare
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    assert terminal.wait_for(r"camera SUB-stream URL \(hidden, never saved\): "), terminal.text()
+    none_yet = " ".join(terminal.text().split())
+    assert ("No earlier launch of this installation is on record: how much memory in use rises between this "
+            "launcher's final check and the guard's own reading has not been measured here.") in none_yet
+    assert "WARNING (measured): a rise" not in none_yet
+    terminal.type("")
+    assert terminal.finish() == 1
+    earlier_launch(launch, "obs-20261216T101500Z", 1_969_135_616, 2_006_630_400)
+    earlier_launch(launch, "obs-20261216T113000Z", 1_965_555_712, 2_003_828_736)
+    earlier_launch(launch, "obs-20261216T120000Z", 1_500_000_256, 1_537_000_448, refused=False)  # one that started
+    (launch.data / "observe" / "obs-20261216T130000Z").mkdir(mode=0o700)  # a folder without records: not counted
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    assert terminal.wait_for(r"camera SUB-stream URL \(hidden, never saved\): "), terminal.text()
+    tight = " ".join(terminal.text().split())
+    assert ("Measured in this installation's 3 earlier launches on record: from this launcher's final check to the "
+            "guard's own first reading, memory in use rose by 37000192 B to 38273024 B.") in tight
+    assert ("WARNING (measured): a rise of 38273024 B, as measured then, is as large as the 30864384 B now to spare: "
+            "the guard would refuse this launch after START. Nothing is opened if it does, and nothing is retried "
+            "for you.") in tight
+    terminal.type("")
+    assert terminal.finish() == 1
+    launch.fixture("meminfo", in_use(1_200_000_000 - 1_200_000_000 % 1024))  # about 800 MB to spare
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    assert terminal.wait_for(r"camera SUB-stream URL \(hidden, never saved\): "), terminal.text()
+    roomy = " ".join(terminal.text().split())
+    assert "memory in use rose by 37000192 B to 38273024 B." in roomy and "WARNING (measured): a rise" not in roomy
+    terminal.type("")
+    assert terminal.finish() == 1
+    assert launch.nothing_started() and launch.nothing_changed_on_the_device()
+
+
+@pytest.mark.parametrize("launcher_reads, guard_reads, outcome", [
+    (2_000_000_000, 2_000_000_000, "not ready"),          # the limit itself is not below the limit
+    (1_999_998_976, 2_000_000_000, "refused by the guard"),  # 1,024 B to spare at READY; the guard reads the limit
+    (1_999_998_976, 1_999_998_976, "started"),            # one kilobyte under it, at both: it starts
+])
+def test_the_start_limit_is_strict_at_the_launcher_and_at_the_guard(blank: Blank, launcher_reads: int, guard_reads: int,
+                                                                     outcome: str) -> None:
+    """The guard starts with memory in use below 2,000,000,000 bytes: at the limit it refuses, one kilobyte under it
+    it starts. The launcher's readings use the same condition, and the guard's own decides."""
+    launch = blank
+    record = launch.core_ready()
+    launch.fixture("meminfo", in_use(launcher_reads))
+    guard_reads_later(launch, in_use(guard_reads))
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    if outcome == "not ready":
+        assert terminal.wait_for(r"NOT READY"), terminal.text()
+        terminal.type("")
+        assert terminal.finish() == 1
+        text = " ".join(terminal.text().split())
+        assert f"{WHAT_IN_USE} is 2000000000 B; the guard starts with it below 2000000000 B" in text
+        assert "camera SUB-stream URL" not in text and launch.nothing_started()
+        return
+    assert terminal.wait_for(r"1024 B to spare\."), terminal.text()
+    assert terminal.wait_for(r"camera SUB-stream URL \(hidden, never saved\): "), terminal.text()
+    terminal.type(SUB_URL)
+    assert terminal.wait_for(r"type START to open the camera now, or press Enter to stop without opening it: ")
+    terminal.type("START")
+    if outcome == "started":
+        assert terminal.wait_for(r"Features this run started with:", 30), terminal.text()
+        assert (launch.tmp / "runtime.json").exists()
+        terminal.interrupt()
+        assert terminal.finish() == 0, terminal.text()
+        text = " ".join(terminal.text().split())
+        assert "GUARD CHECK" not in text and "Observation ended: status=operator_interrupt" in text
+        return
+    assert terminal.finish() == 1
+    text = " ".join(terminal.text().split())
+    assert "Observation ended: status=refused:initial_headroom_refused" in text
+    assert f"{WHAT_IN_USE} is 2000000000 B; the guard starts with it below 2000000000 B." in text
+    assert "1024 B more than at the final check" in text and not (launch.tmp / "runtime.json").exists()
+
+
+def test_a_launch_with_room_to_spare_starts_although_the_guard_reads_more_than_the_launcher_did(blank: Blank) -> None:
+    """The healthy launch: the guard reads 37 MB more than the launcher's final check, as on the device, and there is
+    room for it. It starts; nothing is said of a refusal, and the next launch has this one's measured rise on record."""
+    launch = blank
+    record = launch.core_ready()
+    launch.fixture("meminfo", in_use(1_500_000_256))
+    guard_reads_later(launch, in_use(1_537_000_448))
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    assert terminal.wait_for(r"camera SUB-stream URL \(hidden, never saved\): "), terminal.text()
+    terminal.type(SUB_URL)
+    assert terminal.wait_for(r"type START to open the camera now, or press Enter to stop without opening it: ")
+    terminal.type("START")
+    assert terminal.wait_for(r"Features this run started with:", 30), terminal.text()
+    assert (launch.tmp / "runtime.json").exists()
+    terminal.interrupt()
+    assert terminal.finish() == 0, terminal.text()
+    text = " ".join(terminal.text().split())
+    assert "GUARD CHECK" not in text and "FINAL CHECK" not in text and "WARNING (measured)" not in text
+    assert "Observation ended: status=operator_interrupt" in text and "camera_opened=yes" in text
+    assert SUB_URL not in text and launch.secrets_in_files() == []
+
+
+def test_every_figure_of_one_ready_block_comes_from_one_reading_of_the_memory(blank: Blank) -> None:
+    """The memory file gives a different reading every time it is opened (each one whole, as the kernel writes it).
+    READY's MemFree, MemAvailable, the tightest start figure with its margin, and the "now" of the measured movement
+    must all be the same reading. Before, one block mixed the shell's own three reads with the helper's."""
+    import threading
+
+    launch = blank
+    record = launch.core_ready()
+    pipe = launch.tmp / "meminfo"
+    pipe.unlink()
+    os.mkfifo(pipe)
+    total_kb, stop = 7802736, threading.Event()
+
+    def serve() -> None:
+        index = 0
+        while not stop.is_set():
+            with open(pipe, "w") as out:  # waits for a reader; one whole reading per opening
+                if stop.is_set():
+                    return
+                index += 1
+                out.write(f"MemTotal: {total_kb} kB\nMemFree: {5_000_000 + index} kB\n"
+                          f"MemAvailable: {total_kb - 1_464_844 - 1000 * index} kB\n")
+            time.sleep(0.05)  # the reader has seen the end of this reading before the next opening
+
+    server = threading.Thread(target=serve, daemon=True)
+    server.start()
+    try:
+        terminal = Terminal(launch, "--device-artifacts", str(record))
+        assert terminal.wait_for(r"camera SUB-stream URL \(hidden, never saved\): ", timeout=60.0), terminal.text()
+        block = " ".join(terminal.text().split())
+        terminal.type("")
+        assert terminal.finish() == 1
+    finally:
+        stop.set()
+        closer = os.open(pipe, os.O_RDONLY | os.O_NONBLOCK)  # lets the server's pending opening return
+        server.join(timeout=10)
+        os.close(closer)
+    ready = re.search(r"READY: memory is sufficient for this launch on a fresh reading \(MemFree (\d+) B, MemAvailable (\d+) B\)", block)
+    tight = re.search(r"The tightest start figure: memory in use \(MemTotal - MemAvailable\) is (\d+) B", block)
+    moved = re.search(r"\((\d+) B then, (\d+) B now\)", block)
+    assert ready and tight and moved, block
+    by_free = int(ready[1]) // 1024 - 5_000_000
+    by_available = (total_kb - 1_464_844 - int(ready[2]) // 1024) // 1000
+    by_tightest = (int(tight[1]) // 1024 - 1_464_844) // 1000
+    by_now = (int(moved[2]) // 1024 - 1_464_844) // 1000
+    assert by_free == by_available == by_tightest == by_now >= 1, (by_free, by_available, by_tightest, by_now)
+
+
 @pytest.mark.parametrize("reading", [UNUSABLE_AVAILABLE, UNUSABLE_FREE, "MemTotal: 7802736 kB\nMemFree: 6300000 kB\n", "",
                                      NOT_WHAT_THE_KERNEL_WRITES["MemTotal without a figure"],
                                      NOT_WHAT_THE_KERNEL_WRITES["MemFree above MemTotal"]])

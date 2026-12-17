@@ -34,6 +34,16 @@
 # the guard's stop limits for a run under way, and reads again on the word RECHECK at the URL prompt, before any
 # address is typed. The final check at START, and the guard after it, decide. Nothing is retried for the operator,
 # no address or passphrase is kept for a retry, and nothing on the device is closed, released, stopped or changed.
+#
+# The reading that decides is the guard's own, and it comes later (the independent review of 17 December 2026): the
+# guard reads memory itself after START, once this launcher has started its helpers and the guard. The owner's two
+# launches of 16 December passed this launcher's final check and were refused there, with 37,494,784 and 38,273,024
+# bytes more in use than this launcher had read; what added them is not known. So READY says that the guard's
+# reading comes later and alone decides; it says what this installation's own earlier launches measured between this
+# launcher's final check and the guard's first reading (read from their records; no figure for it is defined
+# anywhere) and warns when such a rise is as large as what is to spare; every figure of one block is from one
+# reading of the memory; and when the guard refuses, the closing gives the reading the guard decided on, the
+# condition it did not meet, and the measured difference to this launcher's readings, naming no cause.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 . "$HERE/lib/common.sh"
@@ -61,9 +71,14 @@ WAIT_STEP_S=5   # while waiting, a fresh reading this often
 
 CAMERA_STARTED=0; OBS=""; TMPCHECK=""
 stop_now() { printf '\a'; echo "STOP: $*"; [ "$CAMERA_STARTED" = 1 ] || echo "The camera was not opened."; exit 1; }
-# One figure of $MEMINFO in bytes, only from a line as the kernel writes it ("Key: <digits> kB"). Any other line gives
-# nothing, never a number awk would make of it (0 for "abc" or a missing figure, 6300000 for "6300000abc").
-meminfo() { awk -v k="$1:" '$1==k && NF==3 && $2 ~ /^[0-9]+$/ && $3=="kB" {print $2*1024}' "$MEMINFO"; }
+# One reading of the memory file ($MEMINFO), kept in MEMSNAP: every figure of one decision, and of the block that
+# shows it, comes from that one reading (before, each figure opened the file again, and the guard's helper once
+# more). snap takes the reading; meminfo gives one figure of it.
+MEMSNAP=""
+snap() { MEMSNAP="$(cat -- "$MEMINFO" 2>/dev/null)" || MEMSNAP=""; }
+# One figure of the reading in bytes, only from a line as the kernel writes it ("Key: <digits> kB"). Any other line
+# gives nothing, never a number awk would make of it (0 for "abc" or a missing figure, 6300000 for "6300000abc").
+meminfo() { awk -v k="$1:" '$1==k && NF==3 && $2 ~ /^[0-9]+$/ && $3=="kB" {print $2*1024}' <<<"$MEMSNAP"; }
 on_exit() {
   local code=$?
   trap - EXIT INT HUP QUIT TSTP TERM
@@ -107,6 +122,7 @@ beta_local_env "$PKG"
 # since (the checks below take a few seconds). A reading for that comparison only: it decides nothing.
 mem_in_use() {
   local total available
+  snap
   total="$(meminfo MemTotal)"; available="$(meminfo MemAvailable)"
   [[ "$total" =~ ^[0-9]{1,15}$ ]] && [[ "$available" =~ ^[0-9]{1,15}$ ]] && [ "$available" -le "$total" ] && echo $(( total - available ))
 }
@@ -253,6 +269,7 @@ gate() {
   local k out code total short=()
   READINGS=""; MARGINS=""
   SHORT="memory could not be read ($MEMINFO did not give MemTotal, MemFree and MemAvailable as whole numbers of kB, with MemFree and MemAvailable at most MemTotal)"
+  snap  # one reading: the three figures below and the guard's helper all judge these same bytes
   total="$(meminfo MemTotal)"; FREE="$(meminfo MemFree)"; AVAIL="$(meminfo MemAvailable)"
   for k in "$total" "$FREE" "$AVAIL"; do [[ "$k" =~ ^[0-9]{1,15}$ ]] || return 0; done
   [ "$total" -gt 0 ] && [ "$FREE" -le "$total" ] && [ "$AVAIL" -le "$total" ] || return 0
@@ -270,7 +287,7 @@ gate() {
     [ "$k" = 0 ] || short+=("memory in use $IN_USE B is at or above $IN_USE_LIMIT B: the rise measured on the reference device would reach the guard's 4.8 GB stop")
     SHORT="$(printf '%s\n' "${short[@]}" | sed '/^$/d' | paste -sd '|' - | sed 's/|/; /g')"
   else
-    out="$(python3 -I -B "$PKG/lib/launch_gate.py" --app "$APP" --meminfo "$MEMINFO")"; code=$?
+    out="$(python3 -I -B "$PKG/lib/launch_gate.py" --app "$APP" --meminfo <(printf '%s\n' "$MEMSNAP"))"; code=$?
     READINGS="$(sed -n 's/^guard_gate_reading=//p' <<<"$out" | sed 's/|\([0-9]*\)|/|\1 B|/; s/|\(at least\|below\) \([0-9]*\)|/|\1 \2 B|/; s/|limiting$/|LIMITING/')"
     MARGINS="$(sed -n 's/^guard_gate_margin=//p' <<<"$out")"
     STOP_LIMITS="$(sed -n 's/^guard_stop_limit=//p' <<<"$out" | sed 's/|/ /' | paste -sd '|' - | sed 's/|/; /g')"
@@ -309,9 +326,10 @@ stop_limits() {
 # moved since this launcher's previous reading, with a warning when that measured movement is as large as what is to
 # spare; the start limits apart from the stop limits; and the recheck. Remembers the tightest figure for the final check.
 say_provisional() {
-  local moved elapsed
+  local moved elapsed spare
   tightest
   echo "PROVISIONAL: this is one reading, not a reservation. Memory is read again at START, immediately before the camera would open (the final check), and the guard then decides for itself; a reading that no longer fits opens no camera."
+  echo "The memory guard takes its own reading after START, once this launcher has started its helpers and the guard itself: later than every reading here, and it alone decides. RECHECK reads memory as it is now and cannot show what will have been added by then."
   [ -z "$TIGHT_WHAT" ] || echo "The tightest start figure: $TIGHT_WHAT is $TIGHT_VALUE, and this launch needs it $TIGHT_LIMIT: $TIGHT_MARGIN B to spare."
   if [[ "$MEM_PREV_IN_USE" =~ ^[0-9]+$ ]] && [[ "${IN_USE:-}" =~ ^[0-9]+$ ]]; then
     moved=$(( IN_USE - MEM_PREV_IN_USE )); elapsed=$(( SECONDS - MEM_PREV_S ))
@@ -321,10 +339,72 @@ say_provisional() {
     fi
   fi
   [[ "${IN_USE:-}" =~ ^[0-9]+$ ]] && { MEM_PREV_IN_USE="$IN_USE"; MEM_PREV_S=$SECONDS; }
+  # what this installation's own earlier launches measured between this launcher's final check and the guard's first
+  # reading, and a warning when the largest of those rises is as large as what is to spare now (for memory in use,
+  # or for MemAvailable, which falls by the same bytes)
+  earlier_rises
+  if [ "$RISES_N" = 0 ]; then
+    echo "No earlier launch of this installation is on record: how much memory in use rises between this launcher's final check and the guard's own reading has not been measured here."
+  else
+    echo "Measured in this installation's $RISES_N earlier launch$([ "$RISES_N" = 1 ] || echo es) on record: from this launcher's final check to the guard's own first reading, memory in use $([ "$RISE_MIN" -ge 0 ] && echo "rose by" || echo "changed by (a negative figure is a fall)") $RISE_MIN B$([ "$RISE_MIN" = "$RISE_MAX" ] || echo " to $RISE_MAX B")."
+    spare="$(spare_for_a_rise)"
+    if [[ "$spare" =~ ^[0-9]+$ ]] && [ "$RISE_MAX" -gt 0 ] && [ "$RISE_MAX" -ge "$spare" ]; then
+      echo "WARNING (measured): a rise of $RISE_MAX B, as measured then, is as large as the $spare B now to spare: the guard would refuse this launch after START. Nothing is opened if it does, and nothing is retried for you."
+    fi
+  fi
+  READY_IN_USE="${IN_USE:-}"
   stop_limits
   echo "Start limits apply only before the camera is opened. Stop limits while it runs are other figures, the guard's own: $STOP_LIMITS."
   echo "To read memory again before you type the camera URL, type RECHECK at the URL prompt: nothing is closed, stopped or changed."
   READY_WHAT="$TIGHT_WHAT"; READY_VALUE="$TIGHT_VALUE"
+}
+# What this installation's earlier launches measured (lib/launch_gate.py --earlier-launches reads their records:
+# this launcher's final reading and the guard's own first reading). Read once: sets RISES_N (how many launches
+# recorded both), RISE_MIN and RISE_MAX (bytes). A measurement of this device; no figure for the rise is defined here.
+RISES_N=""; RISE_MIN=""; RISE_MAX=""; READY_IN_USE=""; FINAL_IN_USE=""
+earlier_rises() {
+  local out rise
+  [ -z "$RISES_N" ] || return 0
+  RISES_N=0
+  out="$(python3 -I -B "$PKG/lib/launch_gate.py" --app "$APP" --earlier-launches "$OBS_ROOT" 2>/dev/null)" || return 0
+  while IFS='|' read -r _ _ rise _; do
+    [[ "$rise" =~ ^-?[0-9]{1,15}$ ]] || continue
+    RISES_N=$((RISES_N + 1))
+    if [ -z "$RISE_MIN" ] || [ "$rise" -lt "$RISE_MIN" ]; then RISE_MIN="$rise"; fi
+    if [ -z "$RISE_MAX" ] || [ "$rise" -gt "$RISE_MAX" ]; then RISE_MAX="$rise"; fi
+  done < <(sed -n 's/^launch_rise=//p' <<<"$out")
+  return 0
+}
+# The bytes to spare, on the latest reading, for a rise of memory in use: the smaller of the margins of memory in use
+# and of MemAvailable (MARGINS); nothing when neither was read.
+spare_for_a_rise() {
+  local what margin spare=""
+  while IFS='|' read -r what margin; do
+    case "$what" in "memory in use (MemTotal - MemAvailable)"|MemAvailable) ;; *) continue ;; esac
+    [[ "$margin" =~ ^-?[0-9]{1,15}$ ]] || continue
+    if [ -z "$spare" ] || [ "$margin" -lt "$spare" ]; then spare="$margin"; fi
+  done <<<"$MARGINS"
+  [ -z "$spare" ] || echo "$spare"
+}
+# Said when the guard itself refused to start: its reading comes after this launcher has started it, so this
+# launcher's READY and final check can both have passed. The reading the guard decided on and each start condition
+# it did not meet, in the guard's own words (lib/launch_gate.py --judged reads the guard's record), and the measured
+# difference to this launcher's readings. No cause is named: these readings do not show one.
+say_guard_refusal() {
+  local out label short sample used
+  out="$(python3 -I -B "$PKG/lib/launch_gate.py" --app "$APP" --judged "$OBS/guard/result.json" 2>/dev/null)" || true
+  label="$(sed -n 's/^guard_refusal=//p' <<<"$out" | head -n 1)"
+  short="$(sed -n 's/^guard_refusal_short=//p' <<<"$out" | paste -sd '|' - | sed 's/|/; /g')"
+  echo "GUARD CHECK: the provisional READY did not hold. The memory guard read memory itself, after this launcher had started it, and refused to start (${label:-its reason is not recorded})${short:+: $short}."
+  sample="$(sed -n 's/^guard_refusal_sample=//p' <<<"$out" | head -n 1)"
+  if [[ "$sample" =~ ^memfree_bytes=([0-9]+)\ memavailable_bytes=([0-9]+)\ in_use_bytes=([0-9]+)$ ]]; then
+    used="${BASH_REMATCH[3]}"
+    echo "The guard's reading: MemFree ${BASH_REMATCH[1]} B, MemAvailable ${BASH_REMATCH[2]} B, memory in use $used B."
+    if [[ "$FINAL_IN_USE" =~ ^[0-9]+$ ]]; then
+      echo "Measured: memory in use was ${READY_IN_USE:-not read} B at READY, $FINAL_IN_USE B at this launcher's final check and $used B in the guard's reading: $([ "$used" -ge "$FINAL_IN_USE" ] && echo "$(( used - FINAL_IN_USE )) B more" || echo "$(( FINAL_IN_USE - used )) B less") than at the final check. These readings do not say what added it."
+    fi
+  fi
+  echo "The camera was not opened. Nothing is retried for you, and the camera address you typed is not kept. Run start.sh again when memory allows."
 }
 # Said when the final check at START refuses: what the figure that was tightest at READY reads now, and that nothing
 # is retried. The STOP line that follows names every condition that is not met, as the guard words it.
@@ -397,6 +477,7 @@ if [ "$MODE" = check ]; then
   [ -z "$ZONES_SAVED" ] || echo "zones_source=saved_file ($ZONES_SAVED)"
   [ "$ZONE_OVERLAY" != 1 ] || echo "diagnostic=zone_overlay (the live view's pictures show the zones, each person's box, the point the zone rule tested and what it decided; nothing is saved)"
   if [ "$HAS_CHAT" = 1 ]; then
+    snap
     echo "memfree_bytes=$(meminfo MemFree) launch_floor_bytes=$FLOOR display_manager=$(systemctl is-active display-manager 2>/dev/null || true)"
     desktop_gate
     echo "headless_session=$([ -z "$HEADLESS_SHORT" ] && echo yes || echo "no: $HEADLESS_SHORT; the separate step for it: bash $PKG/prepare-headless.sh")"
@@ -633,6 +714,7 @@ if [ -n "$SHORT" ]; then
   say_final_refusal
   stop_now "$SHORT"
 fi
+FINAL_IN_USE="${IN_USE:-}"  # this launcher's last reading; the guard takes its own after it is started
 make_obs
 if [ "$RUN_FACE" = 1 ]; then fingerprint > "$OBS/identity-before.txt" || stop_now "the enrollment could not be read"; fi
 # review R7: which history this run's cases belong to (the runtime lists the earlier runs of its own history only):
@@ -742,6 +824,7 @@ esac
 echo
 echo "Observation ended: $RESULT"
 echo "ended_by=$ENDED_BY"
+case "$RESULT" in status=refused:*) say_guard_refusal ;; esac
 echo "runtime_after_guard=$RESIDUE"
 echo "enrollment=$ENROLL"
 case "$ENROLL" in changed_by_identity_commands*) echo "  an identity command (identity.sh) changed the enrollment during this run, as QUICKSTART allows; the run followed it" ;; esac

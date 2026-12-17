@@ -534,6 +534,19 @@ def test_step4_headroom_refuses_before_launch_with_the_unchanged_admission_value
         assert result["preflight_sample"]["MemFree"] == {**FRESH_BOOT, **changes}["MemFree"]  # recorded, numbers only
 
 
+def test_a_refusal_records_the_sample_it_was_decided_on_and_not_a_later_one(mod, tmp_path, monkeypatch) -> None:
+    """The independent review of 17 December 2026, finding 3: the launcher reports the guard's deciding reading. The
+    guard recorded a sample it took after it had refused; memory moves, so that was another reading."""
+    backend = FakeBackend(ready_s=1.0, stop_s=1.0)
+    readings = iter([{"MemAvailable": 5_990_009_856},  # the one judged: memory in use exactly 2.0 GB
+                     {"MemAvailable": 5_990_009_856 - 4096, "MemFree": 5_599_995_904}, {"MemFree": 5_599_991_808}])
+    monkeypatch.setattr(backend, "sample", lambda: {"t_mono": backend.now, **FRESH_BOOT, **next(readings)})
+    result, _ = run(mod, tmp_path, backend, duration_s=2.0, step4_headroom=True)
+    assert result["status"] == "refused:initial_headroom_refused"
+    judged = result["preflight_sample"]
+    assert (judged["MemAvailable"], judged["MemFree"], judged["pressure_bytes"]) == (5_990_009_856, 5_600_000_000, 2_000_000_000)
+
+
 def test_without_step4_headroom_only_the_guard_limits_apply_before_launch(mod, tmp_path) -> None:
     backend = FakeBackend(ready_s=1.0, stop_s=1.0)  # HEALTHY: pressure 2.99 GB, under the guard's 4.8 GB
     assert run(mod, tmp_path, backend, duration_s=2.0)[0]["status"] == "duration_stop"

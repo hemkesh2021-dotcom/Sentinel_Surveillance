@@ -1147,3 +1147,33 @@ def test_the_package_says_how_the_runs_video_coverage_is_measured_since_the_revi
     guide = " ".join(members["QUICKSTART.md"].decode().split())
     assert ("An **interruption** is any time longer than the track expiry (1 s) without a processed frame, or with "
             "video that was not fresh") in guide
+
+
+def test_the_package_says_that_the_guards_own_later_reading_decides_since_the_review_of_17_december() -> None:
+    """The independent review of 17 December 2026 (finding 3): the guard's file says that a refusal records the
+    reading it was decided on and that nothing of the guard's decision changed; the launcher's files say what they
+    now report; the guide tells an operator that the guard's later reading decides and what the launcher measures."""
+    build = builder()
+    _, members = build.package_members(0, worktree=True)
+    version = members["VERSION"].decode().splitlines()
+    guard = next(line for line in version if line.startswith(f"changed_file_reason=app/{GUARD}: "))
+    assert "a refusal now records the memory reading it was decided on" in guard
+    assert "No condition, limit or decision of the guard is changed" in guard
+    packaged = members[f"app/{GUARD}"].decode()
+    assert "judged[0] if judged else backend.sample()" in packaged
+    assert ">= 2_000_000_000" in members["app/benchmarks/runner/operator_check.py"].decode()  # the strict limit, as it was
+    notes = "\n".join(version)
+    for stated in ("READY says that the guard's reading comes later and alone decides",
+                   "no figure for it is defined", "every figure of one READY block comes from one reading of the memory",
+                   "naming no cause", "nothing is prepared, stopped, released or retried for the operator",
+                   "It still defines no limit and decides nothing"):
+        assert stated in notes, stated
+    guide = " ".join(members["QUICKSTART.md"].decode().split())
+    for stated in ("The reading that decides is the memory guard's own, and it comes later",
+                   "in use *below* 2,000,000,000 B (at that figure it refuses)",
+                   "It is a measurement of your device, not a limit",
+                   "What added the 37 to 38 MB is not established"):
+        assert stated in guide, stated
+    commands = "\n".join(line for line in members["start.sh"].decode().splitlines() if not line.lstrip().startswith("#"))
+    for never in ("drop_caches", "swapoff", "swapon", "systemctl stop", "pkill ", "sudo "):
+        assert never not in commands, never

@@ -290,8 +290,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-modc7a12cd-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-modc7a12cd-r10.tar.gz && cd sentinel-personal-beta-949da67-modc7a12cd-r10
+sha256sum -c sentinel-personal-beta-949da67-mod97ceaea-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod97ceaea-r10.tar.gz && cd sentinel-personal-beta-949da67-mod97ceaea-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -663,14 +663,32 @@ drops no cache and never asks for sudo. It reads memory and says **READY** or **
   or above 4,800,000,000 B, MemFree below 1,073,741,824 B, MemAvailable below 2,147,483,648 B, any swap-in or
   swap-out), which are other figures. To read memory again before you type the camera's address, type **RECHECK**
   at the URL prompt: the launcher reads again and says READY with the new figures, or stops there if it no longer
-  fits. Nothing is closed, stopped or released by any of this.
+  fits. Nothing is closed, stopped or released by any of this. Every figure of one READY block is from one reading
+  of the memory.
+- **The reading that decides is the memory guard's own, and it comes later.** The guard reads memory itself after
+  START, once the launcher has started its helpers and the guard, and it alone decides: it starts only with memory
+  in use *below* 2,000,000,000 B (at that figure it refuses), MemFree at least 3,500,000,000 B and MemAvailable at
+  least 4,000,000,000 B. READY says so, and RECHECK cannot show what will have been added by then. The launcher
+  therefore reads what **this installation's own earlier launches** recorded: for each of the latest eight, the
+  memory in use at its final check and at the guard's own first reading. It says the measured rises under READY
+  (`Measured in this installation's 2 earlier launches on record: ... memory in use rose by 37494784 B to 38273024
+  B.`) and warns when the largest is as large as what is now to spare (`WARNING (measured): a rise of 38273024 B,
+  as measured then, is as large as the 30864384 B now to spare: the guard would refuse this launch after START`).
+  It is a measurement of your device, not a limit: with no launch on record it says that nothing was measured, and
+  it decides nothing. If the warning appears, free memory yourself before START (section 5), or stop with Enter.
 - After START memory is read once more, immediately before the camera is opened. If it no longer fits, the launch
   stops there, with the camera closed.
   It then says what the figure that was tightest at READY reads now and by how much it changed (`FINAL CHECK: the
   provisional READY no longer holds`). The final check and the guard after it decide; nothing is retried for you,
-  and the address you typed is not kept: run `start.sh` again when memory allows. On the reference device two
-  launches read READY with 1,969,135,616 and 1,965,555,712 bytes in use and were refused at the final admission
-  with 2,006,630,400 and 2,003,828,736: 30.9 and 34.4 MB had been to spare.
+  and the address you typed is not kept: run `start.sh` again when memory allows.
+- If the guard itself refuses after START, the camera is not opened either, and the closing lines say what the guard
+  read (`GUARD CHECK: the provisional READY did not hold. The memory guard read memory itself, after this launcher
+  had started it, and refused to start (initial_headroom_refused): memory in use (MemTotal - MemAvailable) is
+  2006630400 B; the guard starts with it below 2000000000 B.`), the guard's whole reading, and the measured
+  difference to the launcher's own readings (`... 37494784 B more than at the final check. These readings do not
+  say what added it.`). This is what happened on the owner's device on 16 December, twice: READY with 1,969,135,616
+  and 1,965,555,712 bytes in use (30.9 and 34.4 MB to spare), the launcher's final check passed, and the guard read
+  2,006,630,400 and 2,003,828,736 and refused. What added the 37 to 38 MB is not established.
 - A reading that cannot be understood (a figure missing or not a whole number of kB, or more memory free or available
   than the total) is NOT READY, never a pass.
 

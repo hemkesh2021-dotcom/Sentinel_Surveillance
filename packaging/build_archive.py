@@ -896,6 +896,32 @@ for _name in ("coverage.py", "demo_runtime.py", "runtime.py", "rules/zones.py", 
     _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_filename]
     CHANGED_SINCE_ACCEPTED[_filename] = (_old_reason + ". Also " + _COVERAGE_BY_FRAMES,
                                         _old_tests + ". " + _COVERAGE_TEST)
+# The independent review of 17 December 2026, finding 3: the reading that decides is the guard's own, and later.
+_GUARD_READS_LATER = (
+    "the review of 17 December 2026: the memory guard reads memory itself after START, once the launcher has started "
+    "its helpers and the guard, and it alone decides; two launches on the owner's device passed the launcher's "
+    "final check and were refused there with 37,494,784 and 38,273,024 bytes more in use (what added them is not "
+    "established)")
+_guard_reason, _guard_run_with = CHANGED_SINCE_ACCEPTED["benchmarks/runner/step5_guard.py"]
+CHANGED_SINCE_ACCEPTED["benchmarks/runner/step5_guard.py"] = (
+    _guard_reason + ". Also " + _GUARD_READS_LATER + ": a refusal now records the memory reading it was decided on "
+    "(before, a reading taken after the refusal), so that the launcher can report the deciding reading. No "
+    "condition, limit or decision of the guard is changed", _guard_run_with)
+PACKAGE_FILES_CHANGED["start.sh"] += (
+    ". Also " + _GUARD_READS_LATER + ". READY says that the guard's reading comes later and alone decides; it says "
+    "what this installation's own earlier launches measured between the launcher's final check and the guard's "
+    "first reading (read from their records; no figure for it is defined) and warns when such a rise is as large as "
+    "what is to spare; every figure of one READY block comes from one reading of the memory; and when the guard "
+    "refuses, the closing gives the reading it decided on, the condition not met and the measured difference to the "
+    "launcher's readings, naming no cause. No limit is added or changed, START and LIGHTER are typed as before, and "
+    "nothing is prepared, stopped, released or retried for the operator")
+PACKAGE_FILES_CHANGED["lib/launch_gate.py"] += (
+    ". Also two read-only modes for that: a refusal the guard recorded, in words, from the reading it was decided "
+    "on and the guard's own conditions; and what the latest eight earlier launches on record measured between the "
+    "launcher's final reading and the guard's first. It still defines no limit and decides nothing")
+PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (". Also the review of 17 December 2026: what outside a zone means for an "
+                                           "entry or an exit, how video coverage is measured, and that the memory "
+                                           "guard's own later reading decides")
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]
