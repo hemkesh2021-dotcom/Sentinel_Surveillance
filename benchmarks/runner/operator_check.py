@@ -212,7 +212,7 @@ class PressureGuard:
         reading = safe_sample(sample)
         self.emit(reading)
         self.samples += 1
-        conditions = memory_conditions(sample, self.baseline)
+        conditions = self.conditions(sample)
         stamp = reading["t_mono"]
         if stamp is None:
             return self._stop([{"stop": "clock_unavailable", "condition": "t_mono missing or not finite",
@@ -229,6 +229,13 @@ class PressureGuard:
         if free is not None:
             self.minimum_free = min(self.minimum_free if self.minimum_free is not None else free, free)
         return self._stop(conditions, reading) if conditions else None
+
+    def conditions(self, sample: dict) -> list[dict]:
+        """The stop conditions ``sample`` meets against the run's baseline: memory_conditions, unchanged, and any one
+        of them stops the run. This is the strict rule and the only one this class knows. A rule that judges a
+        condition further is another class, chosen by name and never by default (step5_guard.OnePageInTrial, the
+        supervised core-only trial)."""
+        return memory_conditions(sample, self.baseline)
 
     def _stop(self, conditions: list[dict], reading: dict) -> str:
         if self.trigger is None:

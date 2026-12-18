@@ -1855,3 +1855,199 @@ def test_the_guide_says_what_the_launcher_does_for_core_monitoring() -> None:
     for changing in ("sudo systemctl stop display-manager", "sudo sysctl -w vm.drop_caches=1", "sudo -v",
                      "sudo systemctl start display-manager"):
         assert changing in headless and changing not in script, changing
+
+
+# ---------------------------------------------------------------- the guard's swap rule (beta.2 fix13)
+# Two core-monitoring runs on the reference device were stopped by the guard on one page of pswpin each, with nothing
+# swapped out and memory far from every limit. Here the launcher starts the REAL guard (step5_guard.main, its rules and
+# its supervision unchanged) with a backend that reads the fixture's memory file and swap counters ($FIXTURE/swap.counters,
+# "pswpin pswpout", which the test changes while the run goes on) and reports no other llama-server and no listener, so
+# that a test never meets what this machine runs. The runtime is the package's real one with synthetic devices.
+GUARD_REAL_RULES = r'''"""Stand-in for the memory guard: the real step5_guard.main with the fixture's memory and swap counters."""
+import ctypes, os, signal, subprocess, sys, time
+from pathlib import Path
+sys.path.insert(0, os.path.join(os.getcwd(), "benchmarks", "runner"))
+import demo_profile as profile
+import step5_guard as real
+fixture = Path(os.environ["FIXTURE"])
+def own_session():  # as the real Child (a session of its own), and killed if this stand-in dies first
+    os.setsid()
+    ctypes.CDLL(None, use_errno=True).prctl(1, signal.SIGKILL)
+class Child(real.Child):
+    def __init__(self, argv, stdout, stderr):
+        with open(stdout, "wb") as out, open(stderr, "wb") as err:
+            self.process = subprocess.Popen(argv, stdout=out, stderr=err, stdin=subprocess.DEVNULL, preexec_fn=own_session)
+        self.pid = self.process.pid
+class Backend(real.SystemBackend):
+    listeners = staticmethod(lambda: [])
+    llama_pids = staticmethod(lambda: [])
+    def sample(self):
+        later = fixture / "meminfo.guard"
+        counts = (fixture / "swap.counters").read_text().split()
+        return {"t_mono": time.monotonic(), **profile.read_meminfo(later if later.exists() else fixture / "meminfo"),
+                "pswpin": int(counts[0]), "pswpout": int(counts[1])}
+    def spawn(self, argv, stdout, stderr):
+        return Child(argv, stdout, stderr)
+args = sys.argv[1:]
+(fixture / "guard.json").write_text(__import__("json").dumps({"guard_args": args[:args.index("--")]}))
+real.SystemBackend = Backend
+sys.exit(real.main(args))
+'''
+
+
+def swap_counters(launch: Blank, pswpin: int, pswpout: int = 48013) -> None:
+    """What the guard's next reading of the system's swap counters gives (replaced whole, as /proc/vmstat changes)."""
+    partial = launch.tmp / "swap.counters.partial"
+    partial.write_text(f"{pswpin} {pswpout}\n")
+    partial.replace(launch.tmp / "swap.counters")
+
+
+def real_guard(launch: Blank) -> None:
+    launch.real_runtime()
+    (launch.tmp / "standin/step5_guard.py").write_text(GUARD_REAL_RULES)
+    swap_counters(launch, 5204)
+
+
+def health(launch: Blank) -> str:
+    """The dashboard's System health region as its own page document carries it."""
+    port = int((launch.tmp / "status.port").read_text())
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}/status.json?page=1", timeout=5) as response:
+        return " ".join(json.loads(response.read())["page"]["regions"]["health"].split())
+
+
+def started(launch: Blank, terminal: Terminal) -> Path:
+    to_core_start(terminal)
+    terminal.type("START")
+    assert terminal.wait_for(r"Features this run started with:", 60), terminal.text()
+    assert wait_until(lambda: (launch.tmp / "status.port").exists(), 30)
+    (run,) = launch.observations()
+    return run
+
+
+def test_one_page_swapped_in_stops_core_monitoring_under_the_default_strict_rule_and_the_closing_says_why(
+        blank: Blank) -> None:
+    """The reproduction of the two stops through the launcher: no option given, the guard's strict rule, unchanged.
+    One page of pswpin, nothing swapped out, memory far from every limit: monitoring stops, and the closing names the
+    counter, both readings and the memory at that reading, and says that this is the strict rule, not a memory limit."""
+    launch = blank
+    record = launch.core_ready()
+    real_guard(launch)
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    run = started(launch, terminal)
+    box = " ".join(terminal.text().split())
+    assert "Guard's swap rule : strict: any change of the system's swap counters stops the run." in box
+    assert "SUPERVISED TRIAL" not in box
+    assert "--swap-policy" not in json.loads((launch.tmp / "guard.json").read_text())["guard_args"]
+    assert "--guard-notice" not in json.loads((launch.tmp / "runtime.json").read_text())["argv"]
+    assert "guard-notice" not in health(launch) and "swap rule" not in health(launch)
+    swap_counters(launch, 5205)
+    assert terminal.finish(90) == 1
+    text = " ".join(terminal.text().split())
+    assert "Observation ended: status=guard_stop" in text and "memory_stop=swap_counter_change" in text
+    assert "swap_rule=" not in text and "SWAP WARNING" not in text
+    assert "ended_by=the guard (a memory or sampling limit; see memory_stop above)" in text
+    assert re.search(r"GUARD STOP: the memory guard stopped monitoring [0-9.]+ s after the launch: the system's count "
+                     r"of pages swapped in \(pswpin\) was 5204 when this run began and read 5205: a change of \+1\. "
+                     r"Memory at that reading: MemAvailable 6758400000 B, MemFree 6451200000 B, memory in use "
+                     r"1231601664 B\.", text), text
+    assert ("That is the guard's strict swap rule, the default: any change of those counters stops the run, whatever "
+            "the memory reading. The counters are the whole system's: whose page moved is not known.") in text
+    assert "guard_swap_rule=strict" in (run / "launch.txt").read_text().splitlines()
+    assert not (run / "guard" / "swap-notice.json").exists()
+    result = json.loads((run / "guard" / "result.json").read_text())
+    assert "swap_policy" not in result and result["guard"]["trigger"]["stop"] == "swap_counter_change"
+    assert SUB_URL not in text and launch.secrets_in_files() == []
+
+
+def test_the_supervised_trial_rule_is_asked_for_by_name_and_one_page_is_a_warning_on_the_dashboard_and_in_the_closing(
+        blank: Blank) -> None:
+    launch = blank
+    record = launch.core_ready()
+    real_guard(launch)
+    terminal = Terminal(launch, "--device-artifacts", str(record), "--swap-in-trial")
+    run = started(launch, terminal)
+    box = " ".join(terminal.text().split())
+    assert "Guard's swap rule : SUPERVISED TRIAL, as you asked (below)." in box
+    assert "SUPERVISED TRIAL: the guard's swap rule (opt-in, this launch only)" in box
+    assert "a CANDIDATE, not validated and never the default" in box
+    assert "The start limits and the explicit START are unchanged" in box
+    guard_args = json.loads((launch.tmp / "guard.json").read_text())["guard_args"]
+    assert guard_args[guard_args.index("--swap-policy") + 1] == "one_page_in_supervised_core_trial"
+    assert guard_args[guard_args.index("--require-ready") + 1] == "core" and "--step4-headroom" in guard_args
+    argv = json.loads((launch.tmp / "runtime.json").read_text())["argv"]
+    assert argv[argv.index("--guard-notice") + 1] == str(run / "guard" / "swap-notice.json")
+    assert wait_until(lambda: "SUPERVISED TRIAL swap rule" in health(launch), 20), health(launch)
+    assert "No page has been let pass in this run." in health(launch)
+    swap_counters(launch, 5205)
+    notice = run / "guard" / "swap-notice.json"
+    assert wait_until(lambda: json.loads(notice.read_text())["state"] == "warned", 20)
+    said = wait_until(lambda: "Memory guard WARNING" in health(launch) and health(launch), 20)
+    assert said and "one page was swapped in at" in said and "swap-in count 5204 to 5205; nothing swapped out" in said
+    assert "any further change of the swap counters stops this run" in said
+    time.sleep(1.0)  # the run goes on: still running a second later, with nothing more said by the guard
+    assert terminal.process.poll() is None
+    terminal.interrupt()
+    assert terminal.finish(90) == 0, terminal.text()
+    text = " ".join(terminal.text().split())
+    assert "Observation ended: status=operator_interrupt" in text and "memory_stop=None" in text
+    assert "swap_rule=one_page_in_supervised_core_trial swap_warnings=1" in text and "clean=yes" in text
+    assert ("guard_swap_rule=SUPERVISED TRIAL (a candidate, not validated): one page swapped in, once in the run, is a "
+            "recorded warning; everything else stops the run as under the strict rule.") in text
+    assert re.search(r"SWAP WARNING \(supervised trial rule\): one page was swapped in [0-9.]+ s after the launch "
+                     r"\(swap-in count 5204 to 5205; nothing swapped out\)\. Memory at that reading: MemAvailable "
+                     r"6758400000 B, MemFree 6451200000 B, memory in use 1231601664 B\. The strict rule would have "
+                     r"stopped monitoring there; under the trial rule the run went on\.", text), text
+    assert "GUARD STOP" not in text and "OBS_exit=0" in text
+    lines = (run / "launch.txt").read_text().splitlines()
+    assert "guard_swap_rule=one_page_in_supervised_core_trial" in lines and "guard_swap_warnings=1" in lines
+    result = json.loads((run / "guard" / "result.json").read_text())
+    assert result["swap_policy"]["selected"] == "one_page_in_supervised_core_trial"
+    assert len(result["swap_policy"]["warnings"]) == 1 and result["swap_policy"]["not_applied"] is None
+    assert result["baseline"]["pswpin"] == 5204  # never moved
+    assert SUB_URL not in text and launch.secrets_in_files() == []
+
+
+def test_under_the_trial_rule_a_second_page_stops_monitoring_and_the_closing_says_the_allowance_was_used(
+        blank: Blank) -> None:
+    launch = blank
+    record = launch.core_ready()
+    real_guard(launch)
+    terminal = Terminal(launch, "--device-artifacts", str(record), "--swap-in-trial")
+    run = started(launch, terminal)
+    swap_counters(launch, 5205)
+    assert wait_until(lambda: json.loads((run / "guard" / "swap-notice.json").read_text())["state"] == "warned", 20)
+    swap_counters(launch, 5206)
+    assert terminal.finish(90) == 1
+    text = " ".join(terminal.text().split())
+    assert "Observation ended: status=guard_stop" in text and "memory_stop=swap_counter_change" in text
+    assert "swap_rule=one_page_in_supervised_core_trial swap_warnings=1" in text
+    assert "SWAP WARNING (supervised trial rule): one page was swapped in" in text
+    assert re.search(r"GUARD STOP: the memory guard stopped monitoring [0-9.]+ s after the launch: the system's count "
+                     r"of pages swapped in \(pswpin\) was 5204 when this run began and read 5206: a change of \+2\.",
+                     text), text
+    assert ("The trial rule did not let this change pass: the one page of this run had already been let pass. It "
+            "stopped the run as the strict rule does.") in text
+    assert "That is the guard's strict swap rule, the default" not in text
+    assert "guard_swap_warnings=1" in (run / "launch.txt").read_text().splitlines()
+
+
+def test_the_check_says_which_swap_rule_a_core_launch_would_use(blank: Blank) -> None:
+    record = blank.core_ready()
+    strict = blank.check("--device-artifacts", str(record))
+    assert strict.returncode == 0, said(strict)
+    assert "guard_swap_rule=strict (any change of the system's swap counters stops the run)" in strict.stdout
+    trial = blank.check("--device-artifacts", str(record), "--swap-in-trial")
+    assert trial.returncode == 0, said(trial)
+    assert ("guard_swap_rule=one_page_in_supervised_core_trial (a supervised trial for this launch only, as asked: one "
+            "page swapped in, once in the run, is a recorded warning; a candidate, not validated; every other limit "
+            "stops the run as before)") in trial.stdout
+    assert blank.check("--swap-in-trial=yes").returncode == 2  # only the exact option
+
+
+def test_the_trial_rule_is_for_core_monitoring_alone(full: Launch) -> None:
+    """With face recognition or visual chat selected the launcher uses the strict rule and says so: the trial rule's
+    healthy-memory figures are not those of a run with models beside the detector."""
+    other = full.check("--swap-in-trial")
+    assert other.returncode == 0, said(other)
+    assert ("guard_swap_rule=strict (any change of the system's swap counters stops the run; --swap-in-trial is for "
+            "core monitoring alone, and this configuration also selects face,chat: the strict rule is used)") in other.stdout

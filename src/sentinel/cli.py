@@ -565,6 +565,14 @@ def main(
         "written or migrated; the folder of a run that stopped cleanly does not change at all. Needs the status page",
     )
     run.add_argument(
+        "--guard-notice", type=Path, default=None, metavar="FILE",
+        help="beta.2 fix13 (off by default): FILE is where the memory guard that supervises this run writes what it "
+        "says of its supervised-trial swap rule (swap-notice.json in the guard's own folder). The status page then "
+        "shows, in System health, that the run is under that rule and any warning with its figures. The file is only "
+        "read. Without this option the guard's rule is the strict one and the page says nothing of it. Needs the "
+        "status page",
+    )
+    run.add_argument(
         "--zone-overlay", action="store_true",
         help="beta.2 diagnostic (off by default): draw into each live-view picture the zones, each person box the "
         "tracker published on that frame, the point of the box the zone rule tested, and what the rule did with it "
@@ -992,6 +1000,9 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
     if args.earlier_runs is not None and not args.status_port:
         print("run: --earlier-runs needs the status page (--status-port other than 0)", file=sys.stderr)
         return 1
+    if args.guard_notice is not None and not args.status_port:
+        print("run: --guard-notice needs the status page (--status-port other than 0)", file=sys.stderr)
+        return 1
     if args.earlier_runs is not None:  # beta.2 phase 2: this run's own records folder must be one of DIR's
         data = args.data_dir.expanduser().resolve()
         if data.parent == data.parent.parent or args.earlier_runs.expanduser().resolve() != data.parent.parent:
@@ -1062,6 +1073,7 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
     page = None
     if args.status_port:
         # Bound before any model loads: a busy port refuses fast, and the page shows "starting" meanwhile.
+        from .guard_notice import GuardNotice
         from .status_page import StatusServer, ZoneStore
 
         def snapshot() -> dict[str, Any]:
@@ -1092,7 +1104,9 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
             page = StatusServer(args.status_port, snapshot, options.data_dir / DATABASE_NAME,
                                 preview=preview if args.live_preview else None, chat=chat if args.chat else None,
                                 page_snapshot=page_snapshot, evidence=evidence if args.chat else None, runs=runs,
-                                zones=zones, zone_store=ZoneStore(Path(args.path), config.zones))
+                                zones=zones, zone_store=ZoneStore(Path(args.path), config.zones),
+                                guard_notice=(None if args.guard_notice is None
+                                              else GuardNotice(args.guard_notice.expanduser()).view))
         except OSError as exc:
             print(f"run: status_port_unavailable:{type(exc).__name__}", file=sys.stderr)
             return 1

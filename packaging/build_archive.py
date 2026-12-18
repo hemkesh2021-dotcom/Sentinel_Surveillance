@@ -936,6 +936,56 @@ for _name in ("incidents/entries.py", "status_page.py", "rules/line.py"):
     CHANGED_SINCE_ACCEPTED[_filename] = (
         _old_reason + ". Also " + _VISITS_A_MINIMUM + (". In this file: the line's notes say so" if _name ==
                                                       "rules/line.py" else ""), _old_tests)
+# Beta.2 fix13, the guard's swap rule: the strict rule stays the default everywhere; a candidate for a supervised trial
+# of core monitoring alone is taken only when a launch names it.
+_SWAP_TRIAL = (
+    "beta.2 fix13: two core-monitoring runs on the reference device were stopped by the memory guard on one page "
+    "swapped in each (pswpin 5204 to 5205 and 5205 to 5206; pswpout unchanged; memory far from every limit). The "
+    "guard's rule for the swap counters stays strict by default for every run, benchmark, build and validation: any "
+    "change stops the run. A CANDIDATE for a supervised trial of core monitoring alone is taken only when it is "
+    "named (step5_guard --swap-policy one_page_in_supervised_core_trial, with --require-ready core; the launcher's "
+    "--swap-in-trial): one page swapped in, once in the whole run and counted from the run's own baseline, is a "
+    "recorded warning instead of a stop, only with readings on time, nothing swapped out and memory healthy (each "
+    "stop limit kept with 1 GiB to spare, a proposed value) in every reading so far. A second page, two at once, a "
+    "count that falls, any swap-out, missing or invalid telemetry, a sampling gap and every pressure or floor "
+    "condition still stop at once. The warning is written to result.json and to swap-notice.json, which the "
+    "runtime's dashboard shows. Not validated: no run on a device has used it")
+_SWAP_TRIAL_TEST = ("synthetic sample traces judged by both rules (the two recorded stops, long quiet periods, repeated "
+                    "single pages, bursts, swap-out, resets, missing data, sampling gaps, every boundary, operator "
+                    "stop) and the launcher with the real guard code on a scripted memory file and swap counters; no "
+                    "run with a camera or a model has used it")
+CHANGED_SINCE_ACCEPTED["benchmarks/runner/operator_check.py"] = (
+    "beta.2 fix13: the guard judges each sample through one method (PressureGuard.conditions), which returns "
+    "memory_conditions against the run's baseline exactly as before; no condition, limit, label, sampling deadline "
+    "or decision is changed, and every run that uses this class (operator_check's own, step 5's, the GPU probe's "
+    "functions) judges as it did. The method lets the supervised-trial rule of step5_guard judge one condition "
+    "further, and only for a launch that names it",
+    "the guard's existing tests unchanged, and the same traces judged by the strict class and the trial class")
+_guard_reason, _guard_run_with = CHANGED_SINCE_ACCEPTED["benchmarks/runner/step5_guard.py"]
+CHANGED_SINCE_ACCEPTED["benchmarks/runner/step5_guard.py"] = (_guard_reason + ". Also " + _SWAP_TRIAL,
+                                                            _guard_run_with + ". " + _SWAP_TRIAL_TEST)
+CHANGED_SINCE_ACCEPTED["src/sentinel/guard_notice.py"] = (
+    "a new file (beta.2 fix13): reads the memory guard's swap-notice.json, only for a run launched under the guard's "
+    "supervised-trial swap rule (sentinel run --guard-notice FILE), and words it for the dashboard's System health: "
+    "the rule, and the warning with its figures. Only read, never written; a file that is missing or not a notice is "
+    "said to be unreadable, never taken for 'nothing happened'. " + _SWAP_TRIAL[0].upper() + _SWAP_TRIAL[1:],
+    _SWAP_TRIAL_TEST)
+for _name in ("cli.py", "status_page.py"):
+    _filename = "src/sentinel/" + _name
+    _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_filename]
+    CHANGED_SINCE_ACCEPTED[_filename] = (
+        _old_reason + ". Also " + _SWAP_TRIAL + (". In this file: sentinel run --guard-notice FILE (off by default; "
+                                                 "needs the status page)" if _name == "cli.py" else
+                                                 ". In this file: System health shows the rule and the warning, only "
+                                                 "for a run launched under the trial rule"),
+        _old_tests + ". " + _SWAP_TRIAL_TEST)
+PACKAGE_FILES_CHANGED["start.sh"] += (
+    ". Also " + _SWAP_TRIAL + ". In this file: --swap-in-trial asks for it for one launch, taken only when the "
+    "configuration selects core monitoring alone (else the strict rule, said as such); the rule is said before START "
+    "and kept in launch.txt; the closing says any warning, and after a guard stop the counter or the condition that "
+    "stopped the run with the memory at that reading")
+PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (". Also beta.2 fix13: the guard's swap rule, strict by default, and the "
+                                           "supervised trial a launch may name")
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]

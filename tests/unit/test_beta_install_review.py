@@ -645,10 +645,13 @@ ZONE_VIEW = ("src/sentinel/web/dashboard.css",)
 DOORWAY = ("src/sentinel/coverage.py", "src/sentinel/framing.py", "src/sentinel/rules/line.py")
 # the independent review of 17 December 2026: the zone rule's edge margin measures with one function added here
 EDGE_MARGIN = ("src/sentinel/rules/geometry.py",)
+# Beta.2 fix13: the guard's swap rule (strict by default; a supervised core-only trial when a launch names it): the
+# guard's sample judged through one method (operator_check.py), and the dashboard's reading of the guard's notice
+SWAP_TRIAL = ("benchmarks/runner/operator_check.py", "src/sentinel/guard_notice.py")
 CHANGED_APPLICATION_FILES = tuple(sorted([
     GUARD, *ROUTE, VERSION_FILE, PAGE_SCRIPT, *NOTIFY, *ZONE_TIMING, *ZONE_DIAGNOSTIC, *ZONE_ENTRIES, *DETECTOR_HEALTH,
     *RECORDING_HEALTH, *OVERLAP, *RAW_CAPTURES, *ROW_ORDER, *REVOCATION, *UPGRADE_BACKUP, *ZONE_VIEW, *DURABLE_QUEUE,
-    *POSITION_AND_TRACK, *DOORWAY, *EDGE_MARGIN, "src/sentinel/config.py"]))
+    *POSITION_AND_TRACK, *DOORWAY, *EDGE_MARGIN, *SWAP_TRIAL, "src/sentinel/config.py"]))
 NEW_PACKAGE_FILES: tuple = ("lib/launch_gate.py",  # since revision 9: the read-only reading of the guard's start conditions
                             "manifest/profiles.json", "prepare-headless.sh")  # beta.2 O2: lighter profiles; headless step
 REMOVED_PACKAGE_FILES: tuple = ("lib/hostprep.py",)  # beta.2 O2: the list of programs closed by name

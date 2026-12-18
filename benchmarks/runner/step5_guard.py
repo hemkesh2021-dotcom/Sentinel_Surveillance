@@ -68,6 +68,24 @@ classifies the listeners on 18090 and 18081 as loopback, any or other. ``result.
 only. No stream URL, token, chat ID, address or environment value is read or written; the command's own output goes
 to ``run.jsonl`` and ``run.err`` unchanged.
 
+The swap rule (beta.2 fix13). Two core-monitoring runs on the reference device were stopped by this guard on one page
+of ``pswpin`` each (5204 to 5205 at 165.1 s, 5205 to 5206 at 107.5 s; ``pswpout`` unchanged, more than 5.26 GB
+available, pressure below 2.73 GB). The rule that stopped them is the strict one, "any swap-counter change", and it
+stays the rule of every run unless another is named: ``--swap-policy strict`` is the default, and every benchmark,
+build, validation, face and chat run uses it. ``--swap-policy one_page_in_supervised_core_trial`` is a CANDIDATE for a
+supervised trial of core monitoring alone (it is taken only with ``--require-ready core``; with anything else the
+strict rule is used and the result says so). Under it one page swapped IN, once in the whole run, counted from the
+run's own baseline, is a recorded warning instead of a stop, and only when all of this holds: the samples before and
+at it are valid and no more than the sampling limit apart; the sample before it still showed the baseline's count;
+``pswpout`` is unchanged; and memory has been healthy in every sample of the run so far, the one that shows the page
+included. Healthy is defined apart from the stop limits: every stop limit kept with ``TRIAL_HEALTHY_MARGIN`` (1 GiB,
+a proposed value) to spare. A second page, two pages at once, a count that falls, any ``pswpout`` change, missing or
+invalid telemetry, a sampling gap, a pressure or floor stop: each stops at once, as under the strict rule, and a
+sample that meets a stop condition together with the page is a stop. The baseline is never moved: the allowance is
+``TRIAL_PAGES`` for the run, not per sample or per window. The warning is written to ``result.json``
+(``swap_policy``) and to ``swap-notice.json`` beside it, which the runtime's dashboard shows; nothing is restarted,
+and nothing is decided silently. The counters are the whole system's: whose page moved is not known from them.
+
 Exit status 0 means the supervision itself was clean: the runtime exited on its own, or exited 0 after the duration's
 stop, with no guard stop, no forced stop, no leftover process and no listener left. Whether the runtime did what a
 step-5 part expects is judged from ``result.json`` by the operator block (``guard_verdict.py`` since session 81: the
@@ -699,6 +717,142 @@ def last_error_label(path: Path) -> str | None:
     return lines[-1][len("run: "):][:400] if lines else None
 
 
+# ---------------------------------------------------------------- the swap rule: strict, or the supervised trial
+
+SWAP_STRICT = "strict"  # operator_check.PressureGuard: any change of pswpin or pswpout stops the run. The default.
+SWAP_TRIAL = "one_page_in_supervised_core_trial"  # the candidate below; never a default
+SWAP_POLICIES = (SWAP_STRICT, SWAP_TRIAL)
+SWAP_NOTICE = "swap-notice.json"  # in --out: what the dashboard shows of the trial rule (numbers and fixed labels)
+SWAP_NOTICE_SCHEMA = "sentinel-guard-swap-notice/1"
+TRIAL_PAGES = 1  # for the whole run, from the run's own baseline; never per sample or per window
+# Healthy memory, defined apart from the stop limits (PROPOSED; the maintainer's to confirm): each of the guard's three
+# stop limits kept with this much to spare in every sample of the run so far. 1 GiB is 262,144 pages against the one
+# page that is let pass, it doubles the MemFree floor, and a device this far inside all three limits is not
+# reclaiming memory under pressure: a swap-in there with no swap-out reads back a page that was swapped out before
+# the run began. Both stopped runs had at least 1.0 GB more than this to their nearest limit (pressure).
+TRIAL_HEALTHY_MARGIN = 1 << 30
+TRIAL_ATTRIBUTION = "unknown: the counters are the whole system's and do not say whose page moved"
+
+
+def trial_healthy_limits() -> dict[str, int]:
+    """What "healthy" means for the trial rule, in bytes, from the guard's own stop limits."""
+    return {"pressure_below_bytes": oc.PRESSURE_STOP - TRIAL_HEALTHY_MARGIN,
+            "mem_free_at_least_bytes": oc.FREE_FLOOR + TRIAL_HEALTHY_MARGIN,
+            "mem_available_at_least_bytes": oc.AVAILABLE_FLOOR + TRIAL_HEALTHY_MARGIN}
+
+
+def resolve_swap_policy(requested: str | None, require_ready: str | None) -> tuple[str, str | None]:
+    """(the rule this run uses, why the requested one was not taken or None). Anything but an exact request for the
+    trial on a core-only run is the strict rule."""
+    if requested in (None, SWAP_STRICT):
+        return SWAP_STRICT, None
+    if requested != SWAP_TRIAL:
+        return SWAP_STRICT, "unknown_policy"
+    if require_ready != "core":
+        return SWAP_STRICT, "not_a_core_only_run"
+    return SWAP_TRIAL, None
+
+
+class OnePageInTrial(oc.PressureGuard):
+    """The strict guard with one exception, for a supervised core-only trial (the module's notes say when): the first
+    single page of ``pswpin`` is a recorded warning. Every sample is still judged by operator_check.memory_conditions
+    against the run's own baseline, which is never changed; this class only decides whether the one condition
+    "pswpin is one above the baseline" stops the run. ``allowance`` is the page that was let pass (None until then),
+    ``refusal`` why a swap change was not (a fixed label, set with the stop), ``notify`` is called once with the
+    warning's record."""
+
+    def __init__(self, baseline: dict, emit=lambda reading: None, notify=lambda record: None,
+                 max_gap_s: float = 0.5) -> None:
+        super().__init__(baseline, emit)
+        self.notify = notify
+        self.max_gap_s = max_gap_s
+        self.limits = trial_healthy_limits()
+        self.allowance: dict[str, Any] | None = None
+        self.refusal: str | None = None
+        self._before: int | None = None  # pswpin of the sample before this one
+        self._extremes: dict[str, int | None] = {"peak_pressure_bytes": None, "min_mem_free_bytes": None,
+                                                 "min_mem_available_bytes": None}
+
+    def _unhealthy(self) -> str | None:
+        """Which healthy limit this run's memory has not kept so far (a fixed label), or None."""
+        peak, free, available = (self._extremes[key] for key in ("peak_pressure_bytes", "min_mem_free_bytes",
+                                                                   "min_mem_available_bytes"))
+        if peak is None or free is None or available is None:
+            return "memory_not_read"
+        if peak >= self.limits["pressure_below_bytes"]:
+            return "pressure_not_healthy"
+        if free < self.limits["mem_free_at_least_bytes"]:
+            return "mem_free_not_healthy"
+        if available < self.limits["mem_available_at_least_bytes"]:
+            return "mem_available_not_healthy"
+        return None
+
+    def conditions(self, sample: dict) -> list[dict]:
+        strict = oc.memory_conditions(sample, self.baseline)
+        if self.trigger is not None:  # the run is being stopped: nothing is judged, let pass or recorded any more
+            return strict
+        before, self._before = self._before, sample.get("pswpin")
+        if any(item["stop"] != "swap_counter_change" or item.get("field") != "pswpin" for item in strict):
+            # telemetry, pressure, a floor or pswpout: a stop, whatever pswpin shows in the same sample
+            if any(item.get("field") == "pswpin" for item in strict) and self.allowance is None:
+                self.refusal = "another_stop_condition_in_the_same_sample"
+            return strict
+        # from here the sample is valid and meets no stop condition but, at most, "pswpin != baseline"
+        total, available, free = sample["MemTotal"], sample["MemAvailable"], sample["MemFree"]
+        extremes = self._extremes
+        pressure = total - available
+        extremes["peak_pressure_bytes"] = pressure if extremes["peak_pressure_bytes"] is None else max(
+            extremes["peak_pressure_bytes"], pressure)
+        extremes["min_mem_free_bytes"] = free if extremes["min_mem_free_bytes"] is None else min(
+            extremes["min_mem_free_bytes"], free)
+        extremes["min_mem_available_bytes"] = available if extremes["min_mem_available_bytes"] is None else min(
+            extremes["min_mem_available_bytes"], available)
+        base, value = self.baseline["pswpin"], sample["pswpin"]
+        if self.allowance is not None:  # the page was let pass: from then on exactly that count, and nothing else
+            if value == base + TRIAL_PAGES:
+                return []
+            self.refusal = "allowance_already_used" if value > base + TRIAL_PAGES else "count_fell_after_the_allowed_page"
+            return strict or [oc._condition("swap_counter_change", "pswpin", "!=", base + TRIAL_PAGES, value)]
+        if not strict:
+            return []
+        stamp = sample.get("t_mono")
+        timely = (type(stamp) in (int, float) and self.previous is not None
+                  and 0 <= stamp - self.previous <= self.max_gap_s)
+        if value < base:
+            reason = "count_fell"
+        elif value - base != TRIAL_PAGES:
+            reason = "more_than_one_page"
+        elif not timely:
+            reason = "samples_not_timely"
+        elif before != base:
+            reason = "no_sample_before_it_showed_the_baseline"
+        else:
+            reason = self._unhealthy()
+        if reason is not None:
+            self.refusal = reason
+            return strict
+        self.allowance = {
+            "decision": "warned_and_continued", "policy": SWAP_TRIAL, "t_mono": stamp,
+            "guard_jsonl_line": self.samples,
+            "pswpin": {"baseline": base, "value": value, "delta": value - base},
+            "pswpout": {"baseline": self.baseline["pswpout"], "value": sample["pswpout"], "delta": 0},
+            "sample": oc.safe_sample(sample), "extremes_so_far": dict(extremes),
+            "strict_rule_would": strict[0]["stop"], "attribution": TRIAL_ATTRIBUTION}
+        self.notify(self.allowance)
+        return []
+
+
+def write_swap_notice(out: Path, document: dict) -> None:
+    """``swap-notice.json`` in ``out``, whole or not at all (a reader never sees half of it). Never raises: the
+    notice is for the dashboard, and the guard's decisions do not depend on it."""
+    try:
+        partial = out / (SWAP_NOTICE + ".partial")
+        partial.write_text(json.dumps(document) + "\n")
+        os.replace(partial, out / SWAP_NOTICE)
+    except OSError:
+        pass
+
+
 # ---------------------------------------------------------------- supervision
 
 
@@ -785,7 +939,8 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bo
                interrupted=lambda: False, cues: tuple[tuple[float, str, str], ...] = (),
                say=lambda text: (sys.stderr.write(text + "\n"), sys.stderr.flush()),
                require_ready: str | None = None, scene_layers: str | None = None,
-               shadow_digest: str | None = None) -> dict:
+               shadow_digest: str | None = None, swap_policy: str | None = None) -> dict:
+    swap_selected, swap_fallback = resolve_swap_policy(swap_policy, require_ready)
     result: dict[str, Any] = {"schema_version": 1, "mode": "step5_guard", "status": None,
                               "parameters": {"duration_s": duration_s, "from_launch": from_launch,
                                              "ready_timeout_s": ready_timeout_s, "stop_grace_s": stop_grace_s,
@@ -798,6 +953,13 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bo
                               "limits": {"pressure_stop_bytes": oc.PRESSURE_STOP, "mem_free_floor_bytes": oc.FREE_FLOOR,
                                          "mem_available_floor_bytes": oc.AVAILABLE_FLOOR,
                                          "swap_counters": "unchanged", "max_sample_gap_s": 0.5}}
+    if swap_policy not in (None, SWAP_STRICT):  # asked for by name: said in the result, whichever rule is then used
+        result["swap_policy"] = {"requested": swap_policy if swap_policy in SWAP_POLICIES else "unknown",
+                                 "selected": swap_selected, "fallback": swap_fallback}
+        say(f"swap rule: {swap_selected}" + (f" (the requested rule was not taken: {swap_fallback}; any swap-counter "
+                                             "change stops this run)" if swap_fallback else
+                                             " (a candidate for a supervised core-only trial: one page swapped in, "
+                                             "once, is a recorded warning; every other condition stops as before)"))
     judged: list = []
     refused = preflight(backend, out, step4_headroom, judged) or backend.own()  # no launch without ownership of its leftovers
     if refused:
@@ -812,9 +974,40 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bo
     baseline = backend.sample()
     result["baseline"] = oc.safe_sample(baseline)
     guard_file = open(out / "guard.jsonl", "w")
-    guard = oc.PressureGuard(baseline, emit=lambda reading: guard_file.write(json.dumps(reading) + "\n"))
-    stdout, stderr = out / "run.jsonl", out / "run.err"
+    emit = lambda reading: guard_file.write(json.dumps(reading) + "\n")  # noqa: E731
+    workers: list[threading.Thread] = []
     launch = backend.clock()
+    if swap_selected == SWAP_TRIAL:
+        result["limits"]["swap_counters"] = "one_page_in_once_then_unchanged"
+        notice = {"schema": SWAP_NOTICE_SCHEMA, "policy": SWAP_TRIAL, "pages_allowed": TRIAL_PAGES, "state": "watching",
+                  "healthy": trial_healthy_limits(), "warning": None}
+        result["swap_policy"].update(
+            pages_allowed=TRIAL_PAGES, healthy_margin_bytes=TRIAL_HEALTHY_MARGIN, healthy=trial_healthy_limits(),
+            baseline={key: baseline.get(key) for key in ("pswpin", "pswpout")}, warnings=[], not_applied=None,
+            attribution=TRIAL_ATTRIBUTION)
+        write_swap_notice(out, notice)  # before the launch: the dashboard shows the rule from its first page
+
+        def warned(record: dict) -> None:  # called once, inside a sample: the file is written off the sampling loop
+            said = {**record, "after_launch_s": round(record["t_mono"] - launch, 3), "utc": backend.utc()}
+            result["swap_policy"]["warnings"].append(said)
+            sample = record["sample"]
+            say(f"\aSWAP WARNING (supervised trial rule): pswpin {record['pswpin']['baseline']} -> "
+                f"{record['pswpin']['value']} at {said['after_launch_s']} s; pswpout unchanged; MemAvailable "
+                f"{sample['MemAvailable']} B. The strict rule would have stopped here; the run goes on. Any further "
+                "swap-counter change stops it.")
+            document = {**notice, "state": "warned", "warning": {
+                "after_launch_s": said["after_launch_s"], "utc": said["utc"],
+                "pswpin_baseline": record["pswpin"]["baseline"], "pswpin": record["pswpin"]["value"],
+                "pswpout_unchanged": True, "mem_free_bytes": sample["MemFree"],
+                "mem_available_bytes": sample["MemAvailable"], "pressure_bytes": sample["pressure_bytes"]}}
+            worker = threading.Thread(target=write_swap_notice, args=(out, document), daemon=True)
+            worker.start()
+            workers.append(worker)
+
+        guard: oc.PressureGuard = OnePageInTrial(baseline, emit=emit, notify=warned)
+    else:
+        guard = oc.PressureGuard(baseline, emit=emit)
+    stdout, stderr = out / "run.jsonl", out / "run.err"
     result["child"] = {"launched_utc": backend.utc()}
     child = backend.spawn(argv, stdout, stderr)
     ready_at = None
@@ -825,7 +1018,6 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bo
     cue_queue = sorted(cues)
     printed: list[dict[str, Any]] = []
     captures: list[dict[str, Any]] = []
-    workers: list[threading.Thread] = []
     returncode = None
     gaps, previous, min_available = [], None, None
 
@@ -965,6 +1157,9 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bo
         status = "child_exited"
     result["status"] = status
     result["cleanup_clear"] = clear and not orphans and not unresolved
+    if isinstance(guard, OnePageInTrial):
+        # why a swap change stopped the run although the trial rule was in force (None: none did)
+        result["swap_policy"]["not_applied"] = guard.refusal if guard.trigger is not None else None
     return result
 
 
@@ -1037,6 +1232,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--shadow-digest", default=None, metavar="SHA256",
                         help="face_windows_shadow (required with it, refused otherwise): the frozen candidate's "
                              "prototypes digest; a run comparing another working gallery stops before T0")
+    parser.add_argument("--swap-policy", choices=SWAP_POLICIES, default=SWAP_STRICT, metavar="RULE",
+                        help=f"{SWAP_STRICT} (the default): any swap-counter change stops the run. {SWAP_TRIAL}: a "
+                             "candidate for a supervised trial of core monitoring alone, taken only with "
+                             "--require-ready core (else the strict rule is used and the result says so): one page "
+                             "swapped in, once in the run, with healthy memory and swap-out unchanged, is a recorded "
+                             "warning; everything else stops as under the strict rule")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="-- then the sentinel run command")
     args = parser.parse_args(argv)
     if (args.require_ready == "face_windows_shadow") != (args.shadow_digest is not None):
@@ -1058,7 +1259,7 @@ def main(argv: list[str] | None = None) -> int:
                            status_at=tuple(args.status_at), step4_headroom=args.step4_headroom,
                            interrupted=lambda: flag["set"], cues=tuple(args.cue_at),
                            require_ready=args.require_ready, scene_layers=args.scene_layers,
-                           shadow_digest=args.shadow_digest)
+                           shadow_digest=args.shadow_digest, swap_policy=args.swap_policy)
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)

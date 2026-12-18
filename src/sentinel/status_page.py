@@ -193,6 +193,7 @@ from .scene.state import SCENE_STATE_KIND
 from .incidents import recovery as queue_recovery
 from .storage import spool as observation_queue
 from .storage import write_health
+from . import guard_notice as guard_notices
 from .storage.database import connect_reader
 from .web import GRAIN, GRAIN_PATH, SPRITE, TAB_ICON, csp_hash, head_script, icon, script, stylesheet
 from .web.palettes import DEFAULT_PALETTE, PRESETS
@@ -3047,6 +3048,11 @@ def status_regions(status: Mapping[str, Any], *, theme: Look | str | None = None
          else "identities (counts only)", _identity_counts(live)),
         ("scene analysis", live.get("scene_analysis")), *scene_rows])}</table></div>""", key="technical")
     view = status.get("preview")
+    # beta.2 fix13: the memory guard's supervised-trial swap rule and its warning, only for a run launched under it
+    guard_said = "".join(
+        f"<div class='alertbox k-warn guard-notice'>{icon('warn')}<div><p>{_e(text)}</p></div></div>" if level == "warn"
+        else f"<p class='note guard-notice'>{_e(text)}</p>"
+        for level, text in guard_notices.page_notes(status.get("guard_notice")))
     return {
         "pills": pills,
         "fresh": fresh,
@@ -3063,7 +3069,7 @@ def status_regions(status: Mapping[str, Any], *, theme: Look | str | None = None
                       f"{_e(recording.get('pending_signals'))}{waiting_where}. "
                       f"Limitation: {_e(durability)}.</p>" + ("" if earlier is None else _earlier_runs(earlier, theme))),
         "faces": _faces(status),
-        "health": (f"<div class=phead><h2>{icon('shield')}System health</h2>{summary}</div>{problems}"
+        "health": (f"<div class=phead><h2>{icon('shield')}System health</h2>{summary}</div>{problems}{guard_said}"
                    f"<ul class=comp>{component_rows}</ul>{detection}<p class=note>Last report from the runtime: "
                    f"{_e(runtime.get('state'))}, updated {_clock(runtime.get('updated_utc'))} "
                    f"({_e(runtime.get('status_age_s'))} s before this page was generated). Read-only, loopback only.</p>"
@@ -3601,6 +3607,7 @@ class StatusServer:
         runs: RunRecords | None = None,
         zones: Callable[[], Any] | None = None,
         zone_store: ZoneStore | None = None,
+        guard_notice: Callable[[], Mapping[str, Any]] | None = None,
     ) -> None:
         if host != LOOPBACK_HOST:
             raise ValueError(f"the status page binds {LOOPBACK_HOST} only")
@@ -3627,6 +3634,9 @@ class StatusServer:
         self._zones = zones
         # beta.2 S3, the editor: what the next launch would start with, and where the page's saves go (config.save_zones)
         self._zone_store = zone_store if zones is not None else None
+        # beta.2 fix13: what the memory guard says of its supervised-trial swap rule (guard_notice.GuardNotice.view),
+        # only for a run launched under that rule (sentinel run --guard-notice). None: the strict rule, nothing shown.
+        self._guard_notice = guard_notice
         self._framing_lock = threading.Lock()
         self._framing_cache: tuple[Any, dict[str, Any]] | None = None  # (zones, video and samples; the guidance)
         self._earlier_lock = threading.Lock()
@@ -3674,7 +3684,9 @@ class StatusServer:
         zones = {} if self._zones is None else {"zones": self.zones_view(video=video)}
         if zones and isinstance(runtime.get("zone_lines"), Mapping):  # beta.2 doorway batch: the threshold lines' counts
             zones["zones"]["lines"] = runtime["zone_lines"]
-        return {**status, "chat": self.chat_view(), "controls": self.controls_view(), **earlier, **zones, **coverage}
+        notice = {} if self._guard_notice is None else {"guard_notice": self._guard_notice()}
+        return {**status, "chat": self.chat_view(), "controls": self.controls_view(), **earlier, **zones, **coverage,
+                **notice}
 
     def zones_view(self, *, video: str | None = None) -> dict[str, Any] | None:
         """Beta.2 S3: the configured zones as they are saved (zone_overlay.saved), for the page's documents; None

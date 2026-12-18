@@ -8,6 +8,9 @@
 #                           (record-artifacts.sh) instead of by the reference device's records. Every file the launch
 #                           uses is checked whole against the record first. This device's resources are NOT validated
 #                           (QUICKSTART.md, section 1).
+#   either, with --swap-in-trial  a SUPERVISED TRIAL for that launch only, and only for core monitoring alone: the memory
+#                                 guard records one page swapped in, once in the run, as a warning instead of stopping
+#                                 (a candidate, not validated; every other limit as before; QUICKSTART.md, section 9)
 #
 # What a launch starts is what your configuration enables (<data dir>/config/live.yaml):
 #   core monitoring         always: person detection and tracking, your zones, incidents on this device, the live
@@ -44,6 +47,15 @@
 # anywhere) and warns when such a rise is as large as what is to spare; every figure of one block is from one
 # reading of the memory; and when the guard refuses, the closing gives the reading the guard decided on, the
 # condition it did not meet, and the measured difference to this launcher's readings, naming no cause.
+#
+# The guard's swap rule (beta.2 fix13). Two core-monitoring runs on the reference device were stopped by the guard on
+# one page swapped in, with nothing swapped out and memory far from every limit. The rule that stopped them, "any
+# change of the system's swap counters stops the run", is strict, and it stays the rule of every launch: this
+# launcher passes the guard nothing else unless --swap-in-trial is given, and then only when the configuration
+# selects core monitoring alone (with face recognition or visual chat selected the strict rule is used, and the
+# launcher says so). Which rule a launch runs under is said before START, kept in launch.txt, and said again at the
+# end with any warning the guard recorded and, after a guard stop, with the reading that stopped it. Nothing is
+# restarted, and no rule is ever chosen for the operator.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 . "$HERE/lib/common.sh"
@@ -92,8 +104,8 @@ trap on_exit EXIT
 trap 'stop_now "interrupted before the camera was opened; nothing was started"' INT TERM
 trap 'stop_now "the terminal was lost before the camera was opened; nothing was started"' HUP
 
-MODE=launch; DEVICE_RECORD=""; ZONE_OVERLAY=0
-USAGE="usage: bash start.sh [--check] [--device-artifacts FILE] [--zone-overlay] or bash start.sh --position"
+MODE=launch; DEVICE_RECORD=""; ZONE_OVERLAY=0; SWAP_TRIAL_ASKED=0
+USAGE="usage: bash start.sh [--check] [--device-artifacts FILE] [--zone-overlay] [--swap-in-trial] or bash start.sh --position"
 if [ "$#" = 1 ] && [ "$1" = --position ]; then MODE=position; shift; fi
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -101,6 +113,7 @@ while [ $# -gt 0 ]; do
     --device-artifacts) [ $# -ge 2 ] && [ -n "$2" ] || { echo "$USAGE"; exit 2; }
                         DEVICE_RECORD="$2"; shift 2 ;;
     --zone-overlay) ZONE_OVERLAY=1; shift ;;  # a diagnostic for this launch only (QUICKSTART.md, section 9)
+    --swap-in-trial) SWAP_TRIAL_ASKED=1; shift ;;  # the guard's supervised-trial swap rule, this launch only
     *) echo "$USAGE"; exit 2 ;;
   esac
 done
@@ -167,6 +180,14 @@ fi
 FEATURES=core; PROFILE="core monitoring"; NOT_SELECTED=""
 if [ "$HAS_FACE" = 1 ]; then FEATURES="$FEATURES,face"; PROFILE="$PROFILE + face recognition"; else NOT_SELECTED="face recognition"; fi
 if [ "$HAS_CHAT" = 1 ]; then FEATURES="$FEATURES,chat"; PROFILE="$PROFILE + visual chat"; else NOT_SELECTED="${NOT_SELECTED:+$NOT_SELECTED, }visual chat"; fi
+# The memory guard's swap rule for this launch (beta.2 fix13): strict, unless the operator named the supervised trial
+# AND the configuration selects core monitoring alone. Anything else is the strict rule, said as such (SWAP_NOT_TAKEN).
+SWAP_TRIAL=one_page_in_supervised_core_trial
+SWAP_RULE=strict; SWAP_NOT_TAKEN=""
+if [ "$SWAP_TRIAL_ASKED" = 1 ]; then
+  if [ "$FEATURES" = core ]; then SWAP_RULE="$SWAP_TRIAL"
+  else SWAP_NOT_TAKEN="--swap-in-trial is for core monitoring alone, and this configuration also selects ${FEATURES#core,}: the strict rule is used"; fi
+fi
 ZONES="$(grep -c '^  zone ' <<<"$VALID" || true)"
 # beta.2 S3: how many of them are enabled (a disabled zone has no rule), and whether they are the zones saved from the
 # dashboard's editor (a file beside the configuration, read in place of its zones: list; the runtime says so)
@@ -483,6 +504,11 @@ if [ "$MODE" = check ]; then
   zones_note "zones="
   [ -z "$ZONES_SAVED" ] || echo "zones_source=saved_file ($ZONES_SAVED)"
   [ "$ZONE_OVERLAY" != 1 ] || echo "diagnostic=zone_overlay (the live view's pictures show the zones, each person's box, the point the zone rule tested and what it decided; nothing is saved)"
+  if [ "$SWAP_RULE" = strict ]; then
+    echo "guard_swap_rule=strict (any change of the system's swap counters stops the run${SWAP_NOT_TAKEN:+; $SWAP_NOT_TAKEN})"
+  else
+    echo "guard_swap_rule=$SWAP_RULE (a supervised trial for this launch only, as asked: one page swapped in, once in the run, is a recorded warning; a candidate, not validated; every other limit stops the run as before)"
+  fi
   if [ "$HAS_CHAT" = 1 ]; then
     snap
     echo "memfree_bytes=$(meminfo MemFree) launch_floor_bytes=$FLOOR display_manager=$(systemctl is-active display-manager 2>/dev/null || true)"
@@ -525,6 +551,12 @@ cat <<'BOX'
   To stop early         : Ctrl-C ONCE in this window, then wait for OBS_exit.
   Dashboard             : start the SSH tunnel first (QUICKSTART.md).
 BOX
+if [ "$SWAP_RULE" = strict ]; then
+  echo "  Guard's swap rule     : strict: any change of the system's swap"
+  echo "                          counters stops the run."
+else
+  echo "  Guard's swap rule     : SUPERVISED TRIAL, as you asked (below)."
+fi
 if [ "$HAS_FACE" = 1 ]; then
   cat <<'BOX'
   Validates nothing     : face results and identity retention are
@@ -553,6 +585,24 @@ if [ -n "$DEVICE_RECORD" ]; then
   Platform      : $PLATFORM_SAY
   Record        : $DEVICE_RECORD
 ===============================================================================
+
+BOX
+fi
+[ -z "$SWAP_NOT_TAKEN" ] || echo "Swap rule: $SWAP_NOT_TAKEN."
+if [ "$SWAP_RULE" != strict ]; then
+  cat <<'BOX'
+======= SUPERVISED TRIAL: the guard's swap rule (opt-in, this launch only) =======
+  Rule      : one page swapped IN, once in this whole run, is a recorded
+              WARNING and monitoring goes on; only with nothing swapped out,
+              readings on time, and memory healthy in every reading so far.
+  Unchanged : everything else stops the run as before: a second page, two at
+              once, anything swapped out, memory pressure, the MemFree and
+              MemAvailable floors, a late or missing reading. The start
+              limits and the explicit START are unchanged.
+  Status    : a CANDIDATE, not validated and never the default. Stay with
+              the device. A warning shows on the dashboard (System health)
+              and in the closing lines; nothing is restarted for you.
+===================================================================================
 
 BOX
 fi
@@ -736,6 +786,11 @@ if [ "$RUN_FACE$RUN_CHAT" != 11 ] || [ "$RUN_CHAT" != "$HAS_CHAT" ]; then  # sai
 fi
 [ -z "$LIGHTER_CHOSEN" ] || { echo "lighter_profile=$LIGHTER_CHOSEN"; echo "lighter_profile_validated=$LIGHTER_VALIDATED"; } >> "$OBS/launch.txt"
 [ "$ZONE_OVERLAY" != 1 ] || echo "diagnostic=zone_overlay" >> "$OBS/launch.txt"
+echo "guard_swap_rule=$SWAP_RULE" >> "$OBS/launch.txt"
+SWAP_ARGS=(); NOTICE_ARGS=()
+if [ "$SWAP_RULE" != strict ]; then  # the guard is told the rule by name, and the runtime where the guard's notice is
+  SWAP_ARGS=(--swap-policy "$SWAP_RULE"); NOTICE_ARGS=(--guard-notice "$OBS/guard/swap-notice.json")
+fi
 if [ -n "$DEVICE_RECORD" ]; then
   # The run reads its own copy of the record, kept with its records: exactly the bytes that were checked above.
   cp -- "$DEVICE_RECORD" "$OBS/device-artifacts.json" && chmod 600 "$OBS/device-artifacts.json" || stop_now "the record could not be copied into $OBS"
@@ -761,8 +816,8 @@ echo "Feature controls key, once the run is ready (it is deleted at the stop); f
 # --earlier-runs: the dashboard also lists the incidents of this installation's earlier runs (each folder of
 # $OBS_ROOT), read only, and every incident's page names the run that recorded it (beta.2 phase 2)
 bash -c 'printf %s "$$" > "$1"; shift; exec "$@"' observe-guard "$OBS/guard.pid" \
-  "${G[@]}" --out "$OBS/guard" "${READY[@]}" --duration-s "$DURATION_S" --ready-timeout-s 300 -- \
-  "${RT[@]}" run "$CONFIG" --data-dir "$OBS/db" --earlier-runs "$OBS_ROOT" "${FLAGS[@]}" "${RUN_ROUTE[@]}" \
+  "${G[@]}" --out "$OBS/guard" "${READY[@]}" "${SWAP_ARGS[@]}" --duration-s "$DURATION_S" --ready-timeout-s 300 -- \
+  "${RT[@]}" run "$CONFIG" --data-dir "$OBS/db" --earlier-runs "$OBS_ROOT" "${FLAGS[@]}" "${RUN_ROUTE[@]}" "${NOTICE_ARGS[@]}" \
   > "$OBS/guard-console.log" 2>&1
 GX=$?
 trap '' INT TERM       # nothing cuts the report short
@@ -785,10 +840,97 @@ during_loading = status == "operator_interrupt" and no_start and child.get("retu
 clean = r.get("cleanup_clear") is True and (during_loading or (
     status in ("operator_interrupt", "duration_stop") and child.get("returncode") == 0 and ready.get("met") is True))
 opened = "no" if status.startswith("refused:") or no_start else "yes"
+policy = r.get("swap_policy") if isinstance(r.get("swap_policy"), dict) else None
+swap = "" if policy is None else (f"swap_rule={policy.get('selected')} "
+                                  f"swap_warnings={len(policy.get('warnings') or [])} ")
 print(f"status={status} returncode={child.get('returncode')} ready={ready.get('met')} ready_reason={ready.get('reason')} "
       f"run_error={r.get('run_error_label')} memory_stop={(guard.get('trigger') or {}).get('stop')} "
-      f"peak_pressure_bytes={guard.get('peak_pressure_bytes')} cleanup_clear={r.get('cleanup_clear')} camera_opened={opened} "
+      f"peak_pressure_bytes={guard.get('peak_pressure_bytes')} {swap}cleanup_clear={r.get('cleanup_clear')} camera_opened={opened} "
       f"clean={'yes' if clean else 'no'}")
+PY
+)"
+# What the guard recorded of its swap rule, and the reading that stopped a run it stopped (beta.2 fix13): read from
+# its own result.json, numbers and fixed words only. Said for every guard stop, under either rule; the trial rule's
+# warning and the reason it did not let a change pass are said only for a launch under that rule.
+GUARD_SAID="$(python3 -I -B - "$OBS/guard/result.json" <<'PY'
+import json, sys
+try:
+    r = json.load(open(sys.argv[1]))
+except (OSError, ValueError):
+    sys.exit()
+if not isinstance(r, dict):
+    sys.exit()
+whole = lambda value: isinstance(value, int) and not isinstance(value, bool)
+guard = r.get("guard") if isinstance(r.get("guard"), dict) else {}
+policy = r.get("swap_policy") if isinstance(r.get("swap_policy"), dict) else None
+baseline = r.get("baseline") if isinstance(r.get("baseline"), dict) else {}
+stop = r.get("stop") if isinstance(r.get("stop"), dict) else {}
+WHY_NOT = {
+    "allowance_already_used": "the one page of this run had already been let pass",
+    "more_than_one_page": "more than one page was swapped in at once",
+    "count_fell": "the count fell",
+    "count_fell_after_the_allowed_page": "the count fell after the page that had been let pass",
+    "samples_not_timely": "the readings before and at it were not within the sampling limit of one another",
+    "no_sample_before_it_showed_the_baseline": "no reading before it showed the count this run began with",
+    "another_stop_condition_in_the_same_sample": "another stop condition held in the same reading",
+    "pressure_not_healthy": "memory in use had not stayed within the healthy range in this run",
+    "mem_free_not_healthy": "MemFree had not stayed within the healthy range in this run",
+    "mem_available_not_healthy": "MemAvailable had not stayed within the healthy range in this run",
+    "memory_not_read": "memory had not been read",
+}
+
+def memory(sample):
+    if not isinstance(sample, dict) or not all(whole(sample.get(key)) for key in ("MemFree", "MemAvailable", "pressure_bytes")):
+        return ""
+    return (f" Memory at that reading: MemAvailable {sample['MemAvailable']} B, MemFree {sample['MemFree']} B, "
+            f"memory in use {sample['pressure_bytes']} B.")
+
+if policy is not None:
+    selected = policy.get("selected")
+    if selected == "one_page_in_supervised_core_trial":
+        print("guard_swap_rule=SUPERVISED TRIAL (a candidate, not validated): one page swapped in, once in the run, is a "
+              "recorded warning; everything else stops the run as under the strict rule.")
+    elif policy.get("fallback"):
+        print("guard_swap_rule=strict (the supervised trial was asked for and not taken by the guard: "
+              f"{str(policy.get('fallback'))[:60]})")
+    for warning in (policy.get("warnings") or [])[:4]:
+        counts = warning.get("pswpin") if isinstance(warning, dict) else None
+        if not isinstance(counts, dict) or not all(whole(counts.get(key)) for key in ("baseline", "value")):
+            continue
+        after = warning.get("after_launch_s")
+        when = f"{after:g} s after the launch" if isinstance(after, (int, float)) and not isinstance(after, bool) else "during the run"
+        print(f"SWAP WARNING (supervised trial rule): one page was swapped in {when} (swap-in count "
+              f"{counts['baseline']} to {counts['value']}; nothing swapped out).{memory(warning.get('sample'))} "
+              "The strict rule would have stopped monitoring there; under the trial rule the run went on. "
+              "The counters are the whole system's: whose page moved is not known.")
+trigger = guard.get("trigger") if isinstance(guard.get("trigger"), dict) else None
+if trigger is not None:
+    conditions = [item for item in trigger.get("conditions") or [] if isinstance(item, dict)]
+    after = stop.get("requested_at_s")
+    when = f"{after:g} s after the launch" if isinstance(after, (int, float)) and not isinstance(after, bool) else "during the run"
+    said = []
+    for item in conditions[:4]:
+        field, value, threshold = item.get("field"), item.get("value"), item.get("threshold")
+        if item.get("stop") == "swap_counter_change" and field in ("pswpin", "pswpout") and whole(value):
+            began = baseline.get(field)
+            what = "swapped in" if field == "pswpin" else "swapped out"
+            if whole(began):
+                said.append(f"the system's count of pages {what} ({field}) was {began} when this run began and read "
+                            f"{value}: a change of {value - began:+d}")
+            else:
+                said.append(f"the system's count of pages {what} ({field}) changed to {value}")
+        elif isinstance(item.get("condition"), str) and all(32 <= ord(ch) < 127 for ch in item["condition"]):
+            said.append(item["condition"][:80] + (f" (read {value})" if whole(value) or isinstance(value, float) else ""))
+    if said:
+        print(f"GUARD STOP: the memory guard stopped monitoring {when}: " + "; ".join(said) + "."
+              + memory(trigger.get("sample")))
+    if (trigger.get("stop") == "swap_counter_change"
+            and not (policy is not None and policy.get("selected") == "one_page_in_supervised_core_trial")):
+        print("That is the guard's strict swap rule, the default: any change of those counters stops the run, whatever "
+              "the memory reading. The counters are the whole system's: whose page moved is not known.")
+    if policy is not None and policy.get("selected") == "one_page_in_supervised_core_trial" and policy.get("not_applied"):
+        why = WHY_NOT.get(policy["not_applied"], "a condition of the trial rule was not met")
+        print(f"The trial rule did not let this change pass: {why}. It stopped the run as the strict rule does.")
 PY
 )"
 
@@ -831,6 +973,7 @@ esac
 echo
 echo "Observation ended: $RESULT"
 echo "ended_by=$ENDED_BY"
+[ -z "$GUARD_SAID" ] || echo "$GUARD_SAID"
 case "$RESULT" in status=refused:*) say_guard_refusal ;; esac
 echo "runtime_after_guard=$RESIDUE"
 echo "enrollment=$ENROLL"
@@ -953,6 +1096,7 @@ else
   echo "records: $OBS (the incidents of this run are in db/sentinel.db, and the next core monitoring launch's dashboard lists them under Earlier runs; no pictures; delete the folder when you no longer need it)"
 fi
 { echo "$RESULT"; echo "ended_by=$ENDED_BY"; echo "runtime_after_guard=$RESIDUE"; echo "enrollment=${ENROLL%% *}"; echo "guard_exit=$GX"; } >> "$OBS/launch.txt"
+[ "$SWAP_RULE" = strict ] || echo "guard_swap_warnings=$(grep -c '^SWAP WARNING' <<<"$GUARD_SAID" || true)" >> "$OBS/launch.txt"
 [ -z "$NOT_RECORDED" ] || { NOT_RECORDED_LINE="${NOT_RECORDED%%$'\n'*}"; echo "${NOT_RECORDED_LINE%% *}" >> "$OBS/launch.txt"; }
 [ -z "$QUEUE_SAID" ] || while IFS= read -r QUEUE_LINE; do echo "${QUEUE_LINE%% *}" >> "$OBS/launch.txt"; done <<< "$QUEUE_SAID"
 case "$ENROLL" in changed_by_identity_commands*) ENROLL_SAID="${ENROLL#*(}"; echo "enrollment_commands=${ENROLL_SAID%)}" >> "$OBS/launch.txt" ;; esac

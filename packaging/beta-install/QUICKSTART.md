@@ -291,8 +291,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod56f7042-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod56f7042-r10.tar.gz && cd sentinel-personal-beta-949da67-mod56f7042-r10
+sha256sum -c sentinel-personal-beta-949da67-mod65d2657-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod65d2657-r10.tar.gz && cd sentinel-personal-beta-949da67-mod65d2657-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -690,6 +690,25 @@ drops no cache and never asks for sudo. It reads memory and says **READY** or **
   say what added it.`). This is what happened on the owner's device on 16 December, twice: READY with 1,969,135,616
   and 1,965,555,712 bytes in use (30.9 and 34.4 MB to spare), the launcher's final check passed, and the guard read
   2,006,630,400 and 2,003,828,736 and refused. What added the 37 to 38 MB is not established.
+- **The guard's swap rule is strict by default.** While a run goes on, any change of the system's count of pages
+  swapped in or out stops it, whatever memory reads, and the closing lines say which counter moved, from what to
+  what, with the memory at that reading (`GUARD STOP: the memory guard stopped monitoring 165.2 s after the launch:
+  the system's count of pages swapped in (pswpin) was 5204 when this run began and read 5205: a change of +1.`).
+  This stopped two core-monitoring runs on the reference device, on one page each, with nothing swapped out and more
+  than 5.26 GB available. The counters are the whole system's: whose page moved is not known from them.
+- **A supervised trial of core monitoring alone** may name another rule for one launch: add `--swap-in-trial` to
+  the command above. The guard then records **one** page swapped in, once in the whole run and counted from the
+  run's own first reading, as a **warning**, and monitoring goes on; but only with its readings on time, nothing
+  swapped out, and memory healthy in every reading of the run so far: memory in use below 3,726,258,176 B, MemFree
+  at least 2,147,483,648 B and MemAvailable at least 3,221,225,472 B (each of the guard's stop limits with 1 GiB to
+  spare, a proposed figure). A second page, two at once, a count that falls, anything swapped out, a late or
+  missing reading and every other stop limit still stop the run at once; the start limits and START are as above.
+  It is a candidate, not validated, never the default and never chosen for you: stay with the device while it
+  runs. The launcher says the rule before START and keeps it in `launch.txt`; the dashboard shows it under System
+  health, with the warning and its figures if a page is let pass; the closing lines repeat the warning (`SWAP
+  WARNING (supervised trial rule): one page was swapped in ...`), and after a stop say why the trial rule did not
+  let that change pass. With face recognition or visual chat selected the option is not taken: the launcher says
+  so and uses the strict rule. Nothing restarts a stopped run.
 - A reading that cannot be understood (a figure missing or not a whole number of kB, or more memory free or available
   than the total) is NOT READY, never a pass.
 
@@ -906,7 +925,9 @@ to the queue file, or on a volume that refuses writes.
   existing start headroom, set for the full stack: **no figure has been measured for core monitoring alone**, on
   any device, and with a desktop session running a device may not reach it until you free memory yourself. The
   guard stops the run at memory pressure
-  ≥ 4,800,000,000 B, MemFree < 1 GiB, MemAvailable < 2 GiB, any swap activity or a sampling gap over 0.5 s.
+  ≥ 4,800,000,000 B, MemFree < 1 GiB, MemAvailable < 2 GiB, any swap activity or a sampling gap over 0.5 s
+  (with `--swap-in-trial`, a supervised trial of core monitoring alone: one page swapped in, once in the run,
+  with healthy memory, is a recorded warning instead; section 9).
   On your device these are the same limits, kept as limits: they were derived from the reference device's
   measurements, and nothing shows yet that a run on your device stays inside them.
 - **Time.** At most 60 minutes per run after readiness; readiness within 300 s. A wait for memory before START:
