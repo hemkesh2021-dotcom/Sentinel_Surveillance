@@ -1054,6 +1054,17 @@ for _name, _also in (("src/sentinel/incidents/entries.py", "an end measured outs
     _reason, _tests = CHANGED_SINCE_ACCEPTED[_name]
     CHANGED_SINCE_ACCEPTED[_name] = (_reason + ". Also beta.2 fix13 (defect 3, proposed): " + _also, _tests)
 PACKAGE_FILES_CHANGED["QUICKSTART.md"] += ". Also beta.2 fix13: a departure or an entry beyond twice the margin"
+# Beta.2 fix13, B5 in part: the framing guidance names the edge that decides
+_EACH_EDGE = (
+    "beta.2 fix13 (B5): the framing guidance moves each edge of a zone alone by 2 source pixels, out and in (its "
+    "corners where the moved line meets the neighbouring edges' lines), counts the samples inside with the rule's own "
+    "test, and names every edge whose move changes the count by the sensitivity's measure, most first, with what to "
+    "do. On the trial's 315 samples the saved zone held 231 and, with its left edge 2 px further left, 313; the "
+    "guidance said that the zone decides by a few pixels, not which edge. A preview only: no zone is changed, no "
+    "picture is kept, and more samples inside is no proof")
+_framing_reason, _framing_tests = CHANGED_SINCE_ACCEPTED["src/sentinel/framing.py"]
+CHANGED_SINCE_ACCEPTED["src/sentinel/framing.py"] = (_framing_reason + ". Also " + _EACH_EDGE, _framing_tests)
+PACKAGE_FILES_CHANGED["QUICKSTART.md"] += ". Also beta.2 fix13: the framing guidance names the edge that decides"
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]

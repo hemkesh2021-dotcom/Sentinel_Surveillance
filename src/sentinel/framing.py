@@ -212,6 +212,73 @@ def _flips(points: Sequence[tuple[float, float]], zone: ZoneConfig, width: int, 
     return count
 
 
+EDGE_PX = 2  # beta.2 fix13: each edge of a zone moved by this many source pixels, out and in (``edge_sensitivity``)
+
+
+def _meet(p: tuple[float, float], d: tuple[float, float], q: tuple[float, float],
+          e: tuple[float, float]) -> tuple[float, float] | None:
+    """Where the line through ``p`` along ``d`` meets the line through ``q`` along ``e``; None when they are parallel."""
+    cross = d[0] * e[1] - d[1] * e[0]
+    if abs(cross) < 1e-12:
+        return None
+    t = ((q[0] - p[0]) * e[1] - (q[1] - p[1]) * e[0]) / cross
+    return (p[0] + t * d[0], p[1] + t * d[1])
+
+
+def edge_sensitivity(points: Sequence[tuple[float, float]], zone: ZoneConfig, width: int, height: int,
+                     px: int = EDGE_PX) -> list[dict[str, Any]]:
+    """Beta.2 fix13 (B5): for each edge of ``zone``, how many of ``points`` lie inside it now, with that edge alone
+    moved ``px`` source pixels outward, and moved inward (its line moved along its outward normal, its corners where
+    that line meets the neighbouring edges' lines; the rule's own test on the moved polygon). Which way an edge faces
+    on the picture is named by its outward normal (bottom, top, left or right). A preview only: the live polygon is
+    never changed, and more points inside is no proof that a zone works better (a sample is not a person).
+
+    Only the samples near the moved edge are tested again: the moved polygon differs from the zone only along the
+    loop that the edge's two corners, where they move to, and the two corners beyond them make, and a point outside
+    that loop's bounding box is inside the one exactly when it is inside the other. So a zone of many corners costs
+    little more per edge than one of four."""
+    polygon = [tuple(corner) for corner in zone.points]
+    count = len(polygon)
+    flags = [contains(polygon, point) for point in points]
+    inside = sum(flags)
+    out = []
+    for index in range(count):
+        a, b = polygon[index], polygon[(index + 1) % count]
+        ex, ey = (b[0] - a[0]) * width, (b[1] - a[1]) * height  # the edge, in source pixels
+        length = math.hypot(ex, ey)
+        if length == 0:
+            continue
+        nx, ny = ey / length, -ex / length  # a unit normal, in source pixels
+        middle = ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        if contains(polygon, (middle[0] + nx * 0.5 / width, middle[1] + ny * 0.5 / height)):
+            nx, ny = -nx, -ny  # the other one faces out
+        side = ("right" if nx > 0 else "left") if abs(nx) >= abs(ny) else ("bottom" if ny > 0 else "top")
+        moved: dict[str, int] = {}
+        for name, sign in (("out", 1), ("in", -1)):
+            # the edge's line moved px along its normal, its two corners where that line meets the neighbouring edges'
+            # lines (they keep their directions, as when a person drags that edge in the editor); a neighbour parallel
+            # to it keeps the corner moved along the normal
+            offset = (sign * nx * px / width, sign * ny * px / height)
+            shifted = list(polygon)
+            for corner, neighbour in ((index, (index - 1) % count), ((index + 1) % count, (index + 2) % count)):
+                start = (polygon[corner][0] + offset[0], polygon[corner][1] + offset[1])
+                meet = _meet(start, (b[0] - a[0], b[1] - a[1]), polygon[neighbour],
+                             (polygon[corner][0] - polygon[neighbour][0], polygon[corner][1] - polygon[neighbour][1]))
+                shifted[corner] = meet if meet is not None else start
+            near = (polygon[(index - 1) % count], polygon[index], shifted[index], polygon[(index + 1) % count],
+                    shifted[(index + 1) % count], polygon[(index + 2) % count])
+            x0, x1 = min(c[0] for c in near), max(c[0] for c in near)
+            y0, y1 = min(c[1] for c in near), max(c[1] for c in near)
+            total = inside
+            for point, was in zip(points, flags):
+                if x0 <= point[0] <= x1 and y0 <= point[1] <= y1 and contains(shifted, point) != was:
+                    total += -1 if was else 1
+            moved[name] = total
+        out.append({"edge": index, "side": side, "inside": inside, f"out_{px}px": moved["out"],
+                    f"in_{px}px": moved["in"]})
+    return out
+
+
 def guidance(snapshot: dict[str, Any], zones: Sequence[ZoneConfig], *, video: str | None,
              members: bool = False) -> dict[str, Any]:
     """What a trail's ``snapshot`` says about the framing (see the module's notes), for ``zones``. ``video``: the
@@ -255,6 +322,17 @@ def guidance(snapshot: dict[str, Any], zones: Sequence[ZoneConfig], *, video: st
             continue
         flips = [_flips(points, zone, width, height, px) for px in SENSITIVE_PX]
         compared.update({f"flip_{px}px": flipped for px, flipped in zip(SENSITIVE_PX, flips)})
+        # beta.2 fix13 (B5): each edge on its own, out and in by EDGE_PX, on the same samples; the edge whose move
+        # changes the count most is named
+        edges = edge_sensitivity(points, zone, width, height)
+        compared["edges"] = edges
+
+        def change(edge: dict[str, Any]) -> int:
+            return max(abs(edge[f"out_{EDGE_PX}px"] - edge["inside"]), abs(edge[f"in_{EDGE_PX}px"] - edge["inside"]))
+
+        for edge in sorted(edges, key=change, reverse=True):  # every edge that decides by a few pixels, most first
+            if change(edge) >= max(SENSITIVE_MIN, SENSITIVE_SHARE * count):
+                warnings.append({"kind": "edge_sensitive", "zone_id": zone.zone_id, "of": count, **edge})
         if flips[-1] >= max(SENSITIVE_MIN, SENSITIVE_SHARE * count):
             warnings.append({"kind": "sensitive", "zone_id": zone.zone_id, "inside": compared["inside"], "of": count,
                              **{f"flip_{px}px": flipped for px, flipped in zip(SENSITIVE_PX, flips)}})
@@ -315,6 +393,14 @@ def guidance_lines(guide: dict[str, Any]) -> list[str]:
                          "the feet may be below the picture, and the point tested is then the edge itself, which is "
                          "in no zone. What to do: aim the camera lower, or check that the floor in front of the "
                          "doorway is in the picture; do not move a zone's lower edge down to catch these.")
+        elif warning["kind"] == "edge_sensitive":
+            out_n, in_n = warning[f"out_{EDGE_PX}px"], warning[f"in_{EDGE_PX}px"]
+            lines.append(f"Zone {warning['zone_id']}, its {warning['side']} edge: {warning['inside']} of {warning['of']} "
+                         f"samples are inside the zone; with that edge alone {EDGE_PX} px further out, {out_n}; {EDGE_PX} "
+                         f"px further in, {in_n}. The edge lies where the samples cluster. What to do: draw it on floor "
+                         "that is plainly in the picture, clear of where the samples cluster, and compare a draft with "
+                         "these samples in the editor before saving; more samples inside is not proof that the zone "
+                         "works better. Nothing is changed for you.")
         elif warning["kind"] == "sensitive":
             lines.append(f"Zone {warning['zone_id']}: {warning['inside']} of {warning['of']} samples are inside it, and "
                          f"{warning['flip_2px']} of {warning['of']} would change sides if they lay 2 px elsewhere "

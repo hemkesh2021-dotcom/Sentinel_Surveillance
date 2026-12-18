@@ -747,6 +747,35 @@ def test_the_same_samples_are_compared_with_the_active_zones_and_with_the_draft(
     assert sorted(path.name for path in folder.iterdir()) == files  # nothing was written
 
 
+def test_the_editor_is_told_which_edge_of_a_draft_decides_before_anything_is_saved(rig, folder: Path) -> None:
+    """Beta.2 fix13 (B5), the preview: a person stands with the foot point one pixel left of a draft's left edge. The
+    device's answer to the editor names that edge with the counts for the edge alone moved 2 px out and 2 px in, on
+    the very samples, in the lines the editor shows for the draft; every other edge changes nothing. It is an answer
+    about a draft: no zone of this run is changed and nothing is written."""
+    r = rig()
+    standing(r, 0.70, 0.60)  # every sample at 448 of 640 px across
+    files = sorted(path.name for path in folder.iterdir())
+    before = json.dumps(r.document()["zones"]["next"], sort_keys=True)  # what the next launch would read
+    left = 449 / 640
+    draft = [*KEEP, {"zone_id": "z2", "from": None, "polygon": [[left, 0.5], [0.9, 0.5], [0.9, 0.7], [left, 0.7]]}]
+    code, answer = calibration(r, {"n": 3, "zones": draft})
+    assert code == 200 and answer["draft"] == {"n": 3, "problem": None}
+    count = answer["count"]
+    z2 = {zone["zone_id"]: zone for zone in answer["drafted"]}["z2"]
+    assert count >= 8 and z2["inside"] == 0
+    edges = {edge["side"]: (edge["inside"], edge["out_2px"], edge["in_2px"]) for edge in z2["edges"]}
+    assert edges == {"left": (0, count, 0), "top": (0, 0, 0), "right": (0, 0, 0), "bottom": (0, 0, 0)}
+    said = " ".join(answer["lines"])
+    assert (f"Zone z2, its left edge: 0 of {count} samples are inside the zone; with that edge alone 2 px further out, "
+            f"{count}; 2 px further in, 0.") in said
+    assert "more samples inside is not proof that the zone works better" in said and "Nothing is changed for you" in said
+    assert isinstance(answer["made_in_ms"], (int, float)) and answer["made_in_ms"] < 250
+    assert {zone["zone_id"] for zone in answer["active"]} == {"Yard", "Gate"}  # this run's zones, as they were
+    assert json.dumps(r.document()["zones"]["next"], sort_keys=True) == before  # and nothing was saved for the next
+    assert sorted(path.name for path in folder.iterdir()) == files  # nothing was written
+    assert "zones" not in json.loads(r.request("GET", "/status.json")[2])  # and the plain status is as it was
+
+
 def test_a_page_without_the_zone_editor_neither_compares_nor_clears_the_samples(rig) -> None:
     """Beta.2 doorway batch (review of 17a24f2..fa1e672): clearing the samples is the editor's button. A page that
     shows the zones without the editor answers its request as it answers the comparison's and the preview's."""

@@ -291,8 +291,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod332d539-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod332d539-r10.tar.gz && cd sentinel-personal-beta-949da67-mod332d539-r10
+sha256sum -c sentinel-personal-beta-949da67-mod90cb730-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod90cb730-r10.tar.gz && cd sentinel-personal-beta-949da67-mod90cb730-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -856,7 +856,12 @@ nothing else on the Jetson until `OBS_exit`.
   picture's bottom edge`: aim the camera lower, so that the floor where a person stands is inside the picture);
   that boxes reached the picture's bottom edge (the feet may be below the picture, and such a box is in no zone
   that tests the bottom centre); or that a zone decides by a few pixels (how many samples would change sides if
-  they lay 2 px elsewhere). A sample is where the bottom centre of a counted box was measured on one frame: not a
+  they lay 2 px elsewhere), and since beta.2 fix13 which of its edges decides: each edge is moved alone 2 px out and
+  2 px in, its corners where the moved line meets the neighbouring edges, on the same samples (`Zone Doorway,
+  its left edge: 231 of 315 samples are inside the zone; with that edge alone 2 px further out, 313; ...`), with what
+  to do: draw that edge on floor that is plainly in the picture, clear of where the samples cluster, and compare a
+  draft in the editor before saving. It is a preview: the zone is not changed, and more samples inside a zone is no
+  proof that it works better. A sample is where the bottom centre of a counted box was measured on one frame: not a
   person, not a visit, and not a measure of how well a zone works. The samples are at most 512 of the last five
   minutes, kept in memory only, and start again when the stream reconnects. Nothing is concluded from fewer than 8,
   and with video that is not fresh the page says that the samples are from before. The guidance never moves a zone
