@@ -12,7 +12,7 @@ configuration and data kept); nothing is pushed, tagged, built for release or pu
 Selected packages, in the order committed: (1) S1/T2, a model-only smoke warning stays local; (2) E22 with S3, a
 zone edit opens a linked successor incident; (3) P1/E26/O2/O1, enrollment-free core monitoring; (4) the
 follow-ups from two independent reviews of those three commits, one commit per area; (5) the release plan's phase
-2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29); (12) stage 2: O2, a launch that fits around the operator's work, and R7, validation runs kept out of monitoring history (2026-11-30); (13) stage 3: S3, the zones shown where the rule uses them and an optional zone editor on the dashboard (2026-12-02); (14) stage 4: S3's two drawing details (a held frame, a zone moved whole), one independent review of E1, E16, O2, R7 and S3 together with its repairs, and the full suites (2026-12-02); (15) the overview comparison's two undercounts of the operator's work (2026-12-03); (16) Codex's E16 and R7 repairs (branch `codex/fable-beta2-dec03`), reviewed and integrated, with the release checks (2026-12-03); (17) S9's lost rule observations made visible with their time span, entry 16's two follow-ups repaired (R7, E16), and two costed storage options for durable replay (2026-12-14 and 15); (18) S9's durable replay as the maintainer's Option A: a queue file per launch before the record, ordered replay, recovery at the next start, two read-only reviews, and a read-only look at NVMe timeouts on the reference device (2026-12-15); (19) the owner trial, integrated from `codex/beta2-ptz-continuity`: manual camera positioning outside a monitoring session and a confirmed ByteTrack association followed without repeat face comparisons, with a conflict between the launcher's new lock and the zone editor's save found and repaired (2026-12-16); (20) the owner trial's installation upgraded to entry 19's package, offline, its configuration, data, environment and engine kept (2026-12-16); (21) the doorway batch from the owner trial's evidence: a case's presences stated apart from the visits they can be, framing guidance, zone drawing by pixels, foot-point calibration, an optional threshold line, a READY that says it is provisional, and no live activation (2026-12-16 and 17); (22) the seven findings of an independent review of that batch repaired: an entry or an exit stated only for a track measured clear of the zone's edge and followed without a break, coverage measured by processed frames, the memory guard's own later reading at the launcher, visits stated as a minimum, and three corrections to entry 21 (2026-12-17). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
+2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29); (12) stage 2: O2, a launch that fits around the operator's work, and R7, validation runs kept out of monitoring history (2026-11-30); (13) stage 3: S3, the zones shown where the rule uses them and an optional zone editor on the dashboard (2026-12-02); (14) stage 4: S3's two drawing details (a held frame, a zone moved whole), one independent review of E1, E16, O2, R7 and S3 together with its repairs, and the full suites (2026-12-02); (15) the overview comparison's two undercounts of the operator's work (2026-12-03); (16) Codex's E16 and R7 repairs (branch `codex/fable-beta2-dec03`), reviewed and integrated, with the release checks (2026-12-03); (17) S9's lost rule observations made visible with their time span, entry 16's two follow-ups repaired (R7, E16), and two costed storage options for durable replay (2026-12-14 and 15); (18) S9's durable replay as the maintainer's Option A: a queue file per launch before the record, ordered replay, recovery at the next start, two read-only reviews, and a read-only look at NVMe timeouts on the reference device (2026-12-15); (19) the owner trial, integrated from `codex/beta2-ptz-continuity`: manual camera positioning outside a monitoring session and a confirmed ByteTrack association followed without repeat face comparisons, with a conflict between the launcher's new lock and the zone editor's save found and repaired (2026-12-16); (20) the owner trial's installation upgraded to entry 19's package, offline, its configuration, data, environment and engine kept (2026-12-16); (21) the doorway batch from the owner trial's evidence: a case's presences stated apart from the visits they can be, framing guidance, zone drawing by pixels, foot-point calibration, an optional threshold line, a READY that says it is provisional, and no live activation (2026-12-16 and 17); (22) the seven findings of an independent review of that batch repaired: an entry or an exit stated only for a track measured clear of the zone's edge and followed without a break, coverage measured by processed frames, the memory guard's own later reading at the launcher, visits stated as a minimum, and three corrections to entry 21 (2026-12-17); (23) fix13, in progress: the memory guard's swap rule strict by default with a candidate for a supervised core-only trial, READY following each start figure on its own, and four of a second independent review's doorway defects (2026-12-18). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
 be wrong is marked *Corrected*, and entry 4 says what changed. Hardware checks and the next task are at the end.
 
 ### 1. S1/T2: a scene-model-only smoke warning stays on the device
@@ -3398,6 +3398,127 @@ preflight, not from a launch on a device. The calibration request's effect on th
 installed owner trial still holds `moda0e709e` (entry 20) and was not touched. The review these repairs answer was
 independent of this session; the repairs themselves have not been read by anyone else.
 
+### 23. fix13, in progress: the memory guard's swap rule (strict by default; a candidate for a supervised core-only trial), READY following each start figure on its own, and four of the second review's doorway defects (local commits; release on hold)
+
+**Request (the maintainer, 2026-12-18).** Fix the memory guard's behaviour and doorway accuracy together, in small
+local commits, through implementation, tests, diagnostics and a local package, stopping before installation; the
+release stays on hold until the fixes have an independent review and live evidence. Evidence given, used as input
+for offline regressions only: two core-monitoring runs stopped by the guard on one page of `pswpin` each (5204 to
+5205 at 165.111 s; 5205 to 5206 at 107.516 s in another run; `pswpout` 48013 throughout, more than 5.26 GB available,
+peak pressure below 2.73 GB, no observation left unrecorded; whose page moved is not known from the counters); two
+startup refusals since entry 22 (the launcher's final reading and the guard's deciding one: 1,966,833,664 to
+2,000,113,664 and 1,966,542,848 to 2,000,556,032 bytes in use); two real cases of 13 and 5 presences that said at
+least
+2 visits with 11 and 3 undecided and recorded no confirmed entry or exit (their physical count is unknown and is not
+turned into labels); the second independent review of `a6b976e..d13cd43` (a private planning file) and its eleven
+scripted cases. This entry is written while the work goes on; it is completed when the batch ends.
+
+**Commits so far** (local, on `codex/beta2-core` after `a68488f`):
+
+| Commit | What |
+|---|---|
+| `aeac33c` | A1: the guard's swap rule stays strict by default; a named candidate for a supervised trial of core monitoring alone records one page swapped in, once, as a warning |
+| `f1d1110` | A2: READY follows each start figure with its own readings (MemFree's own movement and forecast; the refusals figure by figure) |
+| `1fd843f` | B1, B4: a threshold line needs the zone's own measured entry or departure; a stall reads the same whether or not the runtime took a step through it |
+| `f59be1e` | B2, in part: a box over a neighbour who has just gone undetected is not followed without a break |
+
+**A1, the guard's swap rule (`aeac33c`).** *Reproduced first* with synthetic telemetry on `d13cd43`'s code: one page
+of `pswpin`, nothing swapped out, memory far from every limit, stops core monitoring by the runtime's own Ctrl-C path,
+as twice on the device (`tests/unit/test_guard_swap_trial.py`: the two reproductions pass there, the 38 tests of the
+candidate fail; through the launcher with the real guard code, 5 tests fail). *Every consumer of the shared rule* was
+traced: `operator_check.memory_conditions` with a baseline (operator_check's own runs, step 5, the GPU probe's
+functions); without one (the launcher's gate, the guard's preflight, the start headroom). The strict rule is unchanged
+and stays the default for every run, benchmark, build and validation, with face or chat: `PressureGuard` now judges a
+sample through one method that returns `memory_conditions` exactly as before. *The candidate* (`step5_guard
+--swap-policy
+one_page_in_supervised_core_trial`, taken only with `--require-ready core`; the launcher's `--swap-in-trial`, taken
+only
+when the configuration selects core monitoring alone; anything else, or anything ambiguous, is the strict rule and is
+said to be): one page swapped in, once in the whole run, counted from the run's own baseline (never moved), is a
+recorded warning instead of a stop, only when the readings before and at it are on time, the reading before it still
+showed the baseline's count, nothing was swapped out, and memory has been **healthy** in every reading of the run so
+far: each of the guard's stop limits kept with 1 GiB to spare (memory in use below 3,726,258,176 B, MemFree at least
+2,147,483,648 B, MemAvailable at least 3,221,225,472 B: a proposed value, defined apart from the stop limits). A
+second
+page, two at once, a count that falls or is reset, any swap-out, missing or invalid telemetry, a sampling gap, and
+every
+pressure or floor condition stop at once as under the strict rule; a stop in the same reading wins; once a stop is
+recorded nothing more is judged. The warning is in `result.json` (`swap_policy`: baseline, delta, time, memory, rule,
+decision; why a change was not let pass), in `swap-notice.json`, which the runtime's dashboard shows under System
+health (`sentinel run --guard-notice`, off by default; a missing or malformed notice reads "could not be read", never
+"nothing happened"), and in the launcher's closing lines, which after any guard stop also name the counter or
+condition
+with both readings and the memory then. Nothing restarts a run. Tested on the same traces under both rules: long quiet
+periods, repeated single pages, two pages in two readings or at once, bursts, swap-out, a page in and out together,
+resets and falls, missing and impossible figures, late readings, each healthy limit at its exact boundary, a page with
+a pressure or floor stop in the same reading, operator stop; and end to end through the launcher with the real guard
+code on a scripted memory file and swap counters, the real runtime's dashboard (strict default stop; trial warning on
+the dashboard and in the closing; a second page stops; check mode; face and chat fall back to the strict rule).
+
+**A2, READY figure by figure (`f1d1110`).** *Reproduced first* on `d13cd43`: the two refusals since entry 22 are
+reported there correctly (the strict start rule, kept); with MemFree 10 MB above the guard's 3,500,000,000 B, 800 MB
+of memory in use to spare and an earlier launch whose memory in use rose by 38 MB, READY said nothing, and the guard
+refused on MemFree (the second review's defect 5); the movement since the previous reading was measured for memory in
+use alone and compared with the tightest figure's margin. *Now* each start figure is followed with its own readings
+and
+a rise of memory in use is never taken for a fall of MemFree: MemFree's own movement since the previous reading with a
+warning against MemFree's own margin; from earlier launches MemFree's own measured fall with a forecast warning, "not
+on record" where no launch recorded it, "few launches" below three, and that these are forecasts, not the guard's
+reading, which decides after START; the refusal's closing gives MemFree's three readings too; `launch.txt` also
+records
+MemAvailable; the lighter profile is judged on the same reading as the decision it belongs to. No limit changed.
+*A3, measured* (a private script, five repeats, synthetic folders, no run): the two helpers the launcher starts before
+the guard and the guard's interpreter hold 5,308,416, 13,709,312 and 11,902,976 bytes of private memory (30.9 MB
+together); memory in use rose by 26.0 to 41.3 MB (median 26.7) while they ran. That is the size of the 33 to 38 MB the
+guard read beyond the launcher; it does not prove it. Nothing was changed for it: starting the helpers after the
+guard's first reading (about 19 MB less) touches the ownership record and is proposed for review.
+
+**B1, B4 and defect 6 in part (`1fd843f`).** *Reproduced first* with the maintainer's scripted cases on `d13cd43`
+(both
+timings) and as native tests (`tests/unit/test_doorway_second_review.py`: 7 failed there, the control passed). One
+detection with the legs hidden before a detection gap was at least 1 visit without a line and, with a line on the
+zone's edge, a departure "across the line" and at least 2: a crossing now says how a presence began or ended only with
+the zone's own measured entry (clear of it for the whole tolerance) or departure (half the tolerance), as without a
+line; a crossing alone is a crossing, also in a record of the build before (read so, not rewritten). The same
+five-second
+stall read "video stalled" when the runtime's steps went on and "not detected", "detected in the zone again after
+5.1 s" when its loop froze, while the coverage line named the same 5,082 ms gap: a frame gap longer than the stall
+threshold with no step in between now ends every presence as "video stalled", in both timings the same rows and
+counts; a lost track while frames go on is unchanged (a covered lens still delivers frames). A measured departure
+stands when the track then expires or the video stalls, as the rule's notes said.
+
+**B2, in part (`f59be1e`).** *Reproduced first* (2 failed on `d13cd43`): a person in the zone, a second person just
+outside overlapping them goes undetected and on the same frame the first track's box is where theirs was (IoU 0.43,
+not a jump), then clear of the zone for 1.5 s: "left the zone", at least 2 for one visitor. A confirmed person
+detected within the gap tolerance and not on this step now counts as another person's box for whether a track was
+followed without a break: "not followed without a break (another person's box overlapped it)", at least 1, 1
+undecided. The case and its alert are as before. With nobody beside it, the same box shift still reads "left the
+zone", at least 2: an open question with the edge.
+
+**Open in this batch.** The 432 px edge (the review's defect 3: 5 and 6 px outside, held 1.2 s, still read "left" and
+"seen entering", at least 2; a calibration change or a movement criterion, the maintainer's choice); the box shift
+with
+nobody beside it; the framing guidance (B5); the final runs on one final commit, the labelled replays, verifier and
+row
+comparisons against `d13cd43`, the dashboard's cost, the package, the register and the retest sheet.
+
+**Verification so far** (focused runs, Python 3.10.14, one at a time, each runner's exit read; logs outside the
+repository): the failing-first runs above (exit 1 each, for the reasons named); after each repair its tests and their
+neighbours, exit 0: the guard 40, 242 with step 5, operator check and verdict; the dashboard notice 6; the launcher's
+swap tests 5; READY and refusals 34; package review 81 at each commit; zones, line, visits, entries, coverage,
+runtime,
+overlay and replays 317 and then 328 (2 skipped: numpy); the doorway journey and incident entries in the browser 2
+(Chromium 158.0.8127.88). A run of the four launcher test files was stopped by this session at about 40% to free the
+one test slot; it is not a result. The full chain (both suites and both package checks) runs on `f59be1e` as an
+interim check, not on the final commit. *Disk*: two unused Claude Code versions (2.1.350 and 2.1.351) were parked on
+the
+second drive at the maintainer's word for this batch, each verified by SHA-256 before removal; reserve and guard
+unchanged.
+
+**What this does not show.** No camera, model, device run or launch. The swap counters are the whole system's: no
+trace here says whose page moved, and the trial rule's healthy limits are proposed. The readings of the two stops and
+the two refusals are as given; the runs themselves were not opened.
+
 **Decisions left open (maintainer's), from all entries.**
 
 - *Core's memory figure* (entry 3). No run of core monitoring alone has been measured. The launcher uses the guard's
@@ -3502,6 +3623,16 @@ independent of this session; the repairs themselves have not been read by anyone
   the picture, and the line uses the continuity defaults, not configured identity values. (8) Six labelled overview
   replays were re-scripted so that people walk (their labels and in-zone frames unchanged): whether the originals
   should be kept in the repository as a control of what a jump now reads as.
+- *Entry 23's (fix13, in progress):* (1) the trial swap rule's **healthy memory**, each stop limit with 1 GiB to
+  spare, is proposed; whether the trial rule should exist at all after the matched idle and active intervals of check
+  20 is the maintainer's; it is never the default and is taken for core monitoring alone. (2) READY's "few launches"
+  is below three, proposed. (3) A neighbour counts for 'another person's box' within the gap tolerance after its last
+  detection. (4) **The 432 px edge**: a larger edge margin (calibration, from the device's measured foot-point spread)
+  or a movement criterion for a departure (the box must have moved: overlap with the last box in the zone below about
+  0.5), or both. (5) A box shift of 0.08 with nobody beside it is still a departure. (6) Starting the launcher's two
+  helpers after the guard's first reading (about 19 MB less in it; watch-run is the ownership record). (7) The
+  evidence profile of face validation runs does not know the trial rule's keys, on purpose: a face run that asked for
+  it is flagged.
 - *Entry 19's:* listed at the end of entry 19 (whether `--check` should say that a framing check is pending; whether
   Home is offered, or only with a confirmation; a label of its own for a face job dropped because everyone in view is
   followed; whether a followed name should have any upper bound in time; the positioning page's vendor wording;
@@ -3611,8 +3742,23 @@ independent of this session; the repairs themselves have not been read by anyone
     presence's "video stalled"; (f) the frame rate with the zone editor open and its samples refreshing, against a
     run with the editor closed. Until then the edge margin, the exit's half tolerance and every count above are
     untested against a person.
+20. Entry 23's on the device (fix13; a retest sheet is prepared with the batch's package): (a) READY with each start
+    figure on its own, launch after launch: the launcher's final reading and the guard's first, for memory in use and
+    MemFree separately, in `launch.txt` and `guard/result.json`; (b) **matched idle and active intervals** under the
+    strict rule, each longer than the earlier stops (12 minutes), with a one-line-a-second sampler of `pswpin`,
+    `pswpout`, MemFree and MemAvailable: whether pages are swapped in without Sentinel at the same rate (whose page
+    stays unknown); (c) only then, and only if the maintainer decides it, the trial rule under supervision: its line
+    on the dashboard, a warning if a page passes, the closing; (d) the doorway with the ordinary zone first: outside
+    passes, clear entries and exits, re-entry, standing on the edge, occlusion by a second person, a covered lens
+    (frames still come: no interruption) and a genuine stream interruption (about 10 s); the optional line last.
 
-**Next concrete task.** An independent, read-only review of `a6b976e..d13cd43` (the repairs of entry 22, which nobody outside the implementing session has read) and of the package `sentinel-personal-beta-949da67-mod56f7042-r10.tar.gz` (SHA-256 `44521f81…efb41abe`); then, at the maintainer's word, its installation on the owner trial and entry 22's owner retest sheet (checks 18 and 19). Entry 22 stopped before installation. Then, offline, and the maintainer's first: which of the review's implementation steps 2 and 3 the
+**Next concrete task.** fix13 goes on (the maintainer's brief of 18 December): the decision and repair of the 432 px
+edge (entry 23, decision 4) and the framing guidance; then, on one final commit, both full suites and both package
+checks, the labelled replays, the seven-check verifier, the doorway and stored-row comparisons against `d13cd43` and
+the eleven scripted cases in both timings, the dashboard's cost, the package built twice, the register and the retest
+sheet (check 20). Stop before installation. Then an independent read-only review of fix13; the release stays on hold
+until that review and live evidence. Entry 22's package was not installed. Then, offline, and the maintainer's
+first: which of the review's implementation steps 2 and 3 the
 release condition requires (they set the denominator of 24 in-scope fixes; asked after entry 10, still undecided), and
 the owner questions of entries 8 to 13 and of the register (`register/owner-questions.txt`, private). Then the in-scope
 fixes not yet verified, one commit each with a test that fails first, and both full suites on the last commit (the last
