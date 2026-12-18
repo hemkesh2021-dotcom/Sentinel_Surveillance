@@ -44,6 +44,13 @@ and decide nothing:
   reading of a refusal, or the baseline of a run that started): launch_rise=launcher|guard|rise|outcome for each of
   the latest RUNS_READ launches that recorded both, among the newest FOLDERS_SEEN folders, then launch_rises=N.
   Measurements of this device, read from its own records; no figure for the rise is defined anywhere.
+  Beta.2 fix13: each start figure is followed by its own readings, never another's (a rise of memory in use is not
+  a fall of MemFree): launch_move=FIGURE|launcher|guard|adverse|outcome for memory in use, MemFree and MemAvailable,
+  each only where that launch recorded the figure at both readings (memavailable_before_launch_bytes is recorded by
+  this build's launches; MemFree's by every launch since revision 9). ``adverse`` is the movement towards the
+  figure's own start limit: a rise of memory in use, a fall of MemFree or MemAvailable; negative when it moved away.
+  Then launch_moves=FIGURE|N for each figure. The launcher forecasts from these alone; the guard decides on its own
+  reading after START.
 
 With --lighter-for (beta.2 O2): is a lighter profile offered instead of the selection FEATURES, on this one reading?
 The package's own profile record (manifest/profiles.json, checked with every other file of the package) lists each
@@ -212,32 +219,74 @@ def judged(args) -> int:
     return 0
 
 
-def earlier_launches(root: Path) -> list[tuple[int, int, str]]:
-    """(the launcher's final reading of memory in use, the guard's own first reading, "refused" or "started") for
-    the latest RUNS_READ launches on record under ``root`` that hold both, newest first."""
+# The start figures followed launch by launch (beta.2 fix13): (FIGURE, launch.txt's key for the launcher's final
+# reading, the guard sample's key or None for memory in use, +1 when a rise is adverse or -1 when a fall is)
+FIGURES = (("in_use", "in_use_before_launch_bytes", None, +1),
+           ("MemFree", "memfree_before_launch_bytes", "MemFree", -1),
+           ("MemAvailable", "memavailable_before_launch_bytes", "MemAvailable", -1))
+
+
+def _launches(root: Path) -> list[tuple[dict[str, str], dict]]:
+    """(launch.txt's key=value lines, guard/result.json) of the newest FOLDERS_SEEN launch folders that hold both,
+    newest first."""
     try:
         folders = sorted((path.name for path in root.iterdir() if path.name.startswith("obs-") and path.is_dir()),
                          reverse=True)[:FOLDERS_SEEN]
     except OSError:
         return []
-    found: list[tuple[int, int, str]] = []
+    found = []
     for name in folders:
-        if len(found) == RUNS_READ:
-            break
         try:
             with open(root / name / "launch.txt", errors="replace") as handle:
                 lines = handle.read(RECORD_BYTES).splitlines()
         except OSError:
             continue
-        launcher = next((line.partition("=")[2] for line in lines if line.startswith("in_use_before_launch_bytes=")), "")
         result = _record(root / name / "guard" / "result.json")
-        if not (launcher.isdigit() and len(launcher) <= 15) or not isinstance(result, dict):
-            continue
-        refused = str(result.get("status") or "").startswith("refused:")
-        guard_read = _in_use(result.get("preflight_sample") if refused else result.get("baseline"))
-        if guard_read is not None:
-            found.append((int(launcher), guard_read, "refused" if refused else "started"))
+        if isinstance(result, dict):
+            found.append(({key: value for key, _, value in (line.partition("=") for line in lines)}, result))
     return found
+
+
+def _guard_sample(result: dict):
+    """The guard's own first reading: the reading of a refusal, or the baseline of a run that started."""
+    refused = str(result.get("status") or "").startswith("refused:")
+    return result.get("preflight_sample") if refused else result.get("baseline"), "refused" if refused else "started"
+
+
+def earlier_launches(root: Path) -> list[tuple[int, int, str]]:
+    """(the launcher's final reading of memory in use, the guard's own first reading, "refused" or "started") for
+    the latest RUNS_READ launches on record under ``root`` that hold both, newest first."""
+    found: list[tuple[int, int, str]] = []
+    for lines, result in _launches(root):
+        if len(found) == RUNS_READ:
+            break
+        launcher = lines.get("in_use_before_launch_bytes", "")
+        if not (launcher.isdigit() and len(launcher) <= 15):
+            continue
+        sample, outcome = _guard_sample(result)
+        guard_read = _in_use(sample)
+        if guard_read is not None:
+            found.append((int(launcher), guard_read, outcome))
+    return found
+
+
+def earlier_moves(root: Path) -> dict[str, list[tuple[int, int, int, str]]]:
+    """For each start figure, its own (launcher's final reading, the guard's first reading, adverse movement,
+    outcome) in the latest RUNS_READ launches that recorded that figure at both readings, newest first."""
+    moves: dict[str, list[tuple[int, int, int, str]]] = {figure: [] for figure, _, _, _ in FIGURES}
+    for lines, result in _launches(root):
+        sample, outcome = _guard_sample(result)
+        for figure, launch_key, sample_key, adverse in FIGURES:
+            if len(moves[figure]) == RUNS_READ:
+                continue
+            launcher = lines.get(launch_key, "")
+            if not (launcher.isdigit() and len(launcher) <= 15):
+                continue
+            guard_read = _in_use(sample) if sample_key is None else (
+                sample.get(sample_key) if isinstance(sample, dict) and _whole(sample.get(sample_key)) else None)
+            if guard_read is not None:
+                moves[figure].append((int(launcher), guard_read, adverse * (guard_read - int(launcher)), outcome))
+    return moves
 
 
 def lighter_profiles(path: Path, selected: str) -> tuple[list[dict], str | None]:
@@ -330,6 +379,11 @@ def main(argv: list[str] | None = None) -> int:
         for launcher, guard_read, outcome in rises:
             print(f"launch_rise={launcher}|{guard_read}|{guard_read - launcher}|{outcome}")
         print(f"launch_rises={len(rises)}")
+        moves = earlier_moves(args.earlier_launches)
+        for figure, _, _, _ in FIGURES:
+            for launcher, guard_read, adverse, outcome in moves[figure]:
+                print(f"launch_move={figure}|{launcher}|{guard_read}|{adverse}|{outcome}")
+            print(f"launch_moves={figure}|{len(moves[figure])}")
         return 0
     try:
         guard, sample = reading(args.app, args.meminfo)

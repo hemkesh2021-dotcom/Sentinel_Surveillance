@@ -1070,21 +1070,27 @@ def guard_reads_later(launch: Blank, reading: str) -> None:
     launch.fixture("meminfo.guard", reading)
 
 
-def earlier_launch(launch: Blank, name: str, launcher_in_use: int, guard_in_use: int, refused: bool = True) -> None:
+def earlier_launch(launch: Blank, name: str, launcher_in_use: int, guard_in_use: int, refused: bool = True,
+                   launcher_free: int | None = 5_120_000_000, guard_free: int = 5_120_000_000) -> None:
     """A synthetic record of an earlier launch of this installation, as start.sh and the guard leave it: the launcher's
-    final reading in launch.txt, the guard's own first reading in guard/result.json."""
+    final reading in launch.txt, the guard's own first reading in guard/result.json. ``launcher_free`` None: a record
+    without the launcher's MemFree."""
     run = launch.data / "observe" / name
     (run / "guard").mkdir(parents=True, mode=0o700)
+    free = "" if launcher_free is None else f"memfree_before_launch_bytes={launcher_free}\n"
     (run / "launch.txt").write_text("kind=live_observation_validates_nothing\nhistory=monitoring\n"
-                                    f"memfree_before_launch_bytes=5120000000\nin_use_before_launch_bytes={launcher_in_use}\n")
-    sample = {"MemTotal": 7_990_001_664, "MemFree": 5_120_000_000, "MemAvailable": 7_990_001_664 - guard_in_use,
+                                    f"{free}in_use_before_launch_bytes={launcher_in_use}\n")
+    sample = {"MemTotal": 7_990_001_664, "MemFree": guard_free, "MemAvailable": 7_990_001_664 - guard_in_use,
               "pswpin": 0, "pswpout": 0, "t_mono": 1.0, "pressure_bytes": guard_in_use}
     result = ({"status": "refused:initial_headroom_refused", "preflight_sample": sample} if refused
               else {"status": "operator_interrupt", "baseline": sample, "child": {"returncode": 0}})
     (run / "guard" / "result.json").write_text(json.dumps(result))
 
 
-@pytest.mark.parametrize("ready, guard_read", [(1_969_135_616, 2_006_630_400), (1_965_555_712, 2_003_828_736)])
+@pytest.mark.parametrize("ready, guard_read", [
+    (1_969_135_616, 2_006_630_400), (1_965_555_712, 2_003_828_736),  # 16 December
+    (1_966_833_664, 2_000_113_664), (1_966_542_848, 2_000_556_032),  # beta.2 fix13: the two refusals since, as recorded
+])
 def test_the_guards_own_later_reading_refuses_and_the_launcher_says_what_the_guard_read_and_by_how_much_it_rose(
         blank: Blank, ready: int, guard_read: int) -> None:
     """The owner's two launches, as they happened: READY, RECHECK and this launcher's final check all read the
@@ -1250,6 +1256,7 @@ def test_a_launch_with_room_to_spare_starts_although_the_guard_reads_more_than_t
     assert terminal.finish() == 0, terminal.text()
     text = " ".join(terminal.text().split())
     assert "GUARD CHECK" not in text and "FINAL CHECK" not in text and "WARNING (measured)" not in text
+    assert "WARNING (forecast" not in text and "Measured: MemFree moved by 0 B" in text  # beta.2 fix13
     assert "Observation ended: status=operator_interrupt" in text and "camera_opened=yes" in text
     assert SUB_URL not in text and launch.secrets_in_files() == []
 
@@ -2051,3 +2058,134 @@ def test_the_trial_rule_is_for_core_monitoring_alone(full: Launch) -> None:
     assert other.returncode == 0, said(other)
     assert ("guard_swap_rule=strict (any change of the system's swap counters stops the run; --swap-in-trial is for "
             "core monitoring alone, and this configuration also selects face,chat: the strict rule is used)") in other.stdout
+
+
+# ---------------------------------------------------------------- each start figure on its own (beta.2 fix13)
+# The second independent review (defect 5): the warning from earlier launches compared memory in use's rise with what
+# memory in use and MemAvailable had to spare, and never looked at MemFree. With MemFree 10 MB above the guard's
+# 3,500,000,000 B and 800 MB of memory in use to spare it said nothing, and the guard refuses on MemFree. A rise of
+# memory in use is not a fall of MemFree: each figure is followed by its own readings.
+FLOOR_FREE = 3_500_000_000
+TIGHT_FREE_KB = 3_427_735  # MemFree 3,510,000,640 B: 10,000,640 B above the guard's start figure
+PLENTY_IN_USE = 1_200_000_000  # 800,000,000 B to spare
+
+
+def test_ready_forecasts_memfree_from_its_own_earlier_movement_and_the_guards_refusal_on_memfree_is_said_on_its_own(
+        blank: Blank) -> None:
+    launch = blank
+    record = launch.core_ready()
+    launch.fixture("meminfo", in_use(PLENTY_IN_USE, free_kb=TIGHT_FREE_KB))
+    # one earlier launch: memory in use rose by 38,273,024 B and MemFree fell by 41,000,000 B between the launcher's
+    # final check and the guard's first reading
+    earlier_launch(launch, "obs-20261217T101500Z", 1_500_000_256, 1_538_273_280, refused=False,
+                   launcher_free=3_600_000_000, guard_free=3_559_000_000)
+    guard_free_kb = 3_387_695  # the guard's own reading later: MemFree 3,468,999,680 B
+    guard_reads_later(launch, in_use(1_238_273_024, free_kb=guard_free_kb))
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    assert terminal.wait_for(r"camera SUB-stream URL \(hidden, never saved\): "), terminal.text()
+    ready = " ".join(terminal.text().split())
+    assert "The tightest start figure: MemFree is 3510000640 B, and this launch needs it at least 3500000000 B: 10000640 B to spare." in ready
+    assert "Measured: MemFree moved by 0 B in the same" in ready
+    assert ("Measured in this installation's 1 earlier launch on record: from this launcher's final check to the "
+            "guard's own first reading, memory in use rose by 38273024 B.") in ready
+    assert "WARNING (measured): a rise" not in ready  # 38 MB of 800 MB: memory in use's own margin is not at risk
+    assert ("Measured in this installation's 1 earlier launch on record, MemFree on its own: from this launcher's "
+            "final check to the guard's own first reading it fell by 41000000 B.") in ready
+    assert ("WARNING (forecast from earlier launches): MemFree fell by up to 41000000 B then, and it has 10000640 B to "
+            "spare now: if it falls as much again, the guard would refuse this launch after START. Nothing is opened "
+            "if it does, and nothing is retried for you.") in ready
+    assert ("Few launches are on record (1): how much these figures vary from launch to launch is not known, so none "
+            "of them is a bound.") in ready
+    assert ("Those are forecasts from earlier launches, not the guard's reading: the guard decides on its own reading "
+            "after START.") in ready
+    terminal.type(SUB_URL)
+    assert terminal.wait_for(r"type START to open the camera now, or press Enter to stop without opening it: ")
+    terminal.type("START")
+    assert terminal.finish() == 1
+    text = " ".join(terminal.text().split())
+    assert "FINAL CHECK:" not in text and "Observation ended: status=refused:initial_headroom_refused" in text
+    assert ("GUARD CHECK: the provisional READY did not hold. The memory guard read memory itself, after this launcher "
+            "had started it, and refused to start (initial_headroom_refused): MemFree is 3468999680 B; the guard "
+            "starts with it at least 3500000000 B.") in text
+    assert ("Measured: memory in use was 1200000000 B at READY, 1200000000 B at this launcher's final check and "
+            "1238273024 B in the guard's reading: 38273024 B more than at the final check.") in text
+    assert ("Measured: MemFree was 3510000640 B at READY, 3510000640 B at this launcher's final check and 3468999680 B "
+            "in the guard's reading: 41000960 B less than at the final check.") in text
+    (run,) = launch.observations()[-1:]
+    lines = (run / "launch.txt").read_text().splitlines()
+    assert "memfree_before_launch_bytes=3510000640" in lines and "in_use_before_launch_bytes=1200000000" in lines
+    assert f"memavailable_before_launch_bytes={7802736 * 1024 - 1_200_000_000}" in lines
+    assert not (launch.tmp / "runtime.json").exists() and launch.nothing_changed_on_the_device()
+    assert SUB_URL not in text and launch.secrets_in_files() == []
+
+
+def test_a_rise_of_memory_in_use_on_record_is_never_taken_for_a_fall_of_memfree(blank: Blank) -> None:
+    """Earlier launches that recorded no MemFree of their own: their 38 MB rise of memory in use says nothing of
+    MemFree, however little MemFree has to spare. Said as not on record; no forecast for MemFree is made."""
+    launch = blank
+    record = launch.core_ready()
+    launch.fixture("meminfo", in_use(PLENTY_IN_USE, free_kb=TIGHT_FREE_KB))
+    for name in ("obs-20261216T101500Z", "obs-20261216T113000Z", "obs-20261217T090000Z"):
+        earlier_launch(launch, name, 1_500_000_256, 1_538_273_280, refused=False, launcher_free=None)
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    assert terminal.wait_for(r"camera SUB-stream URL \(hidden, never saved\): "), terminal.text()
+    ready = " ".join(terminal.text().split())
+    assert "memory in use rose by 38273024 B." in ready and "WARNING" not in ready
+    assert ("MemFree's own movement between this launcher's final check and the guard's own reading is not on record "
+            "for any earlier launch.") in ready
+    assert "Few launches are on record" not in ready  # three are
+    assert "Those are forecasts from earlier launches, not the guard's reading" in ready
+    terminal.type("")
+    assert terminal.finish() == 1 and launch.nothing_started()
+
+
+def test_a_fall_of_memfree_since_the_previous_reading_is_warned_about_against_memfrees_own_margin(blank: Blank) -> None:
+    """Between READY and RECHECK MemFree falls by as much as it then has to spare, and memory in use does not move: the
+    warning is MemFree's, against MemFree's margin (before, the movement of memory in use alone was measured)."""
+    launch = blank
+    record = launch.core_ready()
+    launch.fixture("meminfo", in_use(PLENTY_IN_USE, free_kb=3_447_266))  # MemFree 3,530,000,384 B
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    assert terminal.wait_for(r"camera SUB-stream URL \(hidden, never saved\): "), terminal.text()
+    launch.fixture("meminfo", in_use(PLENTY_IN_USE, free_kb=TIGHT_FREE_KB))
+    terminal.type("RECHECK")
+    assert terminal.wait_for(r"10000640 B to spare\."), terminal.text()
+    assert terminal.wait_for(r"camera SUB-stream URL \(hidden, never saved\): "), terminal.text()
+    again = " ".join(terminal.text().split())
+    assert "Measured: memory in use moved by 0 B" in again
+    assert "(3530000384 B then, 3510000640 B now)" in again and "Measured: MemFree moved by -19999744 B" in again
+    assert ("WARNING (measured): MemFree fell by 19999744 B, as much as the 10000640 B it has now to spare. The final "
+            "check may refuse this launch; if it does, nothing is opened and nothing is retried for you.") in again
+    assert "WARNING (measured): that movement is as large" not in again  # memory in use did not move
+    terminal.type("")
+    assert terminal.finish() == 1 and launch.nothing_started()
+
+
+def test_the_helper_follows_each_start_figure_with_its_own_readings(blank: Blank) -> None:
+    launch = blank
+    launch.core_ready()
+    earlier_launch(launch, "obs-20261216T101500Z", 1_969_135_616, 2_006_630_400)  # MemFree 5,120,000,000 at both
+    earlier_launch(launch, "obs-20261217T101500Z", 1_500_000_256, 1_538_273_280, refused=False,
+                   launcher_free=3_600_000_000, guard_free=3_559_000_000)
+    earlier_launch(launch, "obs-20261218T090000Z", 1_966_833_664, 2_000_113_664, launcher_free=None)
+    run = launch.data / "observe" / "obs-20261218T120000Z"  # this build's launch.txt also records MemAvailable
+    earlier_launch(launch, run.name, 1_966_542_848, 2_000_556_032, launcher_free=5_000_001_536, guard_free=4_990_001_152)
+    (run / "launch.txt").write_text((run / "launch.txt").read_text()
+                                    + f"memavailable_before_launch_bytes={7_990_001_664 - 1_966_542_848}\n")
+    package = launch.package / "lib" / "launch_gate.py"
+    done = subprocess.run([sys.executable, "-I", "-B", str(package), "--app", str(launch.package / "app"),
+                           "--earlier-launches", str(launch.data / "observe")], capture_output=True, text=True)
+    assert done.returncode == 0, done.stderr
+    lines = done.stdout.splitlines()
+    assert [line for line in lines if line.startswith("launch_rise")] == [
+        "launch_rise=1966542848|2000556032|34013184|refused", "launch_rise=1966833664|2000113664|33280000|refused",
+        "launch_rise=1500000256|1538273280|38273024|started", "launch_rise=1969135616|2006630400|37494784|refused",
+        "launch_rises=4"]
+    assert [line for line in lines if line.startswith("launch_move") and "MemFree|" in line] == [
+        "launch_move=MemFree|5000001536|4990001152|10000384|refused",
+        "launch_move=MemFree|3600000000|3559000000|41000000|started",
+        "launch_move=MemFree|5120000000|5120000000|0|refused", "launch_moves=MemFree|3"]
+    assert [line for line in lines if line.startswith("launch_move") and "MemAvailable|" in line] == [
+        f"launch_move=MemAvailable|{7_990_001_664 - 1_966_542_848}|{7_990_001_664 - 2_000_556_032}|34013184|refused",
+        "launch_moves=MemAvailable|1"]
+    assert "launch_moves=in_use|4" in lines

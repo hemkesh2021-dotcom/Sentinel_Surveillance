@@ -133,13 +133,14 @@ beta_local_env "$PKG"
 [ -f "$CONFIG" ] || stop_now "your configuration is not at $CONFIG. Run install.sh again from the extracted archive: it writes the file when it is missing"
 # A first reading of memory in use, as early as this launcher can take one: READY says how much the figure moved
 # since (the checks below take a few seconds). A reading for that comparison only: it decides nothing.
+# (beta.2 fix13: MemFree too, from the same reading; each figure is followed on its own, never through another)
 mem_in_use() {
   local total available
-  snap
   total="$(meminfo MemTotal)"; available="$(meminfo MemAvailable)"
   [[ "$total" =~ ^[0-9]{1,15}$ ]] && [[ "$available" =~ ^[0-9]{1,15}$ ]] && [ "$available" -le "$total" ] && echo $(( total - available ))
 }
-MEM_PREV_IN_USE="$(mem_in_use || true)"; MEM_PREV_S=$SECONDS
+snap
+MEM_PREV_IN_USE="$(mem_in_use || true)"; MEM_PREV_FREE="$(meminfo MemFree)"; MEM_PREV_S=$SECONDS
 
 # Keep this installation's monitoring and camera positioning mutually exclusive. Lock the existing directory
 # so an interrupted run never leaves behind a stale lock file. A view change survives an interrupted setup.
@@ -290,7 +291,9 @@ gate() {
   local k out code total short=()
   READINGS=""; MARGINS=""
   SHORT="memory could not be read ($MEMINFO did not give MemTotal, MemFree and MemAvailable as whole numbers of kB, with MemFree and MemAvailable at most MemTotal)"
-  snap  # one reading: the three figures below and the guard's helper all judge these same bytes
+  # one reading: the three figures below and the guard's helper all judge these same bytes. "$2" = same: the reading
+  # just taken for another judgement of the same decision (beta.2 fix13: the lighter profile's), not a new one
+  [ "${2:-}" = same ] || snap
   total="$(meminfo MemTotal)"; FREE="$(meminfo MemFree)"; AVAIL="$(meminfo MemAvailable)"
   for k in "$total" "$FREE" "$AVAIL"; do [[ "$k" =~ ^[0-9]{1,15}$ ]] || return 0; done
   [ "$total" -gt 0 ] && [ "$FREE" -le "$total" ] && [ "$AVAIL" -le "$total" ] || return 0
@@ -347,19 +350,32 @@ stop_limits() {
 # moved since this launcher's previous reading, with a warning when that measured movement is as large as what is to
 # spare; the start limits apart from the stop limits; and the recheck. Remembers the tightest figure for the final check.
 say_provisional() {
-  local moved elapsed spare
+  local moved elapsed spare few
   tightest
   echo "PROVISIONAL: this is one reading, not a reservation. Memory is read again at START, immediately before the camera would open (the final check), and the guard then decides for itself; a reading that no longer fits opens no camera."
   echo "The memory guard takes its own reading after START, once this launcher has started its helpers and the guard itself: later than every reading here, and it alone decides. RECHECK reads memory as it is now and cannot show what will have been added by then."
   [ -z "$TIGHT_WHAT" ] || echo "The tightest start figure: $TIGHT_WHAT is $TIGHT_VALUE, and this launch needs it $TIGHT_LIMIT: $TIGHT_MARGIN B to spare."
+  elapsed=$(( SECONDS - MEM_PREV_S ))
   if [[ "$MEM_PREV_IN_USE" =~ ^[0-9]+$ ]] && [[ "${IN_USE:-}" =~ ^[0-9]+$ ]]; then
-    moved=$(( IN_USE - MEM_PREV_IN_USE )); elapsed=$(( SECONDS - MEM_PREV_S ))
+    moved=$(( IN_USE - MEM_PREV_IN_USE ))
     echo "Measured: memory in use moved by $moved B in the $elapsed s since this launcher's previous reading ($MEM_PREV_IN_USE B then, $IN_USE B now)."
-    if [ "$moved" != 0 ] && [[ "$TIGHT_MARGIN" =~ ^[0-9]+$ ]] && [ "${moved#-}" -ge "$TIGHT_MARGIN" ]; then
-      echo "WARNING (measured): that movement is as large as the $TIGHT_MARGIN B now to spare. The final check may refuse this launch; if it does, nothing is opened and nothing is retried for you."
+    # (beta.2 fix13) a rise only, against memory in use's own margin: before, either direction against the tightest
+    # figure's margin, which may be MemFree's
+    spare="$(margin_of "memory in use (MemTotal - MemAvailable)")"
+    if [ "$moved" -gt 0 ] && [[ "$spare" =~ ^[0-9]+$ ]] && [ "$moved" -ge "$spare" ]; then
+      echo "WARNING (measured): that movement is as large as the $spare B now to spare. The final check may refuse this launch; if it does, nothing is opened and nothing is retried for you."
+    fi
+  fi
+  if [[ "$MEM_PREV_FREE" =~ ^[0-9]+$ ]] && [[ "${FREE:-}" =~ ^[0-9]+$ ]]; then
+    moved=$(( FREE - MEM_PREV_FREE ))
+    echo "Measured: MemFree moved by $moved B in the same $elapsed s ($MEM_PREV_FREE B then, $FREE B now)."
+    spare="$(margin_of MemFree)"
+    if [ "$moved" -lt 0 ] && [[ "$spare" =~ ^[0-9]+$ ]] && [ "${moved#-}" -ge "$spare" ]; then
+      echo "WARNING (measured): MemFree fell by ${moved#-} B, as much as the $spare B it has now to spare. The final check may refuse this launch; if it does, nothing is opened and nothing is retried for you."
     fi
   fi
   [[ "${IN_USE:-}" =~ ^[0-9]+$ ]] && { MEM_PREV_IN_USE="$IN_USE"; MEM_PREV_S=$SECONDS; }
+  [[ "${FREE:-}" =~ ^[0-9]+$ ]] && MEM_PREV_FREE="$FREE"
   # what this installation's own earlier launches measured between this launcher's final check and the guard's first
   # reading, and a warning when the largest of those rises is as large as what is to spare now (for memory in use,
   # or for MemAvailable, which falls by the same bytes)
@@ -373,7 +389,22 @@ say_provisional() {
       echo "WARNING (measured): a rise of $RISE_MAX B, as measured then, is as large as the $spare B now to spare: the guard would refuse this launch after START. Nothing is opened if it does, and nothing is retried for you."
     fi
   fi
-  READY_IN_USE="${IN_USE:-}"
+  # MemFree on its own (beta.2 fix13): it is not memory in use, and a rise of the one is not a fall of the other
+  if [ "$FALLS_N" = 0 ]; then
+    [ "$RISES_N" = 0 ] || echo "MemFree's own movement between this launcher's final check and the guard's own reading is not on record for any earlier launch."
+  else
+    echo "Measured in this installation's $FALLS_N earlier launch$([ "$FALLS_N" = 1 ] || echo es) on record, MemFree on its own: from this launcher's final check to the guard's own first reading it $([ "$FALL_MIN" -ge 0 ] && echo "fell by" || echo "changed by (a negative figure is a rise)") $FALL_MIN B$([ "$FALL_MIN" = "$FALL_MAX" ] || echo " to $FALL_MAX B")."
+    spare="$(margin_of MemFree)"
+    if [[ "$spare" =~ ^[0-9]+$ ]] && [ "$FALL_MAX" -gt 0 ] && [ "$FALL_MAX" -ge "$spare" ]; then
+      echo "WARNING (forecast from earlier launches): MemFree fell by up to $FALL_MAX B then, and it has $spare B to spare now: if it falls as much again, the guard would refuse this launch after START. Nothing is opened if it does, and nothing is retried for you."
+    fi
+  fi
+  if [ "$RISES_N" != 0 ] || [ "$FALLS_N" != 0 ]; then
+    few=$(( RISES_N > FALLS_N ? RISES_N : FALLS_N ))
+    [ "$few" -ge "$FEW_LAUNCHES" ] || echo "Few launches are on record ($few): how much these figures vary from launch to launch is not known, so none of them is a bound."
+    echo "Those are forecasts from earlier launches, not the guard's reading: the guard decides on its own reading after START."
+  fi
+  READY_IN_USE="${IN_USE:-}"; READY_FREE="${FREE:-}"
   stop_limits
   echo "Start limits apply only before the camera is opened. Stop limits while it runs are other figures, the guard's own: $STOP_LIMITS."
   echo "To read memory again before you type the camera URL, type RECHECK at the URL prompt: nothing is closed, stopped or changed."
@@ -382,11 +413,15 @@ say_provisional() {
 # What this installation's earlier launches measured (lib/launch_gate.py --earlier-launches reads their records:
 # this launcher's final reading and the guard's own first reading). Read once: sets RISES_N (how many launches
 # recorded both), RISE_MIN and RISE_MAX (bytes). A measurement of this device; no figure for the rise is defined here.
+# Beta.2 fix13: MemFree on its own as well (FALLS_N launches recorded it at both readings; FALL_MIN and FALL_MAX: how
+# much it fell, negative when it rose). FEW_LAUNCHES: below this many launches on record, the launcher says that
+# how much the figures vary is not known (a proposed figure: three).
 RISES_N=""; RISE_MIN=""; RISE_MAX=""; READY_IN_USE=""; FINAL_IN_USE=""
+FALLS_N=0; FALL_MIN=""; FALL_MAX=""; READY_FREE=""; FINAL_FREE=""; FEW_LAUNCHES=3
 earlier_rises() {
-  local out rise
+  local out rise figure
   [ -z "$RISES_N" ] || return 0
-  RISES_N=0
+  RISES_N=0; FALLS_N=0
   out="$(python3 -I -B "$PKG/lib/launch_gate.py" --app "$APP" --earlier-launches "$OBS_ROOT" 2>/dev/null)" || return 0
   while IFS='|' read -r _ _ rise _; do
     [[ "$rise" =~ ^-?[0-9]{1,15}$ ]] || continue
@@ -394,6 +429,20 @@ earlier_rises() {
     if [ -z "$RISE_MIN" ] || [ "$rise" -lt "$RISE_MIN" ]; then RISE_MIN="$rise"; fi
     if [ -z "$RISE_MAX" ] || [ "$rise" -gt "$RISE_MAX" ]; then RISE_MAX="$rise"; fi
   done < <(sed -n 's/^launch_rise=//p' <<<"$out")
+  while IFS='|' read -r figure _ _ rise _; do
+    [ "$figure" = MemFree ] && [[ "$rise" =~ ^-?[0-9]{1,15}$ ]] || continue
+    FALLS_N=$((FALLS_N + 1))
+    if [ -z "$FALL_MIN" ] || [ "$rise" -lt "$FALL_MIN" ]; then FALL_MIN="$rise"; fi
+    if [ -z "$FALL_MAX" ] || [ "$rise" -gt "$FALL_MAX" ]; then FALL_MAX="$rise"; fi
+  done < <(sed -n 's/^launch_move=//p' <<<"$out")
+  return 0
+}
+# One start figure's bytes to spare on the latest reading (MARGINS), by its name; nothing when it was not read.
+margin_of() {
+  local what margin
+  while IFS='|' read -r what margin; do
+    if [ "$what" = "$1" ] && [[ "$margin" =~ ^-?[0-9]{1,15}$ ]]; then echo "$margin"; return 0; fi
+  done <<<"$MARGINS"
   return 0
 }
 # The bytes to spare, on the latest reading, for a rise of memory in use: the smaller of the margins of memory in use
@@ -412,7 +461,7 @@ spare_for_a_rise() {
 # it did not meet, in the guard's own words (lib/launch_gate.py --judged reads the guard's record), and the measured
 # difference to this launcher's readings. No cause is named: these readings do not show one.
 say_guard_refusal() {
-  local out label short sample used
+  local out label short sample used free
   out="$(python3 -I -B "$PKG/lib/launch_gate.py" --app "$APP" --judged "$OBS/guard/result.json" 2>/dev/null)" || true
   label="$(sed -n 's/^guard_refusal=//p' <<<"$out" | head -n 1)"
   case "$label" in
@@ -426,10 +475,13 @@ say_guard_refusal() {
   echo "GUARD CHECK: the provisional READY did not hold. The memory guard read memory itself, after this launcher had started it, and refused to start ($label)${short:+: $short}."
   sample="$(sed -n 's/^guard_refusal_sample=//p' <<<"$out" | head -n 1)"
   if [[ "$sample" =~ ^memfree_bytes=([0-9]+)\ memavailable_bytes=([0-9]+)\ in_use_bytes=([0-9]+)$ ]]; then
-    used="${BASH_REMATCH[3]}"
-    echo "The guard's reading: MemFree ${BASH_REMATCH[1]} B, MemAvailable ${BASH_REMATCH[2]} B, memory in use $used B."
+    used="${BASH_REMATCH[3]}"; free="${BASH_REMATCH[1]}"
+    echo "The guard's reading: MemFree $free B, MemAvailable ${BASH_REMATCH[2]} B, memory in use $used B."
     if [[ "$FINAL_IN_USE" =~ ^[0-9]+$ ]]; then
       echo "Measured: memory in use was ${READY_IN_USE:-not read} B at READY, $FINAL_IN_USE B at this launcher's final check and $used B in the guard's reading: $([ "$used" -ge "$FINAL_IN_USE" ] && echo "$(( used - FINAL_IN_USE )) B more" || echo "$(( FINAL_IN_USE - used )) B less") than at the final check. These readings do not say what added it."
+    fi
+    if [[ "$FINAL_FREE" =~ ^[0-9]+$ ]]; then  # beta.2 fix13: MemFree's own readings, not inferred from memory in use
+      echo "Measured: MemFree was ${READY_FREE:-not read} B at READY, $FINAL_FREE B at this launcher's final check and $free B in the guard's reading: $([ "$free" -le "$FINAL_FREE" ] && echo "$(( FINAL_FREE - free )) B less" || echo "$(( free - FINAL_FREE )) B more") than at the final check."
     fi
   fi
   echo "The camera was not opened. Nothing is retried for you, and the camera address you typed is not kept. Run start.sh again when memory allows."
@@ -462,7 +514,8 @@ desktop_gate() {
 # LIGHTER_VALIDATED and LIGHTER_WHY_NOT (why each profile considered is not offered, one per line).
 lighter_gate() {
   local out
-  out="$(python3 -I -B "$PKG/lib/launch_gate.py" --app "$APP" --meminfo "$MEMINFO" --profiles "$PKG/manifest/profiles.json" \
+  # the latest reading (MEMSNAP), the one its decision shows, never a reading of its own (beta.2 fix13)
+  out="$(python3 -I -B "$PKG/lib/launch_gate.py" --app "$APP" --meminfo <(printf '%s\n' "$MEMSNAP") --profiles "$PKG/manifest/profiles.json" \
           --lighter-for "$FEATURES" --desktop "${DESKTOP:-unknown}")"
   LIGHTER_ID="$(sed -n 's/^lighter_offer=//p' <<<"$out" | head -n 1)"; [ "$LIGHTER_ID" != none ] || LIGHTER_ID=""
   LIGHTER_FEATURES="$(sed -n 's/^lighter_offer_features=//p' <<<"$out" | head -n 1)"
@@ -637,13 +690,14 @@ LIGHTER_CHOSEN=""; DESKTOP=""; HEADLESS_SHORT=""; READINGS=""
 fits_now() {  # sets SHORT (empty when the launch as chosen fits on a fresh reading), READINGS and HEADLESS_SHORT
   if [ -n "$LIGHTER_CHOSEN" ]; then
     HEADLESS_SHORT=""; desktop_gate; HEADLESS_SHORT=""
+    snap  # one reading for the lighter profile's judgement and the guard's start conditions below
     lighter_gate
     if [ "$LIGHTER_ID" != "$LIGHTER_CHOSEN" ]; then
       SHORT="the lighter profile $LIGHTER_CHOSEN no longer fits: $(grep -m 1 "^$LIGHTER_CHOSEN " <<<"$LIGHTER_WHY_NOT" | sed 's/^[^:]*: //')"
       [ "$SHORT" != "the lighter profile $LIGHTER_CHOSEN no longer fits: " ] || SHORT="the lighter profile $LIGHTER_CHOSEN is no longer offered"
       READINGS=""; return 0
     fi
-    gate 0  # the same guard on every path, and the figures for the READY line and the record
+    gate 0 same  # the same guard on every path, on the same reading, and the figures for the READY line and the record
     return 0
   fi
   gate "$RUN_CHAT"
@@ -771,14 +825,15 @@ if [ -n "$SHORT" ]; then
   say_final_refusal
   stop_now "$SHORT"
 fi
-FINAL_IN_USE="${IN_USE:-}"  # this launcher's last reading; the guard takes its own after it is started
+FINAL_IN_USE="${IN_USE:-}"; FINAL_FREE="${FREE:-}"  # this launcher's last reading; the guard takes its own after it is started
 make_obs
 if [ "$RUN_FACE" = 1 ]; then fingerprint > "$OBS/identity-before.txt" || stop_now "the enrollment could not be read"; fi
 # review R7: which history this run's cases belong to (the runtime lists the earlier runs of its own history only):
 # a run with face recognition or visual chat is a validation run, kept apart from core monitoring's history
 if [ "$RUN_FACE$RUN_CHAT" = 00 ]; then HISTORY=monitoring; else HISTORY=validation; fi
 { echo "kind=live_observation_validates_nothing"; echo "history=$HISTORY"; echo "prepared_utc=$PREPARED_UTC"; echo "camera_start_typed_utc=$START_UTC"; echo "package=$(head -n 1 "$PKG/VERSION")"
-  echo "memfree_before_launch_bytes=$FREE"; echo "in_use_before_launch_bytes=$IN_USE"; echo "display_manager_stopped_by_launcher=0"
+  echo "memfree_before_launch_bytes=$FREE"; echo "in_use_before_launch_bytes=$IN_USE"; echo "memavailable_before_launch_bytes=$AVAIL"
+  echo "display_manager_stopped_by_launcher=0"
   echo "zones_configured=$ZONES"; echo "zones_enabled=$ZONES_ON"; echo "zones_source=$([ -n "$ZONES_SAVED" ] && echo saved_file || echo configuration)"; } > "$OBS/launch.txt"
 if [ "$RUN_FACE$RUN_CHAT" != 11 ] || [ "$RUN_CHAT" != "$HAS_CHAT" ]; then  # said only when it is not the full selection, as configured
   { echo "features_configured=$FEATURES"; echo "features_launched=core$([ "$RUN_FACE" != 1 ] || echo ,face)$([ "$RUN_CHAT" != 1 ] || echo ,chat)"

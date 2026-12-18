@@ -986,6 +986,21 @@ PACKAGE_FILES_CHANGED["start.sh"] += (
     "stopped the run with the memory at that reading")
 PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (". Also beta.2 fix13: the guard's swap rule, strict by default, and the "
                                            "supervised trial a launch may name")
+# Beta.2 fix13, A2: each start figure followed with its own readings (the second independent review, defect 5)
+_EACH_FIGURE = (
+    "beta.2 fix13 (the second independent review, defect 5): each start figure is followed with its own readings; a "
+    "rise of memory in use is never taken for a fall of MemFree. READY says MemFree's own movement since the previous "
+    "reading and warns on a fall as large as MemFree's own margin; memory in use's warning compares a rise with memory "
+    "in use's own margin; from earlier launches it says MemFree's own measured fall with a forecast warning against "
+    "MemFree's margin, says when no launch recorded it and when few launches are on record, and that these are "
+    "forecasts, not the guard's reading. The guard's refusal closing gives MemFree's own readings too; launch.txt "
+    "records MemAvailable as well; the lighter profile is judged on the same reading as the decision it belongs to. "
+    "No start or stop limit changes")
+PACKAGE_FILES_CHANGED["start.sh"] += ". Also " + _EACH_FIGURE
+PACKAGE_FILES_CHANGED["lib/launch_gate.py"] += (". Also " + _EACH_FIGURE + ". In this file: launch_move= for memory in "
+                                                "use, MemFree and MemAvailable, each only where a launch recorded that "
+                                                "figure at both readings")
+PACKAGE_FILES_CHANGED["QUICKSTART.md"] += ". Also beta.2 fix13: READY follows each start figure on its own"
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]

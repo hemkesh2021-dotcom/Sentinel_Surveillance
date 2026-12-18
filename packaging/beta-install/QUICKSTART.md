@@ -677,6 +677,20 @@ drops no cache and never asks for sudo. It reads memory and says **READY** or **
   as measured then, is as large as the 30864384 B now to spare: the guard would refuse this launch after START`).
   It is a measurement of your device, not a limit: with no launch on record it says that nothing was measured, and
   it decides nothing. If the warning appears, free memory yourself before START (section 5), or stop with Enter.
+- **Each start figure is followed on its own** (beta.2 fix13). A rise of memory in use is not a fall of MemFree:
+  MemFree counts only memory nothing holds, and the page cache can give way to a process without memory in use
+  showing it. READY therefore also says how much MemFree moved since the launcher's previous reading, and warns when
+  it fell by as much as MemFree itself has to spare; and from the earlier launches' own records it says how much
+  MemFree fell between the launcher's final check and the guard's first reading (`Measured in this installation's 1
+  earlier launch on record, MemFree on its own: ... it fell by 41000000 B.`), with a forecast warning when that is as
+  much as MemFree has to spare now (`WARNING (forecast from earlier launches): MemFree fell by up to 41000000 B then,
+  and it has 10000640 B to spare now ...`). An earlier launch that recorded no MemFree of its own says nothing of
+  it. With fewer than three launches on record READY says so: how much these figures vary is then not known. These
+  are forecasts from earlier launches, not the guard's reading; the guard decides on its own reading after START. If
+  the guard refuses, the closing gives memory in use and MemFree each with its own three readings (READY, the final
+  check, the guard's). Measured on the reference device (synthetic folders, no run): the two helpers the launcher
+  starts before the guard and the guard's own interpreter hold about 31 MB of memory of their own (5.3, 13.7 and 11.9
+  MB); that is the size of the 33 to 38 MB the guard has read beyond the launcher, and does not prove it.
 - After START memory is read once more, immediately before the camera is opened. If it no longer fits, the launch
   stops there, with the camera closed.
   It then says what the figure that was tightest at READY reads now and by how much it changed (`FINAL CHECK: the
