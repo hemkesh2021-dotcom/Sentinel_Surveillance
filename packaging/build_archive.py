@@ -1065,6 +1065,12 @@ _EACH_EDGE = (
 _framing_reason, _framing_tests = CHANGED_SINCE_ACCEPTED["src/sentinel/framing.py"]
 CHANGED_SINCE_ACCEPTED["src/sentinel/framing.py"] = (_framing_reason + ". Also " + _EACH_EDGE, _framing_tests)
 PACKAGE_FILES_CHANGED["QUICKSTART.md"] += ". Also beta.2 fix13: the framing guidance names the edge that decides"
+# Beta.2 fix13, A3: what the launcher's watch-run helper holds at the guard's first reading (measured, order unchanged)
+PACKAGE_FILES_CHANGED["lib/beta.py"] += (
+    ". Also beta.2 fix13 (A3): urllib.request is imported by the one function that downloads, not at the top: this "
+    "file runs for a whole launch as the launcher's watch-run helper, which the memory guard's own first reading "
+    "counts, and the import was 2.6 MB of that helper's own memory (13.7 MB before, 11.1 MB after, on the reference "
+    "device). The helpers start before the guard as before, and the guard's reading counts them as before")
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]

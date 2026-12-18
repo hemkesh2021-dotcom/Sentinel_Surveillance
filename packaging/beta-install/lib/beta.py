@@ -40,7 +40,6 @@ import stat
 import subprocess
 import sys
 import time
-import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -940,6 +939,11 @@ def write_note(paths: dict[str, str], asset_id: str, note: dict) -> None:
 
 
 def download(url: str, target: Path, token: str | None) -> None:
+    # beta.2 fix13 (A3): imported here, not at the top. Only a download needs it, and this file also runs for a whole
+    # launch as the launcher's watch-run helper, which the memory guard's first reading counts: with the HTTP client,
+    # TLS and the mail parser behind it, it was 2.6 MB of that helper's own memory (measured on the reference device)
+    import urllib.request
+
     request = urllib.request.Request(url)
     if token and url.startswith("https://huggingface.co/"):
         request.add_header("Authorization", f"Bearer {token}")  # the tester's own; never printed or stored
