@@ -291,8 +291,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod65d2657-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod65d2657-r10.tar.gz && cd sentinel-personal-beta-949da67-mod65d2657-r10
+sha256sum -c sentinel-personal-beta-949da67-mod7bca03e-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod7bca03e-r10.tar.gz && cd sentinel-personal-beta-949da67-mod7bca03e-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -833,9 +833,12 @@ nothing else on the Jetson until `OBS_exit`.
   frame in between, without a jump or another person's box over theirs, and whose path went through the line
   itself. A person who stands on the line, walks past its end, or is lost by the tracker while crossing is counted
   as a change of side that was **not confirmed**, with why. A confirmed inward crossing is how a stay began (`seen
-  entering: crossed the line inward`) for a person who came into the zone from clear of it, a confirmed outward one
-  how it ended (`then left across the line`) for a person who was then measured clear of the zone and not in it
-  again, and both count for the case's fewest separate visits. The zone's row counts every confirmed crossing of
+  entering: crossed the line inward`) only for a person the zone itself saw entering (measured clear of it for the
+  whole gap tolerance, followed into it without a break), a confirmed outward one how it ended (`then left across
+  the line`) only for a person the zone itself saw leaving (measured clear of it for half the gap tolerance, followed
+  without a break, and not in it again): the same evidence as without a line (beta.2 fix13: before, one detection
+  clear of the zone was enough, and one detection with the legs hidden made a departure across the line and two
+  visits where the same detections without a line made one). Both count for the case's fewest separate visits. The zone's row counts every confirmed crossing of
   the run; a count of crossings is not a count of visits. Draw the line on the zone's edge across the way in: a line
   through the middle of a zone still counts its crossings as crossings, and says nothing of entering or leaving the
   zone, also for a person first seen a pixel outside it. The zone's row says how many crossings each way were confirmed in this
@@ -858,7 +861,11 @@ nothing else on the Jetson until `OBS_exit`.
   time longer than the track expiry (1 s) without a processed frame, or with video that was not fresh (a
   disconnect, stale or offline video), measured from the last fresh frame to the next: the same gap after which the
   zone rule ends a presence as "video stalled", so a case and this line name the same interval. A freeze of under
-  two seconds is one (`no frame was processed`), and so is a pause of the device itself. No
+  two seconds is one (`no frame was processed`), and so is a pause of the device itself: also when the runtime's
+  own loop was held up and took no step until the next frame, the presence ends as "video stalled" and the person is
+  first seen again "after video resumed" (beta.2 fix13: before, such a pause read "not detected" and "detected in the
+  zone again after 5.1 s"). A person who is not detected while frames go on (a covered lens still delivers frames)
+  is not an interruption of the video: the case says the track expired. No
   case does not show that nobody was there: a person in view only during an interruption, one the detector missed,
   and one whose feet are below the picture's edge are not recorded. These figures are kept in memory for the run
   only.

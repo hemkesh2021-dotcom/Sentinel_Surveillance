@@ -79,12 +79,16 @@ through the segment. The line is where the operator drew it, on the polygon's ed
 the polygon before it says anything of a presence: a crossing of the line is a crossing of the line, counted as
 one, and nothing more unless the polygon's own measurement says that the zone was entered or left. A confirmed
 inward crossing shortly before a presence's first detection in the zone, or before the presence qualifies, is how
-that presence began ("crossed the line inward in view") only when its track came into the polygon from a detection
-clear of the zone (outside it by more than ``EDGE_MARGIN``), followed without a break; a track first seen in the
-polygon, or a pixel outside it, that crosses a line drawn through it was not seen entering the zone. A confirmed
-outward crossing during a presence is written into its ENDED observation's reason, before " ended: " (``line_exit``
-reads it back), only when the track, followed without a break, was afterwards measured clear of the zone and
-neither in the polygon nor on the line's inside again: then the person was seen leaving, however the track ended.
+that presence began ("crossed the line inward in view") only when the polygon's own test saw it entering: its track
+was measured clear of the zone for the whole gap tolerance and followed without a break into it (beta.2 fix13: the
+same evidence as without a line; before, one detection clear of the zone was enough); a track first seen in the
+polygon, or a pixel outside it, or clear of it only briefly, that crosses the line was not seen entering the zone.
+A confirmed outward crossing during a presence is written into its ENDED observation's reason, before " ended: "
+(``line_exit`` reads it back), only with the polygon's own measured departure (``EXIT_SHARE`` of the tolerance clear
+of the zone, followed without a break; beta.2 fix13: before, one detection clear of it after the crossing was
+enough), and the track neither in the polygon nor on the line's inside again: then the person was seen leaving,
+however the track ended. The second independent review found that one detection with the legs hidden, before a
+detection gap, made "left across the line" and two visits where the same detections without a line made one.
 The rule counts confirmed crossings each way and changes of side that were not confirmed, by reason
 (``line_view``).
 
@@ -95,6 +99,16 @@ presence while its track is still measured, in the zone or out of it. A track
 that is not detected at all is dropped when the track table lets it expire, and
 that expiry reads the step's own clock: a late step can still end a presence that
 way. Only schedule membership reads wall-clock time (see ``rules.schedule``).
+
+**A stall that no step went through (beta.2 fix13).** When the steps go on while no frame comes, the tracks expire
+after the stall threshold and every presence ends as "video stalled"; what is detected after the video resumed was
+"first seen ... after video resumed". When no step comes between two frames longer than the stall threshold apart
+(the runtime's loop was held up, or the frame came that late), the rule decides the same at the first step after
+it: every presence ends as "video stalled" (or "left the zone" when its departure had been measured), and each
+track's detections before the stall are behind it. Before, the presence ended as "not detected for longer than the
+gap tolerance" and the next began "detected in the zone again after 5.1 s", while the coverage log named the same
+gap as an interruption (the second independent review). A track that is not detected while frames go on is not a
+stall: a covered lens still delivers frames.
 
 The rule reads no identity and no scene verdict. A known person in a restricted
 zone is still observed; an identity can add context to the incident but never
@@ -473,13 +487,28 @@ class ZoneRule:
         ``trace``: a list to append this step's decisions to (the opt-in diagnostic); None records nothing."""
         out: list[ZoneObservation] = []
         current = {track.key: track for track in tracks}
-        self._note_coverage(live, now)
+        if self._note_coverage(live, now):
+            # beta.2 fix13: the video resumed after longer than the stall threshold with no step in between (a loop
+            # that froze, or a frame that came that late). When the steps go on through such a stall the tracks expire
+            # and every presence ends as "video stalled"; so it does here, and the tracks' detections before the stall
+            # are behind it: whatever is detected now is first seen after the video resumed, as then.
+            for key in list(self._episodes):
+                episode = self._episodes.pop(key)
+                out += self._ended(episode, "left the zone" if episode.left_seen else _STALLED)
+                if trace is not None:
+                    trace.append(self._stopped(key, episode, STALLED, now.ns))
+            self._before.clear()
+            if self._line is not None:
+                self._line.retain_only(())
+                self._line_in.clear()
         for key in list(self._episodes):
             if key not in current:
                 episode = self._episodes.pop(key)
                 # no frame since this track's latest detection: it expired because the video stalled
                 why = self._gone_reason(key, live, stalled=now.ns <= self._seen.get(key, -1))
-                out += self._ended(episode, why)
+                # beta.2 fix13 (as the module's notes say): a departure that was measured stands, however the track
+                # then ended (before, a track that expired before the tolerance ran out ended as "track expired")
+                out += self._ended(episode, "left the zone" if episode.left_seen else why)
                 if trace is not None:
                     trace.append(self._stopped(key, episode, _GONE[why], now.ns))
         self._seen = {key: ns for key, ns in self._seen.items() if key in current}
@@ -512,11 +541,13 @@ class ZoneRule:
                     trace.append(self._stopped(key, episode, GAP, now.ns))
         return out
 
-    def _note_coverage(self, live: StreamIdentity | None, now: MonoInstant) -> None:
+    def _note_coverage(self, live: StreamIdentity | None, now: MonoInstant) -> bool:
         """Keeps when the video last began to be watched: at the first decision with a live stream (the start), with
         another stream than the last live one (a reconnect), or with the same one after decisions without live video
         or after longer than the stall threshold without a frame (it resumed: the tracks expired meanwhile, as the
-        coverage log counts the same gap, ``coverage.CoverageLog``)."""
+        coverage log counts the same gap, ``coverage.CoverageLog``). True for the last: the video resumed on this
+        step after a stall that no step went through (beta.2 fix13)."""
+        resumed = False
         if live is not None:
             if self._live != live:
                 stream = (live.camera_id, live.boot_id, live.run_id, live.stream_epoch)
@@ -527,7 +558,9 @@ class ZoneRule:
             elif (self._stall_ns is not None and self._frame_ns is not None
                   and now.ns - self._frame_ns > self._stall_ns):
                 self._coverage_since_ns, self._coverage_kind = now.ns, COVERAGE_RESUMED
+                resumed = True
         self._live = live
+        return resumed
 
     def _gap_reason(self, episode: _Episode, now_ns: int) -> str:
         """Why a presence ends after the gap tolerance: nothing was detected of its track since (undetected), or its
@@ -593,11 +626,12 @@ class ZoneRule:
             episode = None
         label = COUNTING
         if episode is None:
-            episode = _Episode(episode_id=self._episode_id(track), first=track, last=track,
-                               began=self._began(before, at, step),
-                               from_outside=(before is not None and before.kind in ("clear", "edge")
-                                             and before.clear_since_ns is not None and before.lapse is None
-                                             and step is None))
+            began = self._began(before, at, step)
+            # beta.2 fix13: a crossing of the line says how a presence began only with the polygon's own measured
+            # entry (seen entering: clear of the zone for the whole tolerance, followed without a break into it);
+            # before, one detection clear of the zone was enough
+            episode = _Episode(episode_id=self._episode_id(track), first=track, last=track, began=began,
+                               from_outside=began.startswith("seen entering"))
             self._episodes[key] = episode
             label = STARTED
         elif episode.entered:
@@ -635,12 +669,14 @@ class ZoneRule:
             episode.out_lapse = step
         if episode.out_lapse is not None or not clear:
             return
-        if episode.line_out_ns is not None:
-            episode.line_left = True  # clear of the zone after crossing the line outward, followed without a break
         if episode.out_clear_since_ns is None:
             episode.out_clear_since_ns = at_ns
         if at_ns - episode.out_clear_since_ns >= self._exit_ns:
             episode.left_seen = True
+        if episode.left_seen and episode.line_out_ns is not None:
+            # beta.2 fix13: across the line only with the polygon's own measured departure (before, one detection
+            # clear of the zone after the crossing was enough)
+            episode.line_left = True
 
     def _outside(self, before: _Before | None, why_out: str, clear: bool, step: str | None,
                  track: TrackObservation) -> _Before:

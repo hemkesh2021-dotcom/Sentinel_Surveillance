@@ -41,8 +41,10 @@ say about visits is a minimum, and the case states it (``visits``), apart from w
   one's track was measured in the zone for the last time before this one's first detection there, the earlier one
   was not seen leaving, and this one was not seen entering (``rules.zones.SEEN_ENTERING``). Two presences measured
   in the zone at the same time are two visits; a presence that was seen leaving ended its visit; one that was seen
-  entering, or crossed the zone's threshold line inward (``rules.zones.ENTRIES_SEEN``), began one; one that crossed
-  it outward and was then measured clear of the zone was seen leaving. The fewest chains of presences that may
+  entering, or crossed the zone's threshold line inward (``rules.zones.ENTRIES_SEEN``), began one; one whose end
+  states the polygon's own measured departure ("left the zone") was seen leaving, with or without a crossing of the
+  line outward (beta.2 fix13: a crossing alone, as the build before wrote it after one detection clear of the zone,
+  is a crossing and no departure; such a record is read so, without being rewritten). The fewest chains of presences that may
   continue one another is the bound (``_fewest_visits``). **Seen, for the bound, is what the rule measured clear of
   the zone's edge margin on a track it followed without a break** (``rules.zones``, the review of 17 December 2026):
   a record says so by stating its margin in its ENTERED observation (``BeginFacts.margin``). A presence that ended
@@ -335,10 +337,12 @@ def _entry(episode_id: str, episode: Mapping[str, Any], open_as: tuple[str, str 
     }
     if ended is not None:
         how = end_cause(ended[2])
-        # beta.2 doorway batch: its track crossed the zone's threshold line outward, confirmed, and was then measured
-        # outside the zone and not in it again: it was seen leaving, however the track ended (``line_out``)
+        # beta.2 doorway batch: its track crossed the zone's threshold line outward, confirmed (``line_out``). Beta.2
+        # fix13: that is a crossing, and a departure only when the end states the polygon's own measured one ("left
+        # the zone"): this build writes the crossing only with it, and a record of the build before, which wrote it
+        # after one detection clear of the zone, is read so, without being rewritten
         entry["line_out"] = line_exit(ended[2])
-        if how == OUTSIDE or entry["line_out"]:
+        if how == OUTSIDE:
             entry.update(state=LEFT, cause=None)
         elif how == OUTSIDE_SCHEDULE:
             entry.update(state=SCHEDULE_ENDED, cause=None)

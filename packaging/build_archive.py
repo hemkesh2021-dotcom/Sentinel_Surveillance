@@ -1001,6 +1001,30 @@ PACKAGE_FILES_CHANGED["lib/launch_gate.py"] += (". Also " + _EACH_FIGURE + ". In
                                                 "use, MemFree and MemAvailable, each only where a launch recorded that "
                                                 "figure at both readings")
 PACKAGE_FILES_CHANGED["QUICKSTART.md"] += ". Also beta.2 fix13: READY follows each start figure on its own"
+# Beta.2 fix13, B1 and B4: the second independent review's defects 1, 4 and (in part) 6
+_LINE_AND_STALL = (
+    "beta.2 fix13 (the second independent review, defects 1, 4 and 6): a threshold line's crossing says how a "
+    "presence began or ended only with the zone's own measured entry (clear of it for the whole gap tolerance, "
+    "followed without a break) or departure (clear of it for half the tolerance): before, one detection clear of the "
+    "zone was enough, and one detection with the legs hidden made a departure across the line and two visits where "
+    "the same detections without a line made one; a crossing alone is a crossing, also in a record of the build "
+    "before, which is read so without being rewritten. A frame gap longer than the stall threshold with no step of "
+    "the runtime in between (its loop held up) ends every presence as 'video stalled', and what follows is first seen "
+    "after the video resumed, as when the steps go on through the stall; before, it read 'not detected' and "
+    "'detected in the zone again after 5.1 s' while the coverage line named the same gap. A measured departure stands "
+    "when the track then expires or the video stalls, as the rule's notes said")
+_LINE_AND_STALL_TEST = ("synthetic scenes on a fake clock: the second review's hidden-legs scene with and without a line, "
+                        "the five-second stall with and without steps through it in two timings, a shorter stall with a "
+                        "longer tolerance, a lost track while frames go on, walks in and out across the line, a "
+                        "departure measured before the track expired; no run with a camera or a model has used it")
+for _name in ("rules/zones.py", "incidents/entries.py"):
+    _filename = "src/sentinel/" + _name
+    _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_filename]
+    CHANGED_SINCE_ACCEPTED[_filename] = (
+        _old_reason + ". Also " + _LINE_AND_STALL + (". In this file: a departure is read from the polygon's own "
+                                                     "'left the zone' only" if _name == "incidents/entries.py" else ""),
+        _old_tests if _name == "incidents/entries.py" else _old_tests + ". " + _LINE_AND_STALL_TEST)
+PACKAGE_FILES_CHANGED["QUICKSTART.md"] += ". Also beta.2 fix13: the line needs the zone's own evidence; a held-up loop"
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]
