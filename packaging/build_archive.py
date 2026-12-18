@@ -1036,6 +1036,24 @@ _VANISHED_NEIGHBOUR = (
 _zone_reason, _zone_tests = CHANGED_SINCE_ACCEPTED["src/sentinel/rules/zones.py"]
 CHANGED_SINCE_ACCEPTED["src/sentinel/rules/zones.py"] = (_zone_reason + ". Also " + _VANISHED_NEIGHBOUR, _zone_tests)
 PACKAGE_FILES_CHANGED["QUICKSTART.md"] += ". Also beta.2 fix13: a neighbour who has just gone undetected"
+# Beta.2 fix13, B3: the second independent review's defect 3 (the 432 px edge; PROPOSED for evaluation, calibration)
+_TWICE_THE_MARGIN = (
+    "beta.2 fix13 (the second independent review, defect 3; proposed for evaluation, not signed off): a measured "
+    "departure or entry also needs one detection of its clear stretch beyond twice the edge margin from the zone's "
+    "edge (STEP_MARGINS 2: 0.02 of the picture, an image-space value and calibration; nothing was measured on a "
+    "device): a standing person 5 or 6 px beyond an edge for 1.2 s read 'left the zone' and 'seen entering', at least "
+    "two visits for one; it now reads 'measured outside the zone's edge margin, but never beyond twice that margin' "
+    "and the visit stays undecided, as does a true step that ends that near the edge. Every departure and entry the "
+    "suite scripted before, and walks out and in across every edge, are measured as before")
+_zone_reason, _zone_tests = CHANGED_SINCE_ACCEPTED["src/sentinel/rules/zones.py"]
+CHANGED_SINCE_ACCEPTED["src/sentinel/rules/zones.py"] = (_zone_reason + ". Also " + _TWICE_THE_MARGIN, _zone_tests)
+for _name, _also in (("src/sentinel/incidents/entries.py", "an end measured outside the edge margin but never beyond "
+                      "twice it is its own state (no_step): the person may not have left"),
+                     ("src/sentinel/status_page.py", "the words for an entry or a departure never measured beyond "
+                      "twice the margin")):
+    _reason, _tests = CHANGED_SINCE_ACCEPTED[_name]
+    CHANGED_SINCE_ACCEPTED[_name] = (_reason + ". Also beta.2 fix13 (defect 3, proposed): " + _also, _tests)
+PACKAGE_FILES_CHANGED["QUICKSTART.md"] += ". Also beta.2 fix13: a departure or an entry beyond twice the margin"
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]

@@ -291,8 +291,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod8ac59ba-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod8ac59ba-r10.tar.gz && cd sentinel-personal-beta-949da67-mod8ac59ba-r10
+sha256sum -c sentinel-personal-beta-949da67-mod80d16b7-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod80d16b7-r10.tar.gz && cd sentinel-personal-beta-949da67-mod80d16b7-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -807,7 +807,11 @@ nothing else on the Jetson until `OBS_exit`.
   gap longer than the gap tolerance, no jump of its box from one frame to the next, and no other person's box over
   it, also the box of a person who was detected there within the gap tolerance and has just gone undetected (beta.2
   fix13: the tracker can pass a number to that box, and "then left" followed the other person). A person who stands on the zone's edge, with a foot point over the edge by less than the margin, has
-  neither left nor entered, however long it lasts; a box that jumps across the picture, and two people whose boxes
+  neither left nor entered, however long it lasts; nor (beta.2 fix13, proposed for evaluation) has one whose foot
+  point is measured beyond the margin but never beyond **twice the margin** (0.02 of the picture: about 10 px down a
+  480-line picture; a value in the picture, not a distance on the floor, and not yet measured on a device): the
+  dashboard then says `measured outside the zone's edge margin, but never beyond twice that margin`, the visit stays
+  undecided, and a step that really ended that near the edge is undecided too; a box that jumps across the picture, and two people whose boxes
   overlap, prove neither. For the latest three presences it
   says when each began, what its record says of its end, and how it began: `in zone 3.1 s, then left` (measured
   clear of the zone for at least half the gap tolerance after the last detection in it: the whole stay was

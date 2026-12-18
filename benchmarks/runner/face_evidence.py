@@ -338,13 +338,13 @@ ZONE_DECISIONS = vocab(  # rules.zones.DECISIONS: what a zone rule did with a tr
 ENTRY_STATES = vocab("left", "present", "no_end_yet", "schedule_ended", "departure_unknown")
 ENTRY_CAUSES = vocab("video_lost", "reconnected", "track_lost", "not_detected", "track_unconfirmed", "record_ends",
                      "end_not_recorded", "end_unreadable", "left_unconfirmed", "left_briefly", "edge_only",
-                     "left_broken")
+                     "left_broken", "no_step")
 # why a track was not followed from one detection to the next (rules.zones.LAPSES; the review of 17 December 2026)
 ENTRY_LAPSES = vocab("gap", "jump", "overlap", "tentative")
 # Beta.2 doorway batch: how a presence began (rules.zones.BEGINS) and, when the video had only just begun to be
 # watched, which beginning (rules.zones.COVERAGE_*): fixed labels and numbers, never a reason text
 ENTRY_BEGINS = vocab("seen_entering", "briefly_outside", "near_edge", "not_followed", "first_seen_inside",
-                     "after_gap", "schedule_began", "line_in")
+                     "after_gap", "schedule_began", "line_in", "no_step_outside")
 ENTRY_COVERAGE = vocab("startup", "reconnect", "resumed")
 ZONE_RULES = vocab("restricted", "dwell")  # rules.zones.ZONE_KINDS
 CASE_ENTRIES = {  # incidents.entries.case_entries: counts, times and fixed labels; never a reason text or a track

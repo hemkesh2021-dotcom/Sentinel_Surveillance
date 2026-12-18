@@ -16,7 +16,7 @@ from sentinel.rules.geometry import Anchor, anchor_point, contains, polygon_prob
 from sentinel.rules.schedule import Schedule, load_timezone, parse_hhmm
 from sentinel.rules.zones import OUTSIDE as MEASURED_OUTSIDE  # the label; OUTSIDE below is this file's box
 from sentinel.rules.zones import (END_CAUSES, EXPIRED, GAP, NEW_EPOCH, NO_VIDEO, NOT_CONFIRMED, OUT_BRIEF, OUT_BROKEN,
-                                  OUT_EDGE, OUT_UNSEEN, OUTSIDE_SCHEDULE, STALLED, UNDETECTED, ZonePhase, ZonePresence,
+                                  OUT_EDGE, OUT_NO_STEP, OUT_UNSEEN, OUTSIDE_SCHEDULE, STALLED, UNDETECTED, ZonePhase, ZonePresence,
                                   ZoneRule, ZoneRules, end_cause, end_lapse)
 from sentinel.runtime import EdgeCore
 
@@ -434,7 +434,8 @@ def test_end_cause_reads_back_every_reason_the_rule_writes_and_nothing_else() ->
     """The dashboard states how a visit ended from this label alone, so each text the rule can end a presence with has
     one, and a text it does not write (another build's, or an entry's reason) has none."""
     assert set(END_CAUSES.values()) == {MEASURED_OUTSIDE, NOT_CONFIRMED, OUTSIDE_SCHEDULE, UNDETECTED, NO_VIDEO,
-                                        NEW_EPOCH, EXPIRED, STALLED, OUT_UNSEEN, OUT_BRIEF, OUT_EDGE, OUT_BROKEN}
+                                        NEW_EPOCH, EXPIRED, STALLED, OUT_UNSEEN, OUT_BRIEF, OUT_EDGE, OUT_BROKEN,
+                                        OUT_NO_STEP}
     for text, label in END_CAUSES.items():
         assert end_cause(f"presence in zone 'door' ended: {text}") == label
     assert end_cause("presence in zone 'a ended: b' ended: left the zone") == MEASURED_OUTSIDE  # the last one counts

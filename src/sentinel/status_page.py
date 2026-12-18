@@ -2582,6 +2582,8 @@ DEPARTURE_NOT_OBSERVED = {
     zone_entries.LEFT_UNCONFIRMED: "last measured outside the zone, then no longer detected (no exit was seen)",
     zone_entries.LEFT_BRIEFLY: "measured outside the zone's edge margin only briefly (no exit was seen)",
     zone_entries.EDGE_ONLY: "measured outside the zone only within its edge margin (the person may not have left)",
+    zone_entries.NO_STEP: ("measured outside the zone's edge margin, but never beyond twice that margin (the person "
+                           "may not have left)"),
     zone_entries.LEFT_BROKEN: "measured outside the zone, but the track was not followed without a break ({lapse})",
 }
 # Why a track was not followed from one detection to the next (rules.zones.LAPSES), as the page says it.
@@ -2628,6 +2630,8 @@ BEGAN_TEXT = {
     zone_rules.SEEN_ENTERING: "seen entering",
     zone_rules.BRIEFLY_OUTSIDE: "entry not confirmed: measured outside the zone for only {t} before",
     zone_rules.NEAR_EDGE: "entry not confirmed: measured outside the zone before only within its edge margin",
+    zone_rules.NO_STEP_OUTSIDE: ("entry not confirmed: measured outside the zone's edge margin for {t} before, but never "
+                                 "beyond twice that margin"),
     zone_rules.NOT_FOLLOWED: "entry not confirmed: not followed into the zone without a break ({lapse})",
     zone_rules.FIRST_SEEN_INSIDE: "entry not observed: first seen in the zone",
     zone_rules.AFTER_GAP: "entry not observed: detected in the zone again after {t} without a detection",

@@ -24,6 +24,7 @@ import pytest
 import doorway_runs
 from doorway_runs import INSIDE, Scene, door, run_scene
 from sentinel.incidents import entries
+from sentinel.rules import zones as zone_rules
 
 LINE_ON_THE_TOP_EDGE = {"a": [0.6, 0.6], "b": [1.0, 0.6], "inside": "right"}  # the zone's upper edge; inside is below
 HIDDEN_LEGS = [0.65, 0.2, 0.85, 0.55]  # the same person, the lower half of the box not detected: the foot point at y 0.55
@@ -197,3 +198,163 @@ def test_a_clear_exit_beside_people_whose_boxes_never_lie_over_it_is_still_a_mea
     assert ended == ["presence in zone 'door' ended: left the zone"], reasons(run)
     case = run.entries()
     assert (case["presences"], case["visits"]["at_least"], case["seen_leaving"]) == (2, 2, 1)
+
+
+# ---------------------------------------------------------------- defect 3: the 432 px edge (PROPOSED: twice the margin)
+# A person standing on the zone's lower edge (432 of 480 px), a pixel inside, then some pixels outside, 1.2 s each,
+# twice. Before: 5 and 6 px read "left the zone" and "seen entering", at least 2. A departure or an entry now also needs
+# a detection of the clear stretch beyond STEP_MARGINS (2) edge margins from the zone's edge: 0.02 of the picture, 9.6 px
+# down a 480-line picture. An image-space value and calibration, proposed for evaluation: nothing on a floor was
+# measured, and where a real excursion lies is for the device to say.
+EDGE_ZONE = door(polygon=[[0.6, 0.6], [1.0, 0.6], [1.0, 0.9], [0.6, 0.9]])
+NO_STEP_END = "ended: measured outside the zone's edge margin, but never beyond twice that margin"
+STEP = zone_rules.STEP_MARGINS * zone_rules.EDGE_MARGIN
+
+
+@pytest.mark.parametrize("row, beyond_twice", [(433, False), (436, False), (437, False), (438, False), (441, False),
+                                               (442, True), (446, True)])
+def test_a_person_standing_on_the_edge_a_few_pixels_outside_is_one_visit_at_least(tmp_path: Path, row: int,
+                                                                                 beyond_twice: bool) -> None:
+    """Rows 433 to 438 are the second review's (1 to 6 px beyond the edge) and 441 is 9 px: within twice the margin,
+    one visit at least and nothing seen entering or leaving. Rows 442 and 446 (10 and 14 px) are beyond it and read
+    as every row beyond the margin read before: the other side of the proposed value, kept visible."""
+    scene = (Scene(f"edge-row-{row}").stand(1, 0.8, 431 / 480, 0, 1200).stand(1, 0.8, row / 480, 1200, 2400)
+             .stand(1, 0.8, 431 / 480, 2400, 3600).stand(1, 0.8, row / 480, 3600, 6100))
+    run = run_scene(scene, tmp_path, end_ms=6100, zones=[EDGE_ZONE])
+    case = run.entries()
+    assert len(run.cases) == 1 and run.alerts == 1 and case["presences"] == 2, reasons(run)
+    if beyond_twice:
+        assert (case["visits"], case["seen_entering"], case["seen_leaving"]) == ({"at_least": 2, "undecided": 0}, 1, 2)
+        return
+    assert (case["visits"], case["seen_entering"], case["seen_leaving"]) == ({"at_least": 1, "undecided": 1}, 0, 0), (
+        reasons(run))
+    if row >= 437:  # clear of the margin for long enough, but never beyond twice it
+        assert NO_STEP_END in reasons(run)[1], reasons(run)
+        assert reasons(run)[2].endswith("before, but never beyond twice that margin (entry not confirmed); edge margin 0.01")
+
+
+# The proposal challenged (fix13/repro/b3_challenge.py is the wider, private form). The steps below are scripted as
+# TRUE steps: the person really goes out of the zone and comes back, twice (2 visits), walked in half a second and
+# held 2 s. What the rule states depends on how far beyond the edge the step ends, and on nothing else.
+STEP_ZONE = door(polygon=[[0.3, 0.3], [0.7, 0.3], [0.7, 0.7], [0.3, 0.7]])  # room to move on every side
+
+
+def true_steps(axis: str, box_height: float, beyond: float) -> tuple[Scene, int]:
+    """In the zone 2 s (0.004 inside its edge), out 2 s (``beyond`` from the edge), in 2 s, out 3 s; half a second a move."""
+    at = (lambda v: (0.5, v)) if axis == "vertical" else (lambda v: (v, 0.5))
+    inside, outside, points, t = 0.7 - 0.004, 0.7 + beyond, [], 0
+    for position, hold in ((inside, 2000), (outside, 2000), (inside, 2000), (outside, 3000)):
+        points += [(t, *at(position)), (t + hold, *at(position))]
+        t += hold + 500
+    return Scene(f"true-steps-{axis}-{box_height}-{beyond}").path(1, points, width=0.1, height=box_height), t - 500
+
+
+@pytest.mark.parametrize("axis", ["vertical", "sideways"])
+@pytest.mark.parametrize("box_height", [0.2, 0.5])
+@pytest.mark.parametrize("margins, decided", [(1.2, False), (1.8, False), (2.2, True), (3.0, True), (6.0, True)])
+def test_a_true_step_is_a_measured_departure_when_it_ends_beyond_twice_the_margin(
+        tmp_path: Path, axis: str, box_height: float, margins: float, decided: bool) -> None:
+    """The proposal's cost, stated: a TRUE step that ends between one and two margins beyond the edge is no longer
+    stated as a departure (before, it read "left the zone" and at least 2, and so did a standing person's 5 px). Its
+    visits stay undecided: at least 1, never a false 2, and the case and its alert are as before. A step that ends
+    beyond twice the margin is measured, out and back in, as before: on both axes, and whatever the box's size."""
+    scene, end_ms = true_steps(axis, box_height, margins * zone_rules.EDGE_MARGIN)
+    run = run_scene(scene, tmp_path, end_ms=end_ms, zones=[STEP_ZONE])
+    case = run.entries()
+    assert len(run.cases) == 1 and run.alerts == 1 and case["presences"] == 2, reasons(run)
+    if decided:
+        assert case["visits"] == {"at_least": 2, "undecided": 0} and case["seen_leaving"] == 2, reasons(run)
+        assert case["seen_entering"] == 1, reasons(run)
+    else:
+        assert case["visits"] == {"at_least": 1, "undecided": 1}, reasons(run)
+        assert (case["seen_leaving"], case["seen_entering"]) == (0, 0) and NO_STEP_END in reasons(run)[1], reasons(run)
+
+
+# The trial's small zone (tests/unit/test_demo_runtime.py's DOORWAY) and a person half the picture tall standing in it.
+SMALL_ZONE = door(polygon=[[0.427, 0.913], [0.48, 0.9], [0.479, 0.955], [0.41, 0.967]])
+
+
+@pytest.mark.parametrize("walked_ms", [0, 1000], ids=["one-frame", "walked-in-a-second"])
+@pytest.mark.parametrize("up, left", [(0.045, False), (0.085, True)])
+def test_the_same_move_out_reads_the_same_whether_one_frame_carried_it_or_a_walk_was_sampled(
+        tmp_path: Path, walked_ms: int, up: float, left: bool) -> None:
+    """A move up out of the small zone, from one detection to the next or walked in a second (about 15 detections),
+    then 3 s in view. The move the runtime's tests make (0.085 of the picture: 0.057 beyond the edge) is a measured
+    departure either way, as before; one that ends 0.017 beyond the edge, between one and two margins, is none either
+    way. (A form of this proposal that measured a step from the presence's latest detection in the zone read one move
+    as "left" in one frame and as no departure when walked: a reading must not depend on how often a move is
+    sampled.)"""
+    scene = Scene(f"move-{up}-{walked_ms}")
+    if walked_ms:
+        scene.path(1, [(0, 0.45, 0.935), (3000, 0.45, 0.935), (3000 + walked_ms, 0.45, 0.935 - up),
+                       (6000 + walked_ms, 0.45, 0.935 - up)], width=0.0625, height=0.5)
+    else:
+        scene.stand(1, 0.45, 0.935, 0, 3000, width=0.0625, height=0.5)
+        scene.stand(1, 0.45, 0.935 - up, 3000, 6000, width=0.0625, height=0.5)
+    run = run_scene(scene, tmp_path, end_ms=6000 + walked_ms, zones=[SMALL_ZONE])
+    case = run.entries()
+    assert len(run.cases) == 1 and run.alerts == 1 and case["visits"]["at_least"] == 1, reasons(run)
+    assert case["seen_leaving"] == (1 if left else 0), reasons(run)
+    assert reasons(run)[-1].endswith("ended: left the zone" if left else NO_STEP_END), reasons(run)
+
+
+LOW_ZONE = door(polygon=[[0.3, 0.5], [0.7, 0.5], [0.7, 0.9], [0.3, 0.9]])  # its lower edge 0.1 from the picture's bottom
+EXITS = [("room-down", STEP_ZONE, (0.5, 0.5), (0.5, 0.95)), ("room-left", STEP_ZONE, (0.5, 0.5), (0.08, 0.5)),
+         ("room-right", STEP_ZONE, (0.5, 0.5), (0.92, 0.5)), ("border-down", LOW_ZONE, (0.5, 0.75), (0.5, 1.0))]
+
+
+@pytest.mark.parametrize("box_height", [0.2, 0.35, 0.5, 0.7])
+@pytest.mark.parametrize("name, zone, centre, outside", EXITS, ids=[exit[0] for exit in EXITS])
+@pytest.mark.parametrize("seconds", [1, 3])
+def test_clear_exits_are_measured_at_every_box_size_also_across_an_edge_near_the_pictures_border(
+        tmp_path: Path, box_height: float, name: str, zone: dict, centre: tuple[float, float],
+        outside: tuple[float, float], seconds: int) -> None:
+    """The positives: from the middle of a zone out across an edge in 1 s or in 3 s, then 3 s in view, for boxes from
+    0.2 to 0.7 of the picture tall: "left the zone", one visit, as before. Also across an edge only 0.1 from the
+    picture's bottom, where a tall box cannot go far in view (a share of the box's height instead of the margin,
+    evaluated and not taken, read that walk as no departure for a box 0.7 tall)."""
+    walk = seconds * 1000
+    scene = Scene(f"exit-{name}-{box_height}-{seconds}").path(
+        1, [(0, *centre), (3000, *centre), (3000 + walk, *outside), (6000 + walk, *outside)], width=0.12,
+        height=box_height)
+    run = run_scene(scene, tmp_path, end_ms=6000 + walk, zones=[zone])
+    case = run.entries()
+    assert (case["seen_leaving"], case["visits"]) == (1, {"at_least": 1, "undecided": 0}), reasons(run)
+    assert reasons(run)[-1].endswith("ended: left the zone"), reasons(run)
+
+
+WALK_ZONE = door(polygon=[[0.3, 0.5], [0.7, 0.5], [0.7, 0.9], [0.3, 0.9]])
+OUTSIDE_POINTS = {"down": (0.5, 0.98), "up": (0.5, 0.3), "left": (0.1, 0.75), "right": (0.9, 0.75)}
+
+
+@pytest.mark.parametrize("frame_ms", [33, 66, 100])
+@pytest.mark.parametrize("side", sorted(OUTSIDE_POINTS))
+def test_walks_out_and_in_across_every_edge_are_still_seen_at_several_frame_rates(tmp_path: Path, monkeypatch,
+                                                                              frame_ms: int, side: str) -> None:
+    """The controls: a person walks from the middle of the zone out across one edge in 1 s and stays in view, or in
+    across it; at 33, 66 and 100 ms a frame. (At 200 ms a frame, and for faster walks, the jump bound states some of
+    these as jumps: entry 23, a finding not changed here.)"""
+    monkeypatch.setattr(doorway_runs, "FRAME_MS", frame_ms)
+    x, y = OUTSIDE_POINTS[side]
+    out = Scene(f"out-{side}").path(1, [(0, 0.5, 0.75), (3000, 0.5, 0.75), (4000, x, y), (7000, x, y)], width=0.12,
+                                    height=0.35)
+    run = run_scene(out, tmp_path / "out", end_ms=7000, zones=[WALK_ZONE])
+    assert run.entries()["seen_leaving"] == 1, reasons(run)
+    walk_in = Scene(f"in-{side}").path(1, [(0, x, y), (2000, x, y), (3000, 0.5, 0.75), (6000, 0.5, 0.75)], width=0.12,
+                                       height=0.35)
+    run = run_scene(walk_in, tmp_path / "in", end_ms=6000, zones=[WALK_ZONE])
+    assert run.entries()["seen_entering"] == 1, reasons(run)
+
+
+@pytest.mark.parametrize("size", [(640, 480), (1280, 720)])
+@pytest.mark.parametrize("pixels", [1, 3, 5, 7, 9])
+def test_standing_jitter_beside_the_lower_edge_is_never_a_second_visit(tmp_path: Path, size: tuple[int, int],
+                                                                      pixels: int) -> None:
+    width, height = size
+    edge = 0.9 * height
+    scene = Scene(f"jitter-{pixels}", width=width, height=height)
+    for start in range(0, 7200, 2400):
+        scene.stand(1, 0.5, (edge - 1) / height, start, start + 1200, width=0.08, height=0.2)
+        scene.stand(1, 0.5, (edge + pixels) / height, start + 1200, start + 2400, width=0.08, height=0.2)
+    run = run_scene(scene, tmp_path, end_ms=7200, zones=[WALK_ZONE])
+    assert run.entries()["visits"]["at_least"] == 1, reasons(run)

@@ -106,6 +106,7 @@ from ..rules.zones import (
     OUT_BRIEF,
     OUT_BROKEN,
     OUT_EDGE,
+    OUT_NO_STEP,
     OUT_UNSEEN,
     OUTSIDE_SCHEDULE,
     STALLED,
@@ -141,14 +142,15 @@ LEFT_UNCONFIRMED = "left_unconfirmed"  # last measured outside the zone, then no
 LEFT_BRIEFLY = "left_briefly"  # measured clear of the zone's edge only briefly before the tolerance ran out
 EDGE_ONLY = "edge_only"  # measured outside the zone only within its edge margin: it may not have left at all
 LEFT_BROKEN = "left_broken"  # measured outside the zone on a track that was not followed without a break (``lapse``)
+NO_STEP = "no_step"  # beta.2 fix13: clear of the zone long enough, but never beyond twice its edge margin
 RECORD_ENDS = "record_ends"  # no end is recorded and the rule that observed it is gone (a finished run, another start)
 END_NOT_RECORDED = "end_not_recorded"  # no end is recorded and the running rule no longer holds the presence
 END_UNREADABLE = "end_unreadable"  # an end is recorded with a reason this build does not read
 CAUSES = (VIDEO_LOST, RECONNECTED, TRACK_LOST, NOT_DETECTED, TRACK_UNCONFIRMED, LEFT_UNCONFIRMED, LEFT_BRIEFLY,
-          EDGE_ONLY, LEFT_BROKEN, RECORD_ENDS, END_NOT_RECORDED, END_UNREADABLE)
+          EDGE_ONLY, LEFT_BROKEN, NO_STEP, RECORD_ENDS, END_NOT_RECORDED, END_UNREADABLE)
 _UNKNOWN_BY = {NO_VIDEO: VIDEO_LOST, STALLED: VIDEO_LOST, NEW_EPOCH: RECONNECTED, EXPIRED: TRACK_LOST,
                UNDETECTED: NOT_DETECTED, NOT_CONFIRMED: TRACK_UNCONFIRMED, OUT_UNSEEN: LEFT_UNCONFIRMED,
-               OUT_BRIEF: LEFT_BRIEFLY, OUT_EDGE: EDGE_ONLY, OUT_BROKEN: LEFT_BROKEN}
+               OUT_BRIEF: LEFT_BRIEFLY, OUT_EDGE: EDGE_ONLY, OUT_BROKEN: LEFT_BROKEN, OUT_NO_STEP: NO_STEP}
 COVERAGE_CAUSES = (VIDEO_LOST, RECONNECTED)  # a presence that ended with the video: coverage was interrupted
 DEPARTURE_QUESTION = "departure_unknown"  # review: did the person of this entry leave the zone?
 
