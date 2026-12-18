@@ -1025,6 +1025,17 @@ for _name in ("rules/zones.py", "incidents/entries.py"):
                                                      "'left the zone' only" if _name == "incidents/entries.py" else ""),
         _old_tests if _name == "incidents/entries.py" else _old_tests + ". " + _LINE_AND_STALL_TEST)
 PACKAGE_FILES_CHANGED["QUICKSTART.md"] += ". Also beta.2 fix13: the line needs the zone's own evidence; a held-up loop"
+# Beta.2 fix13, B2 in part: the second independent review's defect 2 (a neighbour who has just gone undetected)
+_VANISHED_NEIGHBOUR = (
+    "beta.2 fix13 (the second independent review, defect 2): a confirmed person detected within the gap tolerance "
+    "but not on this step counts as another person's box for whether a track was followed without a break, when the "
+    "track's box now lies over theirs (the overlap rule's 0.3): the tracker can pass a number to the box of a person "
+    "who has just gone undetected beside it, and 'left the zone' then followed the other person; one visitor read as "
+    "at least two. The alert rule, presences, IDs and dwell are unchanged; a track with no such neighbour is decided as "
+    "before (a box that shifts 0.08 with nobody beside it is still a departure: an open question with the edge)")
+_zone_reason, _zone_tests = CHANGED_SINCE_ACCEPTED["src/sentinel/rules/zones.py"]
+CHANGED_SINCE_ACCEPTED["src/sentinel/rules/zones.py"] = (_zone_reason + ". Also " + _VANISHED_NEIGHBOUR, _zone_tests)
+PACKAGE_FILES_CHANGED["QUICKSTART.md"] += ". Also beta.2 fix13: a neighbour who has just gone undetected"
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]

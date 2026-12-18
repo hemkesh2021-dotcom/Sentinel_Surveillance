@@ -155,3 +155,45 @@ def test_a_measured_departure_stands_when_the_track_expires_before_the_tolerance
     said = reasons(run)
     assert said[1] == "presence in zone 'door' ended: left the zone", said
     assert run.entries()["shown_all"][0]["state"] == entries.LEFT
+
+
+# ---------------------------------------------------------------- defect 2: a neighbour who has just gone undetected
+# Track 1 stands in the zone; a second person stands just outside it, overlapping it; the second person goes undetected
+# and on the same frame track 1's box is where theirs was (a 0.2-wide box shifted 0.08: IoU 0.43, not a jump); it stays
+# there 1.5 s, clear of the zone; the person in the zone is found again under a new number. Before: "left the zone" and
+# at least two visits for one visitor. Whose box is whose was not certain: as when both are detected, that breaks it.
+FIXED = [0.55, 0.2, 0.75, 0.9]  # the foot point (0.65, 0.9): in the zone
+NEARBY = [0.47, 0.2, 0.67, 0.9]  # the foot point (0.57, 0.9): clear of the zone (0.03 outside it)
+
+
+def neighbour_hidden(frames: int) -> Scene:
+    scene = Scene(f"neighbour-hidden-{frames}").see(1, FIXED, 0, 3036).see(1, NEARBY, 3036, 4554).see(3, FIXED, 4752, 7300)
+    if frames:
+        scene.see(2, NEARBY, 3036 - frames * 66, 3036)
+    return scene
+
+
+@pytest.mark.parametrize("frames", [1, 12])
+def test_a_box_over_a_neighbour_who_has_just_gone_undetected_is_not_a_measured_departure(tmp_path: Path,
+                                                                                        frames: int) -> None:
+    run = run_scene(neighbour_hidden(frames), tmp_path, end_ms=7300)
+    said = reasons(run)
+    assert said[1] == ("presence in zone 'door' ended: measured outside the zone, not followed without a break "
+                       "(another person's box overlapped it)"), said
+    case = run.entries()
+    assert (case["presences"], case["visits"], case["seen_leaving"]) == (2, {"at_least": 1, "undecided": 1}, 0)
+    assert len(run.cases) == 1 and run.alerts == 1  # the case and its alert as before; only what it says changed
+
+
+def test_a_clear_exit_beside_people_whose_boxes_never_lie_over_it_is_still_a_measured_departure(tmp_path: Path) -> None:
+    """The controls: a person stays in the zone throughout, far from the one who leaves; a third person is detected
+    briefly elsewhere and goes undetected just before the exit. Neither box lies over the leaver's: the departure
+    stands, and the two presences in the zone at the same time are two visits."""
+    scene = (walk(Scene("clear-exit-beside-others"), 2, [(0, 0.7, 0.9), (2000, 0.7, 0.9), (2600, 0.3, 0.9),
+                                                         (6000, 0.3, 0.9)])
+             .see(1, [0.85, 0.2, 0.95, 0.9], 0, 6000).see(4, [0.02, 0.2, 0.12, 0.6], 1500, 1980))
+    run = run_scene(scene, tmp_path, end_ms=6000)
+    ended = [reason for reason in reasons(run) if " ended: " in reason]
+    assert ended == ["presence in zone 'door' ended: left the zone"], reasons(run)
+    case = run.entries()
+    assert (case["presences"], case["visits"]["at_least"], case["seen_leaving"]) == (2, 2, 1)

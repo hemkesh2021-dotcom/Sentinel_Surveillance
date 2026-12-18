@@ -291,8 +291,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod7bca03e-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod7bca03e-r10.tar.gz && cd sentinel-personal-beta-949da67-mod7bca03e-r10
+sha256sum -c sentinel-personal-beta-949da67-mod8ac59ba-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod8ac59ba-r10.tar.gz && cd sentinel-personal-beta-949da67-mod8ac59ba-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -805,7 +805,8 @@ nothing else on the Jetson until `OBS_exit`.
   a departure, means clear of it**: the person's foot point further from its edge than the **edge margin** (one
   hundredth of the picture: about 5 px of a 480-line picture), on a track that was followed without a break: no
   gap longer than the gap tolerance, no jump of its box from one frame to the next, and no other person's box over
-  it. A person who stands on the zone's edge, with a foot point over the edge by less than the margin, has
+  it, also the box of a person who was detected there within the gap tolerance and has just gone undetected (beta.2
+  fix13: the tracker can pass a number to that box, and "then left" followed the other person). A person who stands on the zone's edge, with a foot point over the edge by less than the margin, has
   neither left nor entered, however long it lasts; a box that jumps across the picture, and two people whose boxes
   overlap, prove neither. For the latest three presences it
   says when each began, what its record says of its end, and how it began: `in zone 3.1 s, then left` (measured
