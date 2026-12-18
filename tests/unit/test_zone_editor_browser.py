@@ -533,6 +533,7 @@ def test_a_saved_zone_is_edited_and_disabled_and_a_draft_is_never_lost_or_saved_
         whole = until(page, lambda s: len(s["list"]) == 3)
         assert whole["corners"] == [[0, 0], [1, 0], [1, 1], [0, 1]] and whole["name"] == "whole-view" and whole["focus"] == "zone-name"
         assert "cut off by the picture's bottom edge is still in no zone" in whole["note"]
+        look(page)  # the name field took the focus and the page went to it: out of view, no picture brings the verdict
         until(page, lambda s: previewed(s, "whole-view", True))
         press(page, "#zone-remove")
         removed = until(page, lambda s: len(s["list"]) == 2 and s["note"] == "The new zone was removed from the draft.")
