@@ -3496,11 +3496,33 @@ undecided. The case and its alert are as before. With nobody beside it, the same
 zone", at least 2: an open question with the edge.
 
 **Open in this batch.** The 432 px edge (the review's defect 3: 5 and 6 px outside, held 1.2 s, still read "left" and
-"seen entering", at least 2; a calibration change or a movement criterion, the maintainer's choice); the box shift
-with
-nobody beside it; the framing guidance (B5); the final runs on one final commit, the labelled replays, verifier and
-row
-comparisons against `d13cd43`, the dashboard's cost, the package, the register and the retest sheet.
+"seen entering", at least 2) and the box shift with nobody beside it; the framing guidance (B5); the final runs on one
+final commit, the dashboard's cost, the package, the register and the retest sheet. Worked out since, as private
+proposals not in this branch and not yet run under the test suite: a departure or an entry also needs a step beyond
+the edge (some detection of the clear stretch farther from it than 0.15 of the person's own box height, about 25 cm):
+on 96 scripted walks in and out across each edge at three speeds and four frame steps it states what this build
+states, standing jitter of 1 to 7 px no longer makes a visit, all eleven scripted cases read at least 1 with 1
+undecided, and the labelled replays' stored rows are unchanged; an overlap-based attempt was rejected because it
+failed walks out across a zone's edge near the picture's bottom. And each edge of a zone moved by 2 px alone, as the
+editor drags it, on the same samples (a window like the owner's: the left edge 231 to 313, the bottom edge 231 to
+139).
+
+**Found while testing, not changed: the jump bound depends on the frame rate.** A box that overlaps its previous one
+by less than 0.4 is a jump (entry 22), and across a jump no entry or exit is stated. The overlap of consecutive boxes
+of a walking person falls as frames come further apart: of 24 scripted walks, this build states 4 as jumps at 66 and
+at 100 ms a frame (fast sideways walks of narrow boxes) and 10 at 200 ms. Alerts and cases are unaffected; the
+statements are not. A bound in the box's own widths per second would not depend on the frame rate (a private prototype
+misses none of the 96 walks), but at low frame rates two people side by side whose numbers are exchanged would then
+not read as a jump: the maintainer's decision, with the device's processed frame rate.
+
+**The zone step's cost** (a private script, 4 zones with one line, 4 people, 3000 steps, at low priority beside the
+interim chain, so the absolute figures are inflated): `d13cd43` 1.25 ms a step, `1fd843f` 1.25 ms, `f59be1e` 1.45 ms:
+the neighbour rule adds about 0.2 ms by hashing track keys on every step of every zone; a cheaper form (tracker
+numbers) measured 1.33 ms and gives the same answers on the eleven cases; it is prepared, not committed. The guard's
+notice adds one file status to a page's document request, only for a run under the trial rule. Interim comparisons on
+`f59be1e` against `d13cd43`: the seven labelled doorway replays give the same totals (6 cases, 6 alerts, no false or
+duplicate prompt, no missed visit, re-entry stated at least 2) and their 26 stored rows are identical, reason texts
+included.
 
 **Verification so far** (focused runs, Python 3.10.14, one at a time, each runner's exit read; logs outside the
 repository): the failing-first runs above (exit 1 each, for the reasons named); after each repair its tests and their
