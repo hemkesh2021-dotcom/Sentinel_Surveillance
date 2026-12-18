@@ -3402,16 +3402,15 @@ independent of this session; the repairs themselves have not been read by anyone
 
 **Request (the maintainer, 2026-12-18).** Fix the memory guard's behaviour and doorway accuracy together, in small
 local commits, through implementation, tests, diagnostics and a local package, stopping before installation; the
-release stays on hold until the fixes have an independent review and live evidence. Evidence given, used as input
-for offline regressions only: two core-monitoring runs stopped by the guard on one page of `pswpin` each (5204 to
-5205 at 165.111 s; 5205 to 5206 at 107.516 s in another run; `pswpout` 48013 throughout, more than 5.26 GB available,
-peak pressure below 2.73 GB, no observation left unrecorded; whose page moved is not known from the counters); two
-startup refusals since entry 22 (the launcher's final reading and the guard's deciding one: 1,966,833,664 to
-2,000,113,664 and 1,966,542,848 to 2,000,556,032 bytes in use); two real cases of 13 and 5 presences that said at
-least
-2 visits with 11 and 3 undecided and recorded no confirmed entry or exit (their physical count is unknown and is not
-turned into labels); the second independent review of `a6b976e..d13cd43` (a private planning file) and its eleven
-scripted cases. This entry is written while the work goes on; it is completed when the batch ends.
+release stays on hold until the fixes have an independent review and live evidence. Evidence given, used as input for
+offline regressions only: two core-monitoring runs stopped by the guard on one page of `pswpin` each (5204 to 5205 at
+165.111 s; 5205 to 5206 at 107.516 s in another run; `pswpout` 48013 throughout, more than 5.26 GB available, peak
+pressure below 2.73 GB, no observation left unrecorded; whose page moved is not known from the counters); two startup
+refusals since entry 22 (the launcher's final reading and the guard's deciding one: 1,966,833,664 to 2,000,113,664 and
+1,966,542,848 to 2,000,556,032 bytes in use); two real cases of 13 and 5 presences that said at least 2 visits with 11
+and 3 undecided and recorded no confirmed entry or exit (their physical count is unknown and is not turned into
+labels); the second independent review of `a6b976e..d13cd43` (a private planning file) and its eleven scripted cases.
+This entry is written while the work goes on; it is completed when the batch ends.
 
 **Commits so far** (local, on `codex/beta2-core` after `a68488f`):
 
@@ -3430,61 +3429,53 @@ traced: `operator_check.memory_conditions` with a baseline (operator_check's own
 functions); without one (the launcher's gate, the guard's preflight, the start headroom). The strict rule is unchanged
 and stays the default for every run, benchmark, build and validation, with face or chat: `PressureGuard` now judges a
 sample through one method that returns `memory_conditions` exactly as before. *The candidate* (`step5_guard
---swap-policy
-one_page_in_supervised_core_trial`, taken only with `--require-ready core`; the launcher's `--swap-in-trial`, taken
-only
-when the configuration selects core monitoring alone; anything else, or anything ambiguous, is the strict rule and is
-said to be): one page swapped in, once in the whole run, counted from the run's own baseline (never moved), is a
-recorded warning instead of a stop, only when the readings before and at it are on time, the reading before it still
-showed the baseline's count, nothing was swapped out, and memory has been **healthy** in every reading of the run so
-far: each of the guard's stop limits kept with 1 GiB to spare (memory in use below 3,726,258,176 B, MemFree at least
-2,147,483,648 B, MemAvailable at least 3,221,225,472 B: a proposed value, defined apart from the stop limits). A
-second
-page, two at once, a count that falls or is reset, any swap-out, missing or invalid telemetry, a sampling gap, and
-every
-pressure or floor condition stop at once as under the strict rule; a stop in the same reading wins; once a stop is
-recorded nothing more is judged. The warning is in `result.json` (`swap_policy`: baseline, delta, time, memory, rule,
-decision; why a change was not let pass), in `swap-notice.json`, which the runtime's dashboard shows under System
-health (`sentinel run --guard-notice`, off by default; a missing or malformed notice reads "could not be read", never
-"nothing happened"), and in the launcher's closing lines, which after any guard stop also name the counter or
-condition
-with both readings and the memory then. Nothing restarts a run. Tested on the same traces under both rules: long quiet
-periods, repeated single pages, two pages in two readings or at once, bursts, swap-out, a page in and out together,
-resets and falls, missing and impossible figures, late readings, each healthy limit at its exact boundary, a page with
-a pressure or floor stop in the same reading, operator stop; and end to end through the launcher with the real guard
-code on a scripted memory file and swap counters, the real runtime's dashboard (strict default stop; trial warning on
-the dashboard and in the closing; a second page stops; check mode; face and chat fall back to the strict rule).
+--swap-policy one_page_in_supervised_core_trial`, taken only with `--require-ready core`; the launcher's
+`--swap-in-trial`, taken only when the configuration selects core monitoring alone; anything else, or anything
+ambiguous, is the strict rule and is said to be): one page swapped in, once in the whole run, counted from the run's
+own baseline (never moved), is a recorded warning instead of a stop, only when the readings before and at it are on
+time, the reading before it still showed the baseline's count, nothing was swapped out, and memory has been
+**healthy** in every reading of the run so far: each of the guard's stop limits kept with 1 GiB to spare (memory in
+use below 3,726,258,176 B, MemFree at least 2,147,483,648 B, MemAvailable at least 3,221,225,472 B: a proposed value,
+defined apart from the stop limits). A second page, two at once, a count that falls or is reset, any swap-out, missing
+or invalid telemetry, a sampling gap, and every pressure or floor condition stop at once as under the strict rule; a
+stop in the same reading wins; once a stop is recorded nothing more is judged. The warning is in `result.json`
+(`swap_policy`: baseline, delta, time, memory, rule, decision; why a change was not let pass), in `swap-notice.json`,
+which the runtime's dashboard shows under System health (`sentinel run --guard-notice`, off by default; a missing or
+malformed notice reads "could not be read", never "nothing happened"), and in the launcher's closing lines, which
+after any guard stop also name the counter or condition with both readings and the memory then. Nothing restarts a
+run. Tested on the same traces under both rules: long quiet periods, repeated single pages, two pages in two readings
+or at once, bursts, swap-out, a page in and out together, resets and falls, missing and impossible figures, late
+readings, each healthy limit at its exact boundary, a page with a pressure or floor stop in the same reading, operator
+stop; and end to end through the launcher with the real guard code on a scripted memory file and swap counters, the
+real runtime's dashboard (strict default stop; trial warning on the dashboard and in the closing; a second page stops;
+check mode; face and chat fall back to the strict rule).
 
 **A2, READY figure by figure (`f1d1110`).** *Reproduced first* on `d13cd43`: the two refusals since entry 22 are
 reported there correctly (the strict start rule, kept); with MemFree 10 MB above the guard's 3,500,000,000 B, 800 MB
 of memory in use to spare and an earlier launch whose memory in use rose by 38 MB, READY said nothing, and the guard
 refused on MemFree (the second review's defect 5); the movement since the previous reading was measured for memory in
 use alone and compared with the tightest figure's margin. *Now* each start figure is followed with its own readings
-and
-a rise of memory in use is never taken for a fall of MemFree: MemFree's own movement since the previous reading with a
-warning against MemFree's own margin; from earlier launches MemFree's own measured fall with a forecast warning, "not
-on record" where no launch recorded it, "few launches" below three, and that these are forecasts, not the guard's
-reading, which decides after START; the refusal's closing gives MemFree's three readings too; `launch.txt` also
-records
-MemAvailable; the lighter profile is judged on the same reading as the decision it belongs to. No limit changed.
-*A3, measured* (a private script, five repeats, synthetic folders, no run): the two helpers the launcher starts before
-the guard and the guard's interpreter hold 5,308,416, 13,709,312 and 11,902,976 bytes of private memory (30.9 MB
-together); memory in use rose by 26.0 to 41.3 MB (median 26.7) while they ran. That is the size of the 33 to 38 MB the
-guard read beyond the launcher; it does not prove it. Nothing was changed for it: starting the helpers after the
-guard's first reading (about 19 MB less) touches the ownership record and is proposed for review.
+and a rise of memory in use is never taken for a fall of MemFree: MemFree's own movement since the previous reading
+with a warning against MemFree's own margin; from earlier launches MemFree's own measured fall with a forecast
+warning, "not on record" where no launch recorded it, "few launches" below three, and that these are forecasts, not
+the guard's reading, which decides after START; the refusal's closing gives MemFree's three readings too; `launch.txt`
+also records MemAvailable; the lighter profile is judged on the same reading as the decision it belongs to. No limit
+changed. *A3, measured* (a private script, five repeats, synthetic folders, no run): the two helpers the launcher
+starts before the guard and the guard's interpreter hold 5,308,416, 13,709,312 and 11,902,976 bytes of private memory
+(30.9 MB together); memory in use rose by 26.0 to 41.3 MB (median 26.7) while they ran. That is the size of the 33 to
+38 MB the guard read beyond the launcher; it does not prove it. Nothing was changed for it: starting the helpers after
+the guard's first reading (about 19 MB less) touches the ownership record and is proposed for review.
 
 **B1, B4 and defect 6 in part (`1fd843f`).** *Reproduced first* with the maintainer's scripted cases on `d13cd43`
-(both
-timings) and as native tests (`tests/unit/test_doorway_second_review.py`: 7 failed there, the control passed). One
-detection with the legs hidden before a detection gap was at least 1 visit without a line and, with a line on the
+(both timings) and as native tests (`tests/unit/test_doorway_second_review.py`: 7 failed there, the control passed).
+One detection with the legs hidden before a detection gap was at least 1 visit without a line and, with a line on the
 zone's edge, a departure "across the line" and at least 2: a crossing now says how a presence began or ended only with
 the zone's own measured entry (clear of it for the whole tolerance) or departure (half the tolerance), as without a
 line; a crossing alone is a crossing, also in a record of the build before (read so, not rewritten). The same
-five-second
-stall read "video stalled" when the runtime's steps went on and "not detected", "detected in the zone again after
-5.1 s" when its loop froze, while the coverage line named the same 5,082 ms gap: a frame gap longer than the stall
-threshold with no step in between now ends every presence as "video stalled", in both timings the same rows and
-counts; a lost track while frames go on is unchanged (a covered lens still delivers frames). A measured departure
+five-second stall read "video stalled" when the runtime's steps went on and "not detected", "detected in the zone
+again after 5.1 s" when its loop froze, while the coverage line named the same 5,082 ms gap: a frame gap longer than
+the stall threshold with no step in between now ends every presence as "video stalled", in both timings the same rows
+and counts; a lost track while frames go on is unchanged (a covered lens still delivers frames). A measured departure
 stands when the track then expires or the video stalls, as the rule's notes said.
 
 **B2, in part (`f59be1e`).** *Reproduced first* (2 failed on `d13cd43`): a person in the zone, a second person just
@@ -3528,14 +3519,12 @@ included.
 repository): the failing-first runs above (exit 1 each, for the reasons named); after each repair its tests and their
 neighbours, exit 0: the guard 40, 242 with step 5, operator check and verdict; the dashboard notice 6; the launcher's
 swap tests 5; READY and refusals 34; package review 81 at each commit; zones, line, visits, entries, coverage,
-runtime,
-overlay and replays 317 and then 328 (2 skipped: numpy); the doorway journey and incident entries in the browser 2
-(Chromium 158.0.8127.88). A run of the four launcher test files was stopped by this session at about 40% to free the
-one test slot; it is not a result. The full chain (both suites and both package checks) runs on `f59be1e` as an
-interim check, not on the final commit. *Disk*: two unused Claude Code versions (2.1.350 and 2.1.351) were parked on
-the
-second drive at the maintainer's word for this batch, each verified by SHA-256 before removal; reserve and guard
-unchanged.
+runtime, overlay and replays 317 and then 328 (2 skipped: numpy); the doorway journey and incident entries in the
+browser 2 (Chromium 158.0.8127.88). A run of the four launcher test files was stopped by this session at about 40% to
+free the one test slot; it is not a result. The full chain (both suites and both package checks) runs on `f59be1e` as
+an interim check, not on the final commit. *Disk*: two unused Claude Code versions (2.1.350 and 2.1.351) were parked
+on the second drive at the maintainer's word for this batch, each verified by SHA-256 before removal; reserve and
+guard unchanged.
 
 **What this does not show.** No camera, model, device run or launch. The swap counters are the whole system's: no
 trace here says whose page moved, and the trial rule's healthy limits are proposed. The readings of the two stops and
