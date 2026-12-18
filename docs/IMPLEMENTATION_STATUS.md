@@ -3489,14 +3489,17 @@ zone", at least 2: an open question with the edge.
 **Open in this batch.** The 432 px edge (the review's defect 3: 5 and 6 px outside, held 1.2 s, still read "left" and
 "seen entering", at least 2) and the box shift with nobody beside it; the framing guidance (B5); the final runs on one
 final commit, the dashboard's cost, the package, the register and the retest sheet. Worked out since, as private
-proposals not in this branch and not yet run under the test suite: a departure or an entry also needs a step beyond
-the edge (some detection of the clear stretch farther from it than 0.15 of the person's own box height, about 25 cm):
-on 96 scripted walks in and out across each edge at three speeds and four frame steps it states what this build
-states, standing jitter of 1 to 7 px no longer makes a visit, all eleven scripted cases read at least 1 with 1
-undecided, and the labelled replays' stored rows are unchanged; an overlap-based attempt was rejected because it
-failed walks out across a zone's edge near the picture's bottom. And each edge of a zone moved by 2 px alone, as the
-editor drags it, on the same samples (a window like the owner's: the left edge 231 to 313, the bottom edge 231 to
-139).
+proposals not in this branch and not yet run under the test suite: a departure or an entry also needs a step (for a
+departure, some detection of the clear stretch 0.15 of the person's own box height, about 25 cm, or more from where
+they were last measured in the zone; for an entry, the stretch's detection farthest from the zone that far from the
+first foot point in it): on 96 scripted walks in and out across each edge at three speeds and four frame steps it
+states what this build states, standing jitter of 1 to 7 px no longer makes a visit, all eleven scripted cases read at
+least 1 with 1 undecided, and the labelled replays' stored rows are unchanged; an overlap-based attempt was rejected
+because it failed walks out across a zone's edge near the picture's bottom, and a depth beyond the edge was replaced
+because it missed a step from deep inside a small zone to a little beyond its edge (one existing replay scene, a shift
+of 0.06 by a box 0.7 of the picture tall, is a step under neither and is re-scripted as one). And each edge of a zone
+moved by 2 px alone, as the editor drags it, on the same samples (a window like the owner's: the left edge 231 to 313,
+the bottom edge 231 to 139).
 
 **Found while testing, not changed: the jump bound depends on the frame rate.** A box that overlaps its previous one
 by less than 0.4 is a jump (entry 22), and across a jump no entry or exit is stated. The overlap of consecutive boxes
