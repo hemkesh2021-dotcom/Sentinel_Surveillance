@@ -2019,11 +2019,29 @@ def test_a_launch_with_a_record_keeps_every_gate_and_says_that_nothing_was_valid
     launch = routed
     record = launch.recorded()
     script = (launch.installed / "start.sh").read_text()  # the gates and limits are the accepted launcher's, as they were
+    accepted = '"${G[@]}" --out "$OBS/guard" "${READY[@]}" --duration-s "$DURATION_S" --ready-timeout-s 300 -- \\'
+    # beta.2 fix13: the guard's command has one more word, "${SWAP_ARGS[@]}", an empty array unless the supervised
+    # trial's swap rule was taken; without that word it is the accepted command, word for word, and it is the only one
+    command = accepted.replace(' "${READY[@]}" ', ' "${READY[@]}" "${SWAP_ARGS[@]}" ')
+    assert command != accepted and command.replace(' "${SWAP_ARGS[@]}"', "") == accepted
     for line in ("DURATION_S=3600  # the guard's own maximum", "FLOOR=$((5647138816 + HELD_PICTURES_BYTES))",
                  "IN_USE_LIMIT=$((1327566848 - HELD_PICTURES_BYTES))", '[ "$A" = START ] || stop_now "you did not type START"',
-                 "11) READY=(--require-ready face_chat_windows --scene-layers 25/25) ;;",
-                 '"${G[@]}" --out "$OBS/guard" "${READY[@]}" --duration-s "$DURATION_S" --ready-timeout-s 300 -- \\'):
+                 "11) READY=(--require-ready face_chat_windows --scene-layers 25/25) ;;", command):
         assert line in script, line
+    assert script.count('"${G[@]}" --out "$OBS/guard"') == 1 and accepted not in script
+    # the strict rule is the default in the script itself: the rule and its arguments are set once each,
+    # unconditionally (never read from the environment), and changed in one place each: the rule only when this
+    # launch asked for the trial by its exact option AND the configuration selects core monitoring alone, the
+    # arguments only when the rule is not the strict one
+    assert 'MODE=launch; DEVICE_RECORD=""; ZONE_OVERLAY=0; SWAP_TRIAL_ASKED=0\n' in script
+    assert script.count("SWAP_TRIAL_ASKED=") == 2 and "    --swap-in-trial) SWAP_TRIAL_ASKED=1; shift ;;" in script
+    assert ('SWAP_RULE=strict; SWAP_NOT_TAKEN=""\nif [ "$SWAP_TRIAL_ASKED" = 1 ]; then\n'
+            '  if [ "$FEATURES" = core ]; then SWAP_RULE="$SWAP_TRIAL"\n') in script
+    assert script.count("SWAP_RULE=") == 2 and "${SWAP_RULE:" not in script and "${SWAP_TRIAL_ASKED:" not in script
+    assert ('SWAP_ARGS=(); NOTICE_ARGS=()\nif [ "$SWAP_RULE" != strict ]; then'
+            '  # the guard is told the rule by name, and the runtime where the guard\'s notice is\n'
+            '  SWAP_ARGS=(--swap-policy "$SWAP_RULE"); NOTICE_ARGS=(--guard-notice "$OBS/guard/swap-notice.json")\n') in script
+    assert script.count("SWAP_ARGS=(") == 2 and script.count("NOTICE_ARGS=(") == 2
     declined = Terminal(launch, "--device-artifacts", str(record))
     to_the_start_prompt(declined)
     declined.type("")  # Enter: with a record too, only START opens the camera
@@ -2041,6 +2059,8 @@ def test_a_launch_with_a_record_keeps_every_gate_and_says_that_nothing_was_valid
     assert "Resource" in before and "validation is PENDING: nothing was measured on this device." in before
     assert "here they are limits, not evidence." in before and "Platform      : TEST FIXTURE: the platform facts did not come from this device (the verified combination)" in before
     assert "DEVICE-ARTIFACTS ROUTE: this device's own files, as recorded; this device's resources are NOT validated (pending)." in before
+    # beta.2 fix13: this launch did not ask for the trial: it is told that the guard's swap rule is the strict one
+    assert "Guard's swap rule     : strict: any change of the system's swap" in before and "SUPERVISED TRIAL" not in before
     assert not (launch.tmp / "runtime.json").exists()  # still nothing started
     terminal.type("START")
     assert terminal.wait_for(r"Features this run started with:", 30), terminal.text()
@@ -2066,7 +2086,14 @@ def test_a_launch_with_a_record_keeps_every_gate_and_says_that_nothing_was_valid
     assert guard[guard.index("--duration-s") + 1] == "3600" and guard[guard.index("--require-ready") + 1] == "face_chat_windows"
     assert "--step4-headroom" in guard and guard[guard.index("--scene-layers") + 1] == "25/25"
     assert guard[guard.index("--ready-timeout-s") + 1] == "300" and "--device-artifacts" not in guard
+    # beta.2 fix13: the real default. The guard that ran was given no swap rule by name (its own default is the strict
+    # one: step5_guard.resolve_swap_policy), every word it was given is an accepted one, and the runtime was told of
+    # no guard notice
+    assert "--swap-policy" not in guard and not any("swap" in word or "trial" in word for word in guard), guard
+    assert guard[guard.index("--scene-layers") + 2:guard.index("--duration-s")] == [], guard  # nothing in between
+    assert "--guard-notice" not in argv and not any("swap" in word for word in argv), argv
     note = (observation / "launch.txt").read_text()
+    assert "guard_swap_rule=strict" in note.splitlines() and "guard_swap_warnings=" not in note
     for line in ("kind=live_observation_validates_nothing", "route=device_artifacts_experimental_validation_run",
                  f"device_artifacts_record_sha256={digest(record)}", "artifact_verification=passed",
                  "resource_validation=pending", "platform_preflight=verified_combination_test_fixture"):
