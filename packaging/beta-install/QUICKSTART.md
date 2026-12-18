@@ -291,8 +291,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod80d16b7-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod80d16b7-r10.tar.gz && cd sentinel-personal-beta-949da67-mod80d16b7-r10
+sha256sum -c sentinel-personal-beta-949da67-mod332d539-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod332d539-r10.tar.gz && cd sentinel-personal-beta-949da67-mod332d539-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```

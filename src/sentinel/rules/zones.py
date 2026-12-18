@@ -182,6 +182,13 @@ EXIT_SHARE = 0.5
 # (0.15) was evaluated and not taken: it read the suite's own steps out, and walks out across an edge near the
 # picture's border, as no departure (fix13's private evidence; a decision of its own).
 STEP_MARGINS = 2.0
+# The fields of a track's key (``TrackObservation.key``), in its order, as a plain tuple: equal exactly when the keys are
+_Number = tuple[str, str, str, int, int]
+
+
+def _number(track: TrackObservation) -> _Number:
+    frame = track.frame
+    return (frame.camera_id, frame.boot_id, frame.run_id, frame.stream_epoch, track.track_id)
 
 
 class ZonePhase(str, Enum):
@@ -494,7 +501,7 @@ class ZoneRule:
         self._frame_ns: int | None = None  # the newest moment decided up to with live video (a new frame moves it)
         # beta.2 fix13: each current confirmed track's latest detected box (when, and where), for a neighbour that has
         # just gone undetected (``_step_break``)
-        self._last_box: dict[TrackKey, tuple[int, NormalizedBox]] = {}
+        self._last_box: dict[_Number, tuple[int, NormalizedBox]] = {}
 
     @property
     def active_episodes(self) -> int:
@@ -553,19 +560,25 @@ class ZoneRule:
             self._line_in = {key: ns for key, ns in self._line_in.items() if key in current}
         # the confirmed people really detected on this step: whose box overlaps whose (at the line, and for whether a
         # track was followed without a break)
-        others = [(key, track.box) for key, track in current.items()
-                  if not track.predicted and track.status is TrackStatus.CONFIRMED
-                  and track.last_measured_mono_ns > self._seen.get(key, -1)]
+        detected = [(key, track) for key, track in current.items()
+                    if not track.predicted and track.status is TrackStatus.CONFIRMED
+                    and track.last_measured_mono_ns > self._seen.get(key, -1)]
+        others = [(key, track.box) for key, track in detected]
         # beta.2 fix13 (the second independent review, defect 2): a confirmed person detected within the gap tolerance
         # but not on this step. A box that now lies over theirs may be theirs: the tracker can pass a number to the box
         # of a person who has just gone undetected beside it, and "left the zone" then followed the other person. Whose
         # box is whose is not certain, as when both are detected (``_step_break``).
-        detected_now = {key for key, _ in others}
-        vanished = [(key, box) for key, (ns, box) in self._last_box.items()
-                    if key in current and key not in detected_now and 0 <= now.ns - ns <= self.zone.gap_tolerance_ns]
-        for key, box in others:
-            self._last_box[key] = (current[key].last_measured_mono_ns, box)
-        self._last_box = {key: value for key, value in self._last_box.items() if key in current}
+        # The boxes are kept under the fields of the track's key as a plain tuple (``_number``): the same identity, so
+        # the same boxes are neighbours as when they were kept under the key itself, without building and hashing a
+        # key for each lookup on every step of every zone (beta.2 fix13: that cost 0.2 ms a step).
+        held = {_number(track) for track in current.values()}
+        detected_now = {_number(track) for _, track in detected}
+        vanished = [(number, box) for number, (ns, box) in self._last_box.items()
+                    if number in held and number not in detected_now
+                    and 0 <= now.ns - ns <= self.zone.gap_tolerance_ns]
+        for _, track in detected:
+            self._last_box[_number(track)] = (track.last_measured_mono_ns, track.box)
+        self._last_box = {number: value for number, value in self._last_box.items() if number in held}
         new_frame = self._frame_ns is None or now.ns > self._frame_ns
         if live is not None:
             self._frame_ns = now.ns
@@ -644,7 +657,7 @@ class ZoneRule:
     def _detection(
         self, key: TrackKey, track: TrackObservation, trace: list[ZoneDecision] | None = None,
         others: Sequence[tuple[TrackKey, NormalizedBox]] = (),
-        vanished: Sequence[tuple[TrackKey, NormalizedBox]] = (),
+        vanished: Sequence[tuple[_Number, NormalizedBox]] = (),
     ) -> list[ZoneObservation]:
         out: list[ZoneObservation] = []
         anchor = anchor_point(track.box, self._anchor)  # the one point this rule tests (and the trace shows)
@@ -655,7 +668,8 @@ class ZoneRule:
         beside = [box for other, box in others if other != key]
         if self._line is not None:
             self._at_the_line(key, track, anchor, why_out, episode, beside)
-        step = self._step_break(before, track, [*beside, *(box for other, box in vanished if other != key)])
+        own = _number(track)
+        step = self._step_break(before, track, [*beside, *(box for number, box in vanished if number != own)])
         if why_out is not None:
             # clear of the zone: outside the polygon by more than the edge margin (only that is evidence of an exit
             # or, later, of an entry; the alert rule's own test stays the polygon)

@@ -186,6 +186,28 @@ def test_a_box_over_a_neighbour_who_has_just_gone_undetected_is_not_a_measured_d
     assert len(run.cases) == 1 and run.alerts == 1  # the case and its alert as before; only what it says changed
 
 
+@pytest.mark.parametrize("last_seen_ms, held", [(2970, True), (1700, False)],
+                         ids=["just-gone-undetected", "dropped-by-the-tracker"])
+def test_a_neighbour_counts_only_while_the_tracker_holds_it_whatever_the_zones_gap_tolerance(
+        tmp_path: Path, last_seen_ms: int, held: bool) -> None:
+    """A zone whose gap tolerance (2 s) is longer than the track expiry (1 s). The neighbour beside the zone was last
+    detected one frame before track 1's box moved to where theirs was (the tracker still holds them, predicted), or
+    1.3 s before it (the tracker has dropped them, though the zone's gap tolerance has not run out). As the rule
+    decided when it first kept these boxes (f59be1e): the first is another person's box and no departure is measured;
+    the second is no neighbour, and the departure is measured. Keeping the boxes more cheaply must not change either,
+    at any gap tolerance: whether a neighbour the tracker has dropped should still count is a question of its own."""
+    scene = (Scene(f"neighbour-last-seen-{last_seen_ms}").see(1, FIXED, 0, 3036).see(1, NEARBY, 3036, 6100)
+             .see(2, NEARBY, 1000, last_seen_ms + 66))
+    run = run_scene(scene, tmp_path, end_ms=6100, zones=[door(gap_tolerance_s=2.0)])
+    [end] = [reason for reason in reasons(run) if " ended: " in reason]
+    if held:
+        assert end.endswith("ended: measured outside the zone, not followed without a break (another person's box "
+                            "overlapped it)"), reasons(run)
+    else:
+        assert end.endswith("ended: left the zone"), reasons(run)
+    assert run.entries()["seen_leaving"] == (0 if held else 1), reasons(run)
+
+
 def test_a_clear_exit_beside_people_whose_boxes_never_lie_over_it_is_still_a_measured_departure(tmp_path: Path) -> None:
     """The controls: a person stays in the zone throughout, far from the one who leaves; a third person is detected
     briefly elsewhere and goes undetected just before the exit. Neither box lies over the leaver's: the departure
