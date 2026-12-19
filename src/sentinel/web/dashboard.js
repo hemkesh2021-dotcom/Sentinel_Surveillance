@@ -468,6 +468,7 @@
       after: null, shown: null, state: null, reason: "", failures: 0, running: false, wake: null,
       pending: null, decoding: false, canvas: null, context: null, seen: [], inSight: true, statsTimer: 0,
       held: false, lost: null,
+      draftAsks: null,  // beta.2 fix14: {n, count}: pictures asked out of sight for the draft's state number n
     };
 
     // ------------------------------------------------ its timer (the picture and the LIVE label share it)
@@ -602,7 +603,7 @@
     }
 
     function draw(image, meta) {
-      if (!wanted()) return;  // hidden or out of sight: a late picture restarts nothing (asked again on return)
+      if (!drawable()) return;  // hidden or out of sight: a late picture restarts nothing (asked again on return)
       const shown = figure(meta.width, meta.height);
       if (p.canvas.width !== meta.width || p.canvas.height !== meta.height) {
         p.canvas.width = meta.width;
@@ -611,7 +612,12 @@
       p.context.drawImage(image, 0, 0, meta.width, meta.height);
       meta.drawn = performance.now();
       p.canvas.dataset.drawn = "1";
-      shown.dataset.state = "live";
+      // Beta.2 fix14: one picture asked for the editor's draft while the picture is out of sight and the player is
+      // paused. It is drawn, with its marks, and stays what the picture already was: one kept picture, not a live
+      // view (its caption names this picture and its time; the label stays PAUSED). Nothing above the editor's fields
+      // changes its height while the tester is at them, and the live view begins again when the picture is in sight.
+      const single = !p.inSight && p.state === "paused";
+      if (!single) shown.dataset.state = "live";
       shown.dataset.frame = meta.id;
       shown.dataset.frameShown = meta.id;
       shown.dataset.ingest = meta.ingest;
@@ -620,8 +626,12 @@
       const old = shown.querySelector(".pic-old span");
       const text = `NOT CURRENT: no newer picture has arrived in time; this one was received at ${clock(meta.ingest)}.`;
       if (old && old.textContent !== text) old.textContent = text;
-      restartPicture(meta.sent, STALE_AFTER - meta.age);
-      setState("live");
+      if (single) {
+        keep("paused");
+      } else {
+        restartPicture(meta.sent, STALE_AFTER - meta.age);
+        setState("live");
+      }
       p.seen.push(meta);
       if (p.seen.length > 120) p.seen.splice(0, p.seen.length - 120);
       requestAnimationFrame((at) => { meta.presented = at; });
@@ -677,8 +687,32 @@
 
     // ------------------------------------------------ asking
 
+    // Beta.2 fix14 (the review of 19 December 2026, finding 8): the zone editor gives the keyboard to the new zone's
+    // name field, the page goes to that field, the picture leaves the view, and pictures are not asked for while it
+    // is out of sight; the device's verdict for a draft comes with a picture, so the draft said "Checking the draft…"
+    // until the tester scrolled back. While the editor's draft has no verdict, pictures are asked for although the
+    // picture is out of sight: until the verdict has come, and at most DRAFT_ASKS pictures for one state of the
+    // draft (a device that does not answer for it is not asked for ever). With the verdict shown, or the draft
+    // closed, the picture out of sight is not asked for, as before.
+    const DRAFT_ASKS = 3;
+
+    function draftWaits() {  // the number of the editor's draft while it has no verdict (null: none, or it has one)
+      return zoneLayer && !p.held ? zoneLayer.draftWaiting() : null;
+    }
+
+    function forDraft() {
+      const n = draftWaits();
+      if (n === null) return false;
+      if (!p.draftAsks || p.draftAsks.n !== n) p.draftAsks = {n, count: 0};
+      return p.draftAsks.count < DRAFT_ASKS;
+    }
+
     function wanted() {  // (never while a picture is held: no picture is asked for, and a late one is not drawn)
-      return document.visibilityState !== "hidden" && p.inSight && !p.held;
+      return document.visibilityState !== "hidden" && !p.held && (p.inSight || forDraft());
+    }
+
+    function drawable() {  // a picture that was asked for a draft is drawn although the last of its asks is spent
+      return document.visibilityState !== "hidden" && !p.held && (p.inSight || draftWaits() !== null);
     }
 
     function sleep(ms) {
@@ -704,6 +738,7 @@
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), ASK_TIMEOUT);
       const token = state.token && state.token !== p.token && p.failures ? state.token : p.token;
+      if (!p.inSight && p.draftAsks) p.draftAsks.count += 1;  // (beta.2 fix14) asked for the draft, out of sight
       try {
         const asked = Boolean(zoneLayer && zoneLayer.wanted());  // beta.2 S3: this picture's marks, only while shown
         const query = [p.after ? `after=${p.after}` : "", asked ? "zones=1" : ""].filter(Boolean).join("&");
@@ -777,11 +812,15 @@
         if (!p.shown && !slot.querySelector("figure.frame")) setState("connecting");
         while (wanted()) {
           const wait = await askOnce();
+          // (beta.2 fix14) out of sight, the picture just received is drawn before the next one is thought of: it
+          // may carry the verdict the editor's draft was waiting for, and then no further picture is asked for
+          while (!p.inSight && (p.decoding || p.pending)) await new Promise((resolve) => setTimeout(resolve, 10));
           if (wait > 0 && wanted()) await sleep(wait);
         }
         if (!p.held) setState("paused");
       } finally {
         p.running = false;
+        if (zoneLayer) zoneLayer.sight();  // (beta.2 fix14) the editor's line says whether its draft is still asked for
       }
     }
 
@@ -845,11 +884,16 @@
         for (const entry of entries) p.inSight = entry.isIntersecting;
         if (p.inSight) resume();
         else if (p.wake) p.wake();
+        if (zoneLayer) zoneLayer.sight();  // (beta.2 fix14) the editor says where the picture is
       }).observe(slot);
     }
     p.statsTimer = setInterval(stats, 1000);
     return {
       run, resume, expire,
+      // Beta.2 fix14: whether the picture is in the window, and whether pictures are still asked for the editor's
+      // draft while it is not (false once DRAFT_ASKS pictures brought no verdict, or while this tab is hidden)
+      inSight: () => p.inSight,
+      askingForDraft: () => p.running && wanted(),
       // Beta.2 S3: hold the picture now shown (a drawn picture of the player's: null when there is none). No picture
       // is asked for while it is held; release() asks again.
       hold(lost) {  // lost(): called if the picture is removed while held (the live view turned off)
@@ -1166,13 +1210,39 @@
 
     function say(said, source) {
       const text = `${said}\n${source || ""}`;
-      if (z.text === text) return;
-      z.text = text;
+      if (z.text !== text) {
+        z.text = text;
+        tellDraft();
+      }
+      write();
+    }
+
+    // The two lines under the picture, written from what was last said. Beta.2 fix14: while the editor is open and
+    // the picture is out of sight they are left as they are and written when it is in sight again: a line that
+    // wraps differently changes the height of everything under the picture, and the tester is then at the editor's
+    // fields below it, which would move under their hands in a browser that does not hold the page still. The
+    // editor's own line, beside the fields, says what these lines would.
+    function write() {
+      if (z.written === z.text) return;
+      if (z.draft) {  // (asked of the page as it is now: the observer's report comes a few pictures after a scroll)
+        const at = readout.getBoundingClientRect();
+        if (at.bottom <= 0 || at.top >= window.innerHeight) return;
+      }
+      z.written = z.text;
+      const [said, source] = (z.text || "\n").split("\n");
       if (readout.children.length !== 2) {
         readout.replaceChildren(el("span", {class: "zone-said"}), el("span", {class: "zone-source"}));
       }
       readout.children[0].textContent = said;
       readout.children[1].textContent = source || "";
+    }
+
+    // Beta.2 fix14: the same two lines for the editor, which shows them beside its fields: the tester who is at the
+    // name field reads the device's verdict there, and is told when the picture it belongs to is out of sight.
+    function tellDraft() {
+      if (!z.draft || !z.draft.said) return;
+      const [said, source] = (z.text || "\n").split("\n");
+      z.draft.said(said, source || "");
     }
 
     // Lays the layer over the picture's own box and draws the marks in that box's pixels: called when the layer is
@@ -1262,7 +1332,7 @@
       z.on = on;
       toggle.setAttribute("aria-pressed", on || z.draft ? "true" : "false");
       readout.hidden = !(on || z.draft);
-      if (!on && !z.draft) z.text = "";
+      if (!on && !z.draft) z.text = z.written = "";
       layout();
     }
 
@@ -1271,6 +1341,16 @@
     return {
       read, layout, wanted: () => z.on || Boolean(z.draft),
       draftHeader: () => (z.draft ? z.draft.header() : null),
+      // Beta.2 fix14: the number of the draft's present state while the picture shown carries no verdict for it
+      // (null: no draft, a held frame, whose marks are asked for apart, or the verdict is shown); whether the
+      // picture is in the window; and a call for when either changed
+      draftWaiting: () => (!z.draft || z.held || drafted(z.meta ? z.meta.marks : null).current ? null : z.draft.n()),
+      pictureInSight: () => !player || player.inSight(),
+      askingForDraft: () => Boolean(player && player.askingForDraft()),
+      sight() {
+        write();
+        tellDraft();
+      },
       // The editor holds the picture shown, with its people as the device gave them (false: there is none to hold),
       // and returns to the live view. While held, every change of the draft asks the device for that frame's marks.
       hold(lost) {  // lost(): the held picture was removed (the live view was turned off)
@@ -1299,12 +1379,21 @@
         layout();
       },
       held: () => Boolean(z.held),
-      changed: () => askHeld(),  // the draft changed: a held frame's marks are asked for again
+      changed() {  // the draft changed: a held frame's marks are asked for again
+        askHeld();
+        // (beta.2 fix14) and a live picture is asked for it, also while the picture is out of sight
+        if (player && !z.held) player.resume();
+        tellDraft();
+      },
       // The editor's draft (null: none): while one is set the layer is shown, with the draft in place of the run's
       // zones, and Zones cannot be switched off; afterwards the layer is as it was.
       setDraft(draft) {
         z.draft = draft;
         toggle.disabled = Boolean(draft);
+        // (beta.2 fix14) the lines under the picture begin anew with a draft and without one: what they said of a
+        // draft that was closed or discarded is not left standing while they wait for the picture to be in sight
+        z.written = null;
+        for (const span of readout.children) span.textContent = "";
         set(z.on);
       },
       shown(meta) {  // the picture now shown (null: none): its marks are its own, an earlier picture's are dropped
@@ -2110,9 +2199,15 @@
       }
       tell("A zone was drawn. Give it a name, adjust its corners, then Save for the next launch.");
       bump();
-      const name = $("zone-name");
-      name.focus();
-      name.select();
+      // Beta.2 fix14: the tester has just drawn on the picture and is looking at it. The name field takes the keyboard
+      // (typing names the zone, and brings the field into view), but the page is not moved away from the picture; a
+      // finger's drawing leaves the keyboard closed. (Before, the page went to the name field and the picture with
+      // the new zone was out of sight.)
+      if (event.pointerType !== "touch") {
+        const name = $("zone-name");
+        name.focus({preventScroll: true});
+        name.select();
+      }
     }
 
     function add(polygon, stem, said) {
@@ -2143,7 +2238,7 @@
       e.cal = null;
       renderSamples();
       askCalibrationSoon(0);
-      zoneLayer.setDraft({n: () => e.n, placed, dirty, samples,
+      zoneLayer.setDraft({n: () => e.n, placed, dirty, samples, said: draftSaid,
                           zones: () => e.zones.map((zone, index) => ({zone: `z${index}`, name: zone.name || "(no name)",
                                                                        enabled: zone.enabled, polygon: zone.polygon,
                                                                        selected: index === e.selected,
@@ -2154,6 +2249,27 @@
                           }});
       bump();
       $("h-zone-editor").focus();
+    }
+
+    // Beta.2 fix14: the device's verdict for the draft, beside the fields (the same words as under the picture). A
+    // field that takes the keyboard brings the page to it, and the picture can then be out of sight: the verdict is
+    // still asked for and shown here, the line says that the picture is out of sight, and Show the picture brings it
+    // back. When no picture is asked for any more (three brought no verdict, or this tab is hidden), it says so.
+    function draftSaid(said, source) {
+      const line = $("zone-draft-verdict");
+      const button = $("zone-show-picture");
+      if (!line || !button) return;
+      const away = !zoneLayer.pictureInSight();
+      let text = said;
+      if (/^(OLD|HELD) FRAME/.test(source)) text += ` ${source}`;
+      if (away && zoneLayer.draftWaiting() !== null && !zoneLayer.askingForDraft()) {
+        text = "No verdict for this draft yet: pictures are not asked for while the picture is out of sight. Show "
+          + "the picture to ask again.";
+      } else if (away) {
+        text += " (The picture with this draft is out of sight.)";
+      }
+      if (line.textContent !== text) line.textContent = text;
+      button.hidden = !away;
     }
 
     function hide() {
@@ -2167,6 +2283,8 @@
       opener.setAttribute("aria-expanded", "false");
       if (e.handles) e.handles.remove();
       zoneLayer.setDraft(null);
+      $("zone-draft-verdict").textContent = "";  // (beta.2 fix14) a draft that is closed or discarded has no verdict
+      $("zone-show-picture").hidden = true;
       opener.focus();
     }
 
@@ -2265,6 +2383,12 @@
         tell("There is no live picture to hold now.");
       }
       render();
+    });
+    // Beta.2 fix14: back to the picture, without taking the keyboard from the field that has it
+    $("zone-show-picture").addEventListener("click", () => {
+      const back = document.activeElement === $("zone-show-picture") ? $("zone-name") : document.activeElement;
+      document.getElementById("frame").scrollIntoView({block: "center", behavior: "instant"});
+      if (back && back !== document.body && typeof back.focus === "function") back.focus({preventScroll: true});
     });
     $("zone-add-box").addEventListener("click", () => add([[0.3, 0.3], [0.7, 0.3], [0.7, 0.7], [0.3, 0.7]], "zone",
       "A box was added in the middle of the picture. Move its corners, give it a name, then Save for the next launch."));

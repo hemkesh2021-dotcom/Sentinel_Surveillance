@@ -1157,6 +1157,31 @@ PACKAGE_FILES_CHANGED["start.sh"] += (
 PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (". Also beta.2 fix14: what the closing says of the guard and who stopped "
                                            "the run, the trial rule's warning on the terminal and its renewed "
                                            "notice, and 'few launches' for each figure")
+# Beta.2 fix14: the independent review of 19 December 2026, finding 8 (the editor after a new zone)
+_DRAFT_VERDICT_AT_THE_FIELDS = (
+    "beta.2 fix14 (the independent review of 19 December 2026, finding 8): after 'Add a whole-view zone', 'Add a box' "
+    "or a drawn zone the name field took the keyboard, the page went to it, the picture left the view, pictures are "
+    "not asked for while it is out of sight, and the device's answer for a draft comes with a picture: the draft read "
+    "'Checking the draft' until the tester scrolled back. While the editor's draft has no answer, single pictures are "
+    "now asked for although the picture is out of sight (at most three for one state of the draft, none once the "
+    "answer is shown), the answer is shown beside the name field in the words used under the picture, with a "
+    "statement that the picture is out of sight and a button that brings it back without taking the keyboard, and "
+    "the lines under the picture are written when it is in sight again, so that nothing above the tester's fields "
+    "changes its height. A zone drawn with a pointer leaves the page at the picture and gives the keyboard to the "
+    "name field; one drawn with a finger opens no keyboard. Nothing of a draft is kept, and a draft that is closed "
+    "or discarded asks for nothing")
+for _name, _also in (("web/dashboard.js", "the player, the zones' layer and the editor"),
+                     ("web/dashboard.css", "the answer's line beside the name field"),
+                     ("status_page.py", "the editor's markup: the answer's line and Show the picture")):
+    _filename = "src/sentinel/" + _name
+    _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_filename]
+    CHANGED_SINCE_ACCEPTED[_filename] = (
+        _old_reason + ". Also " + _DRAFT_VERDICT_AT_THE_FIELDS + ". In this file: " + _also,
+        _old_tests + (". Beta.2 fix14: in a test browser with a synthetic camera, at a desktop window and a phone's "
+                      "touch screen, in the light and the dark theme, with a picture that turns old, a held frame, a "
+                      "device that does not answer and a discarded draft; ten repeated runs" if _name ==
+                      "web/dashboard.js" else ""))
+PACKAGE_FILES_CHANGED["QUICKSTART.md"] += ". Also beta.2 fix14: the draft's answer beside the name field"
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]

@@ -1318,3 +1318,325 @@ def test_a_threshold_line_is_added_checked_swapped_moved_saved_and_removed(brows
         assert load_config(site["path"], saved_zones=True).zones[1].line is None
     finally:
         page.close()
+
+
+# ---------------------------------------------------------------- beta.2 fix14: the preview after a new zone
+# The independent review of 19 December 2026 (finding 8): after "Add a whole-view zone", as after a drawn zone, the
+# page goes to the name field, the picture leaves the view, pictures are not asked for while it is out of sight, and
+# the device's verdict for the draft comes with a picture: the draft read "Checking the draft…" until the tester
+# scrolled back. None of the tests below scrolls the picture back before it expects a verdict, and none waits longer
+# than the file's ordinary eight seconds.
+
+SIGHT = """(() => {
+  const $ = (id) => document.getElementById(id);
+  const pic = document.querySelector('#frame figure.frame .pic');
+  const r = pic ? pic.getBoundingClientRect() : null;
+  const line = $('zone-draft-verdict'), button = $('zone-show-picture'), name = $('zone-name');
+  let ground = null;
+  for (let node = line; node && !ground; node = node.parentElement) {
+    const colour = getComputedStyle(node).backgroundColor;
+    if (colour && colour !== 'rgba(0, 0, 0, 0)' && colour !== 'transparent') ground = colour;
+  }
+  const n = name.getBoundingClientRect();
+  return {
+    verdict: line ? line.textContent : null, role: line ? [line.getAttribute('role'), line.getAttribute('aria-live')] : null,
+    under: [...document.querySelectorAll('#zone-readout span')].map((span) => span.textContent),  // under the picture
+    feet: [...document.querySelectorAll('#frame svg.zone-marks g.zone-foot')].map((m) => [Number(m.dataset.x), Number(m.dataset.y), m.dataset.in]),
+    draft: (document.querySelector('#frame svg.zone-marks') || {dataset: {}}).dataset.draft || '',
+    show: button ? {hidden: button.hidden, tag: button.tagName, type: button.type, text: button.textContent.trim()} : null,
+    picInView: r ? (r.bottom > 0 && r.top < innerHeight) : null, nameInView: n.bottom > 0 && n.top < innerHeight,
+    scrollY: Math.round(scrollY), focus: document.activeElement ? document.activeElement.id : '',
+    selected: document.activeElement === name ? [name.selectionStart, name.selectionEnd, name.value.length] : null,
+    asked: performance.getEntriesByType('resource').filter((e) => e.name.includes('/live/frame')).length,
+    ink: line ? getComputedStyle(line).color : null, ground,
+    dark: document.documentElement.dataset.theme || '',
+  };
+})()"""
+OUT_OF_SIGHT = "(The picture with this draft is out of sight.)"
+NOT_ASKED = ("No verdict for this draft yet: pictures are not asked for while the picture is out of sight. Show the "
+             "picture to ask again.")
+
+
+def sight(page: Page) -> dict[str, Any]:
+    return page.evaluate(SIGHT)
+
+
+def editor_open(browser: Browser, site: dict[str, Any], *, mobile: bool = False, theme: str | None = None) -> Page:
+    """The page with the editor open and nothing added, on a desktop window or a phone's (touch) screen."""
+    url = site["url"] + (f"?theme={theme}" if theme else "")
+    if mobile:
+        page = browser.page(width=412, height=915, mobile=True)
+        page.call("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 2})
+        page.navigate(url)
+        assert wait_until(lambda: page.evaluate("document.readyState") == "complete", 30.0), "the page did not load"
+        assert wait_until(lambda: page.evaluate("!!document.querySelector('#frame canvas.pic[data-drawn]')"), 30.0)
+    else:
+        page = opened(browser, url)
+    until(page, lambda s: s["pageEditor"] == "on" and not s["opener"]["disabled"])
+    press(page, "#zones-edit")
+    until(page, lambda s: s["open"])
+    return page
+
+
+def settled(page: Page) -> dict[str, Any]:
+    """The page's state once it has stopped moving (a field that takes the keyboard brings the page to it)."""
+    seen = sight(page)
+    for _ in range(20):
+        time.sleep(0.15)
+        now = sight(page)
+        if now["scrollY"] == seen["scrollY"]:
+            return now
+        seen = now
+    raise AssertionError("the page did not come to rest")
+
+
+def at_the_button(page: Page, selector: str) -> None:
+    """Bring a control of the editor into view and press it, as a tester who has scrolled down to it does."""
+    page.evaluate(f"document.querySelector({selector!r}).scrollIntoView({{block: 'center', behavior: 'instant'}})")
+    press(page, selector)
+
+
+def quiet_for(page: Page, seconds: float = 1.5) -> int:
+    """How many pictures the page asks for in ``seconds`` from now."""
+    page.evaluate("performance.clearResourceTimings()")
+    time.sleep(seconds)
+    return sight(page)["asked"]
+
+
+def rename(page: Page, name: str) -> None:
+    """The tester types another name into the name field, where they are."""
+    page.evaluate("(() => { const n = document.getElementById('zone-name'); n.value = " + json.dumps(name)
+                  + "; n.dispatchEvent(new Event('input', {bubbles: true})); })()")
+
+
+@pytest.mark.parametrize("mobile", [False, True], ids=["desktop", "phone"])
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_a_new_whole_view_zone_and_a_change_at_the_fields_get_their_verdict_without_scrolling_back(
+        browser: Browser, site: dict[str, Any], mobile: bool, theme: str) -> None:
+    """The stuck preview. A whole-view zone is added: the name field has the keyboard and the page is at it. The
+    device's verdict for the draft arrives there, in the same words as under the picture, and the line says that the
+    picture is out of sight and offers the way back. The tester then changes the draft where they are (another
+    name): before, with the picture out of sight no picture was asked for and the draft read "Checking the draft…"
+    until they scrolled back. With the verdict shown, no picture is asked for while the picture stays out of sight."""
+    page = editor_open(browser, site, mobile=mobile, theme=theme)
+    try:
+        at_the_button(page, "#zone-add-whole")
+        whole = until(page, lambda s: len(s["list"]) == 2 and s["name"] == "whole-view")
+        assert whole["focus"] == "zone-name" and "cut off by the picture's bottom edge is still in no zone" in whole["note"]
+        there = settled(page)
+        assert there["selected"] == [0, 10, 10] and there["nameInView"] is True  # the keyboard is where the tester looks
+        assert there["picInView"] is False, there  # the page is at the name field; the picture is above, out of sight
+        # the new zone's own verdict comes, and the picture out of sight is then no longer asked for (PAUSED)
+        assert wait_until(lambda: "would be IN whole-view" in (sight(page)["verdict"] or "")
+                          and "PAUSED" in editor(page)["player"], 8.0), (sight(page), editor(page)["player"])
+        first = settled(page)
+        # the draft is changed at the fields, with the picture out of sight: the device's verdict for the draft as it
+        # is now is drawn for the picture within the ordinary wait, with nothing scrolled back (before: never, until
+        # the tester looked at the picture again)
+        before = first["draft"]
+        rename(page, "Porch")
+
+        def judged() -> bool:
+            now = sight(page)
+            return now["draft"] != before and [mark[2] for mark in now["feet"] if tuple(mark[:2]) == FOOT] == ["Porch"]
+
+        assert wait_until(judged, 8.0), sight(page)
+        # ... and said beside the fields, where the tester is (the lines under the picture are written when it is in
+        # sight again: nothing above the tester changes its height meanwhile)
+        assert wait_until(lambda: "would be IN Porch" in (sight(page)["verdict"] or ""), 8.0), sight(page)
+        renamed = editor(page)
+        assert renamed["focus"] == "zone-name" and renamed["name"] == "Porch"
+        said = sight(page)
+        assert said["role"] == ["status", "polite"]
+        assert said["verdict"].startswith("PREVIEW of the draft (not saved, not active; this run's own zones still "
+                                          "decide alerts): ") and said["verdict"].endswith(OUT_OF_SIGHT)
+        assert said["show"] == {"hidden": False, "tag": "BUTTON", "type": "button", "text": "Show the picture"}
+        assert said["scrollY"] == first["scrollY"] and said["picInView"] is False  # nothing moved the page
+        assert contrast(said["ink"], said["ground"]) >= 4.5, (said["ink"], said["ground"])
+        assert (contrast("rgb(255, 255, 255)", said["ground"]) > 4.5) is (theme == "dark"), said["ground"]
+        # out of sight and with its verdict shown, the picture is not asked for: as before the editor needed it
+        assert wait_until(lambda: "PAUSED" in editor(page)["player"], 8.0), editor(page)["player"]
+        assert quiet_for(page) == 0
+        # the way back: the picture, with the keyboard still in the name field
+        press(page, "#zone-show-picture")
+        until(page, lambda s: sight(page)["picInView"] is True and "LIVE" in s["player"] and previewed(s, "Porch", True))
+        back = sight(page)
+        assert back["focus"] == "zone-name" and back["show"]["hidden"] is True
+        assert OUT_OF_SIGHT not in back["verdict"] and "would be IN Porch" in back["verdict"]
+    finally:
+        page.close()
+
+
+def test_a_drawn_zone_keeps_the_picture_in_view_and_the_name_field_takes_the_keyboard(browser: Browser,
+                                                                                    site: dict[str, Any]) -> None:
+    """A zone drawn on the picture with a pointer: the tester is looking at the picture and goes on looking at it
+    (before, the page went to the name field and the zone just drawn was out of sight). The name field has the
+    keyboard: what is typed names the zone."""
+    page = editor_open(browser, site)
+    try:
+        press(page, "#zone-draw")
+        look(page)
+        time.sleep(0.3)
+        start = sight(page)
+        assert start["picInView"] is True
+        drag(page, (0.5, 0.3), (0.9, 0.9))
+        drawn = until(page, lambda s: len(s["list"]) == 2 and s["note"].startswith("A zone was drawn."))
+        after = settled(page)
+        assert after["picInView"] is True and after["focus"] == "zone-name" and drawn["name"] == "zone-1"
+        assert abs(after["scrollY"] - start["scrollY"]) < 60  # the page stayed at the picture (the name field is 1000 px on)
+        assert after["selected"] == [0, 6, 6]
+        shown = until(page, lambda s: previewed(s, "zone-1", True))  # the person stands in it: feet at (0.70, 0.60)
+        assert shown["focus"] == "zone-name"
+        assert wait_until(lambda: "would be IN zone-1" in (sight(page)["verdict"] or ""), 8.0)
+        now = sight(page)
+        assert OUT_OF_SIGHT not in now["verdict"] and now["show"]["hidden"] is True and now["picInView"] is True
+        page.call("Input.insertText", {"text": "Gate"})
+        named = until(page, lambda s: s["name"] == "Gate" and previewed(s, "Gate", True))
+        assert named["list"][1][1].startswith("Gate")
+    finally:
+        page.close()
+
+
+def test_a_finger_that_draws_a_zone_leaves_the_keyboard_closed_and_the_picture_in_view(browser: Browser,
+                                                                                     site: dict[str, Any]) -> None:
+    """On a phone the same drawing is made with a finger: the page stays at the picture, and no field takes the
+    keyboard (a field that does opens the on-screen keyboard over the picture just drawn on)."""
+    page = editor_open(browser, site, mobile=True)
+    try:
+        def touch(kind: str, x: float, y: float) -> None:
+            points = [] if kind == "touchEnd" else [{"x": x, "y": y, "id": 1}]
+            page.call("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+
+        at_the_button(page, "#zone-draw")
+        left, top, width, height = picture_box(page)
+        (x0, y0), (x1, y1) = [(left + fx * width, top + fy * height) for fx, fy in ((0.5, 0.3), (0.9, 0.9))]
+        touch("touchStart", x0, y0)
+        for step in (0.3, 0.6, 1.0):
+            touch("touchMove", x0 + (x1 - x0) * step, y0 + (y1 - y0) * step)
+        touch("touchEnd", x1, y1)
+        until(page, lambda s: len(s["list"]) == 2 and s["note"].startswith("A zone was drawn."))
+        after = sight(page)
+        assert after["picInView"] is True and after["focus"] != "zone-name", after
+        until(page, lambda s: previewed(s, "zone-1", True))
+    finally:
+        page.close()
+
+
+def test_pictures_that_bring_no_verdict_are_asked_for_three_times_and_the_line_says_how_to_ask_again(
+        browser: Browser, site: dict[str, Any]) -> None:
+    """A device that does not answer while the tester is at the fields: the picture stays the old one, out of sight.
+    The draft's verdict is asked for with three pictures, no more; the line then says that no verdict is shown, why,
+    and how to ask again, and Show the picture asks again."""
+    page = editor_open(browser, site)
+    try:
+        at_the_button(page, "#zone-add-whole")
+        assert wait_until(lambda: "would be IN whole-view" in (sight(page)["verdict"] or ""), 8.0), sight(page)
+        assert sight(page)["picInView"] is False
+        assert wait_until(lambda: "PAUSED" in editor(page)["player"], 8.0)
+        page.call("Fetch.enable", LIVE_REQUESTS)
+        rename(page, "Porch")
+        failed = 0
+        deadline = time.monotonic() + 8.0
+        while time.monotonic() < deadline:
+            waiting = page.paused(1.0)
+            if waiting is None:
+                if failed >= 3:
+                    break
+                continue
+            failed += 1
+            page.call("Fetch.failRequest", {"requestId": waiting["requestId"], "errorReason": "ConnectionReset"})
+        assert failed == 3 and page.paused(2.5) is None  # three pictures for this draft, and not a fourth
+        stuck = until(page, lambda s: sight(page)["verdict"] == NOT_ASKED) and sight(page)
+        assert stuck["show"]["hidden"] is False and stuck["focus"] == "zone-name"
+        assert "would be" not in stuck["verdict"]  # never the verdict of the draft as it was before
+        page.call("Fetch.disable", {})
+        press(page, "#zone-show-picture")
+        until(page, lambda s: previewed(s, "Porch", True))
+        assert "would be IN Porch" in sight(page)["verdict"] and sight(page)["picInView"] is True
+    finally:
+        with contextlib.suppress(Exception):
+            page.call("Fetch.disable", {})
+        page.close()
+
+
+def test_an_old_picture_says_so_beside_the_fields(browser: Browser, site: dict[str, Any]) -> None:
+    """A stale frame in view: the device stops answering, the picture shown turns old, and the line beside the
+    fields carries the picture's own statement that its marks are the old picture's, not of now."""
+    page = editor_open(browser, site)
+    try:
+        at_the_button(page, "#zone-add-whole")
+        assert wait_until(lambda: "would be IN whole-view" in (sight(page)["verdict"] or ""), 8.0), sight(page)
+        press(page, "#zone-show-picture")
+        until(page, lambda s: sight(page)["picInView"] is True and "LIVE" in s["player"])
+        page.call("Fetch.enable", LIVE_REQUESTS)
+        deadline = time.monotonic() + 12.0
+        old = None
+        while time.monotonic() < deadline and old is None:
+            waiting = page.paused(0.5)
+            if waiting is not None:
+                page.call("Fetch.failRequest", {"requestId": waiting["requestId"], "errorReason": "ConnectionReset"})
+            now = sight(page)  # one reading of the page: the lines under the picture and the line beside the fields
+            if now["under"][1:] and now["under"][1].startswith("OLD FRAME"):
+                old = now
+        assert old is not None, sight(page)["under"]
+        assert "OLD FRAME: these are the marks of the old picture shown, not of now." in old["verdict"]
+        assert old["verdict"].startswith(old["under"][0])  # the same words as under the picture
+    finally:
+        with contextlib.suppress(Exception):
+            page.call("Fetch.disable", {})
+        page.close()
+
+
+def test_a_held_frame_gives_its_verdict_at_the_fields_and_asks_for_no_picture(browser: Browser,
+                                                                            site: dict[str, Any]) -> None:
+    """Hold this picture, then a whole-view zone: the page is at the name field and the held picture is out of
+    sight. Its verdict for the draft is shown beside the fields, with the statement that the frame is held; a held
+    picture is never replaced, so no picture is asked for."""
+    page = editor_open(browser, site)
+    try:
+        look(page)
+        time.sleep(0.3)
+        at = sight(page)["scrollY"]
+        press(page, "#zone-hold")
+        until(page, lambda s: s["figure"] == "held")
+        assert sight(page)["scrollY"] == at
+        at_the_button(page, "#zone-add-whole")
+        held = until(page, lambda s: "would be IN whole-view" in (sight(page)["verdict"] or ""))
+        now = sight(page)
+        assert now["picInView"] is False and now["focus"] == "zone-name"
+        assert "would be IN whole-view" in now["verdict"] and "HELD FRAME" in now["verdict"]
+        assert now["verdict"].endswith(OUT_OF_SIGHT) and now["show"]["hidden"] is False
+        assert held["figure"] == "held" and quiet_for(page) == 0
+        rename(page, "Porch")  # the draft changes at the fields: the held frame's own verdict follows
+        until(page, lambda s: "would be IN Porch" in sight(page)["verdict"])
+        assert editor(page)["figure"] == "held" and quiet_for(page, 1.0) == 0
+        press(page, "#zone-show-picture")  # and under the held picture, once it is looked at again
+        until(page, lambda s: previewed(s, "Porch", True) and s["source"].startswith("HELD FRAME"))
+    finally:
+        page.close()
+
+
+def test_a_discarded_draft_says_nothing_and_asks_for_nothing(browser: Browser, site: dict[str, Any]) -> None:
+    """The draft is discarded from the fields, with the picture out of sight: the line is empty, the way back is no
+    longer offered, the keyboard is on the control that opened the editor, and no picture is asked for a draft that
+    is gone."""
+    page = editor_open(browser, site)
+    try:
+        at_the_button(page, "#zone-add-whole")
+        assert wait_until(lambda: "would be IN whole-view" in (sight(page)["verdict"] or ""), 8.0), sight(page)
+        rename(page, "Porch")
+        press(page, "#zone-close")
+        until(page, lambda s: s["discard"] is False)  # a changed draft is not closed by accident
+        press(page, "#zone-discard")
+        closed = until(page, lambda s: not s["open"])
+        now = settled(page)  # the keyboard goes back to the control that opened the editor, and the page with it
+        assert now["verdict"] == "" and now["show"]["hidden"] is True and closed["focus"] == "zones-edit"
+        if not now["picInView"]:
+            assert wait_until(lambda: "PAUSED" in editor(page)["player"], 8.0), editor(page)["player"]
+            assert quiet_for(page) == 0
+        # opened again: the saved zones' verdict, and nothing of the discarded draft
+        press(page, "#zones-edit")
+        again = until(page, lambda s: s["open"] and len(s["list"]) == 1)
+        assert "Porch" not in again["said"] and "Porch" not in (sight(page)["verdict"] or "")
+    finally:
+        page.close()

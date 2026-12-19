@@ -291,8 +291,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod9e85e54-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod9e85e54-r10.tar.gz && cd sentinel-personal-beta-949da67-mod9e85e54-r10
+sha256sum -c sentinel-personal-beta-949da67-moddcda1a0-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-moddcda1a0-r10.tar.gz && cd sentinel-personal-beta-949da67-moddcda1a0-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -568,7 +568,15 @@ you draw: it is labelled HELD with its frame and time, its marks are that frame'
 (nothing is saved, and monitoring goes on), and **Return to live view** shows new pictures again. While the editor
 is open the picture shows the draft, and the
 lines under the picture say what the zone rule *would* decide for each tracked person: the device's own answer for
-the draft, not an estimate of the page. **Save for the next launch** needs the operator's control key, as a feature
+the draft, not an estimate of the page. **The same answer is beside the name field** (beta.2 fix14). A new zone's
+name field takes the keyboard; after **Add a box** or **Add a whole-view zone** the page is at that field and the
+picture may be out of sight above. The device's answer for the draft is still asked for (with single pictures: at
+most three for one state of the draft) and shown beside the field, with `(The picture with this draft is out of
+sight.)` and **Show the picture**, which brings the picture back and leaves the keyboard where it is. If no answer
+came it says so and how to ask again. Once the answer is shown, no picture is asked for while the picture stays out
+of sight, as before. After a zone **drawn** on the picture the page stays at the picture (a finger's drawing leaves
+the on-screen keyboard closed): type to name the zone. Before, the page went to the name field after every new
+zone and the draft read `Checking the draft…` until you scrolled back to the picture. **Save for the next launch** needs the operator's control key, as a feature
 switch does (unlock under Features; the key is in the run's `control-key` file and is new for each run). Saving
 never changes the run that is going: the dashboard lists **the zones active now (this run)** and, apart from them,
 **the zones for the next launch**, and says that they take effect when Sentinel is stopped and started again. What

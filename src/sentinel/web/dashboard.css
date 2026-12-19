@@ -322,6 +322,10 @@ html[data-focus=live] .live .frame img, html[data-focus=live] .live .frame canva
 .zone-corner-row input { width: 6.4em; padding: 5px 8px; border: 1px solid var(--deep-clear, var(--border));
   border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; }
 .zone-editor-note { margin: 0; min-height: 1.5em; font-weight: 650; overflow-wrap: anywhere; }
+/* beta.2 fix14: the device's verdict for the draft, beside the name field, and the way back to the picture */
+.zone-draft-check { align-items: center; }
+.zone-draft-verdict { margin: 0; min-height: 3em; flex: 1 1 16rem; overflow-wrap: anywhere; }
+@media (max-width: 640px) { .zone-draft-verdict { min-height: 7.5em; } }  /* its longest sentence, on a phone */
 /* beta.2 doorway batch: fine adjustment in the camera's own pixels (a magnified corner of a fixed size, the arrow
    buttons) and the recent measured foot points (dots on the picture, their counts in a box of a fixed height, so
    that nothing under it moves while samples arrive). The dots and the magnifier's marks lie over the picture and keep
