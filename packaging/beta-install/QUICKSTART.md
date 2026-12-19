@@ -291,8 +291,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod90cb730-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod90cb730-r10.tar.gz && cd sentinel-personal-beta-949da67-mod90cb730-r10
+sha256sum -c sentinel-personal-beta-949da67-modef29453-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-modef29453-r10.tar.gz && cd sentinel-personal-beta-949da67-modef29453-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -798,7 +798,7 @@ nothing else on the Jetson until `OBS_exit`.
   person who steps out and back within the gap tolerance, or a track that passes from one person to another, stays
   one presence, and a line can count two inward crossings within it), and a person who was never detected is in
   none. Two presences count as two visits for the minimum when both tracks were measured in the zone at the same
-  time, when the earlier one was seen leaving before the later one began, or when the later one was seen entering.
+  time (and their boxes were measured apart: beta.2 fix14), when the earlier one was seen leaving before the later one began, or when the later one was seen entering.
   A case recorded by an earlier build is shown as it was recorded (`then left`, `entry not recorded (an earlier
   build's observation)`), with `N recorded by an earlier build` in its first line: none of it is counted as seen
   entering or leaving, and it separates no two presences. **Outside the zone, for an entry or
@@ -812,7 +812,23 @@ nothing else on the Jetson until `OBS_exit`.
   480-line picture; a value in the picture, not a distance on the floor, and not yet measured on a device): the
   dashboard then says `measured outside the zone's edge margin, but never beyond twice that margin`, the visit stays
   undecided, and a step that really ended that near the edge is undecided too; a box that jumps across the picture, and two people whose boxes
-  overlap, prove neither. For the latest three presences it
+  overlap, prove neither. **The same detections must not have another reading** (beta.2 fix14, proposed for
+  evaluation; the independent review of 19 December 2026). A box that only got shorter proves no exit, and one that
+  grew back no entry: with the lower body hidden (behind furniture, a partial detection) the foot point leaves the
+  zone without the person moving, and the dashboard says `measured outside the zone only while its box was shorter,
+  as with the lower body hidden`; a box that keeps its proportions, as of a person who walks away from the camera,
+  is trusted as before. A new number first detected where a person who was measured leaving had stood, while that
+  track is no longer detected or lies over the place, says `first seen where a track measured leaving had stood`
+  and adds no visit to the minimum: one person under a new number looks the same. A second box on the same person
+  (`its box was never measured apart from another presence's`) adds none either; two people who were measured apart
+  once are two. A walk is followed by its own measured motion, so it reads the same at 15 and at 5 frames a second;
+  a move from standing in one frame, or beside the path, is still a jump. A foot point at exactly twice the margin
+  has stepped, across every edge alike. Not judged: a box narrowed from one side, and a box cut by the picture's
+  top edge. A case's page says which rule decided its presences (`decided under rule 4: edge margin 0.01, a step
+  beyond 2 margins`); a presence recorded on one margin by the build of 17 December is shown as recorded (`then
+  left (as a build with one edge margin recorded it: no step beyond twice the margin was asked)`), is counted
+  under `N recorded under one edge margin or another rule (not counted as seen)`, and separates no two presences.
+  For the latest three presences it
   says when each began, what its record says of its end, and how it began: `in zone 3.1 s, then left` (measured
   clear of the zone for at least half the gap tolerance after the last detection in it: the whole stay was
   measured, and a frame without a detection at the end does not undo it); `still in the zone at the
@@ -843,7 +859,9 @@ nothing else on the Jetson until `OBS_exit`.
   the line`) only for a person the zone itself saw leaving (measured clear of it for half the gap tolerance, followed
   without a break, and not in it again): the same evidence as without a line (beta.2 fix13: before, one detection
   clear of the zone was enough, and one detection with the legs hidden made a departure across the line and two
-  visits where the same detections without a line made one). Both count for the case's fewest separate visits. The zone's row counts every confirmed crossing of
+  visits where the same detections without a line made one; beta.2 fix14: a detection whose box is shorter, so
+  that the person's side of the line is not measured, crosses nothing, where a person whose legs were hidden had
+  counted one crossing each way). Both count for the case's fewest separate visits. The zone's row counts every confirmed crossing of
   the run; a count of crossings is not a count of visits. Draw the line on the zone's edge across the way in: a line
   through the middle of a zone still counts its crossings as crossings, and says nothing of entering or leaving the
   zone, also for a person first seen a pixel outside it. The zone's row says how many crossings each way were confirmed in this

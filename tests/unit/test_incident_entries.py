@@ -54,6 +54,7 @@ def summary(presences: int, least: int, undecided: int | None, *, unrecorded: in
     observed, the minimum, what that leaves undecided, and nothing counted as seen (the review of 17 December 2026)."""
     return {"presences": presences, "visits": {"at_least": least, "undecided": undecided}, "seen_entering": 0,
             "seen_leaving": 0, "line_in": 0, "line_out": 0, "earlier_rule": presences,
+            "one_margin": 0, "beside": 0,  # beta.2 fix14: none states a margin, none began over another presence
             "began_unrecorded": presences if unrecorded is None else unrecorded, "coverage_interrupted": interrupted}
 
 
@@ -230,12 +231,16 @@ def test_an_earlier_builds_left_the_zone_does_not_prove_two_visits(store: Store)
     assert old["began_unrecorded"] == 2 and old["visits"] == {"at_least": 1, "undecided": 1}
 
 
-@pytest.mark.parametrize("margin, at_least", [("; edge margin 0.01", 2), ("", 1)])
+@pytest.mark.parametrize("margin, at_least", [("; edge margin 0.01; step 2; rule 4", 2), ("; edge margin 0.01", 1),
+                                              ("", 1)])
 def test_this_builds_left_the_zone_separates_two_visits(tmp_path: Path, margin: str, at_least: int) -> None:
-    """A record whose ENTERED observation states the edge margin it was decided under is this build's: its "left the
-    zone" was measured clear of the zone on a track followed without a break, and ends a visit. The same record
-    without it (the independent review of 17 December 2026) is the build before the margin's, which wrote "left the
-    zone" for a foot point a pixel over the edge: it separates nothing."""
+    """A record whose ENTERED observation states the rule it was decided under (its edge margin, its step multiple and
+    the rule's version) is this build's: its "left the zone" was measured clear of the zone on a track followed
+    without a break, beyond twice the margin, and ends a visit. The same record with the margin alone is the build
+    of 17 December's, which decided on one margin (beta.2 fix14, the review of 19 December 2026, finding 6: until
+    then this test read it as this build's, and two visits); and without any (the independent review of 17 December
+    2026) the build before the margin's, which wrote "left the zone" for a foot point a pixel over the edge. Neither
+    separates anything."""
     made = Store(tmp_path)
     try:
         began = "; began: first seen in the zone (no entry observed)" + margin
@@ -243,6 +248,63 @@ def test_this_builds_left_the_zone_separates_two_visits(tmp_path: Path, margin: 
                       for o in (entered(1, at_s=0.0), ended(1, at_s=0.0, dwell_s=3.0), entered(2, at_s=4.3))])
         case = made.case()["entries"]
         assert case["began_unrecorded"] == 0 and case["visits"] == {"at_least": at_least, "undecided": 2 - at_least}
+    finally:
+        made.db.close()
+
+
+@pytest.mark.parametrize("suffix, policy, counted", [
+    ("; edge margin 0.01; step 2; rule 4", "current", True),
+    ("; edge margin 0.01", "one_margin", False),  # the build installed on 17 December (and fix13's uninstalled candidate)
+    ("; edge margin 0.01; step 2; rule 9", "other_rule", False),  # a rule this build does not know
+    ("", None, False),  # the build before the margin
+])
+def test_only_a_record_that_states_this_builds_rule_is_seen_for_the_bound(tmp_path: Path, suffix: str,
+                                                                          policy: str | None, counted: bool) -> None:
+    """The review's finding 6. Two presences, the first "left the zone", the second "seen entering": two visits when
+    this build's rule decided them, and never when a rule on one margin, an unknown rule or no stated rule did. The
+    stored rows are not rewritten; each presence says which kind of record it is."""
+    made = Store(tmp_path)
+    try:
+        margin_words = "'s edge margin" if suffix else ""
+        tail = "" if not suffix else ", without a break"
+        began = f"; began: seen entering (measured outside the zone{margin_words} for 1.5 s before{tail}){suffix}"
+        recorded = [o.model_copy(update={"reason": o.reason + began}) if o.phase is ZonePhase.ENTERED else o
+                    for o in (entered(1, at_s=0.0), ended(1, at_s=0.0, dwell_s=3.0), entered(2, at_s=6.0),
+                              ended(2, at_s=6.0, dwell_s=2.0))]
+        made.record(*recorded)
+        stored = [row[0] for row in made.db.connection.execute("SELECT reason FROM incident_evidence ORDER BY evidence_seq")]
+        assert stored == [o.reason for o in recorded]  # byte for byte what was recorded
+        case = made.case()["entries"]
+        assert case["visits"] == ({"at_least": 2, "undecided": 0} if counted else {"at_least": 1, "undecided": 1})
+        assert (case["seen_entering"], case["seen_leaving"]) == ((2, 2) if counted else (0, 0))
+        assert (case["one_margin"], case["earlier_rule"]) == (
+            (0, 0) if counted else (2, 0) if suffix else (0, 2))
+        assert [entry.get("policy") for entry in case["shown"]] == [policy, policy]
+        assert [entry["state"] for entry in case["shown"]] == ["left", "left"]  # shown as recorded, whatever decided it
+        overview = made.overview()
+        if policy == "one_margin":
+            assert "2 recorded under one edge margin or another rule (not counted as seen)" in overview
+            assert ("then left (as a build with one edge margin recorded it: no step beyond twice the margin was "
+                    "asked)") in overview
+            assert "entry recorded as seen (as a build with one edge margin recorded it" in overview
+        if policy == "other_rule":
+            assert "then left (as recorded under rule 9, which this build does not count)" in overview
+        if policy is None:
+            assert "2 recorded by an earlier build" in overview
+        if counted:
+            assert "then left seen entering (measured outside the zone for 1.5 s before)" in overview
+            assert "not counted as seen" not in overview and "earlier build" not in overview
+        # the same on the case's own page, and read as a finished run's record (the reopened history)
+        for finished in (False, True):
+            detail = read_incident(made.path, made.case()["incident_id"], finished=finished)
+            page = text_of("".join(incident_regions({"generated_utc": "2026-12-19T00:00:00+00:00", **detail}).values()))
+            if counted:
+                assert "decided under rule 4: edge margin 0.01, a step beyond 2 margins" in page
+            else:
+                assert ("none of these presences was decided under this build's rule (rule 4: edge margin 0.01, a step "
+                        "beyond 2 margins): each is shown as recorded, and none counts as seen entering or seen "
+                        "leaving") in page
+            assert detail["entries"]["visits"]["at_least"] == (2 if counted else 1)
     finally:
         made.db.close()
 
@@ -556,7 +618,7 @@ def test_what_the_running_rules_hold_is_listed_up_to_a_bound() -> None:
     assert entries.presence_view(None, []) is None  # before the rules' first evaluation
     held = [ZonePresence("door", f"zone-{n}", mono(0.0), mono(n * 0.5)) for n in range(entries.PRESENCES_LISTED + 3)]
     view = entries.presence_view(MonoInstant(BOOT, mono(99.0)), held, unrecorded=2)
-    assert view == {"boot_id": BOOT, "evaluated_mono_ns": mono(99.0), "omitted": 3, "unrecorded": 2,
+    assert view == {"boot_id": BOOT, "evaluated_mono_ns": mono(99.0), "omitted": 3, "unrecorded": 2, "beside": {},
                     "present": {f"zone-{n}": [n * 500, 99_000 - n * 500] for n in range(entries.PRESENCES_LISTED)}}
 
 
@@ -571,7 +633,9 @@ def test_a_cases_own_page_states_its_entries_and_its_question(store: Store) -> N
     summary = text_of(incident_regions({"generated_utc": T0.isoformat(), **detail})["summary"])
     assert ("Presences 2 presences recorded in restricted zone door: at least 1 separate visit; 1 more presence may be "
             "further visits or continuations (the record cannot tell); seen entering: 0; seen leaving: 0; 2 recorded by "
-            "an earlier build; 1 without an observed departure; 1 began or ended with an interruption of the "
+            "an earlier build; none of these presences was decided under this build's rule (rule 4: edge margin 0.01, "
+            "a step beyond 2 margins): each is shown as recorded, and none counts as seen entering or seen leaving; "
+            "1 without an observed departure; 1 began or ended with an interruption of the "
             "video.") in summary
     assert ("Needs review Did this person leave door? Departure not observed: video was lost (stall, outage or "
             "disconnect); last measured in the zone 12:00:22.900 UTC.") in summary

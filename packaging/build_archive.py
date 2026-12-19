@@ -1071,6 +1071,50 @@ PACKAGE_FILES_CHANGED["lib/beta.py"] += (
     "file runs for a whole launch as the launcher's watch-run helper, which the memory guard's own first reading "
     "counts, and the import was 2.6 MB of that helper's own memory (13.7 MB before, 11.1 MB after, on the reference "
     "device). The helpers start before the guard as before, and the guard's reading counts them as before")
+# Beta.2 fix14: the independent review of 19 December 2026 (findings 1, 6, 7 and 8) on what a case says of visits
+_SAME_DETECTIONS = (
+    "beta.2 fix14 (the independent review of 19 December 2026, findings 1, 6, 7 and 8; its values are proposed for "
+    "evaluation, not signed off): an entry or an exit is stated only when no other reading of the same detections "
+    "keeps the person where they were. A box whose lower part is not detected (the legs hidden for longer than the "
+    "gap tolerance) moved the tested point out of the zone and back without the person moving, and read 'left the "
+    "zone', 'seen entering', at least two visits for one stay: a detection outside the zone now counts only when the "
+    "point the box would test with the proportions of the track's latest box in the zone is clear of the zone too (a "
+    "box that keeps its proportions, as of a person who walks away from the camera, is trusted as before). A new "
+    "track first detected where a presence that was measured leaving had stood, while that presence's track is no "
+    "longer detected or lies over the place, says so and may continue it; a presence that begins over another "
+    "presence's box and is never measured apart from it may be a second box of the same person and is counted with "
+    "it. A step whose boxes overlap too little is still followed when the new box lies where the track's own "
+    "measured motion carries the old one, so that a walk reads the same at 33, 66, 100 and 200 ms a frame; a move "
+    "from standing, beside the path or beyond the measured motion is a jump as before. Distances from a zone's edge "
+    "are compared in whole millionths of the picture: at exactly the margin a point is within it, at exactly twice "
+    "the margin it has stepped, across every edge alike. Every new record states the rule it was decided under (edge "
+    "margin 0.01, step 2, rule 4); a record that states the margin alone was decided on one margin, and neither it "
+    "nor an earlier one is counted as seen entering or leaving. The alert rule, cases, presences, their IDs, times "
+    "and dwell are unchanged, and no stored row is rewritten. Not covered: a box narrowed from one side, and a box "
+    "cut by the picture's top edge")
+_SAME_DETECTIONS_TEST = (
+    "synthetic scenes on a fake clock: the lower body hidden 0.3, 1.5 and 2 s with and without a line at four frame "
+    "intervals, a crouch, a swaying and a gradually hidden box, true walks out, a return, a walk away from the "
+    "camera, the box shift with a new number, an exchange of numbers, two boxes on one person, two people, steps "
+    "just below, at and above the margin and twice the margin across every edge and in pictures of seven sizes, "
+    "walks at four frame intervals with a gap and a reconnection; records of three earlier forms read back; no run "
+    "with a camera or a model has used it")
+for _name, _also in (
+        ("rules/zones.py", ""),
+        ("rules/geometry.py", ". In this file: whether a box lies where a track's measured motion carries the box "
+         "before it"),
+        ("rules/line.py", ". In this file: the line follows a step by the same test, and takes no side from a "
+         "detection whose box is shorter"),
+        ("incidents/entries.py", ". In this file: the bound, which rule a record states, and the new states"),
+        ("status_page.py", ". In this file: the words for them, and on a case's page the rule that decided its "
+         "presences")):
+    _filename = "src/sentinel/" + _name
+    _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_filename]
+    CHANGED_SINCE_ACCEPTED[_filename] = (_old_reason + ". Also " + _SAME_DETECTIONS + _also,
+                                        _old_tests + (". " + _SAME_DETECTIONS_TEST if _name == "rules/zones.py" else ""))
+PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (". Also beta.2 fix14: what the same detections could also be (a shorter "
+                                           "box, a new number where a person stood, two boxes on one person), a walk "
+                                           "at any frame rate, and which rule decided a case's presences")
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]

@@ -2260,7 +2260,9 @@ def zones_next_document(view: Mapping[str, Any]) -> dict[str, Any]:
 LINE_UNCONFIRMED = {  # why a change of side at a threshold line was not a confirmed crossing (rules.line)
     "gap": "detections too far apart", "unmeasured": "a frame without a detection of the track",
     "tentative": "a detection that was not confirmed", "jump": "a jump of the box",
-    "overlap": "another person's box over it", "endpoint": "around an end of the line"}
+    "overlap": "another person's box over it",
+    # beta.2 fix14: a detection whose box was shorter, so that which side the person stood on was not measured
+    "shorter": "a shorter box (the lower body may have been hidden)", "endpoint": "around an end of the line"}
 
 
 def _line_text(line: Mapping[str, Any], counts: Mapping[str, Any] | None) -> str:
@@ -2585,6 +2587,9 @@ DEPARTURE_NOT_OBSERVED = {
     zone_entries.NO_STEP: ("measured outside the zone's edge margin, but never beyond twice that margin (the person "
                            "may not have left)"),
     zone_entries.LEFT_BROKEN: "measured outside the zone, but the track was not followed without a break ({lapse})",
+    # beta.2 fix14 (the review of 19 December 2026): a box that only got shorter proves no exit
+    zone_entries.SHORT_BOX: ("measured outside the zone only while its box was shorter, as with the lower body hidden "
+                             "(the person may not have left)"),
 }
 # Why a track was not followed from one detection to the next (rules.zones.LAPSES), as the page says it.
 LAPSE_TEXT = {zone_rules.GAP: "a detection gap", zone_rules.JUMP: "its box jumped",
@@ -2611,18 +2616,33 @@ ENTRIES_NOTE = (
     "measured on both sides without a break, coming from clear of the zone. Seen leaving: after its last detection "
     "in the zone its track was measured clear of the zone for at least half that tolerance, or it crossed the line "
     "outward and was then measured clear of the zone. A foot point over the edge by less than the margin, a box "
-    "that jumped and a track under another person's box are neither. An earlier build's record says left, or seen "
-    "entering, for any distance outside the zone, and is shown as recorded without separating two presences. "
+    "that jumped and a track under another person's box are neither. Since the rule of 19 December 2026 a seen "
+    "entry or exit also needs one detection beyond twice the margin, and a box that only got shorter (the lower "
+    "body hidden) or grew back is neither: it moves the tested point without the person moving. An earlier "
+    "build's record says left, or seen entering, for any distance outside the zone, and one of the build of 17 "
+    "December for any distance beyond one margin: both are shown as recorded, are not counted as seen, and "
+    "separate no two presences. "
     "Separate visits are stated as a minimum, never as an exact number or a maximum: at least as many as the "
     "presences that cannot continue one another (two measured in the zone at once; one seen leaving before the next "
     "began; one seen entering). The other presences may each be a further visit or the continuation of one: the "
-    "record cannot tell. And one presence can be more than one visit: a person who steps out and back within the gap "
+    "record cannot tell. Two presences whose boxes were never measured apart may be two boxes of one person, and a "
+    "presence first seen where a track measured leaving had stood may be that person under a new number: neither "
+    "adds a visit to the minimum. And one presence can be more than one visit: a person who steps out and back within the gap "
     "tolerance, or a track that passes from one person to another, stays one presence (a zone's threshold line counts "
     "every confirmed crossing of the run under Zones). A person who was never detected, or whose feet were below the "
     "picture's edge, is in no presence at all.")
 # For a presence whose record states no edge margin and still says that it was seen entering or that it left (an
 # earlier build's: any distance outside the zone counted): shown as recorded, and said to be so.
 EARLIER_RULE = "as an earlier build recorded it: any distance outside the zone counted"
+# Beta.2 fix14 (the review's finding 6): likewise for a record that states an edge margin and no step multiple (the
+# build of 17 December: decided on one margin), and for one that states a rule this build does not count. Neither is
+# read as this build's evidence; both are shown as recorded.
+ONE_MARGIN_RULE = "as a build with one edge margin recorded it: no step beyond twice the margin was asked"
+OTHER_RULE = "as recorded under rule {rule}, which this build does not count"
+# What a current record was decided under, said once for a case (rules.zones: EDGE_MARGIN, STEP_MARGINS, RULE_VERSION)
+RULE_SAID = (f"rule {zone_rules.RULE_VERSION}: edge margin {zone_rules.EDGE_MARGIN:g}, a step beyond "
+             f"{zone_rules.STEP_MARGINS:g} margins")
+BESIDE_TEXT = "its box was never measured apart from another presence's (may be the same person)"
 # The worst state an interruption of the video reached (coverage.CoverageLog), as the page says it.
 COVERAGE_WORST = {"stalled": "no frame was processed", "stale": "stale", "offline": "offline", "starting": "starting"}
 # How a presence began (rules.zones.BEGINS), as a clause; "{t}" is its measured time, when the record gives one.
@@ -2637,6 +2657,12 @@ BEGAN_TEXT = {
     zone_rules.AFTER_GAP: "entry not observed: detected in the zone again after {t} without a detection",
     zone_rules.SCHEDULE_BEGAN: "entry not observed: already in the zone when its schedule began",
     zone_rules.LINE_IN: "seen entering: crossed the line inward",
+    # beta.2 fix14: a box that only grew proves no entry; a new number where a presence stood decides nothing
+    zone_rules.SHORT_BOX_OUTSIDE: ("entry not confirmed: measured outside the zone before only while its box was "
+                                   "shorter, as with the lower body hidden"),
+    zone_rules.AT_LEFT_PLACE: ("entry not observed: first seen where a track measured leaving had stood, {t} after "
+                               "that track's last detection (may be the same person, who then did not leave: the "
+                               "record cannot tell)"),
 }
 BEGAN_COVERAGE = {zone_rules.COVERAGE_STARTUP: "after video started", zone_rules.COVERAGE_RECONNECT: "after the stream reconnected",
                   zone_rules.COVERAGE_RESUMED: "after video resumed"}
@@ -2667,8 +2693,8 @@ def _entry_text(entry: Mapping[str, Any]) -> str:
     state, dwell = entry.get("state"), _dwell_text(entry.get("dwell_ms"))
     if state == zone_entries.LEFT:
         how = "then left across the line" if entry.get("line_out") else "then left"
-        if entry.get("began") is not None and not entry.get("margin"):
-            how += f" ({EARLIER_RULE})"  # (a record without a statement of how it began says so in that column)
+        if entry.get("began") is not None and _earlier_policy(entry):
+            how += f" ({_earlier_policy(entry)})"  # (a record without a statement of how it began says so in that column)
         return f"in zone {dwell}, {how}" if dwell else "left; its time in the zone is not readable"
     if state == zone_entries.PRESENT:
         unseen = entry.get("unseen_ms")
@@ -2685,6 +2711,19 @@ def _entry_text(entry: Mapping[str, Any]) -> str:
     return f"{measured}; {_departure_clause(entry.get('cause'), entry.get('lapse'))}"
 
 
+def _earlier_policy(entry: Mapping[str, Any]) -> str | None:
+    """For a presence whose record was not decided under a rule this build counts: which kind of record it is, in
+    words (beta.2 fix14); None for a record of this build's rule."""
+    if not entry.get("margin"):
+        return EARLIER_RULE
+    policy = entry.get("policy")
+    if policy == zone_entries.CURRENT_RULE:
+        return None
+    if policy == zone_entries.OTHER_RULE:
+        return OTHER_RULE.format(rule=entry.get("rule"))
+    return ONE_MARGIN_RULE  # a margin and no rule (also a document of the build before, which had no "policy")
+
+
 def _began_text(entry: Mapping[str, Any]) -> str:
     """How one presence began, as its record says (``rules.zones.begin_facts``)."""
     began = entry.get("began")
@@ -2692,15 +2731,16 @@ def _began_text(entry: Mapping[str, Any]) -> str:
         return BEGAN_UNRECORDED
     measured = _dwell_text(entry.get("began_ms")) or "an unrecorded time"
     text = BEGAN_TEXT[began].format(t=measured, lapse=LAPSE_TEXT.get(entry.get("began_lapse"), "the break is not stated"))
-    if began in zone_rules.ENTRIES_SEEN and not entry.get("margin"):
-        return f"entry recorded as seen ({EARLIER_RULE})"
+    beside = f"; {BESIDE_TEXT}" if entry.get("beside") else ""  # beta.2 fix14: two boxes on one place
+    if began in zone_rules.ENTRIES_SEEN and _earlier_policy(entry):
+        return f"entry recorded as seen ({_earlier_policy(entry)})"
     if began == zone_rules.LINE_IN:
-        return text
+        return text + beside
     if began == zone_rules.SEEN_ENTERING and entry.get("began_ms") is not None:
         text += f" (measured outside the zone for {measured} before)"
     if began == zone_rules.FIRST_SEEN_INSIDE and entry.get("coverage") in BEGAN_COVERAGE:
         text += f", {measured} {BEGAN_COVERAGE[entry['coverage']]}"
-    return text
+    return text + beside
 
 
 def _visits_text(entries: Mapping[str, Any]) -> str:
@@ -2745,7 +2785,26 @@ def _seen_text(entries: Mapping[str, Any]) -> str:
     earlier = entries.get("earlier_rule") or 0
     if earlier:
         said += f"; {earlier} recorded by an earlier build"
+    one_margin = entries.get("one_margin") or 0
+    if one_margin:  # beta.2 fix14: a margin stated and no rule this build counts: shown as recorded, not counted here
+        said += f"; {one_margin} recorded under one edge margin or another rule (not counted as seen)"
     return said
+
+
+def _rule_text(entries: Mapping[str, Any]) -> str:
+    """Which rule a case's presences were decided under (beta.2 fix14): this build's, with its margin and step
+    multiple, for how many of them; the others are counted by ``_seen_text`` and worded in each presence's row."""
+    presences = entries.get("presences")
+    if not isinstance(presences, int) or isinstance(presences, bool) or "one_margin" not in entries:
+        return "which rule decided these presences is not stated in this document"
+    current = presences - (entries.get("earlier_rule") or 0) - (entries.get("one_margin") or 0)
+    if current <= 0:
+        return (f"none of these presences was decided under this build's rule ({RULE_SAID}): each is shown as "
+                "recorded, and none counts as seen entering or seen leaving")
+    if current == presences:
+        return f"decided under {RULE_SAID}"
+    return (f"{current} of {presences} decided under {RULE_SAID}; the others are shown as recorded and do not count "
+            "as seen entering or seen leaving")
 
 
 def _review_text(entries: Mapping[str, Any], zone_id: object) -> str:
@@ -2792,7 +2851,7 @@ def _entries_section(entries: Mapping[str, Any] | None, zone_id: object) -> str:
             for entry in shown]
     interrupted = entries.get("coverage_interrupted") or 0
     return (f"<h3>Presences</h3><p class=reason>{_entries_count(entries)} in {_e(ZONE_RULE_NAMES.get(entries.get('rule')))} "
-            f"{_e(zone_id)}: {_e(_visits_text(entries))}; {_e(_seen_text(entries))}"
+            f"{_e(zone_id)}: {_e(_visits_text(entries))}; {_e(_seen_text(entries))}; {_e(_rule_text(entries))}"
             + (f"; {_e(entries['departure_unknown'])} without an observed departure" if entries.get("departure_unknown")
                else "")
             + (f"; {_e(interrupted)} began or ended with an interruption of the video" if interrupted else "")

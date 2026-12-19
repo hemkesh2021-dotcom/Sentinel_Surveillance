@@ -58,6 +58,30 @@ say about visits is a minimum, and the case states it (``visits``), apart from w
   Times are the monotonic times of the observations' own payloads, never the wall clock; a presence whose payload
   does not give them proves nothing and is left out of the bound.
 
+**Which rule a record was decided under (beta.2 fix14; the review of 19 December 2026, finding 6).** A record's
+"seen entering" and "left the zone" mean what the rule that wrote them measured, and the rule has changed three
+times (``rules.zones.RULE_VERSION``). An ENTERED observation states it: nothing (before the edge margin: any
+distance outside the polygon counted); the margin alone (the build installed and tested on 17 December: clear of the
+margin, no step asked; fix13's uninstalled candidate wrote the same words, so its records read as these); or the
+margin, the step multiple and the rule's version (this build). **Only a record that states a rule this build counts
+(``RULES_COUNTED``) is seen entering or seen leaving for the bound**: yesterday's decision on one margin is never
+read as today's evidence beyond two. Every other record is shown as recorded, says which kind it is
+(``policy``: "current", "one_margin", "other_rule"; no margin at all is the earlier build's, as before), is in
+neither count of seen entries and exits (``one_margin`` and ``earlier_rule`` count them), and separates nothing.
+Nothing stored is rewritten: the stored rows of every build are read as they are.
+
+**What the same detections could also be (beta.2 fix14, finding 1).** Three statements of this build's records keep
+the bound from counting one stay twice (``rules.zones``, the module's notes). A presence that ended "only while its
+box was shorter" (the legs hidden) was not seen leaving (``SHORT_BOX``), and one that began after such a stretch
+was not seen entering. A presence "first seen where a track measured leaving had stood" (``AT_LEFT_PLACE``) may
+continue a presence that was seen leaving: the detections are those of a second arrival and equally those of one
+person under a new number, so it is undecided, and the first presence's record stays as it is. A presence that
+began over another presence's box and was never measured apart from it (``beside``: its end says so; while the
+rule holds it, the runtime's status does; a record that ends without either is read from its ENTERED observation)
+may be a second box of the same person: the two are counted as one visit at least, whatever their times, unless it
+was seen entering. Two presences measured in the zone at the same time whose boxes were measured apart are two
+visits, as before. None of this joins presences: nothing says who anyone is.
+
 How each presence began comes from its ENTERED observation's reason (``rules.zones.begin_facts``): ``began`` is one of
 ``rules.zones.BEGINS``, or None for an observation of an earlier build, which claims nothing. ``seen_entering`` and
 ``seen_leaving`` count the presences with a measured entry and a measured exit, as a record that states its edge
@@ -95,6 +119,7 @@ from pydantic import ValidationError
 
 from ..media.clock import MonoInstant
 from ..rules.zones import (
+    AT_LEFT_PLACE,
     BEGINS,
     ENTRIES_SEEN,
     EXPIRED,
@@ -107,8 +132,10 @@ from ..rules.zones import (
     OUT_BROKEN,
     OUT_EDGE,
     OUT_NO_STEP,
+    OUT_SHORT,
     OUT_UNSEEN,
     OUTSIDE_SCHEDULE,
+    RULE_VERSION,
     STALLED,
     UNDETECTED,
     ZONE_KINDS,
@@ -118,6 +145,8 @@ from ..rules.zones import (
     end_cause,
     end_lapse,
     line_exit,
+    never_apart,
+    reference,
 )
 
 ROWS_READ = 512  # a case's latest evidence rows read for its entries (without payloads)
@@ -127,6 +156,12 @@ PRESENCES_LISTED = 16  # presences the runtime lists in its status (one per trac
 UTC_TEXT = "%Y-%m-%dT%H:%M:%S.%fZ"  # incidents.service.utc_text
 RULES = {kind: rule for rule, kind in ZONE_KINDS.items()}  # evidence kind -> "restricted" | "dwell"
 REVIEWED_STATUSES = ("candidate", "open")  # a case nobody has acknowledged, resolved or dismissed
+# Beta.2 fix14: the rule versions (rules.zones.RULE_VERSION) whose "seen entering" and "left the zone" this build
+# counts as seen: this build's own. A record that states another rule, a margin without a rule (decided on one margin)
+# or nothing is shown as recorded and separates nothing.
+RULES_COUNTED = (RULE_VERSION,)
+CURRENT_RULE, ONE_MARGIN, OTHER_RULE = "current", "one_margin", "other_rule"  # an entry's ``policy``
+POLICIES = (CURRENT_RULE, ONE_MARGIN, OTHER_RULE)
 
 # An entry's state.
 LEFT = "left"  # measured outside the zone after its last detection in it: the departure was observed
@@ -143,14 +178,16 @@ LEFT_BRIEFLY = "left_briefly"  # measured clear of the zone's edge only briefly 
 EDGE_ONLY = "edge_only"  # measured outside the zone only within its edge margin: it may not have left at all
 LEFT_BROKEN = "left_broken"  # measured outside the zone on a track that was not followed without a break (``lapse``)
 NO_STEP = "no_step"  # beta.2 fix13: clear of the zone long enough, but never beyond twice its edge margin
+SHORT_BOX = "short_box"  # beta.2 fix14: outside the zone only while its box was shorter (the legs hidden)
 RECORD_ENDS = "record_ends"  # no end is recorded and the rule that observed it is gone (a finished run, another start)
 END_NOT_RECORDED = "end_not_recorded"  # no end is recorded and the running rule no longer holds the presence
 END_UNREADABLE = "end_unreadable"  # an end is recorded with a reason this build does not read
 CAUSES = (VIDEO_LOST, RECONNECTED, TRACK_LOST, NOT_DETECTED, TRACK_UNCONFIRMED, LEFT_UNCONFIRMED, LEFT_BRIEFLY,
-          EDGE_ONLY, LEFT_BROKEN, NO_STEP, RECORD_ENDS, END_NOT_RECORDED, END_UNREADABLE)
+          EDGE_ONLY, LEFT_BROKEN, NO_STEP, SHORT_BOX, RECORD_ENDS, END_NOT_RECORDED, END_UNREADABLE)
 _UNKNOWN_BY = {NO_VIDEO: VIDEO_LOST, STALLED: VIDEO_LOST, NEW_EPOCH: RECONNECTED, EXPIRED: TRACK_LOST,
                UNDETECTED: NOT_DETECTED, NOT_CONFIRMED: TRACK_UNCONFIRMED, OUT_UNSEEN: LEFT_UNCONFIRMED,
-               OUT_BRIEF: LEFT_BRIEFLY, OUT_EDGE: EDGE_ONLY, OUT_BROKEN: LEFT_BROKEN, OUT_NO_STEP: NO_STEP}
+               OUT_BRIEF: LEFT_BRIEFLY, OUT_EDGE: EDGE_ONLY, OUT_BROKEN: LEFT_BROKEN, OUT_NO_STEP: NO_STEP,
+               OUT_SHORT: SHORT_BOX}
 COVERAGE_CAUSES = (VIDEO_LOST, RECONNECTED)  # a presence that ended with the video: coverage was interrupted
 DEPARTURE_QUESTION = "departure_unknown"  # review: did the person of this entry leave the zone?
 
@@ -172,6 +209,9 @@ def presence_view(evaluated: MonoInstant | None, presences: Sequence[ZonePresenc
                                    max(0, evaluated.ns - p.last_mono_ns) // 1_000_000] for p in listed},
         "omitted": len(presences) - len(listed),
         "unrecorded": unrecorded,
+        # beta.2 fix14: each listed presence that began over another presence's box and has not been measured apart
+        # from it so far -> that presence's episode (absent from here once the two were measured apart)
+        "beside": {p.episode_id: p.beside for p in listed if p.beside},
     }
 
 
@@ -238,11 +278,16 @@ def case_entries(
         # that can be defended, and how many presences it leaves undecided; never an exact count or a maximum
         "presences": len(entries),
         "visits": {"at_least": fewest, "undecided": None if at_least else len(entries) - fewest},
-        "seen_entering": sum(1 for entry in entries if entry["_margin"] and entry["began"] in ENTRIES_SEEN),
-        "seen_leaving": sum(1 for entry in entries if entry["_margin"] and entry["state"] == LEFT),
-        "line_in": sum(1 for entry in entries if entry["_margin"] and entry["began"] == LINE_IN),
-        "line_out": sum(1 for entry in entries if entry["_margin"] and entry["line_out"]),
+        "seen_entering": sum(1 for entry in entries if entry["_counted"] and entry["began"] in ENTRIES_SEEN),
+        "seen_leaving": sum(1 for entry in entries if entry["_counted"] and entry["state"] == LEFT),
+        "line_in": sum(1 for entry in entries if entry["_counted"] and entry["began"] == LINE_IN),
+        "line_out": sum(1 for entry in entries if entry["_counted"] and entry["line_out"]),
         "earlier_rule": sum(1 for entry in entries if not entry["_margin"]),
+        # beta.2 fix14: recorded under an edge margin without a rule this build counts (decided on one margin, or
+        # under a rule this build does not know): shown as recorded, in neither count above, separating nothing
+        "one_margin": sum(1 for entry in entries if entry["_margin"] and not entry["_counted"]),
+        # the presences that began over another presence's box and were never measured apart from it
+        "beside": sum(1 for entry in entries if entry.get("beside")),
         "began_unrecorded": sum(1 for entry in entries if entry["began"] is None),
         "coverage_interrupted": sum(1 for entry in entries
                                     if entry["coverage"] is not None or entry["cause"] in COVERAGE_CAUSES),
@@ -267,28 +312,65 @@ def _whole(text: object) -> int | None:
 def _fewest_visits(entries: Sequence[Mapping[str, Any]]) -> int:
     """The fewest visits these presences can be (see the module's notes): the fewest chains in which each presence
     may continue the one before it. A presence may continue an earlier one whose last measured moment in the zone is
-    before its own first, unless the earlier one was seen leaving or this one was seen entering, as a build that
-    states its edge margin measured it. Chains' open ends
+    before its own first, unless the earlier one was seen leaving or this one was seen entering, as a build whose
+    rule this one counts measured it. Chains' open ends
     that lie before a presence's start are interchangeable for every later presence too, so taking any one of them
-    is optimal. Presences without their monotonic times are left out: they prove nothing."""
-    # seen, for the bound: only in a record whose ENTERED observation states the margin it was decided under; an
-    # earlier build's "left the zone" and "seen entering" were written for any distance outside the polygon
-    timed = sorted((entry["_first_ns"], entry["_end_ns"], entry["_margin"] and entry["began"] in ENTRIES_SEEN,
-                    entry["_margin"] and entry["state"] == LEFT)
-                   for entry in entries if entry["_first_ns"] is not None and entry["_end_ns"] is not None)
+    is optimal. Presences without their monotonic times are left out: they prove nothing.
+
+    Beta.2 fix14. A presence that began over another presence's box and was never measured apart from it
+    (``_beside`` names it) is taken together with that presence, whatever their times: one stay from the first's
+    start to the later of their ends, seen entering as the first was and seen leaving as the one measured in the
+    zone last was; unless it was itself seen entering. And a presence first seen where a track measured leaving had
+    stood may continue a presence that was seen leaving (one each; which one does not change the count)."""
+    # seen, for the bound: only in a record whose ENTERED observation states a rule this build counts; an earlier
+    # build's "left the zone" and "seen entering" were written for any distance outside the polygon, or on one margin
+    timed = [entry for entry in entries if entry["_first_ns"] is not None and entry["_end_ns"] is not None]
+    if not timed:
+        return min(1, len(entries))
+    named = {reference(entry["_episode"]): index for index, entry in enumerate(timed)}
+    group = list(range(len(timed)))
+
+    def root(index: int) -> int:
+        while group[index] != index:
+            group[index] = group[group[index]]
+            index = group[index]
+        return index
+
+    for index, entry in enumerate(timed):
+        other = named.get(entry["_beside"]) if entry["_beside"] else None
+        if other is None or (entry["_counted"] and entry["began"] in ENTRIES_SEEN):
+            continue  # it names no presence of this case, or it was seen entering: a visit of its own
+        group[root(index)] = root(other)
+    stays: dict[int, list[Mapping[str, Any]]] = {}
+    for index, entry in enumerate(timed):
+        stays.setdefault(root(index), []).append(entry)
+    spans = []
+    for members in stays.values():
+        first = min(members, key=lambda entry: entry["_first_ns"])
+        last = max(members, key=lambda entry: entry["_end_ns"])
+        spans.append((first["_first_ns"], last["_end_ns"], first["_counted"] and first["began"] in ENTRIES_SEEN,
+                      last["_counted"] and last["state"] == LEFT,
+                      first["_counted"] and first["began"] == AT_LEFT_PLACE))
     waiting: list[float] = []  # the last moments of presences that a later one may continue, not yet before its start
-    free = visits = 0
-    for first, end, seen_entering, seen_leaving in timed:
+    departed: list[float] = []  # likewise of presences that were seen leaving: only one first seen at such a place may
+    free = gone = visits = 0
+    for first, end, seen_entering, seen_leaving, at_left_place in sorted(spans):
         while waiting and waiting[0] < first:
             heapq.heappop(waiting)
             free += 1
-        if seen_entering or free == 0:
-            visits += 1  # a visit of its own: it was seen entering, or there is nothing it could continue
-        else:
+        while departed and departed[0] < first:
+            heapq.heappop(departed)
+            gone += 1
+        if seen_entering:
+            visits += 1  # a visit of its own: it was seen entering
+        elif at_left_place and gone:
+            gone -= 1  # it may be the person of a presence that was measured leaving, under a new number
+        elif free:
             free -= 1  # it may be the continuation of an earlier presence whose departure nobody saw
-        if not seen_leaving:
-            heapq.heappush(waiting, end)
-    return visits if timed else min(1, len(entries))
+        else:
+            visits += 1  # there is nothing it could continue
+        heapq.heappush(departed if seen_leaving else waiting, end)
+    return visits
 
 
 def _open_state(presence: Mapping[str, Any] | None, finished: bool, boot_id: object,
@@ -326,10 +408,19 @@ def _entry(episode_id: str, episode: Mapping[str, Any], open_as: tuple[str, str 
         # (only when there is one) "began_lapse": for a beginning that was not followed into the zone, which break
         # (rules.zones.LAPSES); "lapse": likewise for an end of cause LEFT_BROKEN
         **({} if facts is None or facts.lapse is None else {"began_lapse": facts.lapse}),
-        # its ENTERED observation states the edge margin it was decided under: only then are its "seen entering" and
-        # its "left" what this build measures (see the module's notes); such an entry says so ("margin": True)
+        # its ENTERED observation states the edge margin it was decided under ("margin": True), and, since beta.2
+        # fix14, the rule: only a record that states a rule this build counts is seen entering or seen leaving for
+        # the bound (see the module's notes); "policy" says which kind of record it is, "rule" the version it states
         "_margin": facts is not None and facts.margin is not None,
-        **({"margin": True} if facts is not None and facts.margin is not None else {}),
+        "_counted": facts is not None and facts.margin is not None and facts.rule in RULES_COUNTED,
+        **({"margin": True, "policy": (CURRENT_RULE if facts.rule in RULES_COUNTED else ONE_MARGIN
+                                       if facts.rule is None else OTHER_RULE),
+            **({} if facts.rule is None else {"rule": facts.rule})}
+           if facts is not None and facts.margin is not None else {}),
+        "_episode": episode_id,
+        # the presence it began over and has not been measured apart from (a reference; None: none). From its ENTERED
+        # observation here; its end, or the running rule, says below whether that still held
+        "_beside": None if facts is None else facts.beside,
         "_entered_seq": None if entered is None else entered[0],
         "_ended_seq": None if ended is None else ended[0],
         "_first_ns": None if known is None else known[3],
@@ -344,6 +435,9 @@ def _entry(episode_id: str, episode: Mapping[str, Any], open_as: tuple[str, str 
         # the zone"): this build writes the crossing only with it, and a record of the build before, which wrote it
         # after one detection clear of the zone, is read so, without being rewritten
         entry["line_out"] = line_exit(ended[2])
+        entry["_beside"] = never_apart(ended[2]) if entry["_counted"] else None  # to its end: what its end says
+        if entry["_beside"]:
+            entry["beside"] = True
         if how == OUTSIDE:
             entry.update(state=LEFT, cause=None)
         elif how == OUTSIDE_SCHEDULE:
@@ -356,6 +450,9 @@ def _entry(episode_id: str, episode: Mapping[str, Any], open_as: tuple[str, str 
     held = (presence or {}).get("present") or {}
     if presence is not None and episode_id in held and open_as != (DEPARTURE_UNKNOWN, RECORD_ENDS):
         entry.update(state=PRESENT, cause=None, dwell_ms=held[episode_id][0], unseen_ms=held[episode_id][1])
+        if isinstance(presence.get("beside"), Mapping):  # the running rule says whether they are still not apart
+            other = presence["beside"].get(episode_id)
+            entry["_beside"] = reference(other) if isinstance(other, str) and entry["_counted"] else None
         if entry["_end_ns"] is not None:
             # the rule holds it: it was last measured in the zone at its latest detection there (the rule keeps a
             # presence for the gap tolerance after that), and a presence that began later may be its continuation
@@ -366,6 +463,10 @@ def _entry(episode_id: str, episode: Mapping[str, Any], open_as: tuple[str, str 
                 entry["_end_ns"] = float("inf")  # not stated: nothing later is taken for its continuation
     else:
         entry.update(state=open_as[0], cause=open_as[1])
+    if not entry["_counted"]:
+        entry["_beside"] = None
+    if entry["_beside"]:
+        entry["beside"] = True
     return entry
 
 

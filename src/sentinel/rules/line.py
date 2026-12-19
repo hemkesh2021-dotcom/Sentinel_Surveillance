@@ -16,7 +16,9 @@ measured:
   one before it: the path crosses where it leaves the line.
 - **Without a break.** Every processed frame in between had a confirmed, real detection of this track: no frame
   without it (a lost or predicted track), no tentative detection, no two detections further apart than the zone's gap
-  tolerance, no jump (two consecutive boxes overlapping less than the identity rule's ``min_step_iou``), and no other
+  tolerance, no jump (two consecutive boxes overlapping less than the identity rule's ``min_step_iou``, unless the
+  box lies where the track's own measured motion carries it: beta.2 fix14, ``geometry.carried``), no detection whose
+  box was shorter so that the person's side of the line is not measured (``SHORTER``, as the zone's rule finds it), and no other
   confirmed person's box overlapping it by the identity rule's ``overlap_iou`` or more (whose box is whose is then
   not certain), on the detection the crossing starts from as on every one after it. The values are
   ``identity.continuity.ContinuityPolicy``'s own; nothing is joined by nearness, track number or time, and no name
@@ -49,14 +51,18 @@ from dataclasses import dataclass
 
 from ..contracts import NormalizedBox, TrackKey
 from ..identity.continuity import ContinuityPolicy, iou
-from .geometry import Point
+from .geometry import Move, Point, carried, centre
 
 SIDE_IN, SIDE_OUT = "in", "out"
 CROSSED_IN, CROSSED_OUT, UNCONFIRMED = "crossed_in", "crossed_out", "unconfirmed"
 # Why a change of side is not a confirmed crossing: the evidence of one continuously measured track lapsed (BREAKS),
 # or its path did not meet the finite segment (ENDPOINT).
 GAP, UNMEASURED, TENTATIVE, JUMP, OVERLAP = "gap", "unmeasured", "tentative", "jump", "overlap"
-BREAKS = (GAP, UNMEASURED, TENTATIVE, JUMP, OVERLAP)
+# beta.2 fix14: on some detection the track's box was shorter than its latest box in the zone, so that with that box's
+# proportions it would have tested a point on another side of the line (the legs hidden): the zone's rule says so
+# (``rules.zones``), and where the person stood on that detection is not taken
+SHORTER = "shorter"
+BREAKS = (GAP, UNMEASURED, TENTATIVE, JUMP, OVERLAP, SHORTER)
 ENDPOINT = "endpoint"
 _ON_THE_END = 1e-9  # a crossing point this close to an end of the segment is on it (arithmetic, not a tolerance of place)
 LABEL_OFFSET = 0.05  # how far from the line's middle the page writes "inside" and "outside" (label_points)
@@ -130,6 +136,7 @@ class _Followed:
     half: int = 0  # which side of the line itself its latest detection off the line lay on (1 inside, -1 outside)
     met: bool = False  # since it was armed: its path's latest crossing of the line went through the finite segment
     broken: str | None = None  # since it was armed, why the evidence of one measured track lapsed
+    move: Move | None = None  # beta.2 fix14: what its box's centre did over the step that led to this detection
 
 
 class LineWatch:
@@ -166,6 +173,14 @@ class LineWatch:
         if state is not None:
             state.broken = state.broken or TENTATIVE
 
+    def unsure(self, key: TrackKey, why: str) -> None:
+        """A confirmed detection of this track whose tested point is not taken (beta.2 fix14; ``why``: one of BREAKS,
+        as the zone's rule found it): the track is armed on no new side by it, and what it does next starts from a
+        lapse of the evidence, as after a tentative detection."""
+        state = self._tracks.get(key)
+        if state is not None:
+            state.broken = state.broken or why
+
     def observe(self, key: TrackKey, point: Point, box: NormalizedBox, at_ns: int,
                 others: Sequence[NormalizedBox] = ()) -> LineEvent | None:
         """A confirmed, real detection of ``key``: ``point`` is the point the zone's rule tests, ``box`` its box,
@@ -182,7 +197,10 @@ class LineWatch:
         broken = state.broken
         if at_ns - state.ns > self._gap_ns:
             broken = broken or GAP
-        elif iou(state.box, box) < self._policy.min_step_iou:
+        elif (iou(state.box, box) < self._policy.min_step_iou
+              and not carried(state.box, state.move, box, at_ns - state.ns, self._policy.min_step_iou)):
+            # beta.2 fix14: unless the box lies where the track's own measured motion carries it (the zone rule's
+            # test, ``geometry.carried``: the overlap of consecutive boxes of a walking person falls with the frame rate)
             broken = broken or JUMP
         broken = broken or overlapped
         half = (distance > 0) - (distance < 0) or state.half  # exactly on the line: where it was before
@@ -200,7 +218,9 @@ class LineWatch:
             side, met, broken = beyond, False, overlapped  # armed on the side it reached
         elif beyond is not None:
             met, broken = False, overlapped  # beyond the band on the side it was armed on: armed afresh, from here
-        self._tracks[key] = _Followed(side, point, box, at_ns, half, met, broken)
+        (x0, y0), (x1, y1) = centre(state.box), centre(box)
+        move = (x1 - x0, y1 - y0, at_ns - state.ns) if at_ns > state.ns else None
+        self._tracks[key] = _Followed(side, point, box, at_ns, half, met, broken, move)
         if event is not None:
             self.counts[event.kind if event.kind != UNCONFIRMED else f"{UNCONFIRMED}_{event.why}"] += 1
         return event

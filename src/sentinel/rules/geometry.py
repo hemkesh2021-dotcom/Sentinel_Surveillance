@@ -87,6 +87,42 @@ def edge_distance(polygon: Sequence[Point], point: Point) -> float:
     return nearest
 
 
+Move = tuple[float, float, int]  # a box centre's displacement over one step (x, y: fractions of the picture) and its time (ns)
+
+
+def centre(box: NormalizedBox) -> Point:
+    return (box.x1 + box.x2) / 2, (box.y1 + box.y2) / 2
+
+
+def carried(before: NormalizedBox, move: Move | None, box: NormalizedBox, elapsed_ns: int, least_iou: float) -> bool:
+    """Whether ``box`` lies where the track's own measured motion carries ``before`` (beta.2 fix14).
+
+    Two consecutive boxes of a person who walks overlap less the further apart their frames are, so an overlap bound
+    between consecutive boxes alone reads a walk as a jump at a low frame rate and as a walk at a high one. ``move``
+    is what the track's centre did over the step that led to ``before`` (None: not measured). ``before`` is moved
+    along that motion, scaled to the time elapsed since, by any share from nothing to the whole (a person may slow
+    down or stop, never go further than their measured motion; the time is counted at most twice the measured
+    step's, so one missed detection is carried and a long gap is not), to where it overlaps ``box`` most; True when
+    that overlap (intersection over union) is at least ``least_iou``. A box that lies beside the path, a move from
+    standing, and a move against or beyond the measured motion are not carried: those stay what the overlap of the
+    two boxes themselves says. Geometry only; nothing here says whose box it is."""
+    if move is None or move[2] <= 0 or elapsed_ns <= 0:
+        return False
+    scale = min(elapsed_ns / move[2], 2.0)
+    px, py = move[0] * scale, move[1] * scale
+    length = px * px + py * py
+    if length <= 0.0:
+        return False
+    (bx, by), (cx, cy) = centre(before), centre(box)
+    share = min(1.0, max(0.0, ((cx - bx) * px + (cy - by) * py) / length))
+    dx, dy = px * share, py * share
+    width = min(before.x2 + dx, box.x2) - max(before.x1 + dx, box.x1)
+    height = min(before.y2 + dy, box.y2) - max(before.y1 + dy, box.y1)
+    inter = width * height if width > 0 and height > 0 else 0.0
+    union = (before.x2 - before.x1) * (before.y2 - before.y1) + (box.x2 - box.x1) * (box.y2 - box.y1) - inter
+    return union > 0 and inter / union >= least_iou
+
+
 def _signed_area(points: Sequence[Point]) -> float:
     n = len(points)
     return sum(points[i][0] * points[(i + 1) % n][1] - points[(i + 1) % n][0] * points[i][1] for i in range(n)) / 2

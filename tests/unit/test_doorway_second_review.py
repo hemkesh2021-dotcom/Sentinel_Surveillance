@@ -49,10 +49,14 @@ def test_one_detection_with_hidden_legs_is_one_visit_at_least_with_or_without_a_
         case = run.entries()
         assert (case["presences"], case["visits"]) == (2, {"at_least": 1, "undecided": 1}), case["visits"]
         assert (case["seen_entering"], case["seen_leaving"]) == (0, 0)
-        assert reasons(run)[1] == "presence in zone 'door' ended: measured outside the zone, then not detected"
+        # beta.2 fix14: the one detection outside the zone is the same box with its lower half missing, and the end
+        # says so (before: "measured outside the zone, then not detected"); the counts are as they were
+        assert reasons(run)[1] == ("presence in zone 'door' ended: measured outside the zone only while its box was "
+                                   "shorter, as with the legs hidden")
         assert len(run.cases) == 1 and run.alerts == 1  # the alert and the case as before
-    # the crossing is still counted as a crossing of the line, and only as that
-    assert lined.lines == {"door": {"crossed_in": 0, "crossed_out": 1}}
+    # beta.2 fix14: no crossing either. The foot point of a box with its lower half missing is on the line's other
+    # side without the person having moved (fix13 counted one outward crossing here, "and only as that")
+    assert lined.lines == {"door": {"crossed_in": 0, "crossed_out": 0}}
     assert lined.entries()["line_out"] == 0
     # the same stored observations, phase by phase (each run has run IDs of its own, so the IDs themselves differ)
     assert [row["phase"] for row in plain.evidence] == [row["phase"] for row in lined.evidence] == [
@@ -83,7 +87,7 @@ def test_an_entry_across_the_line_needs_the_polygons_own_measured_entry_and_the_
     long_walk = walk(Scene("long"), 1, [(0, 0.8, 0.3), (1500, 0.8, 0.3), (2300, 0.8, 0.9), (5000, 0.8, 0.9)])
     run = run_scene(long_walk, tmp_path / "long", end_ms=5000, zones=[door(line=LINE_ON_THE_TOP_EDGE)])
     assert run.lines["door"]["crossed_in"] == 1
-    assert "began: crossed the line inward in view; edge margin 0.01" in reasons(run)[0]
+    assert "began: crossed the line inward in view; edge margin 0.01; step 2; rule 4" in reasons(run)[0]
     assert (run.entries()["seen_entering"], run.entries()["line_in"]) == (1, 1)
     short_walk = walk(Scene("short"), 1, [(0, 0.8, 0.5), (300, 0.8, 0.7), (5000, 0.8, 0.7)])
     run = run_scene(short_walk, tmp_path / "short", end_ms=5000, zones=[door(line=LINE_ON_THE_TOP_EDGE)])
@@ -252,7 +256,8 @@ def test_a_person_standing_on_the_edge_a_few_pixels_outside_is_one_visit_at_leas
         reasons(run))
     if row >= 437:  # clear of the margin for long enough, but never beyond twice it
         assert NO_STEP_END in reasons(run)[1], reasons(run)
-        assert reasons(run)[2].endswith("before, but never beyond twice that margin (entry not confirmed); edge margin 0.01")
+        assert reasons(run)[2].endswith("before, but never beyond twice that margin (entry not confirmed); "
+                                        "edge margin 0.01; step 2; rule 4")
 
 
 # The proposal challenged (fix13/repro/b3_challenge.py is the wider, private form). The steps below are scripted as

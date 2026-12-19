@@ -338,13 +338,16 @@ ZONE_DECISIONS = vocab(  # rules.zones.DECISIONS: what a zone rule did with a tr
 ENTRY_STATES = vocab("left", "present", "no_end_yet", "schedule_ended", "departure_unknown")
 ENTRY_CAUSES = vocab("video_lost", "reconnected", "track_lost", "not_detected", "track_unconfirmed", "record_ends",
                      "end_not_recorded", "end_unreadable", "left_unconfirmed", "left_briefly", "edge_only",
-                     "left_broken", "no_step")
+                     "left_broken", "no_step", "short_box")  # short_box: beta.2 fix14 (a box that only got shorter)
 # why a track was not followed from one detection to the next (rules.zones.LAPSES; the review of 17 December 2026)
 ENTRY_LAPSES = vocab("gap", "jump", "overlap", "tentative")
 # Beta.2 doorway batch: how a presence began (rules.zones.BEGINS) and, when the video had only just begun to be
 # watched, which beginning (rules.zones.COVERAGE_*): fixed labels and numbers, never a reason text
 ENTRY_BEGINS = vocab("seen_entering", "briefly_outside", "near_edge", "not_followed", "first_seen_inside",
-                     "after_gap", "schedule_began", "line_in", "no_step_outside")
+                     "after_gap", "schedule_began", "line_in", "no_step_outside",
+                     "short_box_outside", "at_left_place")  # the last two: beta.2 fix14
+# Beta.2 fix14: which rule a presence's record was decided under (incidents.entries.POLICIES), and its stated version
+ENTRY_POLICIES = vocab("current", "one_margin", "other_rule")
 ENTRY_COVERAGE = vocab("startup", "reconnect", "resumed")
 ZONE_RULES = vocab("restricted", "dwell")  # rules.zones.ZONE_KINDS
 CASE_ENTRIES = {  # incidents.entries.case_entries: counts, times and fixed labels; never a reason text or a track
@@ -354,11 +357,11 @@ CASE_ENTRIES = {  # incidents.entries.case_entries: counts, times and fixed labe
     "shown[].cause": maybe(ENTRY_CAUSES),
     "shown[].began": maybe(ENTRY_BEGINS), "shown[].began_ms": COUNT, "shown[].coverage": maybe(ENTRY_COVERAGE),
     "shown[].line_out": BOOL, "shown[].began_lapse": ENTRY_LAPSES, "shown[].lapse": ENTRY_LAPSES,
-    "shown[].margin": BOOL,
+    "shown[].margin": BOOL, "shown[].policy": ENTRY_POLICIES, "shown[].rule": INT, "shown[].beside": BOOL,
     # presences are not visits: what was observed (presences, crossings of the line), the minimum the record
     # supports and how many presences it leaves undecided, and how many were seen entering and leaving
     "presences": INT, "visits.at_least": INT, "visits.undecided": COUNT, "seen_entering": INT, "seen_leaving": INT,
-    "line_in": INT, "line_out": INT, "earlier_rule": INT,
+    "line_in": INT, "line_out": INT, "earlier_rule": INT, "one_margin": INT, "beside": INT,
     "began_unrecorded": INT, "coverage_interrupted": INT,
     "review": NULL, "review.question": vocab("departure_unknown"), "review.entries": INT,
     "review.cause": ENTRY_CAUSES, "review.lapse": ENTRY_LAPSES, "review.last_in_zone_utc": maybe(ISO)}
