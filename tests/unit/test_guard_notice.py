@@ -1,6 +1,10 @@
 """The memory guard's supervised-trial swap rule on the dashboard (beta.2 fix13): the runtime reads the guard's notice
 file and the status page shows the rule and its warning. Under the strict rule nothing is read and the page is as it
-was. Synthetic files only."""
+was. Synthetic files only.
+
+Beta.2 fix14 (the independent review of 19 December 2026, finding 3): a notice is what the guard said when it last
+renewed it. One that is not renewed (the guard could not replace it, has died, or it is another run's or another
+boot's file) is said to be so, and never read as "no page has been let pass"."""
 
 from __future__ import annotations
 
@@ -23,8 +27,25 @@ RUNNERS = Path(__file__).resolve().parents[2] / "benchmarks/runner"
 GIB = 1 << 30
 HEALTHY = {"pressure_below_bytes": 4_800_000_000 - GIB, "mem_free_at_least_bytes": 2 * GIB,
            "mem_available_at_least_bytes": 3 * GIB}
-WATCHING = {"schema": "sentinel-guard-swap-notice/1", "policy": "one_page_in_supervised_core_trial", "pages_allowed": 1,
-            "state": "watching", "healthy": HEALTHY, "warning": None}
+BOOT = "0f0e0d0c-0b0a-4908-8706-050403020100"
+RENEWED = {"boot_id": BOOT, "mono_s": 1000.0, "utc": "2026-12-18T02:00:00Z", "seq": 3}  # the guard's latest renewal
+WATCHING = {"schema": "sentinel-guard-swap-notice/2", "policy": "one_page_in_supervised_core_trial", "pages_allowed": 1,
+            "state": "watching", "healthy": HEALTHY, "warning": None, "renewed": RENEWED}
+
+
+def reader(path: Path, *, at: float = 1001.0, boot: str | None = BOOT) -> guard_notice.GuardNotice:
+    """The runtime's reader ``at`` on the monotonic clock of the boot ``boot`` (1 s after the renewal: current)."""
+    return guard_notice.GuardNotice(path, mono=lambda: at, boot=lambda: boot)
+
+
+def shown(document: dict, **when) -> dict:
+    """What the page is given for ``document`` as the file's content."""
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "swap-notice.json"
+        path.write_text(json.dumps(document))
+        return reader(path, **when).view()
 WARNING = {"after_launch_s": 165.2, "utc": "2026-12-18T02:00:05Z", "pswpin_baseline": 5204, "pswpin": 5205,
            "pswpout_unchanged": True, "mem_free_bytes": 4_400_000_000, "mem_available_bytes": 5_270_000_000,
            "pressure_bytes": 2_720_009_856}
@@ -43,9 +64,11 @@ def test_the_notice_is_the_one_the_guard_writes(monkeypatch, tmp_path) -> None:
     trial = guard.OnePageInTrial({**quiet, "t_mono": 1.0}, notify=said.append)
     assert trial.observe({**quiet, "t_mono": 1.2}) is None
     assert trial.observe({**quiet, "t_mono": 1.4, "pswpin": 5205}) is None and len(said) == 1
-    guard.write_swap_notice(tmp_path, WATCHING)
-    notice = guard_notice.GuardNotice(tmp_path / guard.SWAP_NOTICE)
-    assert notice.view() == {key: WATCHING[key] for key in ("policy", "pages_allowed", "state", "healthy", "warning")}
+    assert guard.write_swap_notice(tmp_path, WATCHING) is None
+    assert guard_notice.RENEW_S == guard.NOTICE_RENEW_S and guard_notice.BOOT_ID == guard.BOOT_ID
+    notice = reader(tmp_path / guard.SWAP_NOTICE)
+    assert notice.view() == {**{key: WATCHING[key] for key in ("policy", "pages_allowed", "state", "healthy", "warning",
+                                                               "renewed")}, "age_s": 1.0, "current": True}
 
 
 def test_only_a_whole_well_formed_notice_is_shown() -> None:
@@ -58,7 +81,14 @@ def test_only_a_whole_well_formed_notice_is_shown() -> None:
         "utc": "2026-12-18T02:00:05Z", "after_launch_s": 165.2, "pswpin_baseline": 5204, "pswpin": 5205,
         "mem_free_bytes": 4_400_000_000, "mem_available_bytes": 5_270_000_000, "pressure_bytes": 2_720_009_856}
     for broken in (
-            {**WATCHING, "schema": "sentinel-guard-swap-notice/2"}, {**WATCHING, "policy": "strict"},
+            {**WATCHING, "schema": "sentinel-guard-swap-notice/1"}, {**WATCHING, "policy": "strict"},
+            # beta.2 fix14: a notice that does not say when it was renewed says nothing of now
+            {key: value for key, value in WATCHING.items() if key != "renewed"},
+            {**WATCHING, "renewed": None}, {**WATCHING, "renewed": {**RENEWED, "boot_id": ""}},
+            {**WATCHING, "renewed": {**RENEWED, "boot_id": 7}}, {**WATCHING, "renewed": {**RENEWED, "mono_s": -1}},
+            {**WATCHING, "renewed": {**RENEWED, "mono_s": True}}, {**WATCHING, "renewed": {**RENEWED, "mono_s": "1000"}},
+            {**WATCHING, "renewed": {**RENEWED, "seq": 1.5}}, {**WATCHING, "renewed": {**RENEWED, "utc": "<b>now</b>"}},
+            {**WATCHING, "renewed": {key: value for key, value in RENEWED.items() if key != "seq"}},
             {**WATCHING, "pages_allowed": 2}, {**WATCHING, "pages_allowed": True}, {**WATCHING, "state": "stopped"},
             {**WATCHING, "healthy": {**HEALTHY, "mem_free_at_least_bytes": "2 GiB"}},
             {**WATCHING, "healthy": {key: HEALTHY[key] for key in list(HEALTHY)[:2]}},
@@ -82,7 +112,7 @@ def test_only_a_whole_well_formed_notice_is_shown() -> None:
 def test_the_file_is_read_only_when_it_changed_and_a_missing_or_broken_one_is_said_to_be_unreadable(tmp_path,
                                                                                                     monkeypatch) -> None:
     path = tmp_path / "swap-notice.json"
-    notice = guard_notice.GuardNotice(path)
+    notice = reader(path)
     assert notice.view() == {"state": "unreadable"}  # not there yet: never "nothing happened"
     path.write_text(json.dumps(WATCHING))
     assert notice.view()["state"] == "watching"
@@ -106,11 +136,11 @@ def test_the_file_is_read_only_when_it_changed_and_a_missing_or_broken_one_is_sa
 
 
 def test_the_page_says_which_rule_the_run_is_under_and_shows_the_warning_with_its_figures() -> None:
-    (level, text), = guard_notice.page_notes(guard_notice.parse(json.dumps(WATCHING).encode()))
+    (level, text), = guard_notice.page_notes(shown(WATCHING))
     assert level == "note" and "SUPERVISED TRIAL swap rule" in text and "not validated" in text
     assert "memory in use below 3.73 GB, MemFree at least 2.15 GB, MemAvailable at least 3.22 GB" in text
-    assert "No page has been let pass in this run." in text
-    (level, text), = guard_notice.page_notes(guard_notice.parse(json.dumps(WARNED).encode()))
+    assert "No page had been let pass when the guard last renewed this notice (it renews it every 2 s" in text
+    (level, text), = guard_notice.page_notes(shown(WARNED))
     assert level == "warn" and text.startswith("Memory guard WARNING (supervised trial swap rule): one page was swapped "
                                                "in at 02:00:05 UTC, 165.2 s after the launch")
     assert "swap-in count 5204 to 5205; nothing swapped out; MemAvailable 5.27 GB, MemFree 4.40 GB" in text
@@ -127,7 +157,7 @@ def test_the_status_page_shows_it_in_system_health_only_for_a_run_under_the_tria
     path.write_text(json.dumps(WATCHING))
     strict = StatusServer(0, lambda: SNAPSHOT, db_path, now=lambda: T0 + timedelta(seconds=1))
     trial = StatusServer(0, lambda: SNAPSHOT, db_path, now=lambda: T0 + timedelta(seconds=1),
-                         guard_notice=guard_notice.GuardNotice(path).view)
+                         guard_notice=reader(path).view)
     try:
         # the strict rule: nothing is read and no page or document says anything of the guard
         assert "guard_notice" not in strict.status(for_page=True) and "guard_notice" not in strict.status()
@@ -162,3 +192,71 @@ def test_the_run_command_takes_the_notice_only_with_the_status_page(tmp_path, ca
                  str(tmp_path / "swap-notice.json"), "--status-port", "0"]) == 1
     assert capsys.readouterr().err.strip() == "run: --guard-notice needs the status page (--status-port other than 0)"
     assert not (tmp_path / "db").exists()
+
+
+# ---------------------------------------------------------------- beta.2 fix14: a notice is what the guard said then
+
+
+@pytest.mark.parametrize("document", [WATCHING, WARNED])
+def test_a_notice_that_is_no_longer_renewed_never_says_that_no_page_has_been_let_pass(document) -> None:
+    """The review's finding 3: the first notice says nothing has been let pass; when the guard then lets a page pass
+    and cannot replace the file, that notice stayed, saying so. A notice now carries the moment of its latest renewal
+    on the system's monotonic clock, and one not renewed for ``STALE_AFTER_S`` is said to be so."""
+    for at, current in ((1001.0, True), (1000.0 + guard_notice.STALE_AFTER_S, True),
+                        (1000.1 + guard_notice.STALE_AFTER_S, False), (4600.0, False)):
+        view = shown(document, at=at)
+        assert view["current"] is current and view["age_s"] == round(at - 1000.0, 1)
+        notes = guard_notice.page_notes(view)
+        text = " ".join(sentence for _, sentence in notes)
+        if current:
+            assert "has not been renewed" not in text
+            continue
+        assert all(level == "warn" for level, _ in notes)
+        assert f"the guard's notice has not been renewed for {view['age_s']:g} s (since 02:00:00 UTC)" in text
+        assert "Whether a page has been let pass since is NOT KNOWN here" in text
+        assert "No page ha" not in text  # neither "has been" nor "had been": nothing of the kind
+        if document is WARNED:  # the warning that was read happened, and stays shown
+            assert "Memory guard WARNING (supervised trial swap rule): one page was swapped in at 02:00:05 UTC" in text
+
+
+def test_a_notice_of_another_boot_of_the_future_or_of_an_unknown_boot_is_not_current() -> None:
+    """Another run's file left in place, a clock that is not this boot's, and a reader that cannot name its own boot:
+    none is taken for what the guard says now."""
+    for when in ({"boot": "ffffffff-0000-4000-8000-000000000000"}, {"boot": None}, {"at": 900.0}):
+        view = shown(WATCHING, **when)
+        assert view["current"] is False and view["age_s"] is None, when
+        (level, text), = guard_notice.page_notes(view)
+        assert level == "warn" and "has not been renewed by a guard of this start of the device" in text
+        assert "NOT KNOWN here" in text and "No page ha" not in text
+    assert shown(WATCHING, at=999.5)["current"] is True  # within a rounding of the stamp: this clock's
+
+
+def test_a_notice_goes_out_of_date_without_the_file_changing(tmp_path, monkeypatch) -> None:
+    """The file is still read only when it changed; how long ago it was renewed is worked out at every view."""
+    path = tmp_path / "swap-notice.json"
+    path.write_text(json.dumps(WATCHING))
+    clock = [1001.0]
+    notice = guard_notice.GuardNotice(path, mono=lambda: clock[0], boot=lambda: BOOT)
+    assert notice.view()["current"] is True
+    reads = []
+    real = guard_notice.parse
+    monkeypatch.setattr(guard_notice, "parse", lambda raw: reads.append(len(raw)) or real(raw))
+    clock[0] = 1060.0
+    view = notice.view()
+    assert reads == [] and view["current"] is False and view["age_s"] == 60.0
+    path.write_text(json.dumps({**WATCHING, "renewed": {**RENEWED, "mono_s": 1059.0, "seq": 30}}))
+    assert notice.view()["current"] is True and len(reads) == 1  # renewed again: current again
+
+
+def test_the_status_page_says_not_renewed_in_system_health(tmp_path) -> None:
+    db_path = store_with_every_delivery_state(tmp_path)
+    path = tmp_path / "swap-notice.json"
+    path.write_text(json.dumps(WATCHING))
+    trial = StatusServer(0, lambda: SNAPSHOT, db_path, now=lambda: T0 + timedelta(seconds=1),
+                         guard_notice=reader(path, at=1100.0).view)
+    try:
+        health = status_regions(trial.status(for_page=True))["health"]
+        assert "<div class='alertbox k-warn guard-notice'>" in health and "has not been renewed for 100 s" in health
+        assert "No page ha" not in health and "<p class='note guard-notice'>" not in health
+    finally:
+        trial._httpd.server_close()

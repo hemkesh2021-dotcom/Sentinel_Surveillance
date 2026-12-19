@@ -400,8 +400,10 @@ say_provisional() {
     fi
   fi
   if [ "$RISES_N" != 0 ] || [ "$FALLS_N" != 0 ]; then
-    few=$(( RISES_N > FALLS_N ? RISES_N : FALLS_N ))
-    [ "$few" -ge "$FEW_LAUNCHES" ] || echo "Few launches are on record ($few): how much these figures vary from launch to launch is not known, so none of them is a bound."
+    # (beta.2 fix14) each figure by the count of launches that recorded THAT figure: before, the larger of the two
+    # counts decided for both, so one MemFree record beside three of memory in use carried no caveat
+    [ "$RISES_N" = 0 ] || [ "$RISES_N" -ge "$FEW_LAUNCHES" ] || echo "Few launches are on record for memory in use ($RISES_N): how much its rise varies from launch to launch is not known, so that figure is no bound."
+    [ "$FALLS_N" = 0 ] || [ "$FALLS_N" -ge "$FEW_LAUNCHES" ] || echo "Few launches are on record for MemFree ($FALLS_N): how much its fall varies from launch to launch is not known, so that figure is no bound."
     echo "Those are forecasts from earlier launches, not the guard's reading: the guard decides on its own reading after START."
   fi
   READY_IN_USE="${IN_USE:-}"; READY_FREE="${FREE:-}"
@@ -844,7 +846,10 @@ fi
 echo "guard_swap_rule=$SWAP_RULE" >> "$OBS/launch.txt"
 SWAP_ARGS=(); NOTICE_ARGS=()
 if [ "$SWAP_RULE" != strict ]; then  # the guard is told the rule by name, and the runtime where the guard's notice is
-  SWAP_ARGS=(--swap-policy "$SWAP_RULE"); NOTICE_ARGS=(--guard-notice "$OBS/guard/swap-notice.json")
+  # (beta.2 fix14) and where the operator reads: this launcher's own stderr, by its place in /proc. The guard's
+  # output goes to guard-console.log, so a warning written there reached nobody until the closing lines; the guard
+  # writes its one warning line here at once, and takes the trial rule only if it can (else the strict rule).
+  SWAP_ARGS=(--swap-policy "$SWAP_RULE" --operator-notice "/proc/$$/fd/2"); NOTICE_ARGS=(--guard-notice "$OBS/guard/swap-notice.json")
 fi
 if [ -n "$DEVICE_RECORD" ]; then
   # The run reads its own copy of the record, kept with its records: exactly the bytes that were checked above.
@@ -867,6 +872,7 @@ env -u SENTINEL_RTSP_URL -u SENTINEL_IDENTITY_PASSPHRASE /usr/bin/env python3 -I
 echo "Starting: the models load first (1-2 minutes), then the camera opens. The dashboard shows 'starting' until then."
 echo "To stop early: Ctrl-C ONCE here. Nothing more appears until OBS_exit (up to about 2 minutes); press no other key."
 echo "Start nothing else on this device until OBS_exit: extra memory use can trigger the guard's stop."
+[ "$SWAP_RULE" = strict ] || echo "Supervised trial swap rule: if the memory guard lets a page pass, it writes a SWAP WARNING on this terminal at once, and the dashboard's System health shows it. Keep the dashboard open."
 echo "Feature controls key, once the run is ready (it is deleted at the stop); from another SSH shell: cat $OBS/db/control-key"
 # --earlier-runs: the dashboard also lists the incidents of this installation's earlier runs (each folder of
 # $OBS_ROOT), read only, and every incident's page names the run that recorded it (beta.2 phase 2)
@@ -885,11 +891,12 @@ import json, sys
 try:
     r = json.load(open(sys.argv[1]))
 except (OSError, ValueError):
+    r = None
+if not isinstance(r, dict):  # (beta.2 fix14) no record, half a record, or not a record: said as that, nothing made up
     print("status=no_result_written camera_opened=unknown clean=no"); sys.exit()
-child = r.get("child") or {}
-ready = r.get("readiness") or {}
-guard = r.get("guard") or {}
-status = r.get("status") or ""
+part = lambda name: r.get(name) if isinstance(r.get(name), dict) else {}
+child, ready, guard = part("child"), part("readiness"), part("guard")
+status = r.get("status") if isinstance(r.get("status"), str) else ""
 no_start = ready.get("reason") == "no_starting_line"
 during_loading = status == "operator_interrupt" and no_start and child.get("returncode") in (130, -2)
 clean = r.get("cleanup_clear") is True and (during_loading or (
@@ -898,9 +905,17 @@ opened = "no" if status.startswith("refused:") or no_start else "yes"
 policy = r.get("swap_policy") if isinstance(r.get("swap_policy"), dict) else None
 swap = "" if policy is None else (f"swap_rule={policy.get('selected')} "
                                   f"swap_warnings={len(policy.get('warnings') or [])} ")
+# (beta.2 fix14) memory_stop names the guard's condition only when the guard's own stop ended the run (the stop was
+# requested by the guard). A condition the guard first read after another stop had been asked for, or when the
+# runtime had ended by itself, stopped nothing: it is named apart, and only when there is one.
+stop = part("stop")
+label = guard["trigger"].get("stop") if isinstance(guard.get("trigger"), dict) else None
+label = label if isinstance(label, str) and label.replace("_", "").isalnum() else None
+by_guard = stop.get("requested_by") == "guard_stop"
+apart = "" if not label or by_guard else f"guard_condition_not_the_stop={label} "
 print(f"status={status} returncode={child.get('returncode')} ready={ready.get('met')} ready_reason={ready.get('reason')} "
-      f"run_error={r.get('run_error_label')} memory_stop={(guard.get('trigger') or {}).get('stop')} "
-      f"peak_pressure_bytes={guard.get('peak_pressure_bytes')} {swap}cleanup_clear={r.get('cleanup_clear')} camera_opened={opened} "
+      f"run_error={r.get('run_error_label')} memory_stop={label if by_guard else None} "
+      f"peak_pressure_bytes={guard.get('peak_pressure_bytes')} {swap}{apart}cleanup_clear={r.get('cleanup_clear')} camera_opened={opened} "
       f"clean={'yes' if clean else 'no'}")
 PY
 )"
@@ -932,7 +947,13 @@ WHY_NOT = {
     "mem_free_not_healthy": "MemFree had not stayed within the healthy range in this run",
     "mem_available_not_healthy": "MemAvailable had not stayed within the healthy range in this run",
     "memory_not_read": "memory had not been read",
+    "warning_not_delivered": ("the warning of the page that had been let pass could be written neither to this "
+                              "terminal nor to the dashboard's notice, so the allowance was taken back"),
 }
+WHO = {"operator_interrupt": "you (Ctrl-C or stop.sh)", "duration_elapsed": "the 60-minute limit",
+       "ready_timeout": "the guard, because the run did not become ready in time",
+       "readiness_refused": "the guard, because the run did not become ready"}
+number = lambda value: isinstance(value, (int, float)) and not isinstance(value, bool)
 
 def memory(sample):
     if not isinstance(sample, dict) or not all(whole(sample.get(key)) for key in ("MemFree", "MemAvailable", "pressure_bytes")):
@@ -954,10 +975,18 @@ if policy is not None:
             continue
         after = warning.get("after_launch_s")
         when = f"{after:g} s after the launch" if isinstance(after, (int, float)) and not isinstance(after, bool) else "during the run"
-        print(f"SWAP WARNING (supervised trial rule): one page was swapped in {when} (swap-in count "
+        # (beta.2 fix14) a page let pass while the run was already being stopped says so, and so does a warning
+        # that could not be written to this terminal or to the dashboard's notice when it happened
+        late = WHO.get(warning.get("after_stop_request"))
+        late = f", while the run was already being stopped by {late}" if late else ""
+        reached = warning.get("delivered") if isinstance(warning.get("delivered"), dict) else {}
+        missed = [what for key, what in (("operator", "written to this terminal"), ("notice", "put into the dashboard's notice"))
+                  if reached.get(key) is not True]
+        missed = (" When it happened it could not be " + " or ".join(missed) + ".") if reached and missed else ""
+        print(f"SWAP WARNING (supervised trial rule): one page was swapped in {when}{late} (swap-in count "
               f"{counts['baseline']} to {counts['value']}; nothing swapped out).{memory(warning.get('sample'))} "
               "The strict rule would have stopped monitoring there; under the trial rule the run went on. "
-              "The counters are the whole system's: whose page moved is not known.")
+              f"The counters are the whole system's: whose page moved is not known.{missed}")
 trigger = guard.get("trigger") if isinstance(guard.get("trigger"), dict) else None
 if trigger is not None:
     conditions = [item for item in trigger.get("conditions") or [] if isinstance(item, dict)]
@@ -976,16 +1005,39 @@ if trigger is not None:
                 said.append(f"the system's count of pages {what} ({field}) changed to {value}")
         elif isinstance(item.get("condition"), str) and all(32 <= ord(ch) < 127 for ch in item["condition"]):
             said.append(item["condition"][:80] + (f" (read {value})" if whole(value) or isinstance(value, float) else ""))
-    if said:
-        print(f"GUARD STOP: the memory guard stopped monitoring {when}: " + "; ".join(said) + "."
-              + memory(trigger.get("sample")))
-    if (trigger.get("stop") == "swap_counter_change"
-            and not (policy is not None and policy.get("selected") == "one_page_in_supervised_core_trial")):
-        print("That is the guard's strict swap rule, the default: any change of those counters stops the run, whatever "
-              "the memory reading. The counters are the whole system's: whose page moved is not known.")
-    if policy is not None and policy.get("selected") == "one_page_in_supervised_core_trial" and policy.get("not_applied"):
+    # (beta.2 fix14) Who asked for the stop is the guard's own record (stop.requested_by), and whether its condition
+    # came after that request is its own flag (guard.trigger_after_stop_request). "GUARD STOP" is said only for a
+    # stop the guard asked for. Before, a condition first read while the run was shutting down after the operator's
+    # own Ctrl-C was said as "GUARD STOP: the memory guard stopped monitoring ...", with the time of the Ctrl-C.
+    requested_by, read_at = stop.get("requested_by"), guard.get("trigger_after_launch_s")
+    what = "; ".join(said) if said else "a condition this launcher cannot word (it is in guard/result.json)"
+    read = f"{read_at:g} s after the launch" if number(read_at) else "at a time its record does not give"
+    by_guard = requested_by == "guard_stop"
+    trial = policy is not None and policy.get("selected") == "one_page_in_supervised_core_trial"
+    if by_guard:
+        print(f"GUARD STOP: the memory guard stopped monitoring {when}: {what}." + memory(trigger.get("sample")))
+        later = stop.get("interrupt_after_request_s")
+        if number(later):
+            print(f"A stop was also asked for by you (Ctrl-C or stop.sh), {later:g} s after the launch: the guard's "
+                  "stop was the first and is what ended this run.")
+    elif requested_by in WHO and guard.get("trigger_after_stop_request") is True:
+        print(f"GUARD CONDITION DURING SHUTDOWN (not what stopped this run): the stop was asked for by "
+              f"{WHO[requested_by]}, {when}; {read}, while the run was shutting down, the memory guard read: {what}."
+              + memory(trigger.get("sample")) + " The guard stopped nothing for it: the run was already being stopped.")
+    else:
+        print("GUARD CONDITION AT THE END (not what stopped this run): no stop had been asked for by the guard"
+              + (f" (the stop was asked for by {WHO[requested_by]}, {when})" if requested_by in WHO else
+                 ": the runtime ended by itself")
+              + f"; {read} the memory guard read: {what}." + memory(trigger.get("sample")))
+    if trigger.get("stop") == "swap_counter_change" and not trial:
+        print(("That is the guard's strict swap rule, the default: any change of those counters stops the run, whatever "
+               "the memory reading." if by_guard else
+               "Under the guard's strict swap rule, the default, such a change stops a run that is going on.")
+              + " The counters are the whole system's: whose page moved is not known.")
+    if trial and policy.get("not_applied"):
         why = WHY_NOT.get(policy["not_applied"], "a condition of the trial rule was not met")
-        print(f"The trial rule did not let this change pass: {why}. It stopped the run as the strict rule does.")
+        print(f"The trial rule did not let this change pass: {why}."
+              + (" It stopped the run as the strict rule does." if by_guard else ""))
 PY
 )"
 
@@ -1151,7 +1203,14 @@ else
   echo "records: $OBS (the incidents of this run are in db/sentinel.db, and the next core monitoring launch's dashboard lists them under Earlier runs; no pictures; delete the folder when you no longer need it)"
 fi
 { echo "$RESULT"; echo "ended_by=$ENDED_BY"; echo "runtime_after_guard=$RESIDUE"; echo "enrollment=${ENROLL%% *}"; echo "guard_exit=$GX"; } >> "$OBS/launch.txt"
-[ "$SWAP_RULE" = strict ] || echo "guard_swap_warnings=$(grep -c '^SWAP WARNING' <<<"$GUARD_SAID" || true)" >> "$OBS/launch.txt"
+if [ "$SWAP_RULE" != strict ]; then
+  # (beta.2 fix14) the count is the guard's own record's (swap_warnings= in the result line above); when that record
+  # could not be read, or says nothing of a swap rule, the count is not known. Before, a record that could not be
+  # read was written here as guard_swap_warnings=0.
+  SWAP_WARNINGS="$(sed -n 's/.* swap_warnings=\([0-9][0-9]*\) .*/\1/p' <<<"$RESULT" | head -n 1)"
+  echo "guard_swap_warnings=${SWAP_WARNINGS:-unknown}" >> "$OBS/launch.txt"
+  [ -n "$SWAP_WARNINGS" ] || echo "guard_swap_warnings=unknown: this launch asked for the supervised trial swap rule, and the guard's record of the run says nothing readable of it. Whether a page was let pass is NOT KNOWN from it; see $OBS/guard-console.log and $OBS/guard/swap-notice.json."
+fi
 [ -z "$NOT_RECORDED" ] || { NOT_RECORDED_LINE="${NOT_RECORDED%%$'\n'*}"; echo "${NOT_RECORDED_LINE%% *}" >> "$OBS/launch.txt"; }
 [ -z "$QUEUE_SAID" ] || while IFS= read -r QUEUE_LINE; do echo "${QUEUE_LINE%% *}" >> "$OBS/launch.txt"; done <<< "$QUEUE_SAID"
 case "$ENROLL" in changed_by_identity_commands*) ENROLL_SAID="${ENROLL#*(}"; echo "enrollment_commands=${ENROLL_SAID%)}" >> "$OBS/launch.txt" ;; esac

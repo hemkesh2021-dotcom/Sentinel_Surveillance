@@ -1885,12 +1885,19 @@ class Child(real.Child):
         with open(stdout, "wb") as out, open(stderr, "wb") as err:
             self.process = subprocess.Popen(argv, stdout=out, stderr=err, stdin=subprocess.DEVNULL, preexec_fn=own_session)
         self.pid = self.process.pid
+    def signal(self, signum):  # the guard has asked the runtime to stop: said for the test, then as the real one
+        (fixture / "stop.requested").write_text(str(int(signum)))
+        return super().signal(signum)
 class Backend(real.SystemBackend):
     listeners = staticmethod(lambda: [])
     llama_pids = staticmethod(lambda: [])
     def sample(self):
         later = fixture / "meminfo.guard"
-        counts = (fixture / "swap.counters").read_text().split()
+        counters = fixture / "swap.counters"
+        after_stop = fixture / "swap.counters.after-stop"  # (beta.2 fix14) what the counters read once a stop was asked for
+        if after_stop.exists() and (fixture / "stop.requested").exists():
+            counters = after_stop
+        counts = counters.read_text().split()
         return {"t_mono": time.monotonic(), **profile.read_meminfo(later if later.exists() else fixture / "meminfo"),
                 "pswpin": int(counts[0]), "pswpout": int(counts[1])}
     def spawn(self, argv, stdout, stderr):
@@ -1984,10 +1991,23 @@ def test_the_supervised_trial_rule_is_asked_for_by_name_and_one_page_is_a_warnin
     argv = json.loads((launch.tmp / "runtime.json").read_text())["argv"]
     assert argv[argv.index("--guard-notice") + 1] == str(run / "guard" / "swap-notice.json")
     assert wait_until(lambda: "SUPERVISED TRIAL swap rule" in health(launch), 20), health(launch)
-    assert "No page has been let pass in this run." in health(launch)
-    swap_counters(launch, 5205)
+    assert "No page had been let pass when the guard last renewed this notice (it renews it every 2 s" in health(launch)
+    # beta.2 fix14 (the review's finding 4): the operator's terminal is told at once. The guard's own output goes to
+    # guard-console.log; its line for the operator is written to this launcher's terminal, when the rule is taken ...
+    assert guard_args[guard_args.index("--operator-notice") + 1] == f"/proc/{terminal.process.pid}/fd/2"
+    assert "Memory guard: the SUPERVISED TRIAL swap rule is in force for this run" in " ".join(terminal.text().split())
+    assert "SWAP WARNING" not in terminal.text().replace("writes a SWAP WARNING on this terminal", "")
     notice = run / "guard" / "swap-notice.json"
+    first = json.loads(notice.read_text())["renewed"]
+    swap_counters(launch, 5205)
+    # ... and when the page is let pass, while the run goes on (before: nothing here until the closing lines)
+    assert terminal.wait_for(r"SWAP WARNING \(supervised trial rule\): pswpin 5204 -> 5205 at [0-9.]+ s; pswpout "
+                             r"unchanged; MemAvailable 6758400000 B\. The strict rule would have stopped here; the "
+                             r"run goes on\.", 20), terminal.text()
+    assert terminal.process.poll() is None
     assert wait_until(lambda: json.loads(notice.read_text())["state"] == "warned", 20)
+    renewed = json.loads(notice.read_text())["renewed"]
+    assert renewed["seq"] > first["seq"] and renewed["boot_id"] == first["boot_id"]  # renewed, by the same guard
     said = wait_until(lambda: "Memory guard WARNING" in health(launch) and health(launch), 20)
     assert said and "one page was swapped in at" in said and "swap-in count 5204 to 5205; nothing swapped out" in said
     assert "any further change of the swap counters stops this run" in said
@@ -2004,12 +2024,20 @@ def test_the_supervised_trial_rule_is_asked_for_by_name_and_one_page_is_a_warnin
                      r"\(swap-in count 5204 to 5205; nothing swapped out\)\. Memory at that reading: MemAvailable "
                      r"6758400000 B, MemFree 6451200000 B, memory in use 1231601664 B\. The strict rule would have "
                      r"stopped monitoring there; under the trial rule the run went on\.", text), text
-    assert "GUARD STOP" not in text and "OBS_exit=0" in text
+    assert "GUARD STOP" not in text and "GUARD CONDITION" not in text and "OBS_exit=0" in text
+    assert "could not be written to this terminal" not in text and "guard_swap_warnings=unknown" not in text
     lines = (run / "launch.txt").read_text().splitlines()
     assert "guard_swap_rule=one_page_in_supervised_core_trial" in lines and "guard_swap_warnings=1" in lines
     result = json.loads((run / "guard" / "result.json").read_text())
     assert result["swap_policy"]["selected"] == "one_page_in_supervised_core_trial"
     assert len(result["swap_policy"]["warnings"]) == 1 and result["swap_policy"]["not_applied"] is None
+    assert result["swap_policy"]["warnings"][0]["delivered"] == {"notice": True, "operator": True}
+    assert result["swap_policy"]["delivery"]["operator"] == {"stream": "given", "lines": 2, "failed": 0,
+                                                             "last_error": None}
+    assert result["guard"]["largest_gap_s"] < 0.5  # the renewals and the lines are written off the sampling loop
+    # the guard's own console keeps the line too, and nothing of the runtime's output went to the terminal
+    assert "SWAP WARNING (supervised trial rule): pswpin 5204 -> 5205" in (run / "guard-console.log").read_text()
+    assert '"run": "starting"' not in terminal.text()
     assert result["baseline"]["pswpin"] == 5204  # never moved
     assert SUB_URL not in text and launch.secrets_in_files() == []
 
@@ -2094,8 +2122,11 @@ def test_ready_forecasts_memfree_from_its_own_earlier_movement_and_the_guards_re
     assert ("WARNING (forecast from earlier launches): MemFree fell by up to 41000000 B then, and it has 10000640 B to "
             "spare now: if it falls as much again, the guard would refuse this launch after START. Nothing is opened "
             "if it does, and nothing is retried for you.") in ready
-    assert ("Few launches are on record (1): how much these figures vary from launch to launch is not known, so none "
-            "of them is a bound.") in ready
+    # beta.2 fix14: said for each figure, by the count of launches that recorded that figure
+    assert ("Few launches are on record for memory in use (1): how much its rise varies from launch to launch is not "
+            "known, so that figure is no bound.") in ready
+    assert ("Few launches are on record for MemFree (1): how much its fall varies from launch to launch is not known, "
+            "so that figure is no bound.") in ready
     assert ("Those are forecasts from earlier launches, not the guard's reading: the guard decides on its own reading "
             "after START.") in ready
     terminal.type(SUB_URL)
@@ -2189,3 +2220,215 @@ def test_the_helper_follows_each_start_figure_with_its_own_readings(blank: Blank
         f"launch_move=MemAvailable|{7_990_001_664 - 1_966_542_848}|{7_990_001_664 - 2_000_556_032}|34013184|refused",
         "launch_moves=MemAvailable|1"]
     assert "launch_moves=in_use|4" in lines
+
+
+# ---------------------------------------------------------------- beta.2 fix14: the review of 19 December 2026
+# Findings 2, 3, 4 and 7 through the launcher. The closing's words for every order of the guard's condition and the
+# operator's stop are tested on the guard's own records in test_launcher_closing.py; here the launcher runs.
+
+
+def test_a_page_swapped_in_during_the_shutdown_after_ctrl_c_is_a_condition_and_not_the_guards_stop(blank: Blank) -> None:
+    """The review's finding 2, with the real guard under the default strict rule: the operator presses Ctrl-C, and
+    while the run shuts down the system's swap-in count goes up by one. The operator stopped the run; the closing
+    says so, and says the guard's condition as a condition met during the shutdown. Before: "ended_by=you" and then
+    "GUARD STOP: the memory guard stopped monitoring ... after the launch", with the Ctrl-C's time."""
+    launch = blank
+    record = launch.core_ready()
+    real_guard(launch)
+    (launch.tmp / "swap.counters.after-stop").write_text("5205 48013\n")
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    run = started(launch, terminal)
+    terminal.interrupt()
+    assert terminal.finish(90) == 0, terminal.text()
+    text = " ".join(terminal.text().split())
+    assert "Observation ended: status=operator_interrupt" in text and "ended_by=you (Ctrl-C or stop.sh)" in text
+    assert "memory_stop=None" in text and "guard_condition_not_the_stop=swap_counter_change" in text
+    assert "clean=yes" in text and "OBS_exit=0" in text
+    assert "GUARD STOP" not in text and "stopped monitoring" not in text
+    assert re.search(r"GUARD CONDITION DURING SHUTDOWN \(not what stopped this run\): the stop was asked for by you "
+                     r"\(Ctrl-C or stop\.sh\), [0-9.]+ s after the launch; [0-9.]+ s after the launch, while the run "
+                     r"was shutting down, the memory guard read: the system's count of pages swapped in \(pswpin\) "
+                     r"was 5204 when this run began and read 5205: a change of \+1\.", text), text
+    assert "The guard stopped nothing for it: the run was already being stopped." in text
+    result = json.loads((run / "guard" / "result.json").read_text())
+    assert result["status"] == "operator_interrupt" and result["guard"]["trigger_after_stop_request"] is True
+    assert result["guard"]["trigger_after_launch_s"] > result["stop"]["requested_at_s"]
+    recorded = (run / "launch.txt").read_text()
+    assert "guard_condition_not_the_stop=swap_counter_change" in recorded and "ended_by=you" in recorded
+    assert SUB_URL not in text and launch.secrets_in_files() == []
+
+
+class SlowTerminal(Terminal):
+    """A terminal whose standard error is a pipe of one page that this test reads: prompts and whatever else the
+    launcher writes there are taken as they come, until ``stop_reading`` fills the pipe to the brim, as a reader that
+    has stopped reading does."""
+
+    def __init__(self, launch: Launch, *args: str) -> None:
+        import fcntl
+
+        self.read_end, self.write_end = os.pipe()
+        fcntl.fcntl(self.write_end, fcntl.F_SETPIPE_SZ, 4096)
+        os.set_blocking(self.read_end, False)
+        self.reading = True
+        super().__init__(launch, *args, stderr=self.write_end)
+
+    def pump(self, wait: float = 0.1) -> bool:
+        got = False
+        if self.reading:
+            try:
+                data = os.read(self.read_end, 65536)
+            except BlockingIOError:
+                data = b""
+            self.seen += data
+            got = bool(data)
+        return super().pump(wait) or got
+
+    def stop_reading(self) -> None:
+        self.pump(0.2)
+        self.reading = False
+        os.set_blocking(self.write_end, False)
+        try:
+            while True:
+                os.write(self.write_end, b"x" * 512)
+        except BlockingIOError:
+            pass  # full: the next writer is not served
+
+    def read_again(self) -> None:
+        os.read(self.read_end, 65536)
+        self.reading = True
+
+
+def test_a_terminal_that_takes_no_line_means_the_strict_rule_and_the_closing_says_so(blank: Blank) -> None:
+    """Fail closed (the review's finding 4), through the launcher with the real guard: the reader of the launcher's
+    standard error has stopped reading, so the guard cannot tell the operator of a page let pass while the run goes
+    on. The trial rule that was asked for is not taken: the run is under the strict rule, the page stops it, and the
+    closing says why the rule was strict. Nothing waits for the reader: the guard's readings stay on time."""
+    launch = blank
+    record = launch.core_ready()
+    real_guard(launch)
+    terminal = SlowTerminal(launch, "--device-artifacts", str(record), "--swap-in-trial")
+    try:
+        to_core_start(terminal)
+        terminal.stop_reading()
+        terminal.type("START")
+        assert terminal.wait_for(r"Features this run started with:", 60), terminal.text()
+        assert wait_until(lambda: (launch.tmp / "status.port").exists(), 30)
+        (run,) = launch.observations()
+        terminal.read_again()
+        swap_counters(launch, 5205)
+        assert terminal.finish(90) == 1
+    finally:
+        os.close(terminal.read_end)
+        os.close(terminal.write_end)
+    text = " ".join(terminal.text().split())
+    assert "Observation ended: status=guard_stop" in text and "memory_stop=swap_counter_change" in text
+    assert "swap_rule=strict swap_warnings=0" in text
+    assert ("guard_swap_rule=strict (the supervised trial was asked for and not taken by the guard: "
+            "operator_stream_not_writable)") in text
+    assert "SWAP WARNING (supervised trial rule)" not in text and "Memory guard: the SUPERVISED TRIAL" not in text
+    result = json.loads((run / "guard" / "result.json").read_text())
+    assert result["swap_policy"]["selected"] == "strict" and "warnings" not in result["swap_policy"]
+    assert result["swap_policy"]["delivery"]["operator"]["last_error"] == "write_failed:BlockingIOError"
+    assert result["limits"]["swap_counters"] == "unchanged" and result["guard"]["largest_gap_s"] < 0.5
+    assert not (run / "guard" / "swap-notice.json").exists()  # nothing is left that says "no page has been let pass"
+    assert "guard_swap_warnings=0" in (run / "launch.txt").read_text().splitlines()
+    assert "any swap-counter change stops this run" in (run / "guard-console.log").read_text()
+
+
+def test_a_notice_that_can_no_longer_be_written_is_said_on_the_dashboard_and_the_terminal_still_gets_the_warning(
+        blank: Blank) -> None:
+    """The review's finding 3 through the launcher, the guard's own worker and the real clock. The first notice is
+    written; then the guard's folder takes no more writes (the notice can be neither replaced nor removed). The
+    dashboard stops saying that no page has been let pass and says that the notice is not renewed; the page that is
+    then let pass is said on the terminal at once. When the folder takes writes again the notice is renewed with the
+    warning, and the dashboard shows it; the record counts the renewals that failed."""
+    launch = blank
+    record = launch.core_ready()
+    real_guard(launch)
+    terminal = Terminal(launch, "--device-artifacts", str(record), "--swap-in-trial")
+    run = started(launch, terminal)
+    assert wait_until(lambda: "No page had been let pass when the guard last renewed" in health(launch), 20)
+    folder = run / "guard"
+    folder.chmod(0o500)
+    try:
+        said = wait_until(lambda: "has not been renewed" in health(launch) and health(launch), 40)
+        assert said and "NOT KNOWN here" in said and "No page ha" not in said, said
+        swap_counters(launch, 5205)
+        assert terminal.wait_for(r"SWAP WARNING \(supervised trial rule\): pswpin 5204 -> 5205", 20), terminal.text()
+        time.sleep(1.0)
+        assert terminal.process.poll() is None  # the terminal took the warning: the run goes on
+        assert "No page ha" not in health(launch) and "has not been renewed" in health(launch)
+        assert json.loads((folder / "swap-notice.json").read_text())["state"] == "watching"  # the stale file itself
+    finally:
+        folder.chmod(0o700)
+    said = wait_until(lambda: "Memory guard WARNING" in health(launch) and health(launch), 20)
+    assert said and "has not been renewed" not in said and "swap-in count 5204 to 5205" in said
+    terminal.interrupt()
+    assert terminal.finish(90) == 0, terminal.text()
+    text = " ".join(terminal.text().split())
+    assert "swap_rule=one_page_in_supervised_core_trial swap_warnings=1" in text
+    result = json.loads((run / "guard" / "result.json").read_text())
+    assert result["swap_policy"]["warnings"][0]["delivered"] == {"notice": True, "operator": True}  # in the end
+    assert result["swap_policy"]["delivery"]["notice"]["failed"] >= 3
+    assert "write_failed:PermissionError" in result["swap_policy"]["delivery"]["notice"]["last_error"]
+    assert result["guard"]["largest_gap_s"] < 0.5 and result["guard"]["trigger"] is None
+
+
+GUARD_WITHOUT_A_RESULT = r'''"""Stand-in for a memory guard that ends without a record: it makes its folder and exits."""
+import os, sys
+args = sys.argv[1:]
+os.makedirs(args[args.index("--out") + 1], mode=0o700)
+sys.exit(1)
+'''
+
+
+def test_a_trial_launch_whose_guard_left_no_record_does_not_write_zero_warnings(blank: Blank) -> None:
+    """The review's finding 7: with the guard's result unreadable, launch.txt said ``guard_swap_warnings=0``. Whether
+    a page was let pass is then not known, and the launcher says so, there and on the terminal."""
+    launch = blank
+    record = launch.core_ready()
+    launch.real_runtime()
+    (launch.tmp / "standin/step5_guard.py").write_text(GUARD_WITHOUT_A_RESULT)
+    terminal = Terminal(launch, "--device-artifacts", str(record), "--swap-in-trial")
+    to_core_start(terminal)
+    terminal.type("START")
+    assert terminal.finish(90) == 1
+    text = " ".join(terminal.text().split())
+    assert "Observation ended: status=no_result_written camera_opened=unknown clean=no" in text
+    assert ("guard_swap_warnings=unknown: this launch asked for the supervised trial swap rule, and the guard's "
+            "record of the run says nothing readable of it. Whether a page was let pass is NOT KNOWN from it") in text
+    (run,) = launch.observations()
+    lines = (run / "launch.txt").read_text().splitlines()
+    assert "guard_swap_warnings=unknown" in lines and "guard_swap_warnings=0" not in lines
+    assert "guard_swap_rule=one_page_in_supervised_core_trial" in lines
+
+
+@pytest.mark.parametrize("in_use_records, free_records, caveats", [
+    (3, 1, ("MemFree (1)",)),  # the review's case: the larger count, three, hid that MemFree has one record
+    (2, 2, ("memory in use (2)", "MemFree (2)")),
+    (3, 3, ()),  # exactly three of each: enough for both
+    (3, 2, ("MemFree (2)",)),
+    (1, 0, ("memory in use (1)",)),  # MemFree not on record at all: said as that, with no caveat about a count of none
+])
+def test_few_launches_are_said_for_each_figure_by_the_count_of_its_own_records(blank: Blank, in_use_records: int,
+                                                                              free_records: int, caveats) -> None:
+    """The review's finding 7: the caveat used the larger of the two counts, so three launches that recorded memory
+    in use and one that recorded MemFree carried no caveat, and MemFree's one figure read as if it were a bound."""
+    launch = blank
+    record = launch.core_ready()
+    launch.fixture("meminfo", in_use(PLENTY_IN_USE, free_kb=TIGHT_FREE_KB))
+    for index in range(in_use_records):
+        earlier_launch(launch, f"obs-2026121{index + 1}T101500Z", 1_500_000_256, 1_538_273_280, refused=False,
+                       launcher_free=3_600_000_000 if index < free_records else None,
+                       **({"guard_free": 3_559_000_000} if index < free_records else {}))
+    terminal = Terminal(launch, "--device-artifacts", str(record))
+    assert terminal.wait_for(r"camera SUB-stream URL \(hidden, never saved\): "), terminal.text()
+    ready = " ".join(terminal.text().split())
+    said = re.findall(r"Few launches are on record for (memory in use \(\d+\)|MemFree \(\d+\)):", ready)
+    assert tuple(said) == caveats, ready
+    assert "Few launches are on record (" not in ready  # the one line for both figures is gone
+    if free_records == 0:
+        assert "MemFree's own movement between this launcher's final check and the guard's own reading is not on record" in ready
+    assert "Those are forecasts from earlier launches, not the guard's reading" in ready
+    terminal.type("")
+    assert terminal.finish() == 1 and launch.nothing_started()

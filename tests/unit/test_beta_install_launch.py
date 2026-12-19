@@ -391,7 +391,10 @@ class Terminal:
     when its test ends (``end_terminals``), so a test that fails half-way leaves no process, and no process object,
     behind."""
 
-    def __init__(self, launch: Launch, *args: str, hangup_ignored: bool = False, script: str = "start.sh") -> None:
+    def __init__(self, launch: Launch, *args: str, hangup_ignored: bool = False, script: str = "start.sh",
+                 stderr: int | None = None) -> None:
+        """``stderr``: a file descriptor for the script's standard error in place of the pseudo-terminal (a launch
+        whose terminal does not take what is written to it)."""
         self.master, slave = pty.openpty()
         hangup = signal.SIG_IGN if hangup_ignored else signal.SIG_DFL
 
@@ -401,7 +404,8 @@ class Terminal:
             signal.signal(signal.SIGHUP, hangup)
 
         self.process = subprocess.Popen(["bash", str(launch.installed / script), *args], stdin=slave, stdout=slave,
-                                        stderr=slave, env=launch.env, cwd=launch.tmp, start_new_session=True,
+                                        stderr=slave if stderr is None else stderr, env=launch.env, cwd=launch.tmp,
+                                        start_new_session=True,
                                         preexec_fn=as_a_login_shell_has_them)
         os.close(slave)
         self.seen = b""
@@ -2038,10 +2042,14 @@ def test_a_launch_with_a_record_keeps_every_gate_and_says_that_nothing_was_valid
     assert ('SWAP_RULE=strict; SWAP_NOT_TAKEN=""\nif [ "$SWAP_TRIAL_ASKED" = 1 ]; then\n'
             '  if [ "$FEATURES" = core ]; then SWAP_RULE="$SWAP_TRIAL"\n') in script
     assert script.count("SWAP_RULE=") == 2 and "${SWAP_RULE:" not in script and "${SWAP_TRIAL_ASKED:" not in script
+    # beta.2 fix14: under the trial rule the guard is also told where the operator reads (this launcher's own
+    # standard error, by its place in /proc), still only inside that one condition; a default launch names none of it
     assert ('SWAP_ARGS=(); NOTICE_ARGS=()\nif [ "$SWAP_RULE" != strict ]; then'
-            '  # the guard is told the rule by name, and the runtime where the guard\'s notice is\n'
-            '  SWAP_ARGS=(--swap-policy "$SWAP_RULE"); NOTICE_ARGS=(--guard-notice "$OBS/guard/swap-notice.json")\n') in script
+            '  # the guard is told the rule by name, and the runtime where the guard\'s notice is\n') in script
+    assert ('  SWAP_ARGS=(--swap-policy "$SWAP_RULE" --operator-notice "/proc/$$/fd/2"); '
+            'NOTICE_ARGS=(--guard-notice "$OBS/guard/swap-notice.json")\nfi\n') in script
     assert script.count("SWAP_ARGS=(") == 2 and script.count("NOTICE_ARGS=(") == 2
+    assert script.count("--operator-notice") == 1 and script.count("--swap-policy") == 1
     declined = Terminal(launch, "--device-artifacts", str(record))
     to_the_start_prompt(declined)
     declined.type("")  # Enter: with a record too, only START opens the camera

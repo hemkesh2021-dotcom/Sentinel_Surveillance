@@ -1115,6 +1115,48 @@ for _name, _also in (
 PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (". Also beta.2 fix14: what the same detections could also be (a shorter "
                                            "box, a new number where a person stood, two boxes on one person), a walk "
                                            "at any frame rate, and which rule decided a case's presences")
+# Beta.2 fix14: the independent review of 19 December 2026 (findings 2, 3, 4 and 7) on what is said of the guard
+_GUARD_SAID_TRULY = (
+    "beta.2 fix14 (the independent review of 19 December 2026, findings 2, 3, 4 and 7): the strict swap rule, every "
+    "start and stop limit, every stop on missing or late telemetry, the one page of the supervised trial, its "
+    "healthy margin and its per-launch opt-in are unchanged. What changed is what is said. A stop condition the "
+    "guard first read after the operator's own stop, while the run was shutting down, was said as 'GUARD STOP: the "
+    "memory guard stopped monitoring'; the guard now records when its condition was first read and an operator's "
+    "stop that came after its own, and the launcher says GUARD STOP only for a stop the guard asked for. Under the "
+    "supervised trial rule, the notice that said 'no page has been let pass' stayed in place when its update "
+    "failed, and the warning reached the operator's terminal only in the closing lines: the notice is now renewed "
+    "every 2 s with the moment of each renewal on the system's monotonic clock, its reader says 'not renewed' for a "
+    "notice that is 10 s old, of another start of the device or damaged, and a failed write takes the notice of "
+    "before it away; the guard writes one fixed line to the launcher's terminal when the rule is taken and one when "
+    "a page is let pass, off its sampling loop and without waiting. The trial rule is taken only when both can be "
+    "written before the launch (else the strict rule, said as such), and an allowance whose warning reached "
+    "neither is taken back, which stops the run as the strict rule does. Nothing of the runtime's output, the "
+    "camera or the configuration is written to the terminal by the guard")
+_GUARD_SAID_TRULY_TEST = (
+    "scripted telemetry through the guard's own code (Ctrl-C then a page swapped in during the shutdown, the reverse "
+    "order, both in one reading, a second page during a shutdown; a notice that cannot be written, replaced or "
+    "removed; a reader that is slow or gone; the guard's own failure after a warning), the launcher's closing "
+    "programs on those records and on missing and damaged ones, and the launcher with the real guard code on a "
+    "pseudo-terminal; no run with a camera or a model has used it")
+_guard_reason, _guard_run_with = CHANGED_SINCE_ACCEPTED["benchmarks/runner/step5_guard.py"]
+CHANGED_SINCE_ACCEPTED["benchmarks/runner/step5_guard.py"] = (
+    _guard_reason + ". Also " + _GUARD_SAID_TRULY + ". In this file: --operator-notice FILE (with the trial rule "
+    "only), the notice's renewals, and in result.json when the condition was first read, an operator's later stop "
+    "and which place each warning reached", _guard_run_with + ". " + _GUARD_SAID_TRULY_TEST)
+_notice_reason, _notice_tests = CHANGED_SINCE_ACCEPTED["src/sentinel/guard_notice.py"]
+CHANGED_SINCE_ACCEPTED["src/sentinel/guard_notice.py"] = (
+    _notice_reason + ". Also " + _GUARD_SAID_TRULY + ". In this file: the notice's schema 2 and its reading (current, "
+    "not renewed, or unreadable), and the words the dashboard's System health shows for each", _notice_tests)
+PACKAGE_FILES_CHANGED["start.sh"] += (
+    ". Also " + _GUARD_SAID_TRULY + ". In this file: the closing follows the guard's own record of who asked for the "
+    "stop (GUARD STOP, GUARD CONDITION DURING SHUTDOWN, GUARD CONDITION AT THE END; memory_stop only for the "
+    "guard's own stop, guard_condition_not_the_stop otherwise); a record that is missing or damaged is said as "
+    "that; guard_swap_warnings is the record's count or 'unknown', never 0 for a record that cannot be read; the "
+    "guard is given this launcher's terminal for its warning line; and READY's 'few launches' is said for each "
+    "figure by the count of launches that recorded that figure (before, the larger of the two counts)")
+PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (". Also beta.2 fix14: what the closing says of the guard and who stopped "
+                                           "the run, the trial rule's warning on the terminal and its renewed "
+                                           "notice, and 'few launches' for each figure")
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]

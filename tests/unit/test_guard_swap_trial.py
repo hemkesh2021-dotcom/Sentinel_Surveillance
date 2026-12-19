@@ -60,7 +60,9 @@ class Telemetry(FakeBackend):
 def guarded(mod, tmp_path, name, *, policy=None, duration_s=600.0, require_ready="core", quiet=None, late=None,
             interrupted=lambda: False, **script):
     backend = Telemetry(quiet=quiet, late=late, ready_s=script.pop("ready_s", 5.0), stop_s=2.0, **script)
-    options = {} if policy is None else {"swap_policy": policy}
+    # (beta.2 fix14) under the trial rule the notice and the operator's line are written in the caller here, so that
+    # a scripted clock decides everything; the worker thread is the launcher tests' (the real guard, the real clock)
+    options = {} if policy is None else {"swap_policy": policy, "delivery_inline": True}
     result = mod.supervise(["sentinel", "run"], tmp_path / name, backend=backend, duration_s=duration_s,
                            stop_grace_s=30.0, ready_timeout_s=60.0, require_ready=require_ready,
                            step4_headroom=False, interrupted=interrupted, say=lambda text: None, **options)
@@ -127,11 +129,14 @@ def test_the_same_two_traces_under_the_trial_rule_are_one_recorded_warning_and_m
     assert json.loads(lines[warning["guard_jsonl_line"] - 2])["pswpin"] == before
     # the dashboard's notice: the rule from the start, then the warning
     notice = json.loads((tmp_path / name / "swap-notice.json").read_text())
-    assert (notice["schema"], notice["policy"], notice["state"]) == ("sentinel-guard-swap-notice/1", TRIAL, "warned")
+    assert (notice["schema"], notice["policy"], notice["state"]) == ("sentinel-guard-swap-notice/2", TRIAL, "warned")
     assert notice["warning"]["pswpin_baseline"] == before and notice["warning"]["pswpin"] == before + 1
     assert notice["warning"]["pswpout_unchanged"] is True and notice["warning"]["mem_available_bytes"] == 5_270_000_000
-    # said aloud once at the launch and once at the warning
-    assert said[0].startswith(f"swap rule: {TRIAL}") and sum("SWAP WARNING" in text for text in said) == 1
+    # said aloud at the launch (beta.2 fix14: first the line that shows the operator's stream can be written, then
+    # the rule) and once at the warning
+    assert said[0].startswith("Memory guard: the SUPERVISED TRIAL swap rule is in force for this run")
+    assert said[1].startswith(f"swap rule: {TRIAL}") and sum("SWAP WARNING" in text for text in said) == 1
+    assert warning["delivered"] == {"notice": True, "operator": True} and warning["after_stop_request"] is None
 
 
 # One trace, both rules. (name, the changes over time, late samples, the strict rule's stop, the trial rule's stop
@@ -317,7 +322,11 @@ def test_the_strict_rule_is_the_default_and_its_result_is_what_it_was(mod, tmp_p
                                "mode", "parameters", "readiness", "run_error_label", "run_output", "schema_version",
                                "status", "stop"]
     assert sorted(default["guard"]) == ["largest_gap_s", "min_mem_available_bytes", "min_mem_free_bytes",
-                                        "peak_pressure_bytes", "samples", "trigger", "trigger_after_stop_request"]
+                                        "peak_pressure_bytes", "samples", "trigger", "trigger_after_launch_s",
+                                        "trigger_after_stop_request"]  # trigger_after_launch_s: beta.2 fix14
+    assert sorted(default["stop"]) == ["exited_after_stop_s", "forced", "requested_at_s", "requested_by"]
+    quiet, _, _ = guarded(mod, tmp_path, "quiet-default", duration_s=30.0)  # a run without a stop condition
+    assert "trigger_after_launch_s" not in quiet["guard"] and quiet["guard"]["trigger"] is None
     evidence = importlib.import_module("face_evidence")
     assert evidence.RESULT.known("limits.swap_counters") and not evidence.RESULT.known("swap_policy.selected")
     # the command line: strict unless the rule is named, and only the two names
@@ -334,8 +343,12 @@ def test_the_strict_rule_is_the_default_and_its_result_is_what_it_was(mod, tmp_p
     capsys.readouterr()
 
 
-def test_the_notice_is_there_before_the_launch_and_a_notice_that_cannot_be_written_changes_no_decision(
-        mod, tmp_path, monkeypatch) -> None:
+def test_the_notice_is_there_before_the_launch_and_without_it_the_trial_rule_is_not_taken(mod, tmp_path,
+                                                                                          monkeypatch) -> None:
+    """Beta.2 fix14 (the review of 19 December 2026, findings 3 and 4). fix13 let the run go on under the trial rule
+    when the notice could not be written ("changes no decision"): a page let pass was then known to nobody until the
+    closing. The trial rule is now taken only when its warning can be delivered; else the run is under the strict
+    rule, says so, and the page stops it."""
     seen = {}
 
     class Looking(Telemetry):
@@ -345,12 +358,329 @@ def test_the_notice_is_there_before_the_launch_and_a_notice_that_cannot_be_writt
 
     backend = Looking(ready_s=5.0, stop_s=2.0)
     mod.supervise(["sentinel", "run"], tmp_path / "quiet", backend=backend, duration_s=30.0, stop_grace_s=30.0,
-                  ready_timeout_s=60.0, require_ready="core", say=lambda text: None, swap_policy=TRIAL)
+                  ready_timeout_s=60.0, require_ready="core", say=lambda text: None, swap_policy=TRIAL,
+                  delivery_inline=True)
     assert seen["at_launch"]["state"] == "watching" and seen["at_launch"]["warning"] is None
     assert seen["at_launch"]["pages_allowed"] == 1 and seen["at_launch"]["policy"] == TRIAL
+    assert seen["at_launch"]["renewed"]["seq"] == 1
     assert json.loads((tmp_path / "quiet" / "swap-notice.json").read_text())["state"] == "watching"
-    # the file cannot be written: the rule decides as it would, and the result holds the warning
+    # the file cannot be written: the strict rule, said as such, and the page stops the run
     monkeypatch.setattr(mod.os, "replace", lambda *names: (_ for _ in ()).throw(OSError("read-only")))
-    result, _, out = guarded(mod, tmp_path, "unwritable", policy=TRIAL, memory=((60.0, {"pswpin": 5205}),))
+    said = []
+    backend = Telemetry(ready_s=5.0, stop_s=2.0, memory=((60.0, {"pswpin": 5205}),))
+    result = mod.supervise(["sentinel", "run"], tmp_path / "unwritable", backend=backend, duration_s=600.0,
+                           stop_grace_s=30.0, ready_timeout_s=60.0, require_ready="core", say=said.append,
+                           swap_policy=TRIAL, delivery_inline=True)
+    assert result["status"] == "guard_stop" and result["guard"]["trigger"]["stop"] == "swap_counter_change"
+    policy = result["swap_policy"]
+    assert (policy["requested"], policy["selected"], policy["fallback"]) == (TRIAL, "strict", "notice_not_written")
+    assert "warnings" not in policy and result["limits"]["swap_counters"] == "unchanged"
+    assert policy["delivery"]["notice"]["last_error"] == "replace_failed:OSError"
+    assert not (tmp_path / "unwritable" / "swap-notice.json").exists()
+    assert any("not taken: notice_not_written" in text for text in said)
+
+
+# ---------------------------------------------------------------- beta.2 fix14: who stopped the run (finding 2)
+
+
+def stopped(mod, tmp_path, name, *, interrupt_at=None, memory=(), policy=None, said=None):
+    """A core run of up to 900 s whose operator presses Ctrl-C ``interrupt_at`` seconds after the launch (None: never)
+    and whose memory changes as ``memory`` says; the runtime takes 2 s to stop."""
+    backend = Telemetry(ready_s=5.0, stop_s=2.0, memory=memory)
+
+    def interrupted() -> bool:
+        return bool(interrupt_at is not None and backend.children
+                    and backend.now - backend.children[0].started >= interrupt_at)
+
+    options = {} if policy is None else {"swap_policy": policy, "delivery_inline": True}
+    result = mod.supervise(["sentinel", "run"], tmp_path / name, backend=backend, duration_s=900.0, stop_grace_s=30.0,
+                           ready_timeout_s=60.0, require_ready="core", step4_headroom=False, interrupted=interrupted,
+                           say=(said.append if said is not None else lambda text: None), **options)
+    return result, tmp_path / name
+
+
+def test_a_page_swapped_in_while_the_run_shuts_down_after_ctrl_c_is_not_the_guards_stop(mod, tmp_path) -> None:
+    """The review's finding 2, at the guard: Ctrl-C at 720 s, one page swapped in during the shutdown. The record
+    says who asked for the stop (the operator), that the condition came after that request, and when each was."""
+    result, _ = stopped(mod, tmp_path, "ctrl-c-then-page", interrupt_at=720.0, memory=((721.0, {"pswpin": 5205}),))
+    assert result["status"] == "operator_interrupt" and result["stop"]["requested_by"] == "operator_interrupt"
+    assert 720.0 <= result["stop"]["requested_at_s"] < 720.21
+    guard = result["guard"]
+    assert guard["trigger"]["stop"] == "swap_counter_change" and guard["trigger_after_stop_request"] is True
+    assert 721.0 <= guard["trigger_after_launch_s"] < 721.21 and "interrupt_after_request_s" not in result["stop"]
+    assert result["child"]["returncode"] == 0 and result["cleanup_clear"] is True
+
+
+def test_ctrl_c_after_the_guards_stop_and_in_the_same_reading_keeps_both(mod, tmp_path) -> None:
+    """The reverse order, and both at once: the guard's stop is the first cause and stays the status; the operator's
+    own stop is kept beside it with its time."""
+    result, _ = stopped(mod, tmp_path, "page-then-ctrl-c", interrupt_at=101.0, memory=((100.0, {"pswpin": 5205}),))
+    assert result["status"] == "guard_stop" and result["stop"]["requested_by"] == "guard_stop"
+    assert 100.0 <= result["stop"]["requested_at_s"] < 100.21
+    assert 101.0 <= result["stop"]["interrupt_after_request_s"] < 101.21
+    assert result["guard"]["trigger_after_stop_request"] is False
+    assert result["guard"]["trigger_after_launch_s"] == result["stop"]["requested_at_s"]
+    result, _ = stopped(mod, tmp_path, "both-at-once", interrupt_at=100.0, memory=((100.0, {"pswpin": 5205}),))
+    assert result["status"] == "guard_stop" and result["guard"]["trigger_after_stop_request"] is False
+    assert result["stop"]["interrupt_after_request_s"] == result["stop"]["requested_at_s"]
+    # an operator's stop with no condition at all says nothing of the guard
+    result, _ = stopped(mod, tmp_path, "ctrl-c-alone", interrupt_at=50.0)
+    assert result["status"] == "operator_interrupt" and result["guard"]["trigger"] is None
+    assert "trigger_after_launch_s" not in result["guard"] and "interrupt_after_request_s" not in result["stop"]
+
+
+def test_under_the_trial_rule_a_page_during_the_shutdown_is_a_warning_that_says_so(mod, tmp_path) -> None:
+    said = []
+    result, out = stopped(mod, tmp_path, "trial-ctrl-c-then-page", interrupt_at=100.0,
+                          memory=((101.0, {"pswpin": 5205}),), policy=TRIAL, said=said)
+    assert result["status"] == "operator_interrupt" and result["guard"]["trigger"] is None
+    (warning,) = result["swap_policy"]["warnings"]
+    assert warning["after_stop_request"] == "operator_interrupt" and 101.0 <= warning["after_launch_s"] < 101.21
+    assert json.loads((out / "swap-notice.json").read_text())["state"] == "warned"
+    # and a second page during the same shutdown is a condition, not a stop of the guard's
+    result, _ = stopped(mod, tmp_path, "trial-two-pages-in-shutdown", interrupt_at=100.0,
+                        memory=((100.6, {"pswpin": 5205}), (101.2, {"pswpin": 5206})), policy=TRIAL)
+    assert result["status"] == "operator_interrupt" and result["guard"]["trigger_after_stop_request"] is True
+    assert result["swap_policy"]["not_applied"] == "allowance_already_used"
+
+
+# ---------------------------------------------------------------- beta.2 fix14: the warning reaches the operator (3, 4)
+
+
+def test_the_notice_is_renewed_while_the_run_goes_on_and_says_when(mod, tmp_path) -> None:
+    clock = iter(range(5000, 10**7))
+    backend = Telemetry(ready_s=5.0, stop_s=2.0)
+    result = mod.supervise(["sentinel", "run"], tmp_path / "renewed", backend=backend, duration_s=30.0,
+                           stop_grace_s=30.0, ready_timeout_s=60.0, require_ready="core", say=lambda text: None,
+                           swap_policy=TRIAL, delivery_inline=True, mono=lambda: float(next(clock)))
+    notice = json.loads((tmp_path / "renewed" / "swap-notice.json").read_text())
+    stats = result["swap_policy"]["delivery"]["notice"]
+    assert notice["state"] == "watching" and notice["renewed"]["seq"] == stats["written"] >= 15  # 37 s, every 2 s
+    assert stats == {"renew_every_s": 2.0, "written": notice["renewed"]["seq"], "failed": 0, "last_error": None}
+    assert notice["renewed"]["mono_s"] >= 5000.0 and notice["renewed"]["utc"] == backend.utc()
+    assert notice["renewed"]["boot_id"] == mod.boot_id()
+    assert result["swap_policy"]["delivery"]["operator"] == {"stream": "stderr", "lines": 1, "failed": 0,
+                                                             "last_error": None}
+
+
+def test_the_reviews_case_a_failed_warning_update_never_leaves_no_page_has_been_let_pass(mod, tmp_path,
+                                                                                         monkeypatch) -> None:
+    """The review's finding 3 as it was found, through the guard as a launch runs it (its own worker, no option of
+    this batch): the first notice is written, a page is let pass, and putting the new notice in place fails. What
+    the dashboard's reader then makes of the folder must not say that no page has been let pass. On fix13 the first
+    notice stayed and the page said "No page has been let pass in this run." beside a recorded warning."""
+    from sentinel import guard_notice
+
+    class Later(Telemetry):
+        def spawn(self, argv, stdout, stderr):  # the folder stops taking the notice once the runtime is launched
+            monkeypatch.setattr(mod.os, "replace", lambda *names: (_ for _ in ()).throw(PermissionError("no")))
+            return super().spawn(argv, stdout, stderr)
+
+    backend = Later(ready_s=5.0, stop_s=2.0, memory=((60.0, {"pswpin": 5205}),))
+    result = mod.supervise(["sentinel", "run"], tmp_path / "review", backend=backend, duration_s=120.0,
+                           stop_grace_s=30.0, ready_timeout_s=60.0, require_ready="core", say=lambda text: None,
+                           swap_policy=TRIAL)
+    monkeypatch.undo()
+    assert len(result["swap_policy"]["warnings"]) == 1  # the page was let pass, and recorded
+    text = " ".join(sentence for _, sentence in guard_notice.page_notes(
+        guard_notice.GuardNotice(tmp_path / "review" / "swap-notice.json").view()))
+    assert "No page ha" not in text, text
+    assert "could not be read" in text and "is not known here" in text
+
+
+class FailingLater(Telemetry):
+    """The run's folder stops taking writes once the runtime has been launched: ``broken`` names what fails then."""
+
+    def __init__(self, mod, monkeypatch, broken, **script) -> None:
+        super().__init__(**script)
+        self.mod, self.monkeypatch, self.broken = mod, monkeypatch, broken
+
+    def spawn(self, argv, stdout, stderr):
+        def fails(*names, **more):
+            raise PermissionError("the folder takes no writes")
+
+        if "replace" in self.broken:
+            self.monkeypatch.setattr(self.mod.os, "replace", fails)
+        if "unlink" in self.broken:
+            self.monkeypatch.setattr(Path, "unlink", fails)
+        if "write" in self.broken:
+            self.monkeypatch.setattr(Path, "write_text", fails)
+        return super().spawn(argv, stdout, stderr)
+
+
+@pytest.mark.parametrize("broken", [("replace",), ("write",)])
+def test_a_warning_whose_notice_cannot_be_written_takes_the_old_notice_away(mod, tmp_path, monkeypatch, broken) -> None:
+    """The review's finding 3: the first notice was written ("no page has been let pass"); then a page is let pass
+    and the update fails (the partial file cannot be written, or cannot be put in place). The old notice is taken
+    away, so its reader says "could not be read"; the operator's line was written, so the run goes on, and the
+    record says which channel the warning reached."""
+    said = []
+    backend = FailingLater(mod, monkeypatch, broken, ready_s=5.0, stop_s=2.0, memory=((60.0, {"pswpin": 5205}),))
+    result = mod.supervise(["sentinel", "run"], tmp_path / "failed", backend=backend, duration_s=120.0,
+                           stop_grace_s=30.0, ready_timeout_s=60.0, require_ready="core", say=said.append,
+                           swap_policy=TRIAL, delivery_inline=True)
+    monkeypatch.undo()
+    assert result["status"] == "duration_stop" and result["guard"]["trigger"] is None
+    (warning,) = result["swap_policy"]["warnings"]
+    assert warning["delivered"] == {"notice": False, "operator": True}
+    stats = result["swap_policy"]["delivery"]["notice"]
+    assert stats["failed"] >= 1 and stats["last_error"] == f"{broken[0]}_failed:PermissionError"
+    assert not (tmp_path / "failed" / "swap-notice.json").exists()  # never the notice of before the page
+    assert sum("SWAP WARNING" in text for text in said) == 1
+
+
+def test_a_notice_that_can_be_neither_replaced_nor_removed_is_read_as_not_renewed(mod, tmp_path, monkeypatch) -> None:
+    """Cleanup fails too: the notice of before the page stays in the folder. It carries the moment of its latest
+    renewal, and its reader says "not renewed" after ``STALE_AFTER_S``; it never says that no page has been let pass
+    once that time is over."""
+    from sentinel import guard_notice
+
+    clock = [5000.0]
+    backend = FailingLater(mod, monkeypatch, ("replace", "unlink"), ready_s=5.0, stop_s=2.0,
+                           memory=((60.0, {"pswpin": 5205}),))
+    result = mod.supervise(["sentinel", "run"], tmp_path / "stuck", backend=backend, duration_s=120.0,
+                           stop_grace_s=30.0, ready_timeout_s=60.0, require_ready="core", say=lambda text: None,
+                           swap_policy=TRIAL, delivery_inline=True, mono=lambda: clock[0])
+    monkeypatch.undo()
     assert result["status"] == "duration_stop" and len(result["swap_policy"]["warnings"]) == 1
-    assert not (out / "swap-notice.json").exists()
+    stats = result["swap_policy"]["delivery"]["notice"]
+    assert stats["last_error"] == "replace_failed:PermissionError;remove_failed:PermissionError"
+    stale = json.loads((tmp_path / "stuck" / "swap-notice.json").read_text())
+    assert stale["state"] == "watching" and stale["renewed"] == {"boot_id": mod.boot_id(), "mono_s": 5000.0,
+                                                               "utc": backend.utc(), "seq": 1}
+    reader = guard_notice.GuardNotice(tmp_path / "stuck" / "swap-notice.json", mono=lambda: clock[0])
+    assert reader.view()["current"] is True  # at the very moment it was written
+    clock[0] += guard_notice.STALE_AFTER_S + 0.5
+    text = " ".join(sentence for _, sentence in guard_notice.page_notes(reader.view()))
+    assert "has not been renewed for 10.5 s" in text and "NOT KNOWN here" in text and "No page ha" not in text
+
+
+def test_a_warning_that_reaches_neither_the_terminal_nor_the_notice_takes_the_allowance_back(mod, tmp_path,
+                                                                                         monkeypatch) -> None:
+    """Fail closed: the page was let pass, and nobody could be told. The allowance is taken back, and the next
+    reading stops the run as the strict rule would have: a swap-counter stop, with why the trial rule did not
+    apply."""
+    said = []
+
+    def say(text: str) -> None:
+        if "SWAP WARNING" in text:
+            raise BrokenPipeError("the terminal is gone")
+        said.append(text)
+
+    backend = FailingLater(mod, monkeypatch, ("replace",), ready_s=5.0, stop_s=2.0, memory=((60.0, {"pswpin": 5205}),))
+    result = mod.supervise(["sentinel", "run"], tmp_path / "nobody", backend=backend, duration_s=600.0,
+                           stop_grace_s=30.0, ready_timeout_s=60.0, require_ready="core", say=say, swap_policy=TRIAL,
+                           delivery_inline=True)
+    monkeypatch.undo()
+    assert result["status"] == "guard_stop" and result["guard"]["trigger"]["stop"] == "swap_counter_change"
+    assert 60.0 <= result["stop"]["requested_at_s"] < 60.5  # on the reading after the one that showed the page
+    policy = result["swap_policy"]
+    assert policy["not_applied"] == "warning_not_delivered" and len(policy["warnings"]) == 1
+    assert policy["warnings"][0]["delivered"] == {"notice": False, "operator": False}
+    assert policy["delivery"]["operator"]["last_error"] == "write_failed:BrokenPipeError"
+    assert not (tmp_path / "nobody" / "swap-notice.json").exists()
+
+
+def test_the_operators_stream_is_a_file_given_by_the_launcher_and_must_take_the_first_line(mod, tmp_path) -> None:
+    """The launcher gives its own terminal's place. One fixed line goes there when the rule is taken and one at the
+    warning; the rest of what the guard says stays in its own console. A place that cannot be opened is no channel:
+    the strict rule, and the notice written a moment before is taken away again."""
+    terminal, console = tmp_path / "terminal.txt", []
+    terminal.write_text("")
+    backend = Telemetry(ready_s=5.0, stop_s=2.0, memory=((60.0, {"pswpin": 5205}),))
+    result = mod.supervise(["sentinel", "run"], tmp_path / "given", backend=backend, duration_s=120.0,
+                           stop_grace_s=30.0, ready_timeout_s=60.0, require_ready="core", say=console.append,
+                           swap_policy=TRIAL, operator_notice=terminal, delivery_inline=True)
+    lines = terminal.read_text().splitlines()
+    assert len(lines) == 2 and lines[0].startswith("Memory guard: the SUPERVISED TRIAL swap rule is in force")
+    assert lines[1].startswith("\aSWAP WARNING (supervised trial rule): pswpin 5204 -> 5205 at 60.") and all(
+        ord(ch) < 128 for ch in lines[1])
+    assert result["swap_policy"]["delivery"]["operator"] == {"stream": "given", "lines": 2, "failed": 0,
+                                                             "last_error": None}
+    assert sum("SWAP WARNING" in text for text in console) == 1  # the guard's own console keeps the line as well
+    assert result["swap_policy"]["warnings"][0]["delivered"] == {"notice": True, "operator": True}
+    backend = Telemetry(ready_s=5.0, stop_s=2.0, memory=((60.0, {"pswpin": 5205}),))
+    result = mod.supervise(["sentinel", "run"], tmp_path / "nowhere", backend=backend, duration_s=120.0,
+                           stop_grace_s=30.0, ready_timeout_s=60.0, require_ready="core", say=lambda text: None,
+                           swap_policy=TRIAL, operator_notice=tmp_path / "no-such-folder" / "fd", delivery_inline=True)
+    assert result["status"] == "guard_stop"
+    assert (result["swap_policy"]["selected"], result["swap_policy"]["fallback"]) == ("strict",
+                                                                                      "operator_stream_not_writable")
+    assert result["swap_policy"]["delivery"]["operator"]["last_error"] == "open_failed:FileNotFoundError"
+    assert not (tmp_path / "nowhere" / "swap-notice.json").exists()
+
+
+@pytest.mark.parametrize("reader", ["slow", "gone"])
+def test_a_reader_that_is_slow_or_gone_is_a_failed_delivery_and_never_a_held_up_reading(mod, tmp_path, reader) -> None:
+    """The operator's stream is a pipe whose reader stops reading (its buffer is full) or has gone away when the page
+    is let pass. The line is not written and nothing waits for it: the dashboard's notice carried the warning, the
+    run goes on, and the record says the terminal did not take it."""
+    import fcntl
+    import os
+
+    fifo = tmp_path / "terminal.fifo"
+    os.mkfifo(fifo)
+    read_end = os.open(fifo, os.O_RDONLY | os.O_NONBLOCK)
+
+    class Reader(Telemetry):
+        def spawn(self, argv, stdout, stderr):  # after the first line was taken, before the page
+            os.read(read_end, 65536)
+            if reader == "gone":
+                os.close(read_end)
+            else:
+                filler = os.open(fifo, os.O_WRONLY | os.O_NONBLOCK)
+                size = fcntl.fcntl(filler, fcntl.F_GETPIPE_SZ)
+                os.write(filler, b"x" * size)  # nobody reads: the pipe is full
+                self.filler = filler
+            return super().spawn(argv, stdout, stderr)
+
+    backend = Reader(ready_s=5.0, stop_s=2.0, memory=((60.0, {"pswpin": 5205}),))
+    try:
+        result = mod.supervise(["sentinel", "run"], tmp_path / reader, backend=backend, duration_s=120.0,
+                               stop_grace_s=30.0, ready_timeout_s=60.0, require_ready="core", say=lambda text: None,
+                               swap_policy=TRIAL, operator_notice=fifo, delivery_inline=True)
+    finally:
+        for descriptor in ([] if reader == "gone" else [read_end, backend.filler]):
+            os.close(descriptor)
+    assert result["status"] == "duration_stop" and result["guard"]["largest_gap_s"] <= 0.2
+    assert result["swap_policy"]["warnings"][0]["delivered"] == {"notice": True, "operator": False}
+    operator = result["swap_policy"]["delivery"]["operator"]
+    assert operator["lines"] == 1 and operator["failed"] == 1
+    assert operator["last_error"] == ("write_failed:BlockingIOError" if reader == "slow" else
+                                      "write_failed:BrokenPipeError")
+    assert json.loads((tmp_path / reader / "swap-notice.json").read_text())["state"] == "warned"
+
+
+def test_the_guards_own_failure_after_a_warning_leaves_the_warned_notice_and_stops_what_it_started(mod, tmp_path) -> None:
+    """The crash path: the guard fails after it has let a page pass. What it started is stopped as before; the
+    notice it wrote says "warned" and is not renewed any more, which its reader says after ``STALE_AFTER_S``."""
+    backend = Telemetry(ready_s=5.0, stop_s=2.0, memory=((60.0, {"pswpin": 5205}),), guard_fails_at=None)
+
+    class Failing(Telemetry):
+        def sample(self):
+            if self.children and self.now - self.children[0].started >= 70.0:
+                raise RuntimeError("the guard's own failure")
+            return super().sample()
+
+    backend = Failing(ready_s=5.0, stop_s=2.0, memory=((60.0, {"pswpin": 5205}),))
+    with pytest.raises(RuntimeError):
+        mod.supervise(["sentinel", "run"], tmp_path / "crash", backend=backend, duration_s=600.0, stop_grace_s=30.0,
+                      ready_timeout_s=60.0, require_ready="core", say=lambda text: None, swap_policy=TRIAL,
+                      delivery_inline=True)
+    assert backend.children[0].signals[0] == signal.SIGINT  # what it started does not go on without it
+    notice = json.loads((tmp_path / "crash" / "swap-notice.json").read_text())
+    assert notice["state"] == "warned" and notice["warning"]["pswpin"] == 5205
+
+
+def test_the_operators_place_is_named_only_with_the_trial_rule(mod, tmp_path, monkeypatch, capsys) -> None:
+    seen = {}
+    monkeypatch.setattr(mod, "supervise", lambda command, out, **options: seen.update(options) or {
+        "status": "refused:out_exists"})
+    mod.main(["--out", str(tmp_path / "x"), "--duration-s", "5", "--require-ready", "core", "--swap-policy", TRIAL,
+              "--operator-notice", "/proc/1/fd/2", "--", "true"])
+    assert seen["operator_notice"] == Path("/proc/1/fd/2") and seen["swap_policy"] == TRIAL
+    mod.main(["--out", str(tmp_path / "x"), "--duration-s", "5", "--require-ready", "core", "--", "true"])
+    assert seen["operator_notice"] is None and seen["swap_policy"] == "strict"
+    with pytest.raises(SystemExit):
+        mod.main(["--out", str(tmp_path / "x"), "--duration-s", "5", "--operator-notice", "/dev/null", "--", "true"])
+    capsys.readouterr()

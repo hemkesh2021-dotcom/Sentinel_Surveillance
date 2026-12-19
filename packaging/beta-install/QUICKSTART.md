@@ -291,8 +291,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-modef29453-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-modef29453-r10.tar.gz && cd sentinel-personal-beta-949da67-modef29453-r10
+sha256sum -c sentinel-personal-beta-949da67-mod9e85e54-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod9e85e54-r10.tar.gz && cd sentinel-personal-beta-949da67-mod9e85e54-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -685,7 +685,9 @@ drops no cache and never asks for sudo. It reads memory and says **READY** or **
   earlier launch on record, MemFree on its own: ... it fell by 41000000 B.`), with a forecast warning when that is as
   much as MemFree has to spare now (`WARNING (forecast from earlier launches): MemFree fell by up to 41000000 B then,
   and it has 10000640 B to spare now ...`). An earlier launch that recorded no MemFree of its own says nothing of
-  it. With fewer than three launches on record READY says so: how much these figures vary is then not known. These
+  it. With fewer than three launches on record for a figure READY says so for that figure, by the count of launches
+  that recorded it (beta.2 fix14: `Few launches are on record for MemFree (1): ...`; before, the larger of the two
+  counts decided for both): how much that figure varies is then not known. These
   are forecasts from earlier launches, not the guard's reading; the guard decides on its own reading after START. If
   the guard refuses, the closing gives memory in use and MemFree each with its own three readings (READY, the final
   check, the guard's). Measured on the reference device (synthetic folders, no run): the two helpers the launcher
@@ -710,6 +712,14 @@ drops no cache and never asks for sudo. It reads memory and says **READY** or **
   the system's count of pages swapped in (pswpin) was 5204 when this run began and read 5205: a change of +1.`).
   This stopped two core-monitoring runs on the reference device, on one page each, with nothing swapped out and more
   than 5.26 GB available. The counters are the whole system's: whose page moved is not known from them.
+  **GUARD STOP is said only for a stop the guard asked for** (`status=guard_stop`; beta.2 fix14). A condition the
+  guard first read after you had pressed Ctrl-C, while the run was shutting down, did not stop the run and is said
+  as that (`GUARD CONDITION DURING SHUTDOWN (not what stopped this run): the stop was asked for by you (Ctrl-C or
+  stop.sh), 720.2 s after the launch; 721.4 s after the launch, while the run was shutting down, the memory guard
+  read: ...`): the result line then reads `status=operator_interrupt ... memory_stop=None ...
+  guard_condition_not_the_stop=swap_counter_change` and `ended_by=you` stands. If the guard's stop came first and
+  you pressed Ctrl-C afterwards, both are kept (`A stop was also asked for by you ...: the guard's stop was the
+  first and is what ended this run`). Before, the first case was said as a guard stop.
 - **A supervised trial of core monitoring alone** may name another rule for one launch: add `--swap-in-trial` to
   the command above. The guard then records **one** page swapped in, once in the whole run and counted from the
   run's own first reading, as a **warning**, and monitoring goes on; but only with its readings on time, nothing
@@ -723,6 +733,20 @@ drops no cache and never asks for sudo. It reads memory and says **READY** or **
   WARNING (supervised trial rule): one page was swapped in ...`), and after a stop say why the trial rule did not
   let that change pass. With face recognition or visual chat selected the option is not taken: the launcher says
   so and uses the strict rule. Nothing restarts a stopped run.
+  **You are told at once, in two places** (beta.2 fix14). When the guard lets a page pass it writes one line on
+  the terminal you launched from (`SWAP WARNING (supervised trial rule): pswpin 5204 -> 5205 at 165.2 s; ...`),
+  while the run goes on, and puts the warning into its notice, which the dashboard shows. Keep the dashboard
+  open. The guard renews that notice every 2 seconds; if it stops (the guard has ended, or could not write), the
+  dashboard says `the guard's notice has not been renewed for N s ... Whether a page has been let pass since is NOT
+  KNOWN here` and never that none was. The trial rule is taken only if the guard can write to both places when it
+  starts: otherwise the launch runs under the strict rule and the closing says why (`guard_swap_rule=strict (the
+  supervised trial was asked for and not taken by the guard: operator_stream_not_writable)`, or
+  `notice_not_written`). If a page is let pass and the warning then reaches neither place, the allowance is taken
+  back and the run stops as under the strict rule (`The trial rule did not let this change pass: the warning ...
+  could be written neither to this terminal nor to the dashboard's notice`). `launch.txt` records
+  `guard_swap_warnings=` with the guard's own count, or `unknown` when the guard's record of the run cannot be read
+  (never 0 for a record that is not there). A limit that stays: the line on the terminal is written once and is
+  not repeated; a terminal that was disconnected at that moment shows it only in the closing lines.
 - A reading that cannot be understood (a figure missing or not a whole number of kB, or more memory free or available
   than the total) is NOT READY, never a pass.
 

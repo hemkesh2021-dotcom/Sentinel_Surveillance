@@ -929,11 +929,13 @@ RESULT = JsonProfile({  # step5_guard.supervise
     "preflight_sample.*": maybe(NUM), "baseline.*": maybe(NUM),
     "stop.requested_by": STOP_BY, "stop.requested_at_s": SECONDS, "stop.exited_after_stop_s": SECONDS,
     "stop.forced": BOOL,
+    "stop.interrupt_after_request_s": SECONDS,  # beta.2 fix14: the operator's stop after another cause had stopped the run
     "child.launched_utc": maybe(ISO), "child.exited_utc": maybe(ISO), "child.returncode": COUNT,
     "child.ran_s": SECONDS, "child.ready_after_s": SECONDS, "child.ready_mono_s": SECONDS,
     "guard.samples": INT, "guard.largest_gap_s": SECONDS, "guard.peak_pressure_bytes": COUNT,
     "guard.min_mem_free_bytes": COUNT, "guard.min_mem_available_bytes": COUNT, **GUARD_TRIGGER,
     "guard.trigger_after_stop_request": BOOL,
+    "guard.trigger_after_launch_s": SECONDS,  # beta.2 fix14: when that condition was first read (only with a trigger)
     "captures[].name": vocab(*STATUS_NAMES), "captures[].at_s": NUM, "captures[].taken_after_launch_s": SECONDS,
     "captures[].status": CAPTURE_RESULT, "captures[].bytes": INT, "captures[].listeners": NULL,
     **{f"captures[].listeners[].{k}": v for k, v in LISTENER.items()},
