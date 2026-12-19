@@ -536,8 +536,13 @@ def test_the_guide_describes_this_package_and_keeps_the_three_memory_figures_apa
     assert "**Nothing private comes with it:**" in flat and "no device-artifacts record" in flat
     # revision 5's evidence and this revision's verification are not mixed
     assert "**those changes were verified offline only**" in flat
-    assert ("**Nothing that revisions 6, 7, 8, 9 or 10 changed has run a download, a build, an export, a model or a "
-            "camera on any device.**") in flat
+    # beta.2 fix14 (the review of 19 December 2026, finding 5): builds of revision 10 were launched on the reference
+    # device; the guide said that nothing those revisions changed had run a camera on any device
+    assert "**Nothing that revisions 6, 7, 8, 9 or 10 changed is covered by recorded real-device evidence.**" in flat
+    assert "has run a download, a build, an export, a model or a camera on any device.**" not in flat
+    assert ("Earlier builds of revision 10 were launched on the reference device (a rehearsal on 23 November 2026; "
+            "the build `mod56f7042`, installed and tested there on 17 December 2026)") in flat
+    assert "This package's own build has run on no device." in flat
     assert "Revision 9: the dashboard's script, checked in a test browser with synthetic data" in flat
     assert ("This revision, 10 (in development, not released): which observations may notify a channel, checked with "
             "synthetic incident databases") in flat and "no notification provider was called" in flat

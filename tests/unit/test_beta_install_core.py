@@ -1846,13 +1846,15 @@ def test_the_guide_says_what_the_launcher_does_for_core_monitoring() -> None:
                  "After START memory is read once more, immediately before the camera is opened.",
                  "offers **LIGHTER** for this one launch", "It never makes that choice for you, your configuration is not changed",
                  "A reading that cannot be understood (a figure missing or not a whole number of kB, or more memory free or available than the total) is NOT READY, never a pass.",
-                 "**no figure has been measured for core monitoring alone**",
+                 # beta.2 fix14 (the review's finding 5): earlier builds were launched on the reference device, and the
+                 # guide no longer says that no figure was measured and that core monitoring was never launched
+                 "**no start figure has been established for core monitoring alone**",
                  "MemFree ≥ 3,500,000,000 B, MemAvailable ≥ 4,000,000,000 B and memory in use below 2,000,000,000 B",
                  "**A record covers only the features it names:**",
                  "`bash fetch-assets.sh --features face`", "`bash fetch-assets.sh --features chat`",
                  "**Core monitoring and visual chat need no enrollment: skip this section unless you enable face recognition**",
                  "Every check ends with `on_device_admission_evidence=pending`",
-                 "**core monitoring on any device**: no launch, no memory measurement"):
+                 "**core monitoring by this build on any device**: earlier builds were launched on the reference device"):
         assert told in guide, told
     for word in ("READY: memory is sufficient", "NOT READY: ", "type WAIT to wait for memory", "type LIGHTER to launch $LIGHTER_ID this once",
                  'echo "on_device_admission_evidence=pending', "BETA_CHECK_PROFILE="):

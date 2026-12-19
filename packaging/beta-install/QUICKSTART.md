@@ -163,8 +163,14 @@ launcher: core monitoring from a new
 installation, with no enrollment (sections 7 to 9). `VERSION`
 lists the files; **those changes were verified offline only**, with temporary directories and stand-ins, the
 dashboard's script in a test browser, and revision 10's files with synthetic databases, a stand-in notifier and
-stand-ins for the camera, the detector and the memory guard. No
-guarded run with a camera or a model has used the changed guard, and no launch has ever been made from this package.
+stand-ins for the camera, the detector and the memory guard. Earlier
+builds of this revision have been installed and launched on the reference device: a rehearsal on 23 November 2026,
+and the build `mod56f7042`, installed and tested there on 17 December 2026 (two of its core-monitoring runs were
+stopped by the memory guard on one page swapped in each, and two launches were refused by the guard's own later
+reading: section 9). Those are observations of one device and of earlier builds. **No launch has been made from
+this package**, and nothing that changed since that build (`VERSION` names each file) has run with a camera or a
+model. (Until beta.2 fix14 this paragraph and `VERSION` said that core monitoring had never been launched on any
+device.)
 
 The steps for core monitoring, in order: prerequisites (2) → install (3) → environment and the detector weights
 (4) → the engine build (5) → your configuration and zones (7) → record and check (8) → launch (9). Your enrollment
@@ -698,9 +704,14 @@ drops no cache and never asks for sudo. It reads memory and says **READY** or **
   counts decided for both): how much that figure varies is then not known. These
   are forecasts from earlier launches, not the guard's reading; the guard decides on its own reading after START. If
   the guard refuses, the closing gives memory in use and MemFree each with its own three readings (READY, the final
-  check, the guard's). Measured on the reference device (synthetic folders, no run): the two helpers the launcher
-  starts before the guard and the guard's own interpreter hold about 31 MB of memory of their own (5.3, 13.7 and 11.9
-  MB); that is the size of the 33 to 38 MB the guard has read beyond the launcher, and does not prove it.
+  check, the guard's). Measured on the reference device (synthetic folders, no run), before beta.2 fix13 changed
+  the package tool: the two helpers the launcher starts before the guard and the guard's own interpreter held about
+  31 MB of memory of their own (5.3, 13.7 and 11.9 MB); that is the size of the 33 to 38 MB the guard has read
+  beyond the launcher, and does not prove it. Since that change (in this package) the watch helper's own private
+  anonymous memory is 11,100,160 B where it was 13,705,216 B: 2,605,056 B less, measured the same way, five
+  repeats each. That is the helper's own memory. A reduction of the whole system's memory in use was NOT
+  demonstrated: the rise measured while the helpers ran varied between repeats by more than that (medians 30.7 MB
+  before and 32.0 and 33.3 MB after), and nothing here says that the guard's reading is lower by it on a launch.
 - After START memory is read once more, immediately before the camera is opened. If it no longer fits, the launch
   stops there, with the camera closed.
   It then says what the figure that was tightest at READY reads now and by how much it changed (`FINAL CHECK: the
@@ -758,8 +769,9 @@ drops no cache and never asks for sudo. It reads memory and says **READY** or **
 - A reading that cannot be understood (a figure missing or not a whole number of kB, or more memory free or available
   than the total) is NOT READY, never a pass.
 
-What memory a launch needs is in section 10. No run of core monitoring alone has been measured on any device: the
-figures are the memory guard's existing ones, and they are limits, not evidence.
+What memory a launch needs is in section 10. No memory requirement has been established for core monitoring alone
+on any device (earlier builds' runs on the reference device are observations: section 10): the figures are the
+memory guard's existing ones, and they are limits, not evidence.
 
 **With an optional feature** the launcher asks more, each only for its feature:
 
@@ -1003,8 +1015,11 @@ to the queue file, or on a volume that refuses writes.
   in use below 1,294,012,416 B (numbers from one run on the reference device). Without visual chat (core
   monitoring, with or without face recognition) launch needs what the memory guard itself needs to start: MemFree
   ≥ 3,500,000,000 B, MemAvailable ≥ 4,000,000,000 B and memory in use below 2,000,000,000 B. That is the guard's
-  existing start headroom, set for the full stack: **no figure has been measured for core monitoring alone**, on
-  any device, and with a desktop session running a device may not reach it until you free memory yourself. The
+  existing start headroom, set for the full stack: **no start figure has been established for core monitoring
+  alone**, on any device (earlier builds' core-monitoring runs on the reference device recorded their memory, a
+  peak of memory in use below 2.73 GB in the runs the guard stopped: observations of a few runs, not a
+  requirement and not this build's), and with a desktop session running a device may not reach it until you free
+  memory yourself. The
   guard stops the run at memory pressure
   ≥ 4,800,000,000 B, MemFree < 1 GiB, MemAvailable < 2 GiB, any swap activity or a sampling gap over 0.5 s
   (with `--swap-in-trial`, a supervised trial of core monitoring alone: one page swapped in, once in the run,
@@ -1164,13 +1179,20 @@ namespace) and SQLite's real read-only and full errors: what the dashboard shows
 write, the resumption with its measured interval, and the next entry recorded exactly once; not on a real failing
 disk.
 **Nothing that
-revisions 6, 7, 8, 9 or 10 changed has run a download, a build, an export, a model or a camera on any device.**
+revisions 6, 7, 8, 9 or 10 changed is covered by recorded real-device evidence.** Earlier builds of revision 10
+were launched on the reference device (a rehearsal on 23 November 2026; the build `mod56f7042`, installed and
+tested there on 17 December 2026): the camera and the detector ran under the launcher and the guard, which are
+observations of those builds (section 9), not evidence for this package. This package's own build has run on no
+device. (Until beta.2 fix14 this sentence said that nothing those revisions changed had run a camera on any
+device.)
 
 **Not verified:** anything on another device; stock JetPack 6 on Ubuntu 22.04 (JetPack's `python3-libnvinfer`
 installed with apt, cuDSS from NVIDIA's repository); the complete `check.sh` on real builds (the rehearsal has no
 enrollment, so it stopped there as it should); an enrollment made with this package; any launch from this package,
-with or without the route; **core monitoring on any device**: no launch, no memory measurement, no figure for
-whether its start conditions can be met with a desktop running; the changed memory guard in a guarded run with a camera or a model (its ownership of
+with or without the route; **core monitoring by this build on any device**: earlier builds were launched on the
+reference device (above) and the guard recorded their memory, but there is no launch of this build, no memory
+figure that is a requirement, and no figure for whether its start conditions can be met with a desktop running; the
+memory guard as changed since those builds in a guarded run with a camera or a model (its ownership of
 processes is covered by synthetic tests and by tests with small stand-in processes only); the least memory and the
 time the builds need; **any device's resources but the reference device's**: no resource profile, memory level,
 frame rate or stability figure exists for another Jetson. Tests with stand-ins are not an installation on a clean

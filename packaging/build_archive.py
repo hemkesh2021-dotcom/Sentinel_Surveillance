@@ -1182,6 +1182,14 @@ for _name, _also in (("web/dashboard.js", "the player, the zones' layer and the 
                       "device that does not answer and a discarded draft; ten repeated runs" if _name ==
                       "web/dashboard.js" else ""))
 PACKAGE_FILES_CHANGED["QUICKSTART.md"] += ". Also beta.2 fix14: the draft's answer beside the name field"
+# Beta.2 fix14: the independent review of 19 December 2026, finding 5 (the package's own text)
+PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (
+    ". Also beta.2 fix14 (finding 5): what has run where is corrected. Earlier builds of revision 10 were launched on "
+    "the reference device (a rehearsal on 23 November 2026; the build mod56f7042, installed and tested there on 17 "
+    "December 2026), and this guide and VERSION said that core monitoring had never been launched on any device; "
+    "this build has run on no device. The helpers' memory is given for the packaged helper (its own anonymous "
+    "memory, Pss_Anon, 11,100,160 B where it was 13,705,216 B), with the statement that no reduction of the whole "
+    "system's memory in use was demonstrated")
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]
@@ -1306,15 +1314,19 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
                     else "absent (removed from the package)")
         own += (f"package_file_changed={path} previous_sha256={was} packaged_sha256={packaged}\n"
                 f"package_file_changed_reason={path}: {PACKAGE_FILES_CHANGED[path]}\n")
-    # computed, never declared: every file of the package that the revision with real-device evidence did not have
-    # in this form. Whatever is named here has not run for real anywhere
+    # computed, never declared: every file of the package that the revision with recorded real-device evidence did
+    # not have in this form. (Beta.2 fix14: this said "the only revision that ran for real"; builds of revision 10
+    # have been launched on the reference device since, which is said under core_monitoring and is evidence for no
+    # file in the form packaged here.)
     evidence = {path[len(PACKAGE_SOURCE) + 1:]: blob
                 for path, blob in blobs(REAL_EVIDENCE_PACKAGE_COMMIT, PACKAGE_SOURCE).items()}
     unproven = [path for path in differing(evidence, own_files) if path in own_files]  # a removed file runs nowhere
     own += (f"package_files_without_real_device_evidence={len(unproven)} of the package's own files differ from "
-            f"{REAL_EVIDENCE_PACKAGE_NAME} (package_commit {REAL_EVIDENCE_PACKAGE_COMMIT}), the only revision that "
-            f"ran for real, or are new since: {' '.join(unproven)}; and {LICENSE_FILE}, which no earlier revision "
-            "held\n")
+            f"{REAL_EVIDENCE_PACKAGE_NAME} (package_commit {REAL_EVIDENCE_PACKAGE_COMMIT}), the only revision with "
+            "recorded real-device evidence of its installation, builds and export, or are new since: "
+            f"{' '.join(unproven)}; and {LICENSE_FILE}, which no earlier revision held. Builds of revision 10 have "
+            "since been launched on the reference device (core_monitoring below): observations, and no evidence for "
+            "a file in the form packaged here\n")
     version = (f"{name}\n"
                f"accepted_code_commit={ACCEPTED}\n"
                f"{application}"
@@ -1340,8 +1352,14 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
                "validates nothing about that device's resources (resource validation pending)\n"
                "core_monitoring=what a new installation starts: person detection and tracking, zones, incidents on "
                "the device, the live view; face recognition and visual chat only if the tester's configuration "
-               "enables them. NEVER LAUNCHED on any device: its memory need is not measured, and the launcher uses "
-               "the memory guard's existing start conditions for it (on-device admission evidence pending)\n"
+               "enables them. LAUNCHED ON THE REFERENCE DEVICE BY EARLIER BUILDS ONLY, never by this build: in a "
+               "rehearsal of this revision on 23 November 2026, and by the build named mod56f7042, which was "
+               "installed and tested there on 17 December 2026 and two of whose core-monitoring runs the memory "
+               "guard stopped on one page swapped in each (changed_file_reason above). Those runs are one device's "
+               "observations; they are not this build's, whose files changed since (named above) have run nowhere, "
+               "and they establish no memory need: none is measured as a requirement, and the launcher uses the "
+               "memory guard's existing start conditions for it (on-device admission evidence pending). (Beta.2 "
+               "fix14: until then this line read 'NEVER LAUNCHED on any device' beside that account.)\n"
                "route_verified=with revision 5, once, on the reference device's own real builds: the record, its "
                "verification and the route's decisions for that record (2026-11-15; no camera, no model loaded). "
                "check.sh stopped there at the missing enrollment, as it must: the complete check and a launch through "
@@ -1373,10 +1391,10 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
                "revision that differs from revision 5 (package_files_without_real_device_evidence above, the "
                "application's version file, the dashboard's script, those six files, the guard, the route's "
                "three files, the six of zone timing and the zone diagnostic, the zone entries' file and the two of "
-               "detector health, the one of recording health, and the notification configuration) has run a "
-               "download, a build, an "
-               "export, a model, a camera or a notification on any "
-               "device in the form packaged here\n")
+               "detector health, the one of recording health, and the notification configuration) is covered by "
+               "recorded real-device evidence in the form packaged here. Earlier builds of this revision ran a "
+               "camera and a detector on the reference device (core_monitoring above); this build has not run on "
+               "any device\n")
     members["VERSION"] = version.encode()
     sums = "".join(f"{hashlib.sha256(members[path]).hexdigest()}  {path}\n" for path in sorted(members))
     members["SHA256SUMS"] = sums.encode()

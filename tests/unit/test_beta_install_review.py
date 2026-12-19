@@ -958,16 +958,24 @@ def test_the_version_names_every_file_of_the_route_and_every_package_file_that_c
     for path in CHANGED_PACKAGE_FILES:
         assert any(line.startswith(f"package_file_changed={path} ") for line in version), path
     core = next(line for line in version if line.startswith("core_monitoring="))
-    assert "NEVER LAUNCHED on any device" in core and "on-device admission evidence pending" in core
-    assert "its memory need is not measured" in core
+    # beta.2 fix14 (the review of 19 December 2026, finding 5): the line said "NEVER LAUNCHED on any device" while the
+    # same file told of two core-monitoring runs that the guard stopped. Earlier builds were launched on the
+    # reference device; this build was not, and no memory need follows from those runs.
+    assert "NEVER LAUNCHED on any device: its memory need" not in core
+    assert "LAUNCHED ON THE REFERENCE DEVICE BY EARLIER BUILDS ONLY, never by this build" in core
+    assert "the build named mod56f7042, which was installed and tested there on 17 December 2026" in core
+    assert "they establish no memory need: none is measured as a requirement" in core
+    assert "on-device admission evidence pending" in core
     # computed by the builder, not declared: what revision 5, the one revision that ran for real, did not have
     evidence = {path[len(build.PACKAGE_SOURCE) + 1:]: blob
                 for path, blob in build.blobs(build.REAL_EVIDENCE_PACKAGE_COMMIT, build.PACKAGE_SOURCE).items()}
     assert [path for path in build.differing(evidence, own) if path in own] == sorted(SINCE_REAL_EVIDENCE)
     assert (f"package_files_without_real_device_evidence={len(SINCE_REAL_EVIDENCE)} of the package's own files differ from "
             f"{build.REAL_EVIDENCE_PACKAGE_NAME} (package_commit {build.REAL_EVIDENCE_PACKAGE_COMMIT}), the only revision "
-            f"that ran for real, or are new since: {' '.join(sorted(SINCE_REAL_EVIDENCE))}; and LICENSE, which no "
-            "earlier revision held") in version
+            "with recorded real-device evidence of its installation, builds and export, or are new since: "
+            f"{' '.join(sorted(SINCE_REAL_EVIDENCE))}; and LICENSE, which no earlier revision held. Builds of revision "
+            "10 have since been launched on the reference device (core_monitoring below): observations, and no "
+            "evidence for a file in the form packaged here") in version
     # the licence travels with the package: the repository's own file, named with its checksum; nothing private is said
     assert members["LICENSE"] == (REPO / "LICENSE").read_bytes() and members["LICENSE"].startswith(b"MIT License\n")
     assert f"{sha256(members['LICENSE'])}  LICENSE\n" in members["SHA256SUMS"].decode()
