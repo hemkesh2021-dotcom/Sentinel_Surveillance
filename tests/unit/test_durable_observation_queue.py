@@ -30,7 +30,7 @@ for folder in (Path(__file__).parent, SUPPORT):  # the runtime tests' stand-ins,
 
 from queue_runs import Run, queue_rows, visit, volume  # noqa: E402
 
-from sentinel.demo_runtime import MAX_PENDING_SIGNALS  # noqa: E402
+from sentinel.demo_runtime import DRAIN_STEP_NS, MAX_PENDING_SIGNALS  # noqa: E402
 
 ENV = {"PYTHONPATH": f"{Path(__file__).resolve().parents[2] / 'src'}:{Path(__file__).parent}:{SUPPORT}",
        "PATH": "/usr/bin:/bin"}
@@ -945,3 +945,53 @@ def test_a_queue_filled_for_a_database_that_is_no_longer_there_is_not_replayed_i
     assert run.counts()["incidents"] == 1
     run.stop()
     assert (tmp_path / QUEUE).read_bytes() == before
+
+
+# ------------------------------------------------------------------ found by a full suite (20 December, beta.2 fix14)
+
+# The crash program, as the tests above start it, with the first record of its process made to take 30 ms: longer
+# than one call of _flush() outside a step has to itself (DRAIN_STEP_NS, 20 ms of the wall clock).
+SLOW_FIRST_RECORD = """
+import sys
+import time
+from pathlib import Path
+
+import queue_runs
+
+made = queue_runs.Run.__init__
+
+
+def with_a_slow_first_record(self, *arguments, **named):
+    made(self, *arguments, **named)
+    record, calls = self.runtime._incidents.record, []
+
+    def first_is_slow(signal):
+        calls.append(1)
+        if len(calls) == 1:
+            time.sleep(0.03)
+        return record(signal)
+
+    self.runtime._incidents.record = first_is_slow
+
+
+queue_runs.Run.__init__ = with_a_slow_first_record
+queue_runs.crash(Path(sys.argv[1]), int(sys.argv[2]), *sys.argv[3:4])
+"""
+
+
+@pytest.mark.parametrize("point", ["waiting", "before_queue_commit", "after_queue_commit", "after_incident_commit"])
+def test_the_crash_program_records_its_control_visit_whole_however_long_a_record_takes(tmp_path, point) -> None:
+    """The crash program records a control visit's two observations before its outage begins. It did so with one call
+    of _flush() outside a step, which records one observation at least and leaves the rest once 20 ms of the wall
+    clock are over: when the first record took that long, the visit's exit was still queued at the abrupt stop, and
+    the tests above found it beside the observation they wait for (once in a full suite, on a busy disk: "assert
+    ['zone-control-7001.ended', 'zone-door-1.entered'] == ['zone-door-1.entered']"). The program's own preparation
+    no longer depends on how long a write takes; what each test asserts of the queue is unchanged."""
+    assert 0.03 * 10**9 > DRAIN_STEP_NS  # the premise: the injected record outlasts one such call's allowance
+    worker = subprocess.run([sys.executable, "-B", "-c", SLOW_FIRST_RECORD, str(tmp_path), "1", point],
+                            capture_output=True, text=True, timeout=300, env=ENV)
+    assert worker.returncode == 73, (worker.returncode, worker.stderr[-3000:])
+    witness = json.loads(worker.stdout.strip().splitlines()[-1])
+    assert witness["stored_before_outage"] == ["zone-control-7001.entered", "zone-control-7001.ended"]
+    queued = [row[1] for row in queue_rows(tmp_path)]
+    assert queued == ([] if point == "before_queue_commit" else witness["waiting"])

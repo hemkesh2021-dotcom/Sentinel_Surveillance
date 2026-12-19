@@ -212,9 +212,12 @@ def queue_rows(folder: Path) -> list[tuple]:
 
 def crash(folder: Path, count: int, point: str = "waiting") -> None:
     run = Run(folder)
-    run.submit(visit(7001, 1, "control"))
-    run.runtime._flush()
+    control = visit(7001, 1, "control")
+    run.submit(control)
+    for _ in control:  # a call outside a step records one at least, and leaves the rest once its 20 ms are over
+        run.runtime._flush()
     stored = run.stored()
+    assert stored == [signal.observation_id for signal in control], stored  # the visit whole, before the outage
     waiting = [visit(number, 10 + number * 4)[0] for number in range(1, count + 1)]
     witness = {"stored_before_outage": stored, "waiting": [signal.observation_id for signal in waiting], "point": point}
     if point == "waiting":
