@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from doorway_runs import INSIDE, INSIDE_2, Scene, door, run_scene, text_of
+from doorway_runs import INSIDE, INSIDE_2, OUTSIDE, Scene, door, run_scene, text_of
 
 from sentinel.incidents import entries as zone_entries
 from sentinel.rules import zones
@@ -280,6 +280,46 @@ def test_two_visitors_stay_two(tmp_path: Path) -> None:
               .path(2, [(500, 0.2, 0.92), (2500, 0.2, 0.92), (4000, 0.76, 0.92), (9000, 0.76, 0.92)], width=0.2,
                     height=0.7))
     assert stated(play(behind, tmp_path, 9000)) == (2, 2, 0, 1, 0)
+
+
+AT_THE_EDGE = [0.52, 0.2, 0.72, 0.9]  # a person standing in the doorway itself: the foot point is 0.02 inside the zone's left edge
+
+
+def test_two_tracks_measured_apart_before_the_second_stood_over_the_first_are_two_visits(tmp_path: Path) -> None:
+    """Found by fix14's own comparison on fix13's random runs (all 83 lowered minimums came from "never measured
+    apart"): that reading asked only whether the two boxes were apart since the second presence BEGAN. One person
+    stands in the doorway; a second is detected for two seconds a third of the picture away, walks up and stops
+    over the first. Their boxes overlap from before the zone's edge, so the entry is not followed without a break
+    (fix13) and the presence begins over the other's box: "may be the same person", one visit at least. But the
+    two numbers were detected in one frame, apart, and each was followed from there without a gap or a jump: two
+    people, whichever of the two each number is on now. 6719bc0 said 2."""
+    scene = (Scene("walks-up").see(1, AT_THE_EDGE, 0, 9000)
+             .path(2, [(1000, 0.2, 0.9), (3000, 0.2, 0.9), (4500, 0.63, 0.9), (9000, 0.63, 0.9)], width=0.2, height=0.7))
+    run = play(scene, tmp_path, 9000)
+    assert len(run.cases) == 1 and run.alerts == 1
+    assert stated(run)[:3] == (2, 2, 0), reasons(run)
+    second = reasons(run)[1]
+    assert "not followed into it without a break" in second and second.endswith(RULE), second  # no "beside"
+    assert run.entries()["beside"] == 0 and run.snapshot["zone_presence"]["beside"] == {}
+    # the finished run's record, once both presences have ended in it: their ends name no other presence, and the
+    # two stays overlap in time (a record that simply stops holds no end, and says at least 1 on 6719bc0 too)
+    ended = play(scene, tmp_path / "finished", 12000, finished=True)
+    assert stated(ended)[:3] == (2, 2, 0), reasons(ended)
+    assert not any("never apart" in reason for reason in reasons(ended))
+
+
+@pytest.mark.parametrize("undetected_ms", [0, 2000])
+def test_a_number_not_followed_onto_another_persons_box_may_still_be_a_second_box(tmp_path: Path,
+                                                                                   undetected_ms: int) -> None:
+    """The other side: a number that was detected elsewhere and is next detected over a standing person's box, in
+    one step across the room or after longer than the gap tolerance without a detection. The number was not
+    followed there: what was apart from the standing person before is not known to be this box (a tracker gives a
+    free number to a new box). One visit at least, one undecided, as for a box that was never anywhere else."""
+    scene = (Scene(f"not-followed-{undetected_ms}").see(1, INSIDE, 0, 9000).see(2, OUTSIDE, 500, 3000)
+             .see(2, SHIFTED, 3000 + undetected_ms, 9000))
+    run = play(scene, tmp_path, 9000)
+    assert stated(run)[:3] == (2, 1, 1), reasons(run)
+    assert reasons(run)[1].endswith(f"{RULE}; beside {run.evidence[0]['episode_id'][:17]}")
 
 
 def test_the_bound_takes_two_boxes_together_and_lets_a_new_number_continue_a_departure() -> None:

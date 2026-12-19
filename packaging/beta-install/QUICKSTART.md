@@ -297,8 +297,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-moddcda1a0-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-moddcda1a0-r10.tar.gz && cd sentinel-personal-beta-949da67-moddcda1a0-r10
+sha256sum -c sentinel-personal-beta-949da67-mod84a87b2-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod84a87b2-r10.tar.gz && cd sentinel-personal-beta-949da67-mod84a87b2-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -865,7 +865,8 @@ nothing else on the Jetson until `OBS_exit`.
   track is no longer detected or lies over the place, says `first seen where a track measured leaving had stood`
   and adds no visit to the minimum: one person under a new number looks the same. A second box on the same person
   (`its box was never measured apart from another presence's`) adds none either; two people who were measured apart
-  once are two. A walk is followed by its own measured motion, so it reads the same at 15 and at 5 frames a second;
+  once are two, also when that was before the second came into the zone and each was followed from there without a
+  gap or a jump. A walk is followed by its own measured motion, so it reads the same at 15 and at 5 frames a second;
   a move from standing in one frame, or beside the path, is still a jump. A foot point at exactly twice the margin
   has stepped, across every edge alike. Not judged: a box narrowed from one side, and a box cut by the picture's
   top edge. A case's page says which rule decided its presences (`decided under rule 4: edge margin 0.01, a step

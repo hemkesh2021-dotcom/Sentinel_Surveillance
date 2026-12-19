@@ -121,7 +121,10 @@ times and dwell exactly as they were, and only narrows what the record says abou
 - *Two boxes on one place.* A presence that begins while its box lies over another presence's box (they overlap
   by the identity rule's ``min_step_iou``, as a track's box overlaps its own next one, or one lies within the
   other), and is never measured apart from it, may be a second box of the same person. Its records name that presence ("beside", "never apart from"), and the bound counts the two as
-  one visit at least. Two boxes measured apart once are two; a presence that was seen entering is its own.
+  one visit at least. Two boxes measured apart once are two, also when that was before the later presence began
+  (on any step that detected both, in the zone or not) and each track was followed from there without a gap or a
+  jump; a presence that was seen entering is its own. NOT COVERED: a second box on one person that overlaps the
+  first by less than that and does not lie within it reads as a second person, as two people side by side do.
 - *The track's own motion.* Two consecutive boxes of a walking person overlap less the further apart the frames
   are, so the jump bound alone depended on the frame rate. A step whose boxes overlap less than ``min_step_iou``
   is still followed when the new box lies where the motion measured over the step before carries the old one
@@ -639,6 +642,12 @@ class ZoneRule:
         # beta.2 fix13: each current confirmed track's latest detected box (when, and where), for a neighbour that has
         # just gone undetected (``_step_break``)
         self._last_box: dict[_Number, tuple[int, NormalizedBox]] = {}
+        # beta.2 fix14: for each current track, the other current tracks it was measured apart from on a step that
+        # detected both, with both followed since without a gap or a jump (``_measured_apart``): two people, whichever
+        # of the two each number is on now. Kept both ways, under the plain tuple of the key's fields as
+        # ``_last_box`` is (hashing a key for every pair on every step of every zone cost 0.4 ms a step); bounded by
+        # the current tracks.
+        self._apart: dict[_Number, set[_Number]] = {}
 
     @property
     def active_episodes(self) -> int:
@@ -678,6 +687,7 @@ class ZoneRule:
                 if trace is not None:
                     trace.append(self._stopped(key, episode, STALLED, now.ns))
             self._before.clear()
+            self._apart.clear()
             if self._line is not None:
                 self._line.retain_only(())
                 self._line_in.clear()
@@ -710,7 +720,11 @@ class ZoneRule:
         # the same boxes are neighbours as when they were kept under the key itself, without building and hashing a
         # key for each lookup on every step of every zone (beta.2 fix13: that cost 0.2 ms a step).
         held = {_number(track) for track in current.values()}
-        detected_now = {_number(track) for _, track in detected}
+        for gone in [number for number in self._apart if number not in held]:
+            self._forget_apart(gone)
+            del self._apart[gone]
+        around = [(_number(track), track.box) for _, track in detected]  # the same people as ``others``
+        detected_now = {number for number, _ in around}
         vanished = [(number, box) for number, (ns, box) in self._last_box.items()
                     if number in held and number not in detected_now
                     and 0 <= now.ns - ns <= self.zone.gap_tolerance_ns]
@@ -728,7 +742,7 @@ class ZoneRule:
                     trace.append(self._skipped(key, track, PREDICTION if track.predicted else NOT_NEW, now.ns))
                 continue  # predictions are not measurements; each detection counts once
             self._seen[key] = track.last_measured_mono_ns
-            out += self._detection(key, track, trace, others, vanished)
+            out += self._detection(key, track, trace, others, vanished, around)
         for key, episode in list(self._episodes.items()):
             if now.ns - episode.last.observed_mono_ns > self.zone.gap_tolerance_ns:
                 del self._episodes[key]
@@ -828,6 +842,40 @@ class ZoneRule:
         """How far ``point`` lies outside the polygon, in whole millionths of the picture; None for a point in it."""
         return None if contains(self._polygon, point) else _millionths(edge_distance(self._polygon, point))
 
+    def _forget_apart(self, own: _Number) -> None:
+        """What this track was measured apart from no longer holds for its number (it was not followed, or is gone)."""
+        known = self._apart.get(own)
+        if known:
+            for other in known:
+                theirs = self._apart.get(other)
+                if theirs is not None:
+                    theirs.discard(own)
+            known.clear()
+
+    def _measured_apart(self, own: _Number, track: TrackObservation, step: str | None,
+                        around: Sequence[tuple[_Number, NormalizedBox]]) -> None:
+        """Keeps which other tracks this confirmed detection is measured apart from: detected on the same step, their
+        boxes not one over the other (``_one_over``). Beta.2 fix14, found by the comparison on fix13's random runs:
+        "never measured apart" asked only since the later presence began, so a person who was detected across the
+        room, walked up and stopped over another's box (an entry that is not followed without a break, fix13) read
+        "may be the same person". Two numbers detected apart in one frame are two people for as long as each is
+        followed from there: also through steps on which their boxes overlap (the two numbers may then be
+        exchanged; they are still on two people). A gap longer than the tolerance, a jump, or a detection that is
+        not confirmed ends it for that number: a tracker gives a free number to a new box, and what was apart
+        before is not known to be the box it is on now. Costs a set lookup a pair once the two are known apart."""
+        confirmed = track.status is TrackStatus.CONFIRMED
+        if not confirmed or (step is not None and step != OVERLAP):
+            self._forget_apart(own)
+        if not confirmed:
+            return
+        known = self._apart.get(own)
+        if known is None:
+            known = self._apart[own] = set()
+        for other, box in around:
+            if other not in known and other != own and not self._one_over(track.box, box):
+                known.add(other)
+                self._apart.setdefault(other, set()).add(own)
+
     def _one_over(self, a: NormalizedBox, b: NormalizedBox) -> bool:
         """Whether two boxes lie one over the other so far that they may be one person's (beta.2 fix14): they overlap
         by the identity rule's ``min_step_iou`` or more (as much as a track's own box overlaps its next one: either
@@ -868,6 +916,7 @@ class ZoneRule:
         self, key: TrackKey, track: TrackObservation, trace: list[ZoneDecision] | None = None,
         others: Sequence[tuple[TrackKey, NormalizedBox]] = (),
         vanished: Sequence[tuple[_Number, NormalizedBox]] = (),
+        around: Sequence[tuple[_Number, NormalizedBox]] = (),
     ) -> list[ZoneObservation]:
         out: list[ZoneObservation] = []
         anchor = anchor_point(track.box, self._anchor)  # the one point this rule tests (and the trace shows)
@@ -889,6 +938,7 @@ class ZoneRule:
         if before is not None and at > before.last_ns:
             (x0, y0), (x1, y1) = centre(before.box), centre(track.box)
             move = (x1 - x0, y1 - y0, at - before.last_ns)
+        self._measured_apart(own, track, step, around)
         if episode is not None and episode.shadow:
             # beta.2 fix14: measured apart from a presence it began over, on a step that detected both: two, not one
             for other, box in others:
@@ -950,10 +1000,14 @@ class ZoneRule:
                 # beta.2 fix14 (finding 1c): it begins over another presence's box, measured within the gap
                 # tolerance: until the two are measured apart it may be a second box of the same person. A track
                 # that was seen entering came from outside, on its own: it is no second box of one who stood here.
+                # Not over a presence whose track this one was measured apart from before, both followed since
+                # (``_measured_apart``): those are two people, one of whom now stands over the other.
+                apart = self._apart.get(own, ())
                 episode.shadow = {
                     other: (held.first.observed_mono_ns, held.episode_id)
                     for other, held in self._episodes.items()
-                    if other != key and 0 <= at - held.last.observed_mono_ns <= self.zone.gap_tolerance_ns
+                    if other != key and _number(held.last) not in apart
+                    and 0 <= at - held.last.observed_mono_ns <= self.zone.gap_tolerance_ns
                     and self._one_over(track.box, held.last.box)}
             self._episodes[key] = episode
             label = STARTED
