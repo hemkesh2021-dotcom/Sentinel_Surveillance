@@ -34,6 +34,7 @@ import argparse
 import gzip
 import hashlib
 import io
+import json
 import subprocess
 import sys
 import tarfile
@@ -1580,15 +1581,76 @@ def build(out: Path, revision: int) -> Path:
     return target
 
 
+# Beta.2 fix15 (the independent review of 20 December 2026, finding 9). An archive's file name carries the accepted
+# commit, the modification mark and the revision; none of them changes when only tests change, so three archives of
+# one batch had the same name and different contents, told apart only by their SHA-256 and by package_commit in
+# VERSION. A candidate is therefore also written into a folder of its own, named by the FULL commit it was built
+# from, with a record that binds the file name, the bytes, the SHA-256 and that commit. A folder is written once and
+# never changed: the same commit built again must give the same bytes, and anything else is refused.
+# packaging/verify_candidate.py holds an archive against the record before anything is installed.
+CANDIDATE_SCHEMA = "sentinel-candidate/1"
+CANDIDATE_RECORD = "CANDIDATE.json"
+
+
+def record_candidate(target: Path, candidates: Path) -> Path:
+    """Writes the built archive ``target``, its ``.sha256`` and ``CANDIDATE.json`` into ``candidates/<full commit>``
+    (the commit the archive's own VERSION names), read-only, and returns that folder. A folder that already holds
+    this commit's candidate is left exactly as it is when the archive is byte for byte the same, and the build is
+    stopped when it is not: a candidate is never replaced."""
+    content = target.read_bytes()
+    with tarfile.open(fileobj=io.BytesIO(content), mode="r:gz") as archive:
+        names = [member.name for member in archive if member.isfile()]
+        name = names[0].split("/")[0]
+        version = archive.extractfile(f"{name}/VERSION").read().decode()
+    stated = dict(line.split("=", 1) for line in version.splitlines() if "=" in line)
+    commit = stated.get("package_commit", "")
+    if len(commit) != 40 or not all(ch in "0123456789abcdef" for ch in commit):
+        raise SystemExit("STOP: this archive names no full package_commit (a build of a working tree is no candidate)")
+    record = {"schema": CANDIDATE_SCHEMA, "archive": target.name, "package": name, "bytes": len(content),
+              "sha256": hashlib.sha256(content).hexdigest(), "package_commit": commit,
+              "modification_mark": stated.get("modification_mark", ""), "revision": int(name.rsplit("-r", 1)[1]),
+              "files": len(names)}
+    text = json.dumps(record, indent=1, sort_keys=True) + "\n"
+    folder = candidates / commit
+    if folder.exists():
+        held = folder / target.name
+        if (not held.is_file() or held.read_bytes() != content or not (folder / CANDIDATE_RECORD).is_file()
+                or (folder / CANDIDATE_RECORD).read_text() != text):
+            raise SystemExit(f"STOP: {folder} already holds another archive or record for this commit; a candidate "
+                             "is never replaced")
+        return folder
+    candidates.mkdir(parents=True, exist_ok=True)
+    folder.mkdir(mode=0o700)
+    for path, data in ((folder / target.name, content),
+                       (folder / f"{target.name}.sha256", f"{record['sha256']}  {target.name}\n".encode()),
+                       (folder / CANDIDATE_RECORD, text.encode())):
+        with open(path, "xb") as handle:  # never over a file that is there
+            handle.write(data)
+        path.chmod(0o400)
+    folder.chmod(0o500)
+    print(f"candidate={folder}")
+    print(f"candidate_record={folder / CANDIDATE_RECORD}")
+    return folder
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--out", type=Path, required=True, help="a directory outside the repository")
     parser.add_argument("--revision", type=int, default=DEFAULT_REVISION)
+    parser.add_argument("--candidate-dir", type=Path, default=None, metavar="DIR",
+                        help="also write the archive, its .sha256 and CANDIDATE.json into DIR/<full commit>/, "
+                             "read-only and never replaced (outside the repository); packaging/verify_candidate.py "
+                             "checks an archive against that record before it is installed")
     args = parser.parse_args()
     out = args.out.expanduser().resolve()
     if REPO == out or REPO in out.parents:
         raise SystemExit("STOP: --out must be outside the repository: an archive is never committed")
-    build(out, args.revision)
+    candidates = None if args.candidate_dir is None else args.candidate_dir.expanduser().resolve()
+    if candidates is not None and (REPO == candidates or REPO in candidates.parents):
+        raise SystemExit("STOP: --candidate-dir must be outside the repository: an archive is never committed")
+    target = build(out, args.revision)
+    if candidates is not None:
+        record_candidate(target, candidates)
     return 0
 
 
