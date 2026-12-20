@@ -1246,6 +1246,64 @@ CHANGED_SINCE_ACCEPTED["src/sentinel/rules/zones.py"] = (
     "takes 0.96 ms; the scripted fixtures' outputs are the same record for record",
     _old_tests + ". The cost change: every scripted fixture's output compared before and after, and the step timed on "
     "one workload on both builds, alternated; not measured in a running loop on a device")
+# Beta.2 fix15: the independent review of 20 December 2026 (findings 3, 4 and 10) on the supervised trial's supervision
+_SHOWN_TO_BE_SUPERVISED = (
+    "beta.2 fix15 (the independent review of 20 December 2026, findings 3, 4 and 10; its values are proposed for "
+    "evaluation, not signed off): the strict swap rule, its default on every path, every start and stop limit, the "
+    "sampling deadline, the stop on invalid telemetry, the helpers' order, the one page for the whole run, its 1 GiB "
+    "healthy margins, the per-launch opt-in for core monitoring alone and the explicit START are unchanged, and "
+    "nothing below is ever in force under the strict rule. What changed is when the trial rule may let its one page "
+    "pass. Fix14 took the rule when a line could be written to the launcher's standard error and the notice file "
+    "could be written, and counted a warning as delivered when either took it: with standard error redirected "
+    "(start.sh --swap-in-trial 2>file) the warning went into the file, and with the SSH session lost the notice "
+    "file was still written and the trial rule stayed in force with nobody there. Written is not seen. Now the "
+    "launcher takes the trial rule only when its standard input, output and error are all the terminal that is "
+    "typed on, and the guard checks that the stream it is given is that terminal and connected; a page is let pass "
+    "only while that terminal is still connected (asked with poll, never by writing to it) and a dashboard page in "
+    "a visible browser tab has acknowledged the guard's notice within 6 s (the page says so with each update, the "
+    "runtime writes one small file for the guard), both checked off the sampling loop every second, a check older "
+    "than 3 s being no knowledge of now; without that a swapped-in page stops the run exactly as under the strict "
+    "rule, with the reason recorded. A page that is let pass is a provisional warning that promises nothing: its "
+    "line must be written on the terminal and the notice within 2 s, and a visible dashboard tab must acknowledge "
+    "the warning itself within 6 s, or the allowance is withdrawn and the next reading stops the run; one lock "
+    "decides between the acknowledgement and the deadline, and the terminal, the dashboard, the launch record and "
+    "the guard's result say the same one. Losing the terminal or the dashboard stops no run by itself")
+_SHOWN_TO_BE_SUPERVISED_TEST = (
+    "scripted telemetry through the guard's own code with real pseudo-terminals (a file, a pipe, another terminal "
+    "and a disconnected one as the operator's stream; a dashboard never opened, hidden, closed, of another boot or "
+    "from the future; an acknowledgement on each side of the deadline and exactly at it; the terminal lost before, "
+    "during and after a warning; a second page), the runtime's acknowledgement route from another origin, with a "
+    "wrong token and with other bodies, and the launcher with the real guard code on pseudo-terminals with its "
+    "standard error redirected, piped and on another terminal, with no dashboard open, and with the terminal "
+    "closed; no run with a camera or a model has used it, and the trial rule itself has run on no device")
+_guard_reason, _guard_run_with = CHANGED_SINCE_ACCEPTED["benchmarks/runner/step5_guard.py"]
+CHANGED_SINCE_ACCEPTED["benchmarks/runner/step5_guard.py"] = (
+    _guard_reason + ". Also " + _SHOWN_TO_BE_SUPERVISED + ". In this file: --operator-input FILE, the checks of the "
+    "operator's terminal and of the dashboard's acknowledgement, the warning's verdict, and in result.json why no "
+    "page was let pass, what became of each warning and every change of supervision",
+    _guard_run_with + ". " + _SHOWN_TO_BE_SUPERVISED_TEST)
+_notice_reason, _notice_tests = CHANGED_SINCE_ACCEPTED["src/sentinel/guard_notice.py"]
+CHANGED_SINCE_ACCEPTED["src/sentinel/guard_notice.py"] = (
+    _notice_reason + ". Also " + _SHOWN_TO_BE_SUPERVISED + ". In this file: the notice's schema 3 (whether the guard "
+    "would let a page pass now, and whether a warning is provisional, acknowledged or withdrawn), the words for "
+    "each, and the acknowledgement written for the guard when a page in a visible tab has shown the notice",
+    _notice_tests)
+for _path, _part in (
+        ("src/sentinel/status_page.py", "the notice's number and state on the page, and POST /guard/notice/seen from "
+         "this page only (its origin and token, a body of two values), which writes that acknowledgement"),
+        ("src/sentinel/cli.py", "the notice's reader is also given to the status page as the acknowledgement's writer"),
+        ("src/sentinel/web/dashboard.js", "after each update that put the guard's notice on a page whose tab is "
+         "visible, the script says so once for that number and state; a hidden tab says nothing")):
+    _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_path]
+    CHANGED_SINCE_ACCEPTED[_path] = (_old_reason + ". Also " + _SHOWN_TO_BE_SUPERVISED + ". In this file: " + _part,
+                                    _old_tests)
+PACKAGE_FILES_CHANGED["start.sh"] += (
+    ". Also " + _SHOWN_TO_BE_SUPERVISED + ". In this file: the three streams are compared before the trial rule is "
+    "taken, the guard is given the terminal that is typed on, the box and the line at the launch say what "
+    "supervision means, and the closing says why no page was let pass and what became of a warning")
+PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (
+    ". Also beta.2 fix15: what the supervised trial needs to let a page pass (the terminal that is typed on, "
+    "connected, and a visible dashboard tab's acknowledgement), and that its warning is provisional until acknowledged")
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]

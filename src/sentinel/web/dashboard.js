@@ -308,6 +308,32 @@
     };
   }
 
+  // ------------------------------------------------------------------ beta.2 fix15: the guard's notice was shown
+
+  // Only for a run under the memory guard's supervised-trial swap rule (the page then carries the notice's number).
+  // The guard lets a page of swap pass only while somebody is shown to have this page open: each time an update has
+  // put the notice on a page whose tab is VISIBLE, the script says so, once for each number and state. A hidden tab
+  // says nothing (its updates are paused anyway), and so does a page that could not be updated. Nothing is retried:
+  // the next update says it again. The answer is not read: the page changes nothing by it.
+  function acknowledgeGuardNotice() {
+    if (KIND !== "status" || document.visibilityState !== "visible" || !state.token) return;
+    const shown = document.querySelector(".guard-notice[data-notice-seq]");
+    if (!shown) return;
+    const seq = Number(shown.dataset.noticeSeq);
+    const said = shown.dataset.noticeState;
+    if (!Number.isInteger(seq) || seq < 1 || (said !== "watching" && said !== "warned")) return;
+    const mark = `${seq}:${said}`;
+    if (state.guardSeen === mark) return;
+    state.guardSeen = mark;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), WINDOW);
+    fetch("/guard/notice/seen", {
+      method: "POST", cache: "no-store", credentials: "same-origin", redirect: "error", signal: controller.signal,
+      headers: {"Content-Type": "application/json", "X-Sentinel-Token": state.token},
+      body: JSON.stringify({seq, state: said}),
+    }).catch(() => {}).finally(() => clearTimeout(timeout));
+  }
+
   function apply(doc, sent) {
     if (doc.page.instance !== state.instance) state.last = Object.create(null);
     const steady = holdQuestionBox();  // beta.2 F3
@@ -320,6 +346,7 @@
     }
     lastApplied = new Date();
     state.currentUntil = sent + WINDOW;  // D99: what this document says is current until then, at most
+    acknowledgeGuardNotice();  // beta.2 fix15
     if (state.chosenInPlace) stripLinks();  // a region asked for before an in-place choice keeps no old appearance
     filterIncidents();
     markSelected();

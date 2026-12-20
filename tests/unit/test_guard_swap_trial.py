@@ -32,8 +32,26 @@ TRIAL = "one_page_in_supervised_core_trial"
 
 @pytest.fixture
 def mod(monkeypatch):
+    """The guard, with live supervision stood in for (beta.2 fix15). Since the review of 20 December 2026 the guard
+    lets a page pass only while the operator's stream is a connected terminal and a visible dashboard tab has
+    acknowledged its notice, and a warning stays provisional until that tab acknowledges it. The tests of this file
+    are about what the rule counts, so each runs as a supervised launch would: a terminal that is connected (unless
+    the test gives its own check) and a dashboard that acknowledges every notice as soon as it is written.
+    ``tests/unit/test_guard_supervision.py`` takes each of the two away and shows the strict outcome."""
     monkeypatch.syspath_prepend(str(RUNNERS))
-    return importlib.import_module("step5_guard")
+    module = importlib.import_module("step5_guard")
+
+    class Supervised(module.TrialDelivery):
+        def __init__(self, *args, **kwargs):
+            if kwargs.get("terminal") is None:
+                kwargs["terminal"] = lambda: None
+            super().__init__(*args, **kwargs)
+
+        def _read_seen(self):
+            return {"seq": self.seq, "mono_s": float(self.mono()), "state": self.document.get("state")}
+
+    monkeypatch.setattr(module, "TrialDelivery", Supervised)
+    return module
 
 
 class Telemetry(FakeBackend):
@@ -129,14 +147,22 @@ def test_the_same_two_traces_under_the_trial_rule_are_one_recorded_warning_and_m
     assert json.loads(lines[warning["guard_jsonl_line"] - 2])["pswpin"] == before
     # the dashboard's notice: the rule from the start, then the warning
     notice = json.loads((tmp_path / name / "swap-notice.json").read_text())
-    assert (notice["schema"], notice["policy"], notice["state"]) == ("sentinel-guard-swap-notice/2", TRIAL, "warned")
+    assert (notice["schema"], notice["policy"], notice["state"]) == ("sentinel-guard-swap-notice/3", TRIAL, "warned")
+    # beta.2 fix15: the warning was provisional until the dashboard acknowledged it, and the notice says what became of it
+    assert (notice["allowance"], notice["withdrawn_why"], notice["supervision"]) == (
+        "acknowledged", None, {"live": True, "why": None})
     assert notice["warning"]["pswpin_baseline"] == before and notice["warning"]["pswpin"] == before + 1
     assert notice["warning"]["pswpout_unchanged"] is True and notice["warning"]["mem_available_bytes"] == 5_270_000_000
     # said aloud at the launch (beta.2 fix14: first the line that shows the operator's stream can be written, then
     # the rule) and once at the warning
     assert said[0].startswith("Memory guard: the SUPERVISED TRIAL swap rule is in force for this run")
-    assert said[1].startswith(f"swap rule: {TRIAL}") and sum("SWAP WARNING" in text for text in said) == 1
+    assert said[1].startswith(f"swap rule: {TRIAL}")
+    # beta.2 fix15: the warning's line is provisional and promises nothing; the line after it says what became of it
+    warned = [text for text in said if "SWAP WARNING" in text]
+    assert len(warned) == 2 and "PROVISIONAL" in warned[0] and "The run goes on ONLY IF" in warned[0], warned
+    assert "the run goes on." not in warned[0] and warned[1].startswith("SWAP WARNING acknowledged by the dashboard")
     assert warning["delivered"] == {"notice": True, "operator": True} and warning["after_stop_request"] is None
+    assert warning["verdict"] == "acknowledged" and policy["supervision_at_end"] == {"live": True, "why": None}
 
 
 # One trace, both rules. (name, the changes over time, late samples, the strict rule's stop, the trial rule's stop
@@ -459,8 +485,10 @@ def test_the_notice_is_renewed_while_the_run_goes_on_and_says_when(mod, tmp_path
     assert stats == {"renew_every_s": 2.0, "written": notice["renewed"]["seq"], "failed": 0, "last_error": None}
     assert notice["renewed"]["mono_s"] >= 5000.0 and notice["renewed"]["utc"] == backend.utc()
     assert notice["renewed"]["boot_id"] == mod.boot_id()
-    assert result["swap_policy"]["delivery"]["operator"] == {"stream": "stderr", "lines": 1, "failed": 0,
+    # (beta.2 fix15: the rule's line, and the line that says supervision is live)
+    assert result["swap_policy"]["delivery"]["operator"] == {"stream": "stderr", "lines": 2, "failed": 0,
                                                              "last_error": None}
+    assert notice["supervision"] == {"live": True, "why": None} and notice["allowance"] is None
 
 
 def test_the_reviews_case_a_failed_warning_update_never_leaves_no_page_has_been_let_pass(mod, tmp_path,
@@ -512,21 +540,28 @@ class FailingLater(Telemetry):
 def test_a_warning_whose_notice_cannot_be_written_takes_the_old_notice_away(mod, tmp_path, monkeypatch, broken) -> None:
     """The review's finding 3: the first notice was written ("no page has been let pass"); then a page is let pass
     and the update fails (the partial file cannot be written, or cannot be put in place). The old notice is taken
-    away, so its reader says "could not be read"; the operator's line was written, so the run goes on, and the
-    record says which channel the warning reached."""
+    away, so its reader says "could not be read". CORRECTED in beta.2 fix15 (the review of 20 December 2026, finding
+    4): fix14 let the run go on because the operator's line had been written; a line written proves nobody read it,
+    and a dashboard that cannot be told cannot acknowledge. The allowance is withdrawn, the terminal says so, and the
+    next reading stops the run as the strict rule would have."""
     said = []
     backend = FailingLater(mod, monkeypatch, broken, ready_s=5.0, stop_s=2.0, memory=((60.0, {"pswpin": 5205}),))
     result = mod.supervise(["sentinel", "run"], tmp_path / "failed", backend=backend, duration_s=120.0,
                            stop_grace_s=30.0, ready_timeout_s=60.0, require_ready="core", say=said.append,
                            swap_policy=TRIAL, delivery_inline=True)
     monkeypatch.undo()
-    assert result["status"] == "duration_stop" and result["guard"]["trigger"] is None
+    assert result["status"] == "guard_stop" and result["guard"]["trigger"]["stop"] == "swap_counter_change"
+    assert result["swap_policy"]["not_applied"] == "warning_notice_not_written"
     (warning,) = result["swap_policy"]["warnings"]
     assert warning["delivered"] == {"notice": False, "operator": True}
+    assert warning["verdict"] == "warning_notice_not_written"
     stats = result["swap_policy"]["delivery"]["notice"]
     assert stats["failed"] >= 1 and stats["last_error"] == f"{broken[0]}_failed:PermissionError"
     assert not (tmp_path / "failed" / "swap-notice.json").exists()  # never the notice of before the page
-    assert sum("SWAP WARNING" in text for text in said) == 1
+    warned = [text for text in said if "SWAP WARNING" in text]
+    assert len(warned) == 2 and "PROVISIONAL" in warned[0], warned
+    assert warned[1] == ("SWAP WARNING NOT DELIVERED (the dashboard's notice could not be written): the allowance is "
+                         "withdrawn and the run is being stopped as the strict rule stops it.")
 
 
 def test_a_notice_that_can_be_neither_replaced_nor_removed_is_read_as_not_renewed(mod, tmp_path, monkeypatch) -> None:
@@ -542,7 +577,8 @@ def test_a_notice_that_can_be_neither_replaced_nor_removed_is_read_as_not_renewe
                            stop_grace_s=30.0, ready_timeout_s=60.0, require_ready="core", say=lambda text: None,
                            swap_policy=TRIAL, delivery_inline=True, mono=lambda: clock[0])
     monkeypatch.undo()
-    assert result["status"] == "duration_stop" and len(result["swap_policy"]["warnings"]) == 1
+    # (beta.2 fix15: the notice could not be written, so the allowance was withdrawn and the run stopped)
+    assert result["status"] == "guard_stop" and len(result["swap_policy"]["warnings"]) == 1
     stats = result["swap_policy"]["delivery"]["notice"]
     assert stats["last_error"] == "replace_failed:PermissionError;remove_failed:PermissionError"
     stale = json.loads((tmp_path / "stuck" / "swap-notice.json").read_text())
@@ -575,16 +611,20 @@ def test_a_warning_that_reaches_neither_the_terminal_nor_the_notice_takes_the_al
     assert result["status"] == "guard_stop" and result["guard"]["trigger"]["stop"] == "swap_counter_change"
     assert 60.0 <= result["stop"]["requested_at_s"] < 60.5  # on the reading after the one that showed the page
     policy = result["swap_policy"]
-    assert policy["not_applied"] == "warning_not_delivered" and len(policy["warnings"]) == 1
+    # (beta.2 fix15: the label says which delivery failed; the terminal's failure is named first)
+    assert policy["not_applied"] == "warning_not_written_to_the_terminal" and len(policy["warnings"]) == 1
     assert policy["warnings"][0]["delivered"] == {"notice": False, "operator": False}
+    assert policy["warnings"][0]["verdict"] == "warning_not_written_to_the_terminal"
     assert policy["delivery"]["operator"]["last_error"] == "write_failed:BrokenPipeError"
     assert not (tmp_path / "nobody" / "swap-notice.json").exists()
 
 
 def test_the_operators_stream_is_a_file_given_by_the_launcher_and_must_take_the_first_line(mod, tmp_path) -> None:
-    """The launcher gives its own terminal's place. One fixed line goes there when the rule is taken and one at the
-    warning; the rest of what the guard says stays in its own console. A place that cannot be opened is no channel:
-    the strict rule, and the notice written a moment before is taken away again."""
+    """The launcher gives its own terminal's place. Fixed lines go there: when the rule is taken, when supervision
+    becomes live, at the warning (provisional) and when the dashboard acknowledges it (beta.2 fix15: two lines
+    before); the rest of what the guard says stays in its own console. A place that cannot be opened is no channel:
+    the strict rule, and the notice written a moment before is taken away again. (The stand-in of this file says
+    that the stream is a connected terminal; that a plain file is none is test_guard_supervision.py's.)"""
     terminal, console = tmp_path / "terminal.txt", []
     terminal.write_text("")
     backend = Telemetry(ready_s=5.0, stop_s=2.0, memory=((60.0, {"pswpin": 5205}),))
@@ -592,10 +632,12 @@ def test_the_operators_stream_is_a_file_given_by_the_launcher_and_must_take_the_
                            stop_grace_s=30.0, ready_timeout_s=60.0, require_ready="core", say=console.append,
                            swap_policy=TRIAL, operator_notice=terminal, delivery_inline=True)
     lines = terminal.read_text().splitlines()
-    assert len(lines) == 2 and lines[0].startswith("Memory guard: the SUPERVISED TRIAL swap rule is in force")
-    assert lines[1].startswith("\aSWAP WARNING (supervised trial rule): pswpin 5204 -> 5205 at 60.") and all(
-        ord(ch) < 128 for ch in lines[1])
-    assert result["swap_policy"]["delivery"]["operator"] == {"stream": "given", "lines": 2, "failed": 0,
+    assert len(lines) == 4 and lines[0].startswith("Memory guard: the SUPERVISED TRIAL swap rule is in force")
+    assert lines[1].startswith("Memory guard: supervision is live")
+    assert lines[2].startswith("\aSWAP WARNING (supervised trial rule, PROVISIONAL): pswpin 5204 -> 5205 at 60.")
+    assert lines[3].startswith("SWAP WARNING acknowledged by the dashboard: the run goes on.")
+    assert all(ord(ch) < 128 for line in lines for ch in line)
+    assert result["swap_policy"]["delivery"]["operator"] == {"stream": "given", "lines": 4, "failed": 0,
                                                              "last_error": None}
     assert sum("SWAP WARNING" in text for text in console) == 1  # the guard's own console keeps the line as well
     assert result["swap_policy"]["warnings"][0]["delivered"] == {"notice": True, "operator": True}
@@ -613,8 +655,10 @@ def test_the_operators_stream_is_a_file_given_by_the_launcher_and_must_take_the_
 @pytest.mark.parametrize("reader", ["slow", "gone"])
 def test_a_reader_that_is_slow_or_gone_is_a_failed_delivery_and_never_a_held_up_reading(mod, tmp_path, reader) -> None:
     """The operator's stream is a pipe whose reader stops reading (its buffer is full) or has gone away when the page
-    is let pass. The line is not written and nothing waits for it: the dashboard's notice carried the warning, the
-    run goes on, and the record says the terminal did not take it."""
+    is let pass. The line is not written and nothing waits for it. CORRECTED in beta.2 fix15 (the review of 20
+    December 2026, finding 4: "withdraw when the terminal write fails"): fix14 let the run go on because the
+    dashboard's notice had been written. Now the allowance is withdrawn and the next reading stops the run as the
+    strict rule would have; no reading is held up, and the record says the terminal did not take the line."""
     import fcntl
     import os
 
@@ -642,10 +686,14 @@ def test_a_reader_that_is_slow_or_gone_is_a_failed_delivery_and_never_a_held_up_
     finally:
         for descriptor in ([] if reader == "gone" else [read_end, backend.filler]):
             os.close(descriptor)
-    assert result["status"] == "duration_stop" and result["guard"]["largest_gap_s"] <= 0.2
+    assert result["status"] == "guard_stop" and result["guard"]["largest_gap_s"] <= 0.2
+    assert result["guard"]["trigger"]["stop"] == "swap_counter_change"
+    assert 60.0 <= result["stop"]["requested_at_s"] < 60.5  # on the reading after the one that showed the page
+    assert result["swap_policy"]["not_applied"] == "warning_not_written_to_the_terminal"
     assert result["swap_policy"]["warnings"][0]["delivered"] == {"notice": True, "operator": False}
+    assert result["swap_policy"]["warnings"][0]["verdict"] == "warning_not_written_to_the_terminal"
     operator = result["swap_policy"]["delivery"]["operator"]
-    assert operator["lines"] == 1 and operator["failed"] == 1
+    assert operator["lines"] == 1 and operator["failed"] >= 2  # only the first line was taken
     assert operator["last_error"] == ("write_failed:BlockingIOError" if reader == "slow" else
                                       "write_failed:BrokenPipeError")
     assert json.loads((tmp_path / reader / "swap-notice.json").read_text())["state"] == "warned"

@@ -443,3 +443,102 @@ def test_without_script_the_page_is_read_only_and_marks_itself_not_current(brows
         assert_current(wait_for(page, current_with_picture, 15.0))  # a reload that succeeds makes it current again
     finally:
         page.close()
+
+
+# ---------------------------------------------------------------- beta.2 fix15: the guard's notice was shown
+
+
+def guard_notice_document(seq: int, state: str = "watching") -> dict[str, Any]:
+    """The memory guard's notice as it writes it under the supervised-trial rule (step5_guard), renewed now."""
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    warning = None if state == "watching" else {
+        "after_launch_s": 60.2, "utc": "2026-12-20T02:00:05Z", "pswpin_baseline": 5204, "pswpin": 5205,
+        "pswpout_unchanged": True, "mem_free_bytes": 4_400_000_000, "mem_available_bytes": 5_270_000_000,
+        "pressure_bytes": 2_720_009_856}
+    return {"schema": "sentinel-guard-swap-notice/3", "policy": "one_page_in_supervised_core_trial", "pages_allowed": 1,
+            "state": state, "healthy": {"pressure_below_bytes": 3_726_258_176, "mem_free_at_least_bytes": 2 << 30,
+                                        "mem_available_at_least_bytes": 3 << 30},
+            "warning": warning, "supervision": {"live": False, "why": "dashboard_not_seen"},
+            "allowance": None if state == "watching" else "provisional", "withdrawn_why": None,
+            "renewed": {"boot_id": boot, "mono_s": round(time.monotonic(), 3), "utc": "2026-12-20T02:00:00Z",
+                        "seq": seq}}
+
+
+def test_the_page_says_that_it_has_shown_the_guards_notice_only_from_a_visible_tab(browser: Browser,
+                                                                                 tmp_path: Path) -> None:
+    """Beta.2 fix15 (the review of 20 December 2026, finding 4): a notice file that is written proves nothing about
+    who has the dashboard open. The page's own script says so: after an update has put the guard's notice on a page
+    whose tab is visible, it posts the notice's number and state, and the runtime writes the acknowledgement that
+    the guard reads. A hidden tab says nothing, however long; shown again, it says so with its next update; and a
+    warning is acknowledged as a warning. (A test browser; that a person is looking at the tab no check can show.)"""
+    from sentinel.guard_notice import GuardNotice
+
+    Database.open(tmp_path / "sentinel.db").close()
+    notice_path, seen_path = tmp_path / "swap-notice.json", tmp_path / "swap-notice-seen.json"
+    seq = {"n": 1, "state": "watching"}
+
+    def renew() -> None:
+        seq["n"] += 1
+        partial = tmp_path / "swap-notice.partial"
+        partial.write_text(json.dumps(guard_notice_document(seq["n"], seq["state"])))
+        partial.replace(notice_path)
+
+    def seen() -> dict[str, Any] | None:
+        try:
+            return json.loads(seen_path.read_text())
+        except (OSError, ValueError):
+            return None
+
+    def renewing_until(predicate: Callable[[], bool], timeout_s: float) -> bool:
+        deadline = time.monotonic() + timeout_s
+        while time.monotonic() < deadline:
+            renew()  # as the guard does (every 2 s; here more often)
+            if predicate():
+                return True
+            time.sleep(0.25)
+        return predicate()
+
+    renew()
+    runtime, camera = Runtime(), Camera()
+    stop = camera.run()
+    reader = GuardNotice(notice_path)
+    server = StatusServer(0, runtime.snapshot, tmp_path / "sentinel.db", preview=lambda: camera.preview,
+                          guard_notice=reader.view, guard_seen=reader.seen)
+    server.start()
+    page = other = None
+    try:
+        page = browser.page()
+        page.navigate(f"http://127.0.0.1:{server.address[1]}/")
+        assert renewing_until(lambda: seen() is not None, 15.0), page.evaluate("document.body.innerText")[:400]
+        first = seen()
+        assert first["state"] == "watching" and 1 <= first["seq"] <= seq["n"]
+        assert first["schema"] == "sentinel-guard-swap-notice-seen/1"
+        assert "The guard does NOT see live supervision now" in page.evaluate("document.body.innerText")
+        # hidden: another tab in front. Nothing is said, though the notice goes on being renewed
+        other = browser.page()
+        other.call("Page.bringToFront")
+        page.call("Emulation.setFocusEmulationEnabled", {"enabled": False})
+        assert wait_until(lambda: page.evaluate("document.visibilityState") == "hidden", 3.0)
+        time.sleep(1.0)  # (a request already under way)
+        seen_path.unlink(missing_ok=True)
+        assert not renewing_until(lambda: seen() is not None, 3 * REFRESH_S + 1.0)
+        # shown again: the next update says so, with a number of now
+        hidden_until = seq["n"]
+        page.call("Page.bringToFront")
+        page.call("Emulation.setFocusEmulationEnabled", {"enabled": True})
+        other.close()
+        other = None
+        assert renewing_until(lambda: (seen() or {}).get("seq", 0) > hidden_until - 3, 10.0)
+        # a warning is acknowledged as a warning, and the page says that it is provisional
+        seq["state"] = "warned"
+        assert renewing_until(lambda: (seen() or {}).get("state") == "warned", 10.0)
+        text = page.evaluate("document.body.innerText")
+        assert "This is PROVISIONAL" in text and "this run went on" not in text
+    finally:
+        for tab in (page, other):
+            if tab is not None:
+                tab.close()
+        stop.set()
+        runtime.answering.set()
+        assert server.stop(3.0)
+        camera.preview.close(2.0)

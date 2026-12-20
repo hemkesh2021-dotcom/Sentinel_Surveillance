@@ -23,6 +23,17 @@ process reads too. A notice of another boot, one stamped in the future, and one 
 **not renewed**: the page then says that what the guard has done since is not known here, and never "no page has
 been let pass". That covers a failed write, a guard that has died, and the file of another run alike. A warning
 that was read stays shown: it happened.
+
+**Written is not seen (beta.2 fix15; the independent review of 20 December 2026, findings 3, 4 and 10).** A notice
+that this page could show proves that a file was written, not that anybody had the page open. The guard therefore
+lets a page pass only while it has evidence of live supervision, and one part of that evidence comes from here: each
+time the dashboard has shown the notice in a VISIBLE browser tab, the page says so (``POST /guard/notice/seen``,
+from this page only), and ``GuardNotice.seen`` writes ``swap-notice-seen.json`` beside the notice with the boot, the
+monotonic clock, the notice's number and its state. The guard reads that file; nothing else is written for it, and
+nothing of the guard's is. The notice (schema 3) in turn says whether the guard would let a page pass now
+(``supervision``) and, after a warning, what became of its allowance (``allowance``: provisional until a visible tab
+has acknowledged the warning itself, then acknowledged, or withdrawn with why). The page says exactly that: a
+provisional warning promises nothing, and a withdrawn one says that the run is being stopped.
 """
 
 from __future__ import annotations
@@ -34,7 +45,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-SCHEMA = "sentinel-guard-swap-notice/2"  # benchmarks/runner/step5_guard.py: SWAP_NOTICE_SCHEMA (a test keeps them equal)
+SCHEMA = "sentinel-guard-swap-notice/3"  # benchmarks/runner/step5_guard.py: SWAP_NOTICE_SCHEMA (a test keeps them equal)
 POLICY = "one_page_in_supervised_core_trial"  # step5_guard.SWAP_TRIAL, likewise
 MAX_BYTES = 4096
 WATCHING, WARNED, UNREADABLE = "watching", "warned", "unreadable"
@@ -45,6 +56,33 @@ BOOT_ID = "/proc/sys/kernel/random/boot_id"
 _BYTES_MAX = 1 << 50  # a plausible bound for a byte count or a counter read from the file
 _LIMIT_KEYS = ("pressure_below_bytes", "mem_free_at_least_bytes", "mem_available_at_least_bytes")
 _WARNING_NUMBERS = ("pswpin_baseline", "pswpin", "mem_free_bytes", "mem_available_bytes", "pressure_bytes")
+# Beta.2 fix15 (each a test keeps equal to step5_guard's): the acknowledgement this process writes for the guard
+SEEN_NAME = "swap-notice-seen.json"  # step5_guard.SWAP_NOTICE_SEEN: beside the notice, in the guard's own folder
+SEEN_SCHEMA = "sentinel-guard-swap-notice-seen/1"  # step5_guard.SEEN_SCHEMA
+SEEN_FRESH_S = 6.0  # step5_guard.SEEN_FRESH_S: how old an acknowledgement may be for the guard
+ACKNOWLEDGE_WITHIN_S = 6.0  # step5_guard.ACKNOWLEDGE_WITHIN_S
+SEEN_EVERY_S = 0.5  # the same number and state is written again at most this often
+PROVISIONAL, ACKNOWLEDGED, WITHDRAWN = "provisional", "acknowledged", "withdrawn"
+# Why the guard does not see live supervision, or took an allowance back (step5_guard.SUPERVISION_WORDS: the same
+# labels, a test keeps them equal), as this page says them
+WHY_WORDS = {
+    "not_checked_yet": "it has not checked yet",
+    "supervision_check_stalled": "its own check is late",
+    "operator_stream_not_open": "the launching terminal is not open to it",
+    "operator_stream_not_a_terminal": "the launcher's output is not a terminal",
+    "operator_stream_is_not_the_terminal_typed_on": "the launcher's output is not the terminal that was typed on",
+    "operator_input_not_readable": "the terminal that was typed on cannot be read",
+    "operator_terminal_hung_up": "the launching terminal is disconnected",
+    "operator_terminal_check_failed": "the launching terminal could not be checked",
+    "dashboard_not_seen": "no visible tab of this dashboard had acknowledged its notice",
+    "dashboard_seen_too_long_ago": f"no visible tab of this dashboard had acknowledged its notice for {SEEN_FRESH_S:g} s",
+    "dashboard_acknowledgement_not_of_this_notice": "the dashboard's acknowledgement was not of this run's notice",
+    "warning_not_written_to_the_terminal": "it could not be written on the launching terminal",
+    "warning_notice_not_written": "this notice could not be written",
+    "warning_not_written_in_time": "it was not written in time",
+    "warning_not_acknowledged": (f"no visible tab of this dashboard acknowledged it within "
+                                 f"{ACKNOWLEDGE_WITHIN_S:g} s"),
+}
 
 
 def _whole(value: object) -> bool:
@@ -76,8 +114,20 @@ def parse(raw: bytes) -> dict[str, Any] | None:
         datetime.fromisoformat(renewed["utc"].replace("Z", "+00:00"))
     except ValueError:
         return None
+    # beta.2 fix15: whether the guard would let a page pass now, and what became of a warning's allowance
+    supervision, allowance, why = document.get("supervision"), document.get("allowance"), document.get("withdrawn_why")
+    if (not isinstance(supervision, dict) or type(supervision.get("live")) is not bool
+            or (supervision["live"] and supervision.get("why") is not None)
+            or (not supervision["live"] and supervision.get("why") not in WHY_WORDS)):
+        return None
+    if allowance not in ((None,) if document["state"] == WATCHING else (PROVISIONAL, ACKNOWLEDGED, WITHDRAWN)):
+        return None
+    if (allowance == WITHDRAWN) != (why is not None) or (why is not None and why not in WHY_WORDS):
+        return None
     view: dict[str, Any] = {"policy": POLICY, "pages_allowed": 1, "state": document["state"],
                             "healthy": {key: healthy[key] for key in _LIMIT_KEYS}, "warning": None,
+                            "supervision": {"live": supervision["live"], "why": supervision.get("why")},
+                            "allowance": allowance, "withdrawn_why": why,
                             "renewed": {"boot_id": renewed["boot_id"], "mono_s": float(renewed["mono_s"]),
                                         "utc": renewed["utc"], "seq": renewed["seq"]}}
     warning = document.get("warning")
@@ -119,6 +169,36 @@ class GuardNotice:
         self._seen: tuple[int, int, int] | None = None
         self._view: dict[str, Any] = {"state": UNREADABLE}
         self._mono, self._boot = mono, boot()
+        self._said: tuple[int, str, float] | None = None  # the latest acknowledgement written: number, state, when
+
+    def seen(self, seq: object, state: object) -> bool:
+        """A dashboard page in a visible tab says that it has shown the notice numbered ``seq`` in ``state`` (beta.2
+        fix15). Written for the guard beside its notice, whole or not at all, only when it can be true: the notice
+        this process read is being renewed by this boot's guard, ``seq`` is that notice's number or one of the few
+        before it and never a later one, and a page cannot have shown a warning that this process never read. True
+        when the acknowledgement is on disk (also when the same one was written a moment ago). Never raises."""
+        view = self.view()
+        renewed = view.get("renewed")
+        if (view.get("current") is not True or not isinstance(renewed, dict) or self._boot is None
+                or isinstance(seq, bool) or not isinstance(seq, int) or state not in (WATCHING, WARNED)
+                or seq < 1 or not renewed["seq"] - 10 <= seq <= renewed["seq"]
+                or (state == WARNED and view["state"] != WARNED)):
+            return False
+        now = self._mono()
+        with self._lock:
+            if self._said is not None and self._said[:2] == (seq, state) and now - self._said[2] < SEEN_EVERY_S:
+                return True
+            document = {"schema": SEEN_SCHEMA, "boot_id": self._boot, "mono_s": round(now, 3), "seq": seq,
+                        "state": state, "utc": datetime.now(timezone.utc).isoformat()}
+            target = self._path.with_name(SEEN_NAME)
+            partial = target.with_name(SEEN_NAME + ".partial")
+            try:
+                partial.write_text(json.dumps(document) + "\n")
+                partial.replace(target)
+            except OSError:
+                return False
+            self._said = (seq, state, now)
+        return True
 
     def view(self) -> dict[str, Any]:
         with self._lock:
@@ -174,24 +254,46 @@ def page_notes(view: object) -> list[tuple[str, str]]:
                   "lines).")]
         if state == WATCHING:
             return stale
+    supervision = view.get("supervision") or {}
+    if supervision.get("live") is True:
+        watched = ("The guard sees live supervision now (the launching terminal is connected and a visible tab of this "
+                   "dashboard has acknowledged its notice): one page would be let pass.")
+    else:
+        watched = ("The guard does NOT see live supervision now ("
+                   f"{WHY_WORDS.get(supervision.get('why'), 'why is not known here')}): no page would be let pass, "
+                   "and a change of the swap counters stops this run as under the strict rule. It needs the launching "
+                   "terminal connected and this page open in a visible tab.")
     if state == WATCHING:
         healthy = view["healthy"]
-        return [("note", "Memory guard: this run is under the SUPERVISED TRIAL swap rule, a candidate that is not "
+        return [("note" if supervision.get("live") is True else "warn",
+                 "Memory guard: this run is under the SUPERVISED TRIAL swap rule, a candidate that is not "
                  "validated. One page swapped in, once in the whole run, is recorded as a warning and monitoring goes "
                  "on, but only with nothing swapped out and memory healthy in every reading so far (memory in use "
                  f"below {_gb(healthy['pressure_below_bytes'])}, MemFree at least "
                  f"{_gb(healthy['mem_free_at_least_bytes'])}, MemAvailable at least "
                  f"{_gb(healthy['mem_available_at_least_bytes'])}). Anything else stops monitoring as under the strict "
                  f"rule. No page had been let pass when the guard last renewed this notice (it renews it every "
-                 f"{RENEW_S:g} s; this page says so if it stops).")]
+                 f"{RENEW_S:g} s; this page says so if it stops). {watched}")]
     if state == WARNED:
         warning = view["warning"]
+        allowance = view.get("allowance")
+        if allowance == ACKNOWLEDGED:
+            became = ("A visible tab of this dashboard acknowledged the warning, and under the trial rule this run "
+                      "went on. That was the whole allowance: any further change of the swap counters stops this run.")
+        elif allowance == WITHDRAWN:
+            became = ("The warning was NOT delivered ("
+                      f"{WHY_WORDS.get(view.get('withdrawn_why'), 'why is not known here')}): the allowance was "
+                      "withdrawn and this run is being stopped as under the strict rule.")
+        else:  # provisional: nothing is promised
+            became = ("This is PROVISIONAL: the guard keeps this run going only if a visible tab of this dashboard "
+                      f"acknowledges this warning within {ACKNOWLEDGE_WITHIN_S:g} s of it (a tab that shows this "
+                      "does so by itself); otherwise the run is stopped as under the strict rule. Any further change "
+                      "of the swap counters stops it either way.")
         return [("warn", "Memory guard WARNING (supervised trial swap rule): one page was swapped in at "
                  f"{_at(warning['utc'])}, {warning['after_launch_s']:g} s after the launch (swap-in count {warning['pswpin_baseline']} to "
                  f"{warning['pswpin']}; nothing swapped out; MemAvailable {_gb(warning['mem_available_bytes'])}, MemFree "
                  f"{_gb(warning['mem_free_bytes'])}, memory in use {_gb(warning['pressure_bytes'])}). The strict rule "
-                 "would have stopped monitoring there; under the trial rule this run went on. That was the whole "
-                 "allowance: any further change of the swap counters stops this run. The counters are the whole "
+                 f"would have stopped monitoring there. {became} The counters are the whole "
                  "system's: whose page moved is not known."), *stale]
     return [("warn", "Memory guard: this run was started under the supervised trial swap rule, but the guard's notice "
              "could not be read. Whether a page was let pass is not known here; the guard's own record says "

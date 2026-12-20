@@ -86,6 +86,20 @@ sample that meets a stop condition together with the page is a stop. The baselin
 (``swap_policy``) and to ``swap-notice.json`` beside it, which the runtime's dashboard shows; nothing is restarted,
 and nothing is decided silently. The counters are the whole system's: whose page moved is not known from them.
 
+Supervised means shown to be supervised (beta.2 fix15; the independent review of 20 December 2026, findings 3, 4 and
+10). The trial rule is taken only when the operator's stream is a terminal, the same one the launcher reads its
+input from (``--operator-input``), and connected; and a page is let pass only while that terminal is still
+connected AND a dashboard page in a visible browser tab has acknowledged the guard's notice within the last
+``SEEN_FRESH_S`` (the runtime writes ``swap-notice-seen.json`` when the page says so). A redirected stream, a pipe,
+another terminal, a terminal that tmux keeps alive, a lost SSH session and a dashboard that nobody has open all take
+bytes and show them to nobody: with any of them a swap-in stops the run as under the strict rule, and the result
+says ``supervision_not_live`` with why. A page that is let pass is a PROVISIONAL warning: unless its line is
+written on the terminal and a visible dashboard tab acknowledges the warned notice within ``ACKNOWLEDGE_WITHIN_S``,
+the allowance is withdrawn and the next reading stops the run; one lock decides between the acknowledgement and
+the deadline, and nothing written after it says the other. The strict rule, its default, every start and stop
+limit, the sampling deadline, the stop on invalid telemetry and the one page for the whole run are unchanged, and
+nothing here is ever used under the strict rule.
+
 Exit status 0 means the supervision itself was clean: the runtime exited on its own, or exited 0 after the duration's
 stop, with no guard stop, no forced stop, no leftover process and no listener left. Whether the runtime did what a
 step-5 part expects is judged from ``result.json`` by the operator block (``guard_verdict.py`` since session 81: the
@@ -98,7 +112,9 @@ import argparse
 import json
 import os
 import re
+import select
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -725,11 +741,38 @@ SWAP_POLICIES = (SWAP_STRICT, SWAP_TRIAL)
 SWAP_NOTICE = "swap-notice.json"  # in --out: what the dashboard shows of the trial rule (numbers and fixed labels)
 # Beta.2 fix14: schema 2 adds "renewed" (the boot, the monotonic clock and the time of the latest renewal, and its
 # number): a notice is only what the guard said when it last renewed it, and its reader says so when that is long ago
-SWAP_NOTICE_SCHEMA = "sentinel-guard-swap-notice/2"
+# Beta.2 fix15: schema 3 adds "allowance" (provisional, acknowledged or withdrawn, with why) and "supervision" (whether
+# the guard would let a page pass now, and if not, why): a warning is no promise until it is acknowledged
+SWAP_NOTICE_SCHEMA = "sentinel-guard-swap-notice/3"
 NOTICE_RENEW_S = 2.0  # the notice is written again this often while the run goes on, off the sampling loop
-# How long the warning of a page let pass may take to reach the operator (the terminal or the dashboard's notice)
-# before the allowance is withdrawn and the run is stopped as the strict rule stops it
+# How long the warning of a page let pass may take to be WRITTEN (its line on the operator's terminal and the
+# dashboard's notice, both) before the allowance is withdrawn and the run is stopped as the strict rule stops it
 DELIVER_WITHIN_S = 2.0
+# Beta.2 fix15 (the review of 20 December 2026, findings 3, 4 and 10; PROPOSED values, not signed off). A line written
+# to a terminal and a file written for the dashboard prove that something was written, not that somebody can see it:
+# a redirected stream, another terminal, a terminal kept alive by tmux after its SSH session is gone, and a
+# dashboard nobody has open all take the bytes. The trial rule's one allowance therefore needs LIVE SUPERVISION at
+# the moment of the page, and its warning needs an ACKNOWLEDGEMENT:
+#   - the operator's stream is a terminal, the same one the launcher reads its input from, and not hung up (asked
+#     with poll, never by writing to it);
+#   - a dashboard page in a VISIBLE browser tab has acknowledged the guard's notice within SEEN_FRESH_S: the page
+#     says so to the runtime each time it has shown the notice, and the runtime writes SWAP_NOTICE_SEEN beside the
+#     notice (the boot, the monotonic clock, the notice's number and its state), which the guard reads;
+#   - both are checked off the sampling loop every SUPERVISION_CHECK_S, and a check older than
+#     SUPERVISION_MAX_AGE_S is no knowledge of now.
+# Without them no page is let pass: a swap-in then stops the run exactly as under the strict rule, with the reason.
+# After a page is let pass the warning is PROVISIONAL: its line and the notice must be written within
+# DELIVER_WITHIN_S and a visible dashboard tab must acknowledge the WARNING itself within ACKNOWLEDGE_WITHIN_S;
+# otherwise the allowance is withdrawn and the next reading stops the run. One lock decides between an
+# acknowledgement and the deadline, whichever comes first, and nothing written afterwards says the other.
+SWAP_NOTICE_SEEN = "swap-notice-seen.json"  # in --out, written by the runtime (sentinel.guard_notice)
+SEEN_SCHEMA = "sentinel-guard-swap-notice-seen/1"
+SEEN_MAX_BYTES = 512
+SEEN_FRESH_S = 6.0  # three of the dashboard's updates (it asks every 2 s while its tab is visible)
+SUPERVISION_CHECK_S = 1.0
+SUPERVISION_MAX_AGE_S = 3.0
+ACKNOWLEDGE_WITHIN_S = 6.0
+SUPERVISION_EVENTS = 16  # how many changes of supervision a result lists (the rest are counted)
 BOOT_ID = "/proc/sys/kernel/random/boot_id"
 TRIAL_PAGES = 1  # for the whole run, from the run's own baseline; never per sample or per window
 # Healthy memory, defined apart from the stop limits (PROPOSED; the maintainer's to confirm): each of the guard's three
@@ -769,10 +812,13 @@ class OnePageInTrial(oc.PressureGuard):
     warning's record."""
 
     def __init__(self, baseline: dict, emit=lambda reading: None, notify=lambda record: None,
-                 max_gap_s: float = 0.5) -> None:
+                 max_gap_s: float = 0.5, supervised=lambda: None) -> None:
         super().__init__(baseline, emit)
         self.notify = notify
         self.max_gap_s = max_gap_s
+        # beta.2 fix15: why the run is not under live supervision now (a fixed label), or None when it is; asked
+        # only at the moment a page would be let pass, after every other reason to refuse it
+        self.supervised = supervised
         self.limits = trial_healthy_limits()
         self.allowance: dict[str, Any] | None = None
         self.refusal: str | None = None
@@ -841,6 +887,10 @@ class OnePageInTrial(oc.PressureGuard):
             reason = "no_sample_before_it_showed_the_baseline"
         else:
             reason = self._unhealthy()
+        if reason is None:
+            # beta.2 fix15: nobody is shown to be watching now: the strict outcome for this event, and no allowance
+            unseen = self.supervised()
+            reason = None if unseen is None else f"supervision_not_live:{unseen}"
         if reason is not None:
             self.refusal = reason
             return strict
@@ -894,57 +944,122 @@ def boot_id() -> str | None:
         return None
 
 
+# What the guard writes on the operator's terminal under the trial rule: fixed words and numbers only (nothing of the
+# runtime's output, the camera or the configuration ever goes there).
+LINE_RULE = ("Memory guard: the SUPERVISED TRIAL swap rule is in force for this run (a candidate, not validated). A page "
+             "swapped in is let pass only while this terminal is connected AND the dashboard's System health is open in "
+             "a visible browser tab; its warning is written here at once and must then be acknowledged by that tab. "
+             "Otherwise, and for anything else, the run is stopped as the strict rule stops it.")
+LINE_ACKNOWLEDGED = ("SWAP WARNING acknowledged by the dashboard: the run goes on. That was the whole allowance: any "
+                     "further swap-counter change stops it.")
+LINE_WITHDRAWN = ("SWAP WARNING NOT DELIVERED ({why}): the allowance is withdrawn and the run is being stopped as the "
+                  "strict rule stops it.")
+LINE_LIVE = ("Memory guard: supervision is live (this terminal, and a visible dashboard tab that shows the guard's "
+             "notice): one page swapped in would now be let pass, once.")
+LINE_LOST = ("Memory guard: supervision is NOT live ({why}): no page is let pass now; a swap-counter change stops the "
+             "run as under the strict rule.")
+# Why supervision is not live, or a warning was not delivered: the fixed labels, and the words for a terminal
+SUPERVISION_WORDS = {
+    "not_checked_yet": "not checked yet",
+    "supervision_check_stalled": "the guard's own check is late",
+    "operator_stream_not_open": "the operator's terminal is not open",
+    "operator_stream_not_a_terminal": "the operator's stream is not a terminal",
+    "operator_stream_is_not_the_terminal_typed_on": "the operator's stream is not the terminal that was typed on",
+    "operator_input_not_readable": "the terminal that was typed on cannot be read",
+    "operator_terminal_hung_up": "the operator's terminal is disconnected",
+    "operator_terminal_check_failed": "the operator's terminal could not be checked",
+    "dashboard_not_seen": "no visible dashboard tab has acknowledged the guard's notice",
+    "dashboard_seen_too_long_ago": f"no visible dashboard tab has acknowledged the guard's notice for {SEEN_FRESH_S:g} s",
+    "dashboard_acknowledgement_not_of_this_notice": "the dashboard's acknowledgement is not of this run's notice",
+    "warning_not_written_to_the_terminal": "it could not be written on this terminal",
+    "warning_notice_not_written": "the dashboard's notice could not be written",
+    "warning_not_written_in_time": f"it was not written within {DELIVER_WITHIN_S:g} s",
+    "warning_not_acknowledged": f"no visible dashboard tab acknowledged it within {ACKNOWLEDGE_WITHIN_S:g} s",
+}
+
+
 class TrialDelivery:
-    """How the supervised trial's warning reaches the operator while the run goes on (beta.2 fix14; the review of 19
-    December 2026, findings 3 and 4). Two live channels, each written off the sampling loop:
+    """How the supervised trial's warning reaches the operator while the run goes on, and whether anybody is shown to
+    be there (beta.2 fix14: the review of 19 December 2026, findings 3 and 4; beta.2 fix15: the review of 20 December,
+    findings 3, 4 and 10). Two live channels, each written off the sampling loop:
 
     - **the notice** (``swap-notice.json``, which the dashboard shows): written before the launch and again every
       ``NOTICE_RENEW_S``, each time with the moment of that renewal on the system's monotonic clock. A notice says
-      what the guard knew when it last renewed it; its reader says "not renewed" once that is long ago, so a notice
-      that could not be replaced (a failed write, a guard that died, another run's file) is never read as "no page
-      has been let pass". A write that fails also takes the notice of before it away, when it can;
+      what the guard knew when it last renewed it; its reader says "not renewed" once that is long ago. A write that
+      fails also takes the notice of before it away, when it can;
     - **the operator's stream** (``--operator-notice``: the launcher gives its own terminal; without it, this
-      process's stderr): one fixed line when the rule is taken, one when a page is let pass. Numbers and fixed
-      words only; nothing of the runtime's output, the camera or the configuration goes there. Opened without
-      blocking: a terminal that does not take the line is a failed delivery, never a held-up sample.
+      process's stderr): fixed lines when the rule is taken, when supervision changes, when a page is let pass and
+      when that warning is acknowledged or withdrawn. Opened without blocking: a terminal that does not take a line
+      is a failed delivery, never a held-up sample.
 
-    ``establish`` must succeed on both before the trial rule is taken (else the run is under the strict rule, and
-    says so). After a page is let pass, ``undelivered`` says whether the allowance must be withdrawn: every attempt
-    failed, or none came back within ``DELIVER_WITHIN_S``. ``inline``: write in the caller instead of the worker
-    (tests with a scripted clock). Never raises into the sampling loop."""
+    **Written is not seen (fix15).** ``establish`` succeeds only on a stream that is a terminal, the one the launcher
+    reads its input from (``--operator-input``), and not hung up. While the run goes on, ``_check_supervision`` asks
+    the terminal with ``poll`` (never by writing) and reads the acknowledgement the runtime writes when a dashboard
+    page in a visible tab has shown the notice (``SWAP_NOTICE_SEEN``): supervision is live with both, and
+    ``supervised`` says why not otherwise. The guard lets a page pass only then. The warning that follows is
+    provisional: ``decide`` withdraws the allowance when its line or the notice could not be written within
+    ``DELIVER_WITHIN_S``, or no visible dashboard tab acknowledged the warned notice within ``ACKNOWLEDGE_WITHIN_S``;
+    ``_once`` accepts an acknowledgement. Both take ``lock`` and whichever comes first is the verdict: after a
+    withdrawal no line and no notice says that the run goes on, and after an acknowledgement none says it stops.
+
+    ``inline``: check and write in the caller instead of the worker (tests with a scripted clock). ``terminal``: in
+    place of the real check of the operator's stream (tests). Never raises into the sampling loop."""
 
     def __init__(self, out: Path, document: dict, *, operator: Path | None, say, mono=time.monotonic,
-                 utc=lambda: datetime.now(timezone.utc).isoformat(), inline: bool = False) -> None:
-        self.out, self.document, self.say, self.mono, self.utc = out, dict(document), say, mono, utc
-        self.operator_path, self.operator_fd = operator, None
+                 utc=lambda: datetime.now(timezone.utc).isoformat(), inline: bool = False,
+                 operator_input: Path | None = None, terminal=None) -> None:
+        self.out, self.say, self.mono, self.utc = out, say, mono, utc
+        self.document = {**document, "allowance": None, "withdrawn_why": None}
+        self.operator_path, self.operator_input, self.operator_fd = operator, operator_input, None
+        self.terminal = terminal
         self.boot = boot_id()
         self.seq = 0
         self.inline = inline
         self.lock = threading.Lock()
         self.wake = threading.Event()
         self.closing = False
-        self.pending_line: str | None = None  # an operator line not yet written
+        self.lines: list[tuple[str, str]] = []  # (kind, text) for the operator, not yet written, in order
         self.dirty = False  # the document changed since it was last written
         self.renewed_at: float | None = None  # the loop's clock at the latest request to renew
+        self.check_at: float | None = None  # the loop's clock at the latest request to check supervision
         self.warned_at: tuple[float, float] | None = None  # (the loop's clock, the monotonic clock) at the warning
-        self.outcome = {"notice": None, "operator": None}  # for the warning: True delivered, False failed, None pending
+        self.warned_seq: int | None = None  # the number of the first notice written with the warning
+        self.outcome = {"notice": None, "operator": None}  # the warning written: True, False failed, None pending
+        # the warning's verdict: None (provisional), "acknowledged", or why the allowance was withdrawn
+        self.verdict: str | None = None
+        self.reported = False  # the sampling loop has been told of the withdrawal
+        self.supervision: dict[str, Any] = {"live": False, "why": "not_checked_yet"}
+        self.checked: float | None = None  # the monotonic clock at the latest check
+        self.seen: dict[str, Any] | None = None  # the dashboard's latest acknowledgement that could be read
+        self.events: list[dict[str, Any]] = []
         self.stats = {"notice": {"renew_every_s": NOTICE_RENEW_S, "written": 0, "failed": 0, "last_error": None},
                       "operator": {"stream": "given" if operator is not None else "stderr", "lines": 0, "failed": 0,
-                                   "last_error": None}}
+                                   "last_error": None},
+                      "supervision": {"checks": 0, "changes": 0, "seen_fresh_s": SEEN_FRESH_S,
+                                      "check_every_s": SUPERVISION_CHECK_S,
+                                      "acknowledge_within_s": ACKNOWLEDGE_WITHIN_S, "events": self.events}}
         self.worker: threading.Thread | None = None
+        self.established = False  # both channels were set up: nothing is checked or written for a rule not taken
 
     # ---- the two channels (each returns None, or a fixed label of what failed)
 
     def _write_notice(self) -> str | None:
         with self.lock:
             self.seq += 1
-            document = {**self.document, "renewed": {"boot_id": self.boot, "mono_s": round(self.mono(), 3),
-                                                     "utc": self.utc(), "seq": self.seq}}
+            seq = self.seq
+            document = {**self.document, "supervision": dict(self.supervision),
+                        "renewed": {"boot_id": self.boot, "mono_s": round(self.mono(), 3), "utc": self.utc(),
+                                    "seq": seq}}
+            warned = document.get("state") == "warned"
             self.dirty = False
         problem = write_swap_notice(self.out, document)
         stats = self.stats["notice"]
         if problem is None:
             stats["written"] += 1
+            if warned:
+                with self.lock:
+                    if self.warned_seq is None:
+                        self.warned_seq = seq
             return None
         stats["failed"] += 1
         stats["last_error"] = problem
@@ -969,11 +1084,103 @@ class TrialDelivery:
         stats["lines"] += 1
         return None
 
+    # ---- whether anybody is shown to be there (fix15)
+
+    def _terminal_problem(self, first: bool = False) -> str | None:
+        """Why the operator's stream is no live terminal (a fixed label), or None: a character device that says it
+        is a terminal, on which poll reports no hang-up, error or closed descriptor (nothing is written); at the
+        start also the same terminal as the one the launcher reads its input from."""
+        if self.terminal is not None:
+            return self.terminal()
+        fd = self.operator_fd if self.operator_path is not None else 2
+        if fd is None:
+            return "operator_stream_not_open"
+        try:
+            facts = os.fstat(fd)
+            if not stat.S_ISCHR(facts.st_mode):
+                return "operator_stream_not_a_terminal"  # a file, a pipe, a socket
+            poller = select.poll()
+            poller.register(fd, 0)  # no event asked for: hang-up, error and invalid are reported regardless
+            for _, events in poller.poll(0):
+                if events & (select.POLLHUP | select.POLLERR | select.POLLNVAL):
+                    return "operator_terminal_hung_up"  # (a terminal whose other end is gone no longer says it is one)
+            if not os.isatty(fd):
+                return "operator_stream_not_a_terminal"  # another character device
+            if first and self.operator_input is not None:
+                try:
+                    typed = os.stat(self.operator_input)
+                except OSError:
+                    return "operator_input_not_readable"
+                if not stat.S_ISCHR(typed.st_mode) or facts.st_rdev != typed.st_rdev:
+                    return "operator_stream_is_not_the_terminal_typed_on"
+        except (OSError, ValueError):
+            return "operator_terminal_check_failed"
+        return None
+
+    def _read_seen(self) -> dict[str, Any] | None:
+        """The dashboard's acknowledgement as the runtime wrote it, or None when there is none this guard can read:
+        another boot's, another schema's, too long, or not whole numbers and fixed labels."""
+        try:
+            with open(self.out / SWAP_NOTICE_SEEN, "rb") as handle:
+                raw = handle.read(SEEN_MAX_BYTES + 1)
+            document = json.loads(raw) if len(raw) <= SEEN_MAX_BYTES else None
+        except (OSError, ValueError):
+            return None
+        if not isinstance(document, dict) or document.get("schema") != SEEN_SCHEMA:
+            return None
+        seq, stamp, state = document.get("seq"), document.get("mono_s"), document.get("state")
+        if (self.boot is None or document.get("boot_id") != self.boot or type(seq) is not int or seq < 1
+                or isinstance(stamp, bool) or not isinstance(stamp, (int, float)) or state not in ("watching", "warned")):
+            return None
+        return {"seq": seq, "mono_s": float(stamp), "state": state}
+
+    def _check_supervision(self) -> None:
+        """One bounded check, off the sampling loop: the terminal, then the acknowledgement. Keeps the answer with
+        the moment it was taken, and says a change on the terminal (at most ``SUPERVISION_EVENTS`` times)."""
+        now = self.mono()
+        why = self._terminal_problem()
+        seen = self._read_seen()
+        if why is None:
+            if seen is None:
+                why = "dashboard_not_seen"
+            elif seen["seq"] > self.seq or seen["mono_s"] - now > 1.0:
+                why = "dashboard_acknowledgement_not_of_this_notice"
+            elif now - seen["mono_s"] > SEEN_FRESH_S:
+                why = "dashboard_seen_too_long_ago"
+        state = {"live": why is None, "why": why}
+        with self.lock:
+            self.seen, self.checked = seen, now
+            self.stats["supervision"]["checks"] += 1
+            if state == self.supervision:
+                return
+            was_live, self.supervision = self.supervision["live"], state
+            self.stats["supervision"]["changes"] += 1
+            self.dirty = True
+            if len(self.events) < SUPERVISION_EVENTS:
+                self.events.append({"mono_s": round(now, 3), "utc": self.utc(), **state})
+                if state["live"]:
+                    self.lines.append(("supervision", LINE_LIVE))
+                elif was_live:
+                    self.lines.append(("supervision", LINE_LOST.format(why=SUPERVISION_WORDS.get(why, "not known"))))
+
+    def supervised(self) -> str | None:
+        """For the sampling loop, at the moment a page would be let pass: why supervision is not live (a fixed
+        label), or None. Reads what the latest check found; a check older than ``SUPERVISION_MAX_AGE_S`` is no
+        knowledge of now. No file and no terminal is touched here (but for ``inline``, the tests' scripted clock)."""
+        if self.inline:
+            self._check_supervision()
+        with self.lock:
+            checked, live, why = self.checked, self.supervision["live"], self.supervision["why"]
+        if checked is None or self.mono() - checked > SUPERVISION_MAX_AGE_S:
+            return "supervision_check_stalled"
+        return None if live else why
+
     # ---- before the launch
 
     def establish(self) -> str | None:
         """Both channels, once, in the caller: None when the warning can be delivered, else why the trial rule is
-        not taken (a fixed label)."""
+        not taken (a fixed label). Beta.2 fix15: the operator's stream must be a terminal, the one that was typed
+        on, and connected; a file, a pipe and another terminal take the line and show it to nobody."""
         if self._write_notice() is not None:
             return "notice_not_written"
         if self.operator_path is not None:
@@ -984,12 +1191,15 @@ class TrialDelivery:
                 self.stats["operator"]["last_error"] = f"open_failed:{type(error).__name__}"
                 remove_swap_notice(self.out)
                 return "operator_stream_not_writable"
-        if self._write_line("Memory guard: the SUPERVISED TRIAL swap rule is in force for this run (a candidate, not "
-                            "validated). If one page swapped in is let pass, a warning is written here at once and "
-                            "shown on the dashboard under System health; anything else stops the run as the strict "
-                            "rule does.") is not None:
+        problem = self._terminal_problem(first=True)
+        if problem is not None:
+            self.stats["operator"]["last_error"] = problem
+            remove_swap_notice(self.out)
+            return problem
+        if self._write_line(LINE_RULE) is not None:
             remove_swap_notice(self.out)
             return "operator_stream_not_writable"
+        self.established = True
         if not self.inline:
             self.worker = threading.Thread(target=self._work, daemon=True)
             self.worker.start()
@@ -998,29 +1208,63 @@ class TrialDelivery:
     # ---- while the run goes on (called from the sampling loop: no file is touched here)
 
     def tick(self, now: float) -> None:
-        """Ask for a renewal when one is due."""
+        """Ask for a renewal, and for a check of supervision, when each is due; every sample while a warning waits."""
+        due = False
         if self.renewed_at is None or now - self.renewed_at >= NOTICE_RENEW_S:
             self.renewed_at = now
             with self.lock:
                 self.dirty = True
+            due = True
+        if (self.check_at is None or now - self.check_at >= SUPERVISION_CHECK_S
+                or (self.warned_at is not None and self.verdict is None)):
+            self.check_at = now
+            due = True
+        if due:
             self._go()
 
     def warn(self, now: float, warning: dict, line: str) -> None:
         with self.lock:
-            self.document = {**self.document, "state": "warned", "warning": warning}
-            self.dirty, self.pending_line = True, line
+            self.document = {**self.document, "state": "warned", "warning": warning, "allowance": "provisional",
+                             "withdrawn_why": None}
+            self.dirty = True
+            self.lines.append(("warning", line))
             self.warned_at = (now, self.mono())
+            self.warned_seq, self.verdict, self.reported = None, None, False
             self.outcome = {"notice": None, "operator": None}
         self._go()
 
-    def undelivered(self, now: float) -> bool:
-        """After a warning: True when it reached the operator on neither channel (both attempts failed, or neither
-        came back within ``DELIVER_WITHIN_S`` on the loop's clock and on the monotonic one)."""
-        if self.warned_at is None or True in self.outcome.values():
-            return False
-        if None not in self.outcome.values():
-            return True
-        return now - self.warned_at[0] >= DELIVER_WITHIN_S and self.mono() - self.warned_at[1] >= DELIVER_WITHIN_S
+    def _withdraw(self, reason: str) -> None:
+        """(``lock`` held.) The allowance is taken back: said on the terminal and in the notice, once."""
+        self.verdict = reason
+        self.document = {**self.document, "allowance": "withdrawn", "withdrawn_why": reason}
+        self.dirty = True
+        self.lines.append(("withdrawn", LINE_WITHDRAWN.format(why=SUPERVISION_WORDS.get(reason, "not known"))))
+
+    def decide(self, now: float) -> str | None:
+        """For the sampling loop, after a warning: why the allowance must be withdrawn (a fixed label, returned once),
+        or None while the warning is still provisional or once it is acknowledged. Withdrawn when the line could not
+        be written on the terminal, when the notice could not be written, when either was not written within
+        ``DELIVER_WITHIN_S``, and when no visible dashboard tab acknowledged the warned notice within
+        ``ACKNOWLEDGE_WITHIN_S`` (each on the loop's clock and on the monotonic one)."""
+        with self.lock:
+            if self.warned_at is None or self.reported:
+                return None
+            if self.verdict is None:
+                waited = min(now - self.warned_at[0], self.mono() - self.warned_at[1])
+                if self.outcome["operator"] is False:
+                    self._withdraw("warning_not_written_to_the_terminal")
+                elif self.outcome["notice"] is False:
+                    self._withdraw("warning_notice_not_written")
+                elif None in self.outcome.values() and waited >= DELIVER_WITHIN_S:
+                    self._withdraw("warning_not_written_in_time")
+                elif waited >= ACKNOWLEDGE_WITHIN_S:
+                    self._withdraw("warning_not_acknowledged")
+            if self.verdict in (None, "acknowledged"):
+                return None
+            self.reported = True
+            reason = self.verdict
+        self._go()  # the line that says so, and the notice
+        return reason
 
     def _go(self) -> None:
         if self.inline:
@@ -1029,12 +1273,30 @@ class TrialDelivery:
             self.wake.set()
 
     def _once(self) -> None:
+        if not self.established:
+            return
+        self._check_supervision()
         with self.lock:
-            line, self.pending_line = self.pending_line, None
+            seen = self.seen
+            if (self.warned_at is not None and self.verdict is None and self.warned_seq is not None
+                    and self.outcome["operator"] is True and seen is not None and seen["state"] == "warned"
+                    and self.warned_seq <= seen["seq"] <= self.seq):
+                # a visible dashboard tab has shown the warned notice, and the line is on the terminal
+                self.verdict = "acknowledged"
+                self.document = {**self.document, "allowance": "acknowledged"}
+                self.dirty = True
+                self.lines.append(("acknowledged", LINE_ACKNOWLEDGED))
+            lines, self.lines = self.lines, []
+            withdrawn = self.verdict not in (None, "acknowledged")
             dirty, warned = self.dirty, self.document.get("state") == "warned"
-        if line is not None:
+        for kind, line in lines:
+            if kind == "warning" and withdrawn:
+                # the allowance was withdrawn before its warning could be written: nothing provisional is said now
+                if self.outcome["operator"] is None:
+                    self.outcome["operator"] = False
+                continue
             delivered = self._write_line(line) is None
-            if self.outcome["operator"] is None:
+            if kind == "warning" and self.outcome["operator"] is None:
                 self.outcome["operator"] = delivered
         if dirty:
             written = self._write_notice() is None
@@ -1159,7 +1421,7 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bo
                require_ready: str | None = None, scene_layers: str | None = None,
                shadow_digest: str | None = None, swap_policy: str | None = None,
                operator_notice: Path | None = None, delivery_inline: bool = False,
-               mono=time.monotonic) -> dict:
+               mono=time.monotonic, operator_input: Path | None = None, terminal=None) -> dict:
     swap_selected, swap_fallback = resolve_swap_policy(swap_policy, require_ready)
     result: dict[str, Any] = {"schema_version": 1, "mode": "step5_guard", "status": None,
                               "parameters": {"duration_s": duration_s, "from_launch": from_launch,
@@ -1195,7 +1457,7 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bo
         notice = {"schema": SWAP_NOTICE_SCHEMA, "policy": SWAP_TRIAL, "pages_allowed": TRIAL_PAGES, "state": "watching",
                   "healthy": trial_healthy_limits(), "warning": None}
         delivery = TrialDelivery(out, notice, operator=operator_notice, say=say, mono=mono, utc=backend.utc,
-                                 inline=delivery_inline)
+                                 inline=delivery_inline, operator_input=operator_input, terminal=terminal)
         swap_fallback = delivery.establish()
         if swap_fallback is not None:
             swap_selected = SWAP_STRICT
@@ -1206,7 +1468,8 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bo
         say(f"swap rule: {swap_selected}" + (f" (the requested rule was not taken: {swap_fallback}; any swap-counter "
                                              "change stops this run)" if swap_fallback else
                                              " (a candidate for a supervised core-only trial: one page swapped in, "
-                                             "once, is a recorded warning; every other condition stops as before)"))
+                                             "once, under live supervision, is a recorded warning that must be "
+                                             "acknowledged; every other condition stops as before)"))
     baseline = backend.sample()
     result["baseline"] = oc.safe_sample(baseline)
     guard_file = open(out / "guard.jsonl", "w")
@@ -1227,10 +1490,13 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bo
                     "after_stop_request": stop["requested_by"]}
             result["swap_policy"]["warnings"].append(said)
             sample = record["sample"]
-            line = (f"\aSWAP WARNING (supervised trial rule): pswpin {record['pswpin']['baseline']} -> "
+            # beta.2 fix15: provisional, and said so. The line promised "the run goes on" before anything showed that
+            # it had reached anybody; when the allowance was then withdrawn the terminal had said the opposite.
+            line = (f"\aSWAP WARNING (supervised trial rule, PROVISIONAL): pswpin {record['pswpin']['baseline']} -> "
                     f"{record['pswpin']['value']} at {said['after_launch_s']} s; pswpout unchanged; MemAvailable "
-                    f"{sample['MemAvailable']} B. The strict rule would have stopped here; the run goes on. Any "
-                    "further swap-counter change stops it.")
+                    f"{sample['MemAvailable']} B. The strict rule would have stopped here. The run goes on ONLY IF the "
+                    f"dashboard's visible tab acknowledges this warning within {ACKNOWLEDGE_WITHIN_S:g} s (the next "
+                    "line here says which); any further swap-counter change stops it.")
             if operator_notice is not None:
                 say(line)  # the guard's own console keeps the line too (a durable record beside result.json)
             delivery.warn(backend.clock(), {
@@ -1239,7 +1505,7 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bo
                 "pswpout_unchanged": True, "mem_free_bytes": sample["MemFree"],
                 "mem_available_bytes": sample["MemAvailable"], "pressure_bytes": sample["pressure_bytes"]}, line)
 
-        guard: oc.PressureGuard = OnePageInTrial(baseline, emit=emit, notify=warned)
+        guard: oc.PressureGuard = OnePageInTrial(baseline, emit=emit, notify=warned, supervised=delivery.supervised)
     else:
         guard = oc.PressureGuard(baseline, emit=emit)
     stdout, stderr = out / "run.jsonl", out / "run.err"
@@ -1269,10 +1535,12 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bo
             guard.observe(sample)
             if delivery is not None:
                 delivery.tick(now)
-                if delivery.undelivered(now) and isinstance(guard, OnePageInTrial) and guard.withdrawn is None:
+                withdrawn = delivery.decide(now)
+                if withdrawn is not None and isinstance(guard, OnePageInTrial) and guard.withdrawn is None:
                     # beta.2 fix14: the warning of the page that was let pass reached nobody: the allowance is taken
-                    # back, and the next sample stops the run as the strict rule would have
-                    guard.withdraw("warning_not_delivered")
+                    # back, and the next sample stops the run as the strict rule would have. Fix15: likewise when it
+                    # was written and no visible dashboard tab acknowledged it in time; the label says which
+                    guard.withdraw(withdrawn)
             if guard.trigger is not None and trigger_at is None:
                 trigger_at = round(now - launch, 3)
             available = sample.get("MemAvailable")
@@ -1416,6 +1684,11 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bo
         result["swap_policy"]["not_applied"] = guard.refusal if guard.trigger is not None else None
         for said in result["swap_policy"]["warnings"]:  # beta.2 fix14: which channel the warning reached, if any
             said["delivered"] = dict(delivery.outcome) if delivery is not None else None
+            # beta.2 fix15: and what became of it: "acknowledged", why it was withdrawn, or None (the run ended
+            # while it was still provisional)
+            said["verdict"] = delivery.verdict if delivery is not None else None
+        if delivery is not None:
+            result["swap_policy"]["supervision_at_end"] = dict(delivery.supervision)
     return result
 
 
@@ -1499,6 +1772,10 @@ def main(argv: list[str] | None = None) -> int:
                              "(the launcher gives its own terminal). One fixed line is written there when the rule "
                              "is taken and one when a page is let pass; if it cannot be written the strict rule is "
                              "used. Without it those lines go to this process's stderr")
+    parser.add_argument("--operator-input", type=Path, default=None, metavar="FILE",
+                        help="with --operator-notice only: the terminal the launcher reads its input from. The trial "
+                             "rule is taken only when --operator-notice is that same terminal (a redirected stream, "
+                             "a pipe and another terminal show the warning to nobody); otherwise the strict rule")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="-- then the sentinel run command")
     args = parser.parse_args(argv)
     if (args.require_ready == "face_windows_shadow") != (args.shadow_digest is not None):
@@ -1507,6 +1784,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--shadow-digest is 64 lowercase hexadecimal characters")
     if args.operator_notice is not None and args.swap_policy != SWAP_TRIAL:
         parser.error(f"--operator-notice goes with --swap-policy {SWAP_TRIAL}, and only with it")
+    if args.operator_input is not None and args.operator_notice is None:
+        parser.error("--operator-input goes with --operator-notice, and only with it")
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command:
         parser.error("give the command after --")
@@ -1523,7 +1802,7 @@ def main(argv: list[str] | None = None) -> int:
                            interrupted=lambda: flag["set"], cues=tuple(args.cue_at),
                            require_ready=args.require_ready, scene_layers=args.scene_layers,
                            shadow_digest=args.shadow_digest, swap_policy=args.swap_policy,
-                           operator_notice=args.operator_notice)
+                           operator_notice=args.operator_notice, operator_input=args.operator_input)
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)

@@ -23,11 +23,14 @@ from __future__ import annotations
 
 import json
 import os
+import pty
 import re
+import select
 import signal
 import sqlite3
 import subprocess
 import sys
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -1931,6 +1934,44 @@ def health(launch: Blank) -> str:
         return " ".join(json.loads(response.read())["page"]["regions"]["health"].split())
 
 
+class Viewer:
+    """A dashboard page in a visible browser tab, as far as the runtime can tell (beta.2 fix15). Since the review of
+    20 December 2026 the guard lets a page of swap pass only while somebody is shown to have the dashboard open: the
+    page's script says so each time it has shown the guard's notice. This does what that script does, every 0.3 s:
+    it asks for the page's own document and posts back the notice's number and state, with this page's origin and
+    token (``POST /guard/notice/seen``). ``close`` is the tab closed, or the SSH tunnel gone."""
+
+    def __init__(self, launch: Blank, every_s: float = 0.3) -> None:
+        self.launch, self.every_s, self.sent = launch, every_s, 0
+        self.stopped = threading.Event()
+        self.thread = threading.Thread(target=self._run, daemon=True)
+        self.thread.start()
+
+    def _run(self) -> None:
+        while not self.stopped.wait(self.every_s):
+            try:
+                port = int((self.launch.tmp / "status.port").read_text())
+                with urllib.request.urlopen(f"http://127.0.0.1:{port}/status.json?page=1", timeout=5) as response:
+                    page = json.loads(response.read())["page"]
+                shown = re.search(r"data-notice-seq='(\d+)' data-notice-state='(watching|warned)'",
+                                  page["regions"]["health"])
+                if shown is None or not page.get("token"):
+                    continue
+                request = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/guard/notice/seen", method="POST",
+                    data=json.dumps({"seq": int(shown[1]), "state": shown[2]}).encode(),
+                    headers={"Origin": f"http://127.0.0.1:{port}", "Content-Type": "application/json",
+                             "X-Sentinel-Token": page["token"]})
+                urllib.request.urlopen(request, timeout=5).close()
+                self.sent += 1
+            except (OSError, ValueError, KeyError):
+                continue
+
+    def close(self) -> None:
+        self.stopped.set()
+        self.thread.join(10)
+
+
 def started(launch: Blank, terminal: Terminal) -> Path:
     to_core_start(terminal)
     terminal.type("START")
@@ -1997,26 +2038,42 @@ def test_the_supervised_trial_rule_is_asked_for_by_name_and_one_page_is_a_warnin
     # beta.2 fix14 (the review's finding 4): the operator's terminal is told at once. The guard's own output goes to
     # guard-console.log; its line for the operator is written to this launcher's terminal, when the rule is taken ...
     assert guard_args[guard_args.index("--operator-notice") + 1] == f"/proc/{terminal.process.pid}/fd/2"
+    # beta.2 fix15: and the terminal that is typed on, which the guard compares with it
+    assert guard_args[guard_args.index("--operator-input") + 1] == f"/proc/{terminal.process.pid}/fd/0"
     assert "Memory guard: the SUPERVISED TRIAL swap rule is in force for this run" in " ".join(terminal.text().split())
     assert "SWAP WARNING" not in terminal.text().replace("writes a SWAP WARNING on this terminal", "")
     notice = run / "guard" / "swap-notice.json"
     first = json.loads(notice.read_text())["renewed"]
-    swap_counters(launch, 5205)
-    # ... and when the page is let pass, while the run goes on (before: nothing here until the closing lines)
-    assert terminal.wait_for(r"SWAP WARNING \(supervised trial rule\): pswpin 5204 -> 5205 at [0-9.]+ s; pswpout "
-                             r"unchanged; MemAvailable 6758400000 B\. The strict rule would have stopped here; the "
-                             r"run goes on\.", 20), terminal.text()
-    assert terminal.process.poll() is None
-    assert wait_until(lambda: json.loads(notice.read_text())["state"] == "warned", 20)
-    renewed = json.loads(notice.read_text())["renewed"]
-    assert renewed["seq"] > first["seq"] and renewed["boot_id"] == first["boot_id"]  # renewed, by the same guard
-    said = wait_until(lambda: "Memory guard WARNING" in health(launch) and health(launch), 20)
-    assert said and "one page was swapped in at" in said and "swap-in count 5204 to 5205; nothing swapped out" in said
-    assert "any further change of the swap counters stops this run" in said
-    time.sleep(1.0)  # the run goes on: still running a second later, with nothing more said by the guard
-    assert terminal.process.poll() is None
-    terminal.interrupt()
-    assert terminal.finish(90) == 0, terminal.text()
+    # beta.2 fix15: nobody has the dashboard open yet, and the guard says so on the dashboard itself: no page would
+    # be let pass. Then a page in a visible tab acknowledges the notice (the Viewer), and supervision is live.
+    assert wait_until(lambda: "The guard does NOT see live supervision now (no visible tab of this dashboard had "
+                              "acknowledged its notice)" in health(launch), 20), health(launch)
+    viewer = Viewer(launch)
+    try:
+        assert terminal.wait_for(r"Memory guard: supervision is live \(this terminal, and a visible dashboard tab", 30), (
+            terminal.text())
+        assert wait_until(lambda: "The guard sees live supervision now" in health(launch), 20), health(launch)
+        swap_counters(launch, 5205)
+        # ... and when the page is let pass, while the run goes on (before fix14: nothing here until the closing
+        # lines). Fix15: the line is provisional and promises nothing; the line after it says what became of it
+        assert terminal.wait_for(r"SWAP WARNING \(supervised trial rule, PROVISIONAL\): pswpin 5204 -> 5205 at "
+                                 r"[0-9.]+ s; pswpout unchanged; MemAvailable 6758400000 B\. The strict rule would "
+                                 r"have stopped here\. The run goes on ONLY IF the dashboard's visible tab "
+                                 r"acknowledges this warning within 6 s", 20), terminal.text()
+        assert terminal.wait_for(r"SWAP WARNING acknowledged by the dashboard: the run goes on\.", 20), terminal.text()
+        assert terminal.process.poll() is None
+        assert wait_until(lambda: json.loads(notice.read_text())["allowance"] == "acknowledged", 20)
+        renewed = json.loads(notice.read_text())["renewed"]
+        assert renewed["seq"] > first["seq"] and renewed["boot_id"] == first["boot_id"]  # renewed, by the same guard
+        said = wait_until(lambda: "under the trial rule this run went on" in health(launch) and health(launch), 20)
+        assert said and "one page was swapped in at" in said and "swap-in count 5204 to 5205; nothing swapped out" in said
+        assert "any further change of the swap counters stops this run" in said
+        time.sleep(1.0)  # the run goes on: still running a second later, with nothing more said by the guard
+        assert terminal.process.poll() is None
+        terminal.interrupt()
+        assert terminal.finish(90) == 0, terminal.text()
+    finally:
+        viewer.close()
     text = " ".join(terminal.text().split())
     assert "Observation ended: status=operator_interrupt" in text and "memory_stop=None" in text
     assert "swap_rule=one_page_in_supervised_core_trial swap_warnings=1" in text and "clean=yes" in text
@@ -2025,20 +2082,27 @@ def test_the_supervised_trial_rule_is_asked_for_by_name_and_one_page_is_a_warnin
     assert re.search(r"SWAP WARNING \(supervised trial rule\): one page was swapped in [0-9.]+ s after the launch "
                      r"\(swap-in count 5204 to 5205; nothing swapped out\)\. Memory at that reading: MemAvailable "
                      r"6758400000 B, MemFree 6451200000 B, memory in use 1231601664 B\. The strict rule would have "
-                     r"stopped monitoring there; under the trial rule the run went on\.", text), text
+                     r"stopped monitoring there\. A visible dashboard tab acknowledged the warning, and under the "
+                     r"trial rule the run went on\.", text), text
     assert "GUARD STOP" not in text and "GUARD CONDITION" not in text and "OBS_exit=0" in text
     assert "could not be written to this terminal" not in text and "guard_swap_warnings=unknown" not in text
+    assert "NOT DELIVERED" not in text and "withdrawn" not in text
     lines = (run / "launch.txt").read_text().splitlines()
     assert "guard_swap_rule=one_page_in_supervised_core_trial" in lines and "guard_swap_warnings=1" in lines
     result = json.loads((run / "guard" / "result.json").read_text())
     assert result["swap_policy"]["selected"] == "one_page_in_supervised_core_trial"
     assert len(result["swap_policy"]["warnings"]) == 1 and result["swap_policy"]["not_applied"] is None
     assert result["swap_policy"]["warnings"][0]["delivered"] == {"notice": True, "operator": True}
-    assert result["swap_policy"]["delivery"]["operator"] == {"stream": "given", "lines": 2, "failed": 0,
-                                                             "last_error": None}
-    assert result["guard"]["largest_gap_s"] < 0.5  # the renewals and the lines are written off the sampling loop
+    assert result["swap_policy"]["warnings"][0]["verdict"] == "acknowledged"
+    operator = result["swap_policy"]["delivery"]["operator"]  # the rule, live, the warning, its acknowledgement
+    assert operator["stream"] == "given" and operator["lines"] >= 4 and operator["failed"] == 0
+    events = result["swap_policy"]["delivery"]["supervision"]["events"]
+    assert (events[0]["live"], events[0]["why"]) == (False, "dashboard_not_seen") and events[1]["live"] is True
+    assert result["guard"]["largest_gap_s"] < 0.5  # the checks, renewals and lines are off the sampling loop
+    assert viewer.sent >= 3 and (run / "guard" / "swap-notice-seen.json").exists()
     # the guard's own console keeps the line too, and nothing of the runtime's output went to the terminal
-    assert "SWAP WARNING (supervised trial rule): pswpin 5204 -> 5205" in (run / "guard-console.log").read_text()
+    assert "SWAP WARNING (supervised trial rule, PROVISIONAL): pswpin 5204 -> 5205" in (
+        run / "guard-console.log").read_text()
     assert '"run": "starting"' not in terminal.text()
     assert result["baseline"]["pswpin"] == 5204  # never moved
     assert SUB_URL not in text and launch.secrets_in_files() == []
@@ -2051,10 +2115,16 @@ def test_under_the_trial_rule_a_second_page_stops_monitoring_and_the_closing_say
     real_guard(launch)
     terminal = Terminal(launch, "--device-artifacts", str(record), "--swap-in-trial")
     run = started(launch, terminal)
-    swap_counters(launch, 5205)
-    assert wait_until(lambda: json.loads((run / "guard" / "swap-notice.json").read_text())["state"] == "warned", 20)
-    swap_counters(launch, 5206)
-    assert terminal.finish(90) == 1
+    viewer = Viewer(launch)  # beta.2 fix15: a visible dashboard tab, without which no page is let pass at all
+    try:
+        assert terminal.wait_for(r"Memory guard: supervision is live", 30), terminal.text()
+        swap_counters(launch, 5205)
+        notice = run / "guard" / "swap-notice.json"
+        assert wait_until(lambda: json.loads(notice.read_text())["allowance"] == "acknowledged", 20)
+        swap_counters(launch, 5206)
+        assert terminal.finish(90) == 1
+    finally:
+        viewer.close()
     text = " ".join(terminal.text().split())
     assert "Observation ended: status=guard_stop" in text and "memory_stop=swap_counter_change" in text
     assert "swap_rule=one_page_in_supervised_core_trial swap_warnings=1" in text
@@ -2077,7 +2147,10 @@ def test_the_check_says_which_swap_rule_a_core_launch_would_use(blank: Blank) ->
     assert trial.returncode == 0, said(trial)
     assert ("guard_swap_rule=one_page_in_supervised_core_trial (a supervised trial for this launch only, as asked: one "
             "page swapped in, once in the run, is a recorded warning; a candidate, not validated; every other limit "
-            "stops the run as before)") in trial.stdout
+            # beta.2 fix15: and what the launch will ask before it takes the rule or lets a page pass
+            "stops the run as before; taken at the launch only with its warning on the terminal that is typed on, "
+            "and a page is let pass only under live supervision: that terminal connected and the dashboard open in "
+            "a visible tab)") in trial.stdout
     assert blank.check("--swap-in-trial=yes").returncode == 2  # only the exact option
 
 
@@ -2301,16 +2374,23 @@ class SlowTerminal(Terminal):
 
 
 def test_a_terminal_that_takes_no_line_means_the_strict_rule_and_the_closing_says_so(blank: Blank) -> None:
-    """Fail closed (the review's finding 4), through the launcher with the real guard: the reader of the launcher's
-    standard error has stopped reading, so the guard cannot tell the operator of a page let pass while the run goes
-    on. The trial rule that was asked for is not taken: the run is under the strict rule, the page stops it, and the
-    closing says why the rule was strict. Nothing waits for the reader: the guard's readings stay on time."""
+    """Fail closed (fix14: the review of 19 December, finding 4), through the launcher with the real guard: the
+    launcher's standard error is a pipe whose reader has stopped reading, so nobody could be told of a page let pass.
+    CORRECTED in beta.2 fix15 (the review of 20 December 2026, finding 3): fix14's launcher handed that pipe to the
+    guard, which found out by failing to write to it. The launcher now sees for itself that standard error is not
+    the terminal that is typed on: the trial rule is not taken, the box before START says so, the guard is not
+    asked for it at all, the page stops the run under the strict rule, and no reading waits for the reader."""
     launch = blank
     record = launch.core_ready()
     real_guard(launch)
     terminal = SlowTerminal(launch, "--device-artifacts", str(record), "--swap-in-trial")
     try:
         to_core_start(terminal)
+        before = " ".join(terminal.text().split())
+        assert ("Swap rule: --swap-in-trial needs its warning on the terminal that is typed on, and standard error is "
+                "not a terminal (it is redirected or piped): the strict rule is used.") in before
+        assert "Guard's swap rule : strict: any change of the system's swap counters stops the run." in before
+        assert "SUPERVISED TRIAL: the guard's swap rule" not in before
         terminal.stop_reading()
         terminal.type("START")
         assert terminal.wait_for(r"Features this run started with:", 60), terminal.text()
@@ -2324,56 +2404,200 @@ def test_a_terminal_that_takes_no_line_means_the_strict_rule_and_the_closing_say
         os.close(terminal.write_end)
     text = " ".join(terminal.text().split())
     assert "Observation ended: status=guard_stop" in text and "memory_stop=swap_counter_change" in text
-    assert "swap_rule=strict swap_warnings=0" in text
-    assert ("guard_swap_rule=strict (the supervised trial was asked for and not taken by the guard: "
-            "operator_stream_not_writable)") in text
-    assert "SWAP WARNING (supervised trial rule)" not in text and "Memory guard: the SUPERVISED TRIAL" not in text
+    assert "swap_rule=" not in text and "SWAP WARNING" not in text and "Memory guard: the SUPERVISED TRIAL" not in text
+    assert "That is the guard's strict swap rule, the default" in text
+    guard_args = json.loads((launch.tmp / "guard.json").read_text())["guard_args"]
+    assert "--swap-policy" not in guard_args and "--operator-notice" not in guard_args  # the guard was never asked
+    assert "--guard-notice" not in json.loads((launch.tmp / "runtime.json").read_text())["argv"]
     result = json.loads((run / "guard" / "result.json").read_text())
-    assert result["swap_policy"]["selected"] == "strict" and "warnings" not in result["swap_policy"]
-    assert result["swap_policy"]["delivery"]["operator"]["last_error"] == "write_failed:BlockingIOError"
+    assert "swap_policy" not in result
     assert result["limits"]["swap_counters"] == "unchanged" and result["guard"]["largest_gap_s"] < 0.5
     assert not (run / "guard" / "swap-notice.json").exists()  # nothing is left that says "no page has been let pass"
-    assert "guard_swap_warnings=0" in (run / "launch.txt").read_text().splitlines()
-    assert "any swap-counter change stops this run" in (run / "guard-console.log").read_text()
+    assert "guard_swap_rule=strict" in (run / "launch.txt").read_text().splitlines()
 
 
-def test_a_notice_that_can_no_longer_be_written_is_said_on_the_dashboard_and_the_terminal_still_gets_the_warning(
+class Redirected(Terminal):
+    """start.sh on a pseudo-terminal with its standard error somewhere else, as ``start.sh --swap-in-trial 2>FILE``
+    (``to="file"``) or ``2>/dev/pts/N`` (``to="terminal"``: another terminal than the one that is typed on) gives
+    it. What goes there (bash writes its prompts to standard error) is read into the same text, so the test can
+    follow the launch."""
+
+    def __init__(self, launch: Launch, to: str, *args: str) -> None:
+        self.to = to
+        if to == "file":
+            self.place = launch.tmp / "launcher.stderr"
+            self.other = os.open(self.place, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            self.read_from, self.offset = None, 0
+        else:
+            self.read_from, self.other = pty.openpty()
+        super().__init__(launch, *args, stderr=self.other)
+
+    def pump(self, wait: float = 0.1) -> bool:
+        got = False
+        if self.to == "file":
+            data = self.place.read_bytes()[self.offset:]
+            self.offset += len(data)
+        else:
+            ready, _, _ = select.select([self.read_from], [], [], 0)
+            try:
+                data = os.read(self.read_from, 65536) if ready else b""
+            except OSError:
+                data = b""
+        if data:
+            self.seen += data
+            got = True
+        return super().pump(wait) or got
+
+    def end(self) -> None:
+        for descriptor in (self.other, self.read_from):
+            if descriptor is not None:
+                try:
+                    os.close(descriptor)
+                except OSError:
+                    pass
+
+
+@pytest.mark.parametrize("to", ["file", "terminal"])
+def test_with_standard_error_redirected_or_on_another_terminal_the_trial_rule_is_not_taken(blank: Blank,
+                                                                                         to: str) -> None:
+    """The review's finding 3: ``start.sh --swap-in-trial 2>err.txt`` took the trial rule, and the guard's warning
+    went into the file. Standard input and output are the terminal, as the launch always asked; standard error is a
+    file, or another terminal. The launcher says before START that the strict rule is used, and why; the guard is
+    not asked for the trial rule; nothing of a warning is ever written to the file or the other terminal; one page
+    stops the run under the strict rule."""
+    launch = blank
+    record = launch.core_ready()
+    real_guard(launch)
+    terminal = Redirected(launch, to, "--device-artifacts", str(record), "--swap-in-trial")
+    try:
+        run = started(launch, terminal)
+        before = " ".join(terminal.text().split())
+        why = ("standard error is not a terminal (it is redirected or piped)" if to == "file" else
+               "standard error is another terminal than the one that is typed on")
+        assert (f"Swap rule: --swap-in-trial needs its warning on the terminal that is typed on, and {why}: the "
+                "strict rule is used.") in before
+        assert "Guard's swap rule : strict: any change of the system's swap counters stops the run." in before
+        guard_args = json.loads((launch.tmp / "guard.json").read_text())["guard_args"]
+        assert "--swap-policy" not in guard_args and "--operator-notice" not in guard_args
+        assert "guard-notice" not in health(launch)
+        swap_counters(launch, 5205)
+        assert terminal.finish(90) == 1
+    finally:
+        terminal.end()
+    text = " ".join(terminal.text().split())
+    assert "Observation ended: status=guard_stop" in text and "memory_stop=swap_counter_change" in text
+    assert "SWAP WARNING" not in text and "SUPERVISED TRIAL swap rule is in force" not in text
+    assert "guard_swap_rule=strict" in (run / "launch.txt").read_text().splitlines()
+    assert "swap_policy" not in json.loads((run / "guard" / "result.json").read_text())
+
+
+def test_under_the_trial_rule_a_page_with_no_dashboard_open_stops_the_run_and_the_closing_says_why(
         blank: Blank) -> None:
-    """The review's finding 3 through the launcher, the guard's own worker and the real clock. The first notice is
-    written; then the guard's folder takes no more writes (the notice can be neither replaced nor removed). The
-    dashboard stops saying that no page has been let pass and says that the notice is not renewed; the page that is
-    then let pass is said on the terminal at once. When the folder takes writes again the notice is renewed with the
-    warning, and the dashboard shows it; the record counts the renewals that failed."""
+    """The review's finding 4, the dashboard's half: the notice file is written and renewed, and nobody has the
+    dashboard open. Fix14 let the page pass (its warning "delivered" to a file). Now the guard has no evidence of a
+    visible dashboard tab: no page is let pass, the run is stopped on the swap-counter change as under the strict
+    rule, and the closing says that nobody was shown to be supervising."""
     launch = blank
     record = launch.core_ready()
     real_guard(launch)
     terminal = Terminal(launch, "--device-artifacts", str(record), "--swap-in-trial")
     run = started(launch, terminal)
-    assert wait_until(lambda: "No page had been let pass when the guard last renewed" in health(launch), 20)
-    folder = run / "guard"
-    folder.chmod(0o500)
-    try:
-        said = wait_until(lambda: "has not been renewed" in health(launch) and health(launch), 40)
-        assert said and "NOT KNOWN here" in said and "No page ha" not in said, said
-        swap_counters(launch, 5205)
-        assert terminal.wait_for(r"SWAP WARNING \(supervised trial rule\): pswpin 5204 -> 5205", 20), terminal.text()
-        time.sleep(1.0)
-        assert terminal.process.poll() is None  # the terminal took the warning: the run goes on
-        assert "No page ha" not in health(launch) and "has not been renewed" in health(launch)
-        assert json.loads((folder / "swap-notice.json").read_text())["state"] == "watching"  # the stale file itself
-    finally:
-        folder.chmod(0o700)
-    said = wait_until(lambda: "Memory guard WARNING" in health(launch) and health(launch), 20)
-    assert said and "has not been renewed" not in said and "swap-in count 5204 to 5205" in said
-    terminal.interrupt()
-    assert terminal.finish(90) == 0, terminal.text()
+    assert "Memory guard: the SUPERVISED TRIAL swap rule is in force for this run" in " ".join(terminal.text().split())
+    notice = run / "guard" / "swap-notice.json"
+    assert wait_until(lambda: json.loads(notice.read_text())["renewed"]["seq"] >= 3, 20)  # written and renewed
+    assert json.loads(notice.read_text())["supervision"] == {"live": False, "why": "dashboard_not_seen"}
+    swap_counters(launch, 5205)
+    assert terminal.finish(90) == 1
     text = " ".join(terminal.text().split())
-    assert "swap_rule=one_page_in_supervised_core_trial swap_warnings=1" in text
+    assert "Observation ended: status=guard_stop" in text and "memory_stop=swap_counter_change" in text
+    assert "swap_rule=one_page_in_supervised_core_trial swap_warnings=0" in text
+    assert "SWAP WARNING" not in text.replace("writes a SWAP WARNING on this terminal", "")
+    assert "supervision is live" not in text
+    assert ("The trial rule did not let this change pass: nobody was shown to be supervising when the page was "
+            "swapped in (no visible dashboard tab had acknowledged the guard's notice), so no page was let pass. It "
+            "stopped the run as the strict rule does.") in text
     result = json.loads((run / "guard" / "result.json").read_text())
-    assert result["swap_policy"]["warnings"][0]["delivered"] == {"notice": True, "operator": True}  # in the end
+    assert result["swap_policy"]["warnings"] == []
+    assert result["swap_policy"]["not_applied"] == "supervision_not_live:dashboard_not_seen"
+    assert result["guard"]["largest_gap_s"] < 0.5
+    assert json.loads(notice.read_text())["state"] == "watching"  # it never said that a page was let pass
+
+
+def test_a_lost_ssh_session_before_a_page_means_no_page_is_let_pass(blank: Blank) -> None:
+    """The review's finding 4, the terminal's half: the SSH session that carries the terminal is lost while the run
+    goes on (the launcher ignores the hang-up by design, so that the guard is never separated from the camera). The
+    dashboard is still open elsewhere. The guard sees the lost terminal by asking it, not by writing to it:
+    supervision is not live, and the page that follows stops the run as under the strict rule."""
+    launch = blank
+    record = launch.core_ready()
+    real_guard(launch)
+    terminal = Terminal(launch, "--device-artifacts", str(record), "--swap-in-trial")
+    run = started(launch, terminal)
+    viewer = Viewer(launch)
+    try:
+        assert terminal.wait_for(r"Memory guard: supervision is live", 30), terminal.text()
+        terminal.close()  # the terminal's other end is gone
+        notice = run / "guard" / "swap-notice.json"
+        assert wait_until(lambda: json.loads(notice.read_text())["supervision"] == {
+            "live": False, "why": "operator_terminal_hung_up"}, 20), notice.read_text()
+        assert terminal.process.poll() is None  # the run goes on, under what is now the strict outcome for any page
+        swap_counters(launch, 5205)
+        deadline = time.monotonic() + 90
+        while terminal.process.poll() is None and time.monotonic() < deadline:
+            time.sleep(0.2)
+        assert terminal.process.poll() is not None
+    finally:
+        viewer.close()
+    result = json.loads((run / "guard" / "result.json").read_text())
+    assert result["status"] == "guard_stop" and result["guard"]["trigger"]["stop"] == "swap_counter_change"
+    assert result["swap_policy"]["warnings"] == []
+    assert result["swap_policy"]["not_applied"] == "supervision_not_live:operator_terminal_hung_up"
+    assert result["guard"]["largest_gap_s"] < 0.5 and result["cleanup_clear"] is True
+
+
+def test_a_guard_folder_that_takes_no_more_writes_means_no_page_is_let_pass(blank: Blank) -> None:
+    """The review of 19 December's finding 3 through the launcher, the guard's own worker and the real clock, with
+    its outcome CORRECTED in beta.2 fix15. The first notice is written and a visible dashboard tab acknowledges it;
+    then the guard's folder takes no more writes: the notice can be neither renewed nor removed, and the page's
+    acknowledgement can no longer be written either. The dashboard stops saying that no page has been let pass and
+    says that the notice is not renewed (as since fix14). Fix14 then let a page pass because the terminal took the
+    line. Now the guard has no fresh acknowledgement: supervision is not live, the terminal says so, and the page
+    stops the run as under the strict rule."""
+    launch = blank
+    record = launch.core_ready()
+    real_guard(launch)
+    terminal = Terminal(launch, "--device-artifacts", str(record), "--swap-in-trial")
+    run = started(launch, terminal)
+    viewer = Viewer(launch)
+    folder = run / "guard"
+    try:
+        assert terminal.wait_for(r"Memory guard: supervision is live", 30), terminal.text()
+        folder.chmod(0o500)
+        try:
+            said = wait_until(lambda: "has not been renewed" in health(launch) and health(launch), 40)
+            assert said and "NOT KNOWN here" in said and "No page ha" not in said, said
+            assert terminal.wait_for(r"Memory guard: supervision is NOT live \(no visible dashboard tab has "
+                                     r"acknowledged the guard's notice for 6 s\)", 30), terminal.text()
+            swap_counters(launch, 5205)
+            # the guard has asked the runtime to stop (the stand-in says so): only then does the folder take
+            # writes again, so that the guard can leave its record
+            assert wait_until(lambda: (launch.tmp / "stop.requested").exists(), 30)
+        finally:
+            folder.chmod(0o700)
+        assert terminal.finish(90) == 1
+    finally:
+        viewer.close()
+    text = " ".join(terminal.text().split())
+    assert "Observation ended: status=guard_stop" in text
+    assert "SWAP WARNING" not in text.replace("writes a SWAP WARNING on this terminal", "")
+    assert ("The trial rule did not let this change pass: nobody was shown to be supervising when the page was "
+            "swapped in (no visible dashboard tab had acknowledged the guard's notice for 6 s), so no page was let "
+            "pass.") in text
+    result = json.loads((run / "guard" / "result.json").read_text())
+    assert result["swap_policy"]["warnings"] == []
+    assert result["swap_policy"]["not_applied"] == "supervision_not_live:dashboard_seen_too_long_ago"
     assert result["swap_policy"]["delivery"]["notice"]["failed"] >= 3
-    assert "write_failed:PermissionError" in result["swap_policy"]["delivery"]["notice"]["last_error"]
-    assert result["guard"]["largest_gap_s"] < 0.5 and result["guard"]["trigger"] is None
+    assert result["guard"]["largest_gap_s"] < 0.5
 
 
 GUARD_WITHOUT_A_RESULT = r'''"""Stand-in for a memory guard that ends without a record: it makes its folder and exits."""

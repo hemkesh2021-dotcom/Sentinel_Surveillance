@@ -1100,13 +1100,15 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
             runtime = holder.get("runtime")
             return None if runtime is None else runtime.zone_view
 
+        # beta.2 fix15: the same reader also writes the page's acknowledgement for the guard (GuardNotice.seen)
+        guard_said = None if args.guard_notice is None else GuardNotice(args.guard_notice.expanduser())
         try:
             page = StatusServer(args.status_port, snapshot, options.data_dir / DATABASE_NAME,
                                 preview=preview if args.live_preview else None, chat=chat if args.chat else None,
                                 page_snapshot=page_snapshot, evidence=evidence if args.chat else None, runs=runs,
                                 zones=zones, zone_store=ZoneStore(Path(args.path), config.zones),
-                                guard_notice=(None if args.guard_notice is None
-                                              else GuardNotice(args.guard_notice.expanduser()).view))
+                                guard_notice=None if guard_said is None else guard_said.view,
+                                guard_seen=None if guard_said is None else guard_said.seen)
         except OSError as exc:
             print(f"run: status_port_unavailable:{type(exc).__name__}", file=sys.stderr)
             return 1

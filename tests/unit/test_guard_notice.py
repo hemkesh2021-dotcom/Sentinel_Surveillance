@@ -29,8 +29,10 @@ HEALTHY = {"pressure_below_bytes": 4_800_000_000 - GIB, "mem_free_at_least_bytes
            "mem_available_at_least_bytes": 3 * GIB}
 BOOT = "0f0e0d0c-0b0a-4908-8706-050403020100"
 RENEWED = {"boot_id": BOOT, "mono_s": 1000.0, "utc": "2026-12-18T02:00:00Z", "seq": 3}  # the guard's latest renewal
-WATCHING = {"schema": "sentinel-guard-swap-notice/2", "policy": "one_page_in_supervised_core_trial", "pages_allowed": 1,
-            "state": "watching", "healthy": HEALTHY, "warning": None, "renewed": RENEWED}
+# beta.2 fix15: schema 3 says whether the guard would let a page pass now, and what became of a warning's allowance
+WATCHING = {"schema": "sentinel-guard-swap-notice/3", "policy": "one_page_in_supervised_core_trial", "pages_allowed": 1,
+            "state": "watching", "healthy": HEALTHY, "warning": None, "supervision": {"live": True, "why": None},
+            "allowance": None, "withdrawn_why": None, "renewed": RENEWED}
 
 
 def reader(path: Path, *, at: float = 1001.0, boot: str | None = BOOT) -> guard_notice.GuardNotice:
@@ -49,7 +51,7 @@ def shown(document: dict, **when) -> dict:
 WARNING = {"after_launch_s": 165.2, "utc": "2026-12-18T02:00:05Z", "pswpin_baseline": 5204, "pswpin": 5205,
            "pswpout_unchanged": True, "mem_free_bytes": 4_400_000_000, "mem_available_bytes": 5_270_000_000,
            "pressure_bytes": 2_720_009_856}
-WARNED = {**WATCHING, "state": "warned", "warning": WARNING}
+WARNED = {**WATCHING, "state": "warned", "warning": WARNING, "allowance": "acknowledged"}
 
 
 def test_the_notice_is_the_one_the_guard_writes(monkeypatch, tmp_path) -> None:
@@ -68,7 +70,13 @@ def test_the_notice_is_the_one_the_guard_writes(monkeypatch, tmp_path) -> None:
     assert guard_notice.RENEW_S == guard.NOTICE_RENEW_S and guard_notice.BOOT_ID == guard.BOOT_ID
     notice = reader(tmp_path / guard.SWAP_NOTICE)
     assert notice.view() == {**{key: WATCHING[key] for key in ("policy", "pages_allowed", "state", "healthy", "warning",
+                                                               "supervision", "allowance", "withdrawn_why",
                                                                "renewed")}, "age_s": 1.0, "current": True}
+    # beta.2 fix15: the acknowledgement this process writes is the one the guard reads, and the labels are the same
+    assert (guard_notice.SEEN_NAME, guard_notice.SEEN_SCHEMA) == (guard.SWAP_NOTICE_SEEN, guard.SEEN_SCHEMA)
+    assert (guard_notice.SEEN_FRESH_S, guard_notice.ACKNOWLEDGE_WITHIN_S) == (guard.SEEN_FRESH_S,
+                                                                             guard.ACKNOWLEDGE_WITHIN_S)
+    assert set(guard_notice.WHY_WORDS) == set(guard.SUPERVISION_WORDS)
 
 
 def test_only_a_whole_well_formed_notice_is_shown() -> None:
@@ -167,12 +175,15 @@ def test_the_status_page_shows_it_in_system_health_only_for_a_run_under_the_tria
         assert "guard_notice" not in trial.status()
         assert trial.status(for_page=True)["guard_notice"]["state"] == "watching"
         health = status_regions(trial.status(for_page=True))["health"]
-        assert "<p class='note guard-notice'>Memory guard: this run is under the SUPERVISED TRIAL swap rule" in health
-        assert health.replace(health[health.index("<p class='note guard-notice'>"):health.index("<ul class=comp>")],
+        # beta.2 fix15: a notice that is being renewed carries its number and state for the page's acknowledgement
+        opening = "<p class='note guard-notice' data-notice-seq='3' data-notice-state='watching'>"
+        assert opening + "Memory guard: this run is under the SUPERVISED TRIAL swap rule" in health
+        assert health.replace(health[health.index(opening):health.index("<ul class=comp>")],
                               "") == plain  # nothing else of the region changes
         path.write_text(json.dumps(WARNED))
         health = status_regions(trial.status(for_page=True))["health"]
-        assert "<div class='alertbox k-warn guard-notice'>" in health and "one page was swapped in at 02:00:05 UTC" in health
+        assert ("<div class='alertbox k-warn guard-notice' data-notice-seq='3' data-notice-state='warned'>" in health
+                and "one page was swapped in at 02:00:05 UTC" in health)
         trial.start()
         code, _, body = get(trial, "/")
         assert code == 200 and b"Memory guard WARNING (supervised trial swap rule)" in body
@@ -256,7 +267,9 @@ def test_the_status_page_says_not_renewed_in_system_health(tmp_path) -> None:
                          guard_notice=reader(path, at=1100.0).view)
     try:
         health = status_regions(trial.status(for_page=True))["health"]
+        # (a notice that is not renewed carries no number: nothing of it is acknowledged)
         assert "<div class='alertbox k-warn guard-notice'>" in health and "has not been renewed for 100 s" in health
-        assert "No page ha" not in health and "<p class='note guard-notice'>" not in health
+        assert "No page ha" not in health and "<p class='note guard-notice'" not in health
+        assert "data-notice-seq" not in health
     finally:
         trial._httpd.server_close()

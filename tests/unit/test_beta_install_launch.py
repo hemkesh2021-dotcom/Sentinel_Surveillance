@@ -2041,15 +2041,22 @@ def test_a_launch_with_a_record_keeps_every_gate_and_says_that_nothing_was_valid
     assert script.count("SWAP_TRIAL_ASKED=") == 2 and "    --swap-in-trial) SWAP_TRIAL_ASKED=1; shift ;;" in script
     assert ('SWAP_RULE=strict; SWAP_NOT_TAKEN=""\nif [ "$SWAP_TRIAL_ASKED" = 1 ]; then\n'
             '  if [ "$FEATURES" = core ]; then SWAP_RULE="$SWAP_TRIAL"\n') in script
-    assert script.count("SWAP_RULE=") == 2 and "${SWAP_RULE:" not in script and "${SWAP_TRIAL_ASKED:" not in script
+    # beta.2 fix15: a third assignment, which can only take the trial rule away again: at the launch, when the three
+    # standard streams are not all the terminal that is typed on (the review of 20 December 2026, finding 3)
+    assert script.count("SWAP_RULE=") == 3 and "${SWAP_RULE:" not in script and "${SWAP_TRIAL_ASKED:" not in script
+    assert ('  if [ -n "$STREAMS" ]; then\n    SWAP_RULE=strict\n'
+            '    SWAP_NOT_TAKEN="--swap-in-trial needs its warning on the terminal that is typed on, and $STREAMS: '
+            'the strict rule is used"\n  fi\n') in script
+    assert script.count('SWAP_RULE="$SWAP_TRIAL"') == 1  # the one place that takes it
     # beta.2 fix14: under the trial rule the guard is also told where the operator reads (this launcher's own
     # standard error, by its place in /proc), still only inside that one condition; a default launch names none of it
     assert ('SWAP_ARGS=(); NOTICE_ARGS=()\nif [ "$SWAP_RULE" != strict ]; then'
             '  # the guard is told the rule by name, and the runtime where the guard\'s notice is\n') in script
-    assert ('  SWAP_ARGS=(--swap-policy "$SWAP_RULE" --operator-notice "/proc/$$/fd/2"); '
-            'NOTICE_ARGS=(--guard-notice "$OBS/guard/swap-notice.json")\nfi\n') in script
+    assert ('  SWAP_ARGS=(--swap-policy "$SWAP_RULE" --operator-notice "/proc/$$/fd/2" --operator-input '
+            '"/proc/$$/fd/0"); NOTICE_ARGS=(--guard-notice "$OBS/guard/swap-notice.json")\nfi\n') in script
     assert script.count("SWAP_ARGS=(") == 2 and script.count("NOTICE_ARGS=(") == 2
     assert script.count("--operator-notice") == 1 and script.count("--swap-policy") == 1
+    assert script.count("--operator-input") == 1  # beta.2 fix15: the terminal that is typed on, for the guard's check
     declined = Terminal(launch, "--device-artifacts", str(record))
     to_the_start_prompt(declined)
     declined.type("")  # Enter: with a record too, only START opens the camera

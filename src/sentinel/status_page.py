@@ -371,6 +371,12 @@ AUTO_REFRESH_MAX_S = 120
 RECORDED_PER_S = 2  # part 28: recorded-fact answers a second, for every viewer together (they use no model slot)
 CHAT_JOB_PATH = re.compile(r"/chat/(?P<id>[0-9a-f]{16})")
 CHAT_HOLD_PATH = "/chat/hold"  # part 28: POST, pins the newest live frame for a zoom or a scan (scene.roi)
+# Beta.2 fix15: POST from this page only (its origin and token, as POST /chat), when its script has shown the memory
+# guard's notice in a visible tab: {"seq": the notice's number, "state": "watching" or "warned"}. Only for a run under
+# the guard's supervised-trial rule; it writes one small file for the guard (guard_notice.GuardNotice.seen), changes
+# nothing in this runtime and is answered 404 when the run has no such notice.
+GUARD_SEEN_PATH = "/guard/notice/seen"
+GUARD_SEEN_MAX_BODY = 128
 CHAT_PICTURE_PATH = re.compile(r"/chat/picture/(?P<id>[0-9a-f]{16})")  # GET, the pinned frame's picture, this page only
 CHAT_OFF = {"state": "off", "reason": "chat is off; start sentinel run with --chat to offer it"}
 CHAT_STARTING = {"state": "unavailable", "reason": "the runtime is starting"}
@@ -3116,10 +3122,19 @@ def status_regions(status: Mapping[str, Any], *, theme: Look | str | None = None
         ("scene analysis", live.get("scene_analysis")), *scene_rows])}</table></div>""", key="technical")
     view = status.get("preview")
     # beta.2 fix13: the memory guard's supervised-trial swap rule and its warning, only for a run launched under it
+    # Beta.2 fix15: a notice that is being renewed carries its number and state, which the page's script sends back
+    # once it has shown them in a visible tab (GUARD_SEEN_PATH): the guard's evidence that somebody has this page open
+    notice_view = status.get("guard_notice")
+    shown = ""
+    if (isinstance(notice_view, Mapping) and notice_view.get("current") is True
+            and notice_view.get("state") in (guard_notices.WATCHING, guard_notices.WARNED)
+            and isinstance(notice_view.get("renewed"), Mapping)):
+        shown = (f" data-notice-seq='{int(notice_view['renewed']['seq'])}'"
+                 f" data-notice-state='{_e(str(notice_view['state']))}'")
     guard_said = "".join(
-        f"<div class='alertbox k-warn guard-notice'>{icon('warn')}<div><p>{_e(text)}</p></div></div>" if level == "warn"
-        else f"<p class='note guard-notice'>{_e(text)}</p>"
-        for level, text in guard_notices.page_notes(status.get("guard_notice")))
+        f"<div class='alertbox k-warn guard-notice'{shown}>{icon('warn')}<div><p>{_e(text)}</p></div></div>"
+        if level == "warn" else f"<p class='note guard-notice'{shown}>{_e(text)}</p>"
+        for level, text in guard_notices.page_notes(notice_view))
     return {
         "pills": pills,
         "fresh": fresh,
@@ -3675,6 +3690,7 @@ class StatusServer:
         zones: Callable[[], Any] | None = None,
         zone_store: ZoneStore | None = None,
         guard_notice: Callable[[], Mapping[str, Any]] | None = None,
+        guard_seen: Callable[[object, object], bool] | None = None,
     ) -> None:
         if host != LOOPBACK_HOST:
             raise ValueError(f"the status page binds {LOOPBACK_HOST} only")
@@ -3704,6 +3720,7 @@ class StatusServer:
         # beta.2 fix13: what the memory guard says of its supervised-trial swap rule (guard_notice.GuardNotice.view),
         # only for a run launched under that rule (sentinel run --guard-notice). None: the strict rule, nothing shown.
         self._guard_notice = guard_notice
+        self._guard_seen = guard_seen  # beta.2 fix15: guard_notice.GuardNotice.seen (None: nothing is written)
         self._framing_lock = threading.Lock()
         self._framing_cache: tuple[Any, dict[str, Any]] | None = None  # (zones, video and samples; the guidance)
         self._earlier_lock = threading.Lock()
@@ -4258,11 +4275,14 @@ class _Handler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:  # noqa: N802 - the chat route (D74) and the feature controls (D99) only
         path = urlsplit(self.path).path
         if path not in (CHAT_PATH, CHAT_HOLD_PATH, FEATURES_PATH, UNLOCK_PATH, ZONES_PATH, ZONES_PREVIEW_PATH,
-                        ZONES_CALIBRATION_PATH, ZONES_CALIBRATION_CLEAR_PATH):
+                        ZONES_CALIBRATION_PATH, ZONES_CALIBRATION_CLEAR_PATH, GUARD_SEEN_PATH):
             self._refuse()
             return
         if not self._host_allowed():
             self._send(421, "text/plain; charset=utf-8", b"misdirected request\n")
+            return
+        if path == GUARD_SEEN_PATH:
+            self._guard_notice_seen()
             return
         if path == ZONES_PATH:
             self._zones_post()
@@ -4508,6 +4528,32 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(*service.hold())
         except Exception:  # noqa: BLE001 - never show exception text
             self._json(500, {"state": "error", "reason": "the picture could not be held"})
+
+    def _guard_notice_seen(self) -> None:
+        """Beta.2 fix15: POST /guard/notice/seen. From this page only (the same origin, token and bounded JSON body as
+        POST /chat); the body's two values are checked by ``guard_notice.GuardNotice.seen``, which writes the
+        acknowledgement for the guard or refuses. Nothing of this runtime changes, and no text of the body is kept."""
+        problem = self._chat_request_problem(max_body=GUARD_SEEN_MAX_BODY)
+        if problem is not None:
+            self._json(*problem)
+            return
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        seen = self.page._guard_seen
+        if seen is None:
+            self._json(404, {"state": "refused", "reason": "this run has no guard notice"})
+            return
+        try:
+            document = json.loads(body)
+        except (ValueError, UnicodeDecodeError):
+            document = None
+        if not isinstance(document, dict) or set(document) != {"seq", "state"}:
+            self._json(400, {"state": "invalid", "reason": "seq and state are required"})
+            return
+        try:
+            recorded = bool(seen(document["seq"], document["state"]))
+        except Exception:  # noqa: BLE001 - never show exception text
+            recorded = False
+        self._json(200 if recorded else 409, {"state": "recorded" if recorded else "refused"})
 
     def _chat_picture(self, picture: str) -> None:
         """Part 28: GET /chat/picture/<id>, the pinned frame's picture for selecting a region: this page only (its

@@ -562,7 +562,7 @@ if [ "$MODE" = check ]; then
   if [ "$SWAP_RULE" = strict ]; then
     echo "guard_swap_rule=strict (any change of the system's swap counters stops the run${SWAP_NOT_TAKEN:+; $SWAP_NOT_TAKEN})"
   else
-    echo "guard_swap_rule=$SWAP_RULE (a supervised trial for this launch only, as asked: one page swapped in, once in the run, is a recorded warning; a candidate, not validated; every other limit stops the run as before)"
+    echo "guard_swap_rule=$SWAP_RULE (a supervised trial for this launch only, as asked: one page swapped in, once in the run, is a recorded warning; a candidate, not validated; every other limit stops the run as before; taken at the launch only with its warning on the terminal that is typed on, and a page is let pass only under live supervision: that terminal connected and the dashboard open in a visible tab)"
   fi
   if [ "$HAS_CHAT" = 1 ]; then
     snap
@@ -592,6 +592,23 @@ fi
 
 # ---- launch mode ----
 [ -t 0 ] && [ -t 1 ] || stop_now "run this in an interactive SSH shell"
+# Beta.2 fix15 (the independent review of 20 December 2026, finding 3): the trial rule's warning is written on this
+# launcher's standard error. The launch asks for a terminal on standard input and output only, so
+# `start.sh --swap-in-trial 2>file` took the trial rule and its warning went into the file. For the trial rule all
+# three streams must be THE SAME terminal, the one that is typed on: with standard error redirected, piped, or on
+# another terminal, the strict rule is used and said (the guard checks the same again and decides for itself).
+if [ "$SWAP_RULE" != strict ]; then
+  TYPED_ON="$(tty 2>/dev/null || true)"; STREAMS=""
+  if [ ! -t 2 ]; then STREAMS="standard error is not a terminal (it is redirected or piped)"
+  elif [ -z "$TYPED_ON" ] || [ "${TYPED_ON#/dev/}" = "$TYPED_ON" ]; then STREAMS="the terminal that is typed on could not be named"
+  elif [ "$(readlink "/proc/$$/fd/1" 2>/dev/null)" != "$TYPED_ON" ]; then STREAMS="standard output is another terminal than the one that is typed on"
+  elif [ "$(readlink "/proc/$$/fd/2" 2>/dev/null)" != "$TYPED_ON" ]; then STREAMS="standard error is another terminal than the one that is typed on"
+  fi
+  if [ -n "$STREAMS" ]; then
+    SWAP_RULE=strict
+    SWAP_NOT_TAKEN="--swap-in-trial needs its warning on the terminal that is typed on, and $STREAMS: the strict rule is used"
+  fi
+fi
 cat <<BOX
 
 =========================== BEFORE YOU LAUNCH ===========================
@@ -654,6 +671,15 @@ if [ "$SWAP_RULE" != strict ]; then
               once, anything swapped out, memory pressure, the MemFree and
               MemAvailable floors, a late or missing reading. The start
               limits and the explicit START are unchanged.
+  Supervised: a page is let pass ONLY while this terminal is connected AND
+              the dashboard's System health is open in a visible browser
+              tab (the page tells the guard so with every update). With
+              output redirected, another terminal, a lost SSH session, or
+              the dashboard closed or hidden, no page is let pass: the run
+              is then stopped as under the strict rule.
+  Warning   : written here at once and PROVISIONAL: the run goes on only
+              if a visible dashboard tab acknowledges it within 6 s; the
+              next line here says which.
   Status    : a CANDIDATE, not validated and never the default. Stay with
               the device. A warning shows on the dashboard (System health)
               and in the closing lines; nothing is restarted for you.
@@ -849,7 +875,8 @@ if [ "$SWAP_RULE" != strict ]; then  # the guard is told the rule by name, and t
   # (beta.2 fix14) and where the operator reads: this launcher's own stderr, by its place in /proc. The guard's
   # output goes to guard-console.log, so a warning written there reached nobody until the closing lines; the guard
   # writes its one warning line here at once, and takes the trial rule only if it can (else the strict rule).
-  SWAP_ARGS=(--swap-policy "$SWAP_RULE" --operator-notice "/proc/$$/fd/2"); NOTICE_ARGS=(--guard-notice "$OBS/guard/swap-notice.json")
+  # (beta.2 fix15) and the terminal that is typed on, so that the guard takes the rule only when the two are one
+  SWAP_ARGS=(--swap-policy "$SWAP_RULE" --operator-notice "/proc/$$/fd/2" --operator-input "/proc/$$/fd/0"); NOTICE_ARGS=(--guard-notice "$OBS/guard/swap-notice.json")
 fi
 if [ -n "$DEVICE_RECORD" ]; then
   # The run reads its own copy of the record, kept with its records: exactly the bytes that were checked above.
@@ -872,7 +899,7 @@ env -u SENTINEL_RTSP_URL -u SENTINEL_IDENTITY_PASSPHRASE /usr/bin/env python3 -I
 echo "Starting: the models load first (1-2 minutes), then the camera opens. The dashboard shows 'starting' until then."
 echo "To stop early: Ctrl-C ONCE here. Nothing more appears until OBS_exit (up to about 2 minutes); press no other key."
 echo "Start nothing else on this device until OBS_exit: extra memory use can trigger the guard's stop."
-[ "$SWAP_RULE" = strict ] || echo "Supervised trial swap rule: if the memory guard lets a page pass, it writes a SWAP WARNING on this terminal at once, and the dashboard's System health shows it. Keep the dashboard open."
+[ "$SWAP_RULE" = strict ] || echo "Supervised trial swap rule: the memory guard lets a page pass only while this terminal is connected and the dashboard's System health is open in a visible browser tab. If it does, it writes a SWAP WARNING on this terminal at once, PROVISIONAL until that tab acknowledges it; the line after it says which. Keep the dashboard open and in front."
 echo "Feature controls key, once the run is ready (it is deleted at the stop); from another SSH shell: cat $OBS/db/control-key"
 # --earlier-runs: the dashboard also lists the incidents of this installation's earlier runs (each folder of
 # $OBS_ROOT), read only, and every incident's page names the run that recorded it (beta.2 phase 2)
@@ -949,7 +976,40 @@ WHY_NOT = {
     "memory_not_read": "memory had not been read",
     "warning_not_delivered": ("the warning of the page that had been let pass could be written neither to this "
                               "terminal nor to the dashboard's notice, so the allowance was taken back"),
+    # beta.2 fix15: why the warning of the page that had been let pass was not delivered (the allowance was taken back)
+    "warning_not_written_to_the_terminal": ("the warning of the page that had been let pass could not be written on "
+                                            "this terminal, so the allowance was taken back"),
+    "warning_notice_not_written": ("the warning of the page that had been let pass could not be put into the "
+                                   "dashboard's notice, so the allowance was taken back"),
+    "warning_not_written_in_time": ("the warning of the page that had been let pass was not written within 2 s, so "
+                                    "the allowance was taken back"),
+    "warning_not_acknowledged": ("no visible dashboard tab acknowledged the warning of the page that had been let "
+                                 "pass within 6 s, so the allowance was taken back"),
 }
+# beta.2 fix15: why the guard did not see live supervision when a page was swapped in (no allowance was given), and why
+# it did not take the trial rule at the start (the labels of step5_guard.SUPERVISION_WORDS)
+UNSEEN = {
+    "not_checked_yet": "the guard had not checked yet",
+    "supervision_check_stalled": "the guard's own check was late",
+    "operator_stream_not_open": "this terminal was not open to the guard",
+    "operator_stream_not_a_terminal": "the launcher's standard error was not a terminal",
+    "operator_stream_is_not_the_terminal_typed_on": "the launcher's standard error was not the terminal that was typed on",
+    "operator_input_not_readable": "the terminal that was typed on could not be read",
+    "operator_terminal_hung_up": "this terminal was disconnected",
+    "operator_terminal_check_failed": "this terminal could not be checked",
+    "dashboard_not_seen": "no visible dashboard tab had acknowledged the guard's notice",
+    "dashboard_seen_too_long_ago": "no visible dashboard tab had acknowledged the guard's notice for 6 s",
+    "dashboard_acknowledgement_not_of_this_notice": "the dashboard's acknowledgement was not of this run's notice",
+    "notice_not_written": "the dashboard's notice could not be written",
+    "operator_stream_not_writable": "this terminal could not be written to",
+}
+
+def why_not(label):
+    label = str(label)
+    if label.startswith("supervision_not_live:"):
+        return ("nobody was shown to be supervising when the page was swapped in ("
+                + UNSEEN.get(label.partition(":")[2], "why is not recorded") + "), so no page was let pass")
+    return WHY_NOT.get(label, "for a reason this launcher does not know")
 WHO = {"operator_interrupt": "you (Ctrl-C or stop.sh)", "duration_elapsed": "the 60-minute limit",
        "ready_timeout": "the guard, because the run did not become ready in time",
        "readiness_refused": "the guard, because the run did not become ready"}
@@ -967,8 +1027,9 @@ if policy is not None:
         print("guard_swap_rule=SUPERVISED TRIAL (a candidate, not validated): one page swapped in, once in the run, is a "
               "recorded warning; everything else stops the run as under the strict rule.")
     elif policy.get("fallback"):
+        fallback = str(policy.get("fallback"))[:60]
         print("guard_swap_rule=strict (the supervised trial was asked for and not taken by the guard: "
-              f"{str(policy.get('fallback'))[:60]})")
+              f"{fallback}{': ' + UNSEEN[fallback] if fallback in UNSEEN else ''})")
     for warning in (policy.get("warnings") or [])[:4]:
         counts = warning.get("pswpin") if isinstance(warning, dict) else None
         if not isinstance(counts, dict) or not all(whole(counts.get(key)) for key in ("baseline", "value")):
@@ -983,9 +1044,23 @@ if policy is not None:
         missed = [what for key, what in (("operator", "written to this terminal"), ("notice", "put into the dashboard's notice"))
                   if reached.get(key) is not True]
         missed = (" When it happened it could not be " + " or ".join(missed) + ".") if reached and missed else ""
+        # beta.2 fix15: what became of the warning, from the guard's own record: acknowledged by a visible dashboard
+        # tab (the run went on), withdrawn with why (the run was stopped), or still waiting when the run ended
+        verdict = warning.get("verdict")
+        if verdict == "acknowledged":
+            became = "A visible dashboard tab acknowledged the warning, and under the trial rule the run went on."
+        elif isinstance(verdict, str):
+            became = ("The warning was NOT delivered and the allowance was withdrawn ("
+                      + WHY_NOT.get(verdict, "for a reason this launcher does not know").partition(", so ")[0]
+                      + "): the run was stopped as under the strict rule.")
+        elif "verdict" in warning:
+            became = ("The warning was still waiting for a visible dashboard tab's acknowledgement when the run "
+                      "ended.")
+        else:  # a record of a build before fix15
+            became = "Under the trial rule the run went on."
         print(f"SWAP WARNING (supervised trial rule): one page was swapped in {when}{late} (swap-in count "
               f"{counts['baseline']} to {counts['value']}; nothing swapped out).{memory(warning.get('sample'))} "
-              "The strict rule would have stopped monitoring there; under the trial rule the run went on. "
+              f"The strict rule would have stopped monitoring there. {became} "
               f"The counters are the whole system's: whose page moved is not known.{missed}")
 trigger = guard.get("trigger") if isinstance(guard.get("trigger"), dict) else None
 if trigger is not None:
@@ -1035,7 +1110,7 @@ if trigger is not None:
                "Under the guard's strict swap rule, the default, such a change stops a run that is going on.")
               + " The counters are the whole system's: whose page moved is not known.")
     if trial and policy.get("not_applied"):
-        why = WHY_NOT.get(policy["not_applied"], "a condition of the trial rule was not met")
+        why = why_not(policy["not_applied"]) if (policy["not_applied"] in WHY_NOT or str(policy["not_applied"]).startswith("supervision_not_live:")) else "a condition of the trial rule was not met"
         print(f"The trial rule did not let this change pass: {why}."
               + (" It stopped the run as the strict rule does." if by_guard else ""))
 PY

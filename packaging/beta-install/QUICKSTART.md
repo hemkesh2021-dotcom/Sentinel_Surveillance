@@ -297,8 +297,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-moda254e08-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-moda254e08-r10.tar.gz && cd sentinel-personal-beta-949da67-moda254e08-r10
+sha256sum -c sentinel-personal-beta-949da67-mod3d9a6ac-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod3d9a6ac-r10.tar.gz && cd sentinel-personal-beta-949da67-mod3d9a6ac-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -753,19 +753,35 @@ drops no cache and never asks for sudo. It reads memory and says **READY** or **
   let that change pass. With face recognition or visual chat selected the option is not taken: the launcher says
   so and uses the strict rule. Nothing restarts a stopped run.
   **You are told at once, in two places** (beta.2 fix14). When the guard lets a page pass it writes one line on
-  the terminal you launched from (`SWAP WARNING (supervised trial rule): pswpin 5204 -> 5205 at 165.2 s; ...`),
-  while the run goes on, and puts the warning into its notice, which the dashboard shows. Keep the dashboard
-  open. The guard renews that notice every 2 seconds; if it stops (the guard has ended, or could not write), the
-  dashboard says `the guard's notice has not been renewed for N s ... Whether a page has been let pass since is NOT
-  KNOWN here` and never that none was. The trial rule is taken only if the guard can write to both places when it
-  starts: otherwise the launch runs under the strict rule and the closing says why (`guard_swap_rule=strict (the
-  supervised trial was asked for and not taken by the guard: operator_stream_not_writable)`, or
-  `notice_not_written`). If a page is let pass and the warning then reaches neither place, the allowance is taken
-  back and the run stops as under the strict rule (`The trial rule did not let this change pass: the warning ...
-  could be written neither to this terminal nor to the dashboard's notice`). `launch.txt` records
-  `guard_swap_warnings=` with the guard's own count, or `unknown` when the guard's record of the run cannot be read
-  (never 0 for a record that is not there). A limit that stays: the line on the terminal is written once and is
-  not repeated; a terminal that was disconnected at that moment shows it only in the closing lines.
+  the terminal you launched from (`SWAP WARNING (supervised trial rule, PROVISIONAL): pswpin 5204 -> 5205 at
+  165.2 s; ...`), while the run goes on, and puts the warning into its notice, which the dashboard shows. The guard
+  renews that notice every 2 seconds; if it stops (the guard has ended, or could not write), the dashboard says
+  `the guard's notice has not been renewed for N s ... Whether a page has been let pass since is NOT KNOWN here`
+  and never that none was. `launch.txt` records `guard_swap_warnings=` with the guard's own count, or `unknown`
+  when the guard's record of the run cannot be read (never 0 for a record that is not there).
+  **Written is not seen: the guard must have evidence that you are there** (beta.2 fix15; proposed values). A line
+  on a terminal and a notice in a file are written whether or not anybody reads them. So:
+  (1) The trial rule is taken only when the launcher's standard input, output and error are all the terminal you
+  type on. With standard error redirected or piped (`2>file`), or on another terminal, the launcher says `Swap
+  rule: --swap-in-trial needs its warning on the terminal that is typed on, and ...: the strict rule is used`
+  before START, and the guard checks the same for itself.
+  (2) A page is let pass only while that terminal is still connected **and** the dashboard's System health is open
+  in a **visible** browser tab: the page tells the guard so with every update (every 2 s), and the guard asks for
+  an acknowledgement no older than 6 s. The terminal says `Memory guard: supervision is live ...` when both hold
+  and `supervision is NOT live (...)` when one is lost; the dashboard says `The guard does NOT see live supervision
+  now (...)`. Without live supervision a swapped-in page stops the run exactly as under the strict rule, and the
+  closing says `The trial rule did not let this change pass: nobody was shown to be supervising when the page was
+  swapped in (...)`. A terminal inside tmux or screen stays "connected" after you detach: it is the dashboard's
+  acknowledgement that then shows whether anybody is there. Keep the dashboard's tab in front; a hidden tab says
+  nothing.
+  (3) The warning is provisional and promises nothing: the run goes on only if a visible dashboard tab
+  acknowledges the warning itself within 6 s; the next line on the terminal says which (`SWAP WARNING acknowledged
+  by the dashboard: the run goes on.` or `SWAP WARNING NOT DELIVERED (...): the allowance is withdrawn and the run
+  is being stopped as the strict rule stops it.`), and the dashboard says the same. If the line cannot be written
+  on the terminal, or the notice cannot be written, the allowance is withdrawn at once. After an acknowledged
+  warning nothing more can be let pass in that run, with or without supervision.
+  Losing the terminal or the dashboard never stops a run by itself, and nothing of this is ever in force under the
+  strict rule. What no check can show is that a person is looking at a tab that is open and visible.
 - A reading that cannot be understood (a figure missing or not a whole number of kB, or more memory free or available
   than the total) is NOT READY, never a pass.
 
