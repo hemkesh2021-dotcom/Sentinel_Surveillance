@@ -23,6 +23,7 @@ import io
 import json
 import math
 import os
+import shlex
 import shutil
 import string
 import subprocess
@@ -1954,7 +1955,10 @@ def test_terms_reach_the_counter_on_stdin_only(f1_evidence, f2_evidence, tmp_pat
                            ("face_counts_f2", (str(f2_evidence),)), ("face_counts_camera", (str(f2_evidence),)),
                            ("face_counts_top", (str(session),)),
                            ("face_recheck_f1", (str(f1), str(identity_dir), str(tmp_path / "r"), "0" * 40))):
-        done = bash_counts(function, *args, photos=PHOTOS[:3], prelude=f'FACE_PY=("$TEST_PY" {recorder});')
+        # the recorder's path is quoted for the shell: a temporary folder may have spaces in its path (beta.2 fix15:
+        # on the second drive, "Internal Part B", the unquoted path became two words and the call failed)
+        done = bash_counts(function, *args, photos=PHOTOS[:3],
+                           prelude=f'FACE_PY=("$TEST_PY" {shlex.quote(str(recorder))});')
         assert done.returncode == 0, done.stderr
     calls = [json.loads(x) for x in record.read_text().splitlines()]
     assert len(calls) == 5
