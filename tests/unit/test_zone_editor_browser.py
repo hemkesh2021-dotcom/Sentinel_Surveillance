@@ -1716,3 +1716,257 @@ def test_a_look_back_at_the_picture_straight_after_typing_finds_the_page_at_rest
         assert settled(page)["nameInView"] is True
     finally:
         page.close()
+
+
+# ---------------------------------------------------------------- beta.2 fix15: the name's block in the window (D0b)
+#
+# The independent review of 20 December 2026, finding 8, and the sheet's D0b: after a zone drawn with a pointer the
+# page stays at the picture and the name field has the keyboard; the first typed letter made the browser bring the
+# caret to the window's lower edge. In a 1,280 x 900 window the name field then lay at 871 to 909 of 900 and the line
+# beside it (the device's answer for the draft, and Show the picture) below the window, until the tester scrolled.
+# These tests type as a keyboard does and then read where things are WITHOUT looking back at the picture, scrolling,
+# or waiting for anything but the page to stop moving: the name field, the answer line and (when the picture is out
+# of sight) Show the picture must be in the visible part of the window, under the page's bar, with the keyboard and
+# the caret where they were. The sizes are a test browser's windows: no real phone and no real on-screen keyboard.
+
+NAMING = """(() => {
+  const $ = (id) => document.getElementById(id);
+  const box = (n) => { const r = n.getBoundingClientRect(); return [r.top, r.bottom, r.left, r.right]; };
+  const view = window.visualViewport;
+  const name = $('zone-name'), line = $('zone-draft-verdict'), button = $('zone-show-picture');
+  const pic = document.querySelector('#frame figure.frame .pic').getBoundingClientRect();
+  const top = Math.max(view ? view.offsetTop : 0, document.querySelector('header.topbar').getBoundingClientRect().bottom);
+  const bottom = view ? view.offsetTop + view.height : innerHeight;
+  const part = Math.min(pic.bottom, bottom) - Math.max(pic.top, top);
+  return {top, bottom, width: view ? view.width : innerWidth, name: box(name), line: box(line),
+          button: button.hidden ? null : box(button), pictureInSight: pic.bottom > top && pic.top < bottom,
+          pictureWhole: part >= 0.9 * Math.min(pic.height, bottom - top),  // nine tenths of it, or of the window's room
+          focus: document.activeElement ? document.activeElement.id : '', value: name.value,
+          caret: document.activeElement === name ? [name.selectionStart, name.selectionEnd] : null,
+          verdict: line.textContent, scrollY: Math.round(scrollY)};
+})()"""
+
+
+def naming(page: Page) -> dict[str, Any]:
+    return page.evaluate(NAMING)
+
+
+def in_window(seen: dict[str, Any], key: str) -> bool:
+    """Whether the whole of an element lies in the visible part of the window, under the page's bar."""
+    top, bottom, left, right = seen[key]
+    return seen["top"] <= top and bottom <= seen["bottom"] and left >= 0 and right <= seen["width"]
+
+
+def came_to_rest(page: Page) -> dict[str, Any]:
+    """What the page shows once it has not moved for six readings (it is read, never moved)."""
+    last, still = naming(page), 0
+    for _ in range(80):
+        time.sleep(0.1)
+        now = naming(page)
+        still = still + 1 if now["scrollY"] == last["scrollY"] else 0
+        last = now
+        if still >= 6:
+            return now
+    raise AssertionError("the page did not come to rest")
+
+
+def type_letter(page: Page, letter: str) -> None:
+    """One key pressed and released, as a keyboard does it (keydown with its text, keyup)."""
+    code = ord(letter.upper())
+    for kind in ("keyDown", "keyUp"):
+        page.call("Input.dispatchKeyEvent", {"type": kind, "key": letter, "code": f"Key{letter.upper()}",
+                                             "windowsVirtualKeyCode": code, "nativeVirtualKeyCode": code,
+                                             **({"text": letter, "unmodifiedText": letter} if kind == "keyDown" else {})})
+
+
+def click_where_it_is(page: Page, selector: str) -> None:
+    """A real pointer press on a control where it is on the screen: nothing is brought into view for it."""
+    left, top, right, bottom, inside = page.evaluate(
+        f"(() => {{ const r = document.querySelector({selector!r}).getBoundingClientRect(); "
+        "return [r.left, r.top, r.right, r.bottom, r.top >= 0 && r.bottom <= innerHeight]; })()")
+    assert inside, f"{selector} is not in the window"
+    x, y = (left + right) / 2, (top + bottom) / 2
+    assert page.evaluate(f"document.elementFromPoint({x}, {y}).closest({selector!r}) !== null"), selector
+    mouse(page, "mouseMoved", x, y)
+    mouse(page, "mousePressed", x, y, down=True)
+    mouse(page, "mouseReleased", x, y)
+
+
+def drawn_with_the_mouse(browser: Browser, site: dict[str, Any], width: int, height: int, theme: str = "light") -> Page:
+    page = opened(browser, site["url"] + f"?theme={theme}", width, height)
+    until(page, lambda s: s["pageEditor"] == "on" and not s["opener"]["disabled"])
+    press(page, "#zones-edit")
+    until(page, lambda s: s["open"] and s["shapes"])
+    press(page, "#zone-draw")
+    until(page, lambda s: s["drawing"] == "true")
+    drag(page, (0.5, 0.3), (0.9, 0.9))  # (the tester looks at the picture to draw on it)
+    until(page, lambda s: len(s["list"]) == 2 and len(s["handles"]) == 4 and s["focus"] == "zone-name")
+    return page
+
+
+WINDOWS = [(1280, 900), (1280, 650), (853, 600), (1024, 700)]  # the review's; "about 650 px high"; 1,280 x 900 at 150 % zoom
+
+
+@pytest.mark.parametrize("width, height", WINDOWS)
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_after_a_drawn_zone_the_first_typed_letter_leaves_the_name_its_answer_and_the_way_back_in_the_window(
+        browser: Browser, site: dict[str, Any], width: int, height: int, theme: str) -> None:
+    page = drawn_with_the_mouse(browser, site, width, height, theme)
+    try:
+        before = came_to_rest(page)
+        assert before["focus"] == "zone-name" and before["pictureWhole"] and before["caret"] == [0, 6]
+        type_letter(page, "G")
+        seen = came_to_rest(page)
+        # the name, the answer beside it and (the picture being out of sight) the way back: together, without a scroll
+        assert in_window(seen, "name") and in_window(seen, "line"), seen
+        assert (seen["button"] is None) == seen["pictureWhole"], seen  # offered unless the picture is there nearly whole
+        if seen["button"] is not None:
+            assert in_window(seen, "button"), seen
+        assert (seen["focus"], seen["value"], seen["caret"]) == ("zone-name", "G", [1, 1])  # no focus jump, the caret kept
+        # the answer for the draft as it now is arrives there, though the picture may be out of sight
+        assert wait_until(lambda: "would be IN G" in naming(page)["verdict"], 8.0), naming(page)
+        answered = came_to_rest(page)  # (an answer of more lines than were kept free may move the block up, once)
+        assert in_window(answered, "line") and in_window(answered, "name"), answered
+        if answered["button"] is not None:
+            assert in_window(answered, "button"), answered
+        # a second letter moves nothing: the block is in the window already
+        type_letter(page, "a")
+        assert wait_until(lambda: "would be IN Ga" in naming(page)["verdict"], 8.0), naming(page)
+        more = came_to_rest(page)
+        assert more["scrollY"] == answered["scrollY"], (answered, more)
+        assert (more["value"], more["caret"], more["focus"]) == ("Ga", [2, 2], "zone-name")
+        assert in_window(more, "name") and in_window(more, "line")
+        if more["button"] is not None:
+            # Show the picture, pressed where it is: the picture is back, the keyboard and the caret are where they were
+            click_where_it_is(page, "#zone-show-picture")
+            assert wait_until(lambda: naming(page)["button"] is None, 8.0), naming(page)
+            back = came_to_rest(page)
+            assert back["pictureWhole"] and back["button"] is None, back
+            assert (back["focus"], back["caret"], back["value"]) == ("zone-name", [2, 2], "Ga")
+            # and the next letter brings the name's block back (the page stayed at the picture until then)
+            type_letter(page, "t")
+            again = came_to_rest(page)
+            assert in_window(again, "name") and in_window(again, "line") and again["value"] == "Gat"
+            assert wait_until(lambda: naming(page)["button"] is not None, 8.0), naming(page)
+            click_where_it_is(page, "#zone-show-picture")
+            assert wait_until(lambda: naming(page)["button"] is None, 8.0), naming(page)
+            last = came_to_rest(page)
+            assert last["pictureWhole"], last
+        # drag accuracy, where the picture now is (it is not looked at again first): the zone moved whole by 0.05
+        shown = editor(page)
+        left, top, wide, high = box_of(shown)
+        x0, y0, x1 = left + 0.70 * wide, top + 0.60 * high, left + 0.75 * wide
+        assert 0 <= y0 <= shown["window"][1], ("the zone's middle is not in the window", naming(page), shown["pic"])
+        assert page.evaluate(f"document.elementFromPoint({x0}, {y0}).getAttribute('class')") == "zone-grab-shape"
+        mouse(page, "mouseMoved", x0, y0)
+        mouse(page, "mousePressed", x0, y0, down=True)
+        for step in (0.25, 0.5, 0.75, 1.0):
+            mouse(page, "mouseMoved", x0 + (x1 - x0) * step, y0, down=True)
+        mouse(page, "mouseReleased", x1, y0)
+        moved = until(page, lambda s: s["corners"] and abs(s["corners"][0][0] - 0.55) < 0.004)
+        assert [round(x - 0.05, 2) for x, _ in moved["corners"]] == [0.5, 0.9, 0.9, 0.5]
+        assert [round(y, 2) for _, y in moved["corners"]] == [0.3, 0.3, 0.9, 0.9]
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("width", [412, 360])
+def test_on_a_phone_sized_touch_screen_a_tap_into_the_name_field_and_a_smaller_window_keep_the_block_in_view(
+        browser: Browser, site: dict[str, Any], width: int) -> None:
+    """A finger draws the zone (the keyboard stays closed, as before), the tester goes to the name field and presses
+    into it (emulated, see below); the window then gets shorter, as it does when an on-screen keyboard opens (EMULATED: the test browser's
+    window is made 380 px lower, which shortens the layout and the visible window together; a real phone's
+    keyboard shortens only the visible part, which the page follows by the same reading), and a letter is committed
+    as an on-screen keyboard commits it. The name, its answer and the way back stay in the visible window."""
+    page = browser.page(width=width, height=915, mobile=True)
+    try:
+        page.call("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 2})
+        page.navigate(site["url"])
+        assert wait_until(lambda: page.evaluate("document.readyState") == "complete", 30.0), "the page did not load"
+        assert wait_until(lambda: page.evaluate("!!document.querySelector('#frame canvas.pic[data-drawn]')"), 30.0)
+        until(page, lambda s: s["pageEditor"] == "on" and not s["opener"]["disabled"])
+        press(page, "#zones-edit")
+        until(page, lambda s: s["open"])
+
+        def touch(kind: str, x: float, y: float) -> None:
+            points = [] if kind == "touchEnd" else [{"x": x, "y": y, "id": 1}]
+            page.call("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+
+        at_the_button(page, "#zone-draw")
+        left, top, wide, high = picture_box(page)
+        (x0, y0), (x1, y1) = [(left + fx * wide, top + fy * high) for fx, fy in ((0.5, 0.3), (0.9, 0.9))]
+        touch("touchStart", x0, y0)
+        for step in (0.3, 0.6, 1.0):
+            touch("touchMove", x0 + (x1 - x0) * step, y0 + (y1 - y0) * step)
+        touch("touchEnd", x1, y1)
+        until(page, lambda s: len(s["list"]) == 2 and s["note"].startswith("A zone was drawn."))
+        assert naming(page)["focus"] != "zone-name"  # a finger's drawing opens no keyboard
+        # the tester scrolls down to the name field (their own scroll) and taps into it
+        page.evaluate("document.getElementById('zone-name').scrollIntoView({block: 'center', behavior: 'instant'})")
+        resting = came_to_rest(page)
+        n_top, n_bottom, n_left, n_right = resting["name"]
+        x, y = (n_left + n_right) / 2, (n_top + n_bottom) / 2
+        assert page.evaluate(f"document.elementFromPoint({x}, {y}).id") == "zone-name", resting
+        # The tap is EMULATED by a pointer press at the field's place: this test browser's synthetic touch events
+        # do not give a text field the keyboard (tried: touchStart/touchEnd, and a synthesized tap gesture). What is
+        # tested is what follows a field taking the keyboard by the tester's own press, on a phone-sized touch page.
+        mouse(page, "mouseMoved", x, y)
+        mouse(page, "mousePressed", x, y, down=True)
+        mouse(page, "mouseReleased", x, y)
+        assert wait_until(lambda: naming(page)["focus"] == "zone-name", 5.0), (
+            naming(page), page.evaluate("[document.activeElement.id || document.activeElement.tagName, "
+                                        f"document.elementFromPoint({x}, {y}).id]"))
+        tapped = came_to_rest(page)
+        assert in_window(tapped, "name") and in_window(tapped, "line"), tapped
+        # the on-screen keyboard: the window is 380 px lower
+        page.viewport(width, 915 - 380, mobile=True)
+        lower = came_to_rest(page)
+        assert lower["bottom"] <= 915 - 380 + 1
+        assert in_window(lower, "name") and in_window(lower, "line") and lower["focus"] == "zone-name", lower
+        page.evaluate("document.getElementById('zone-name').select()")
+        page.call("Input.insertText", {"text": "G"})  # committed, as an on-screen keyboard commits a letter
+        typed = came_to_rest(page)
+        assert in_window(typed, "name") and in_window(typed, "line"), typed
+        assert (typed["value"], typed["caret"], typed["focus"]) == ("G", [1, 1], "zone-name")
+        if typed["button"] is not None:
+            assert in_window(typed, "button"), typed
+        assert wait_until(lambda: "would be IN G" in naming(page)["verdict"], 8.0), naming(page)
+        assert in_window(naming(page), "line")
+    finally:
+        page.close()
+
+
+def test_with_the_keyboard_alone_a_whole_view_zone_is_named_and_the_picture_brought_back(browser: Browser,
+                                                                                       site: dict[str, Any]) -> None:
+    """No pointer at all: Tab to Add a whole-view zone, Enter; the name field has the keyboard and its block is in the
+    window; a letter; Tab to Show the picture, Enter: the picture is back and the keyboard is in the name field."""
+    page = opened(browser, site["url"], 1280, 650)
+    try:
+        until(page, lambda s: s["pageEditor"] == "on" and not s["opener"]["disabled"])
+        press(page, "#zones-edit")
+        until(page, lambda s: s["open"] and s["shapes"])
+        page.evaluate("document.getElementById('zone-hold').focus()")  # (the first control of the editor's row)
+        for _ in range(8):
+            if page.evaluate("document.activeElement.id") == "zone-add-whole":
+                break
+            page.key("Tab")
+        assert page.evaluate("document.activeElement.id") == "zone-add-whole"
+        page.key("Enter")
+        until(page, lambda s: len(s["list"]) == 2 and s["focus"] == "zone-name")
+        added = came_to_rest(page)
+        assert in_window(added, "name") and in_window(added, "line"), added
+        type_letter(page, "W")
+        seen = came_to_rest(page)
+        assert in_window(seen, "name") and in_window(seen, "line"), seen
+        assert (seen["value"], seen["caret"], seen["focus"]) == ("W", [1, 1], "zone-name")
+        assert wait_until(lambda: "would be IN W" in naming(page)["verdict"], 8.0), naming(page)
+        shown = naming(page)
+        assert shown["button"] is not None and in_window(shown, "button"), shown
+        page.key("Tab")
+        assert page.evaluate("document.activeElement.id") == "zone-show-picture"
+        page.key("Enter")
+        assert wait_until(lambda: naming(page)["button"] is None, 8.0), naming(page)
+        back = came_to_rest(page)
+        assert back["pictureWhole"] and back["focus"] == "zone-name", back
+    finally:
+        page.close()

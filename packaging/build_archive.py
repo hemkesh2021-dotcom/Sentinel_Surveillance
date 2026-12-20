@@ -1304,6 +1304,27 @@ PACKAGE_FILES_CHANGED["start.sh"] += (
 PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (
     ". Also beta.2 fix15: what the supervised trial needs to let a page pass (the terminal that is typed on, "
     "connected, and a visible dashboard tab's acknowledgement), and that its warning is provisional until acknowledged")
+# Beta.2 fix15: the independent review of 20 December 2026, finding 8 (the editor's name field after a typed letter)
+_NAME_BLOCK = (
+    "beta.2 fix15 (the independent review of 20 December 2026, finding 8): after a zone drawn with a pointer the "
+    "first letter typed made the browser bring the caret to the window's lower edge, with the answer beside the name "
+    "field and Show the picture below the window (in a 1,280 x 900 window the field lay at 891 to 929 of 900). The "
+    "name's label, its field, the answer line and Show the picture are one block, put in the visible part of the "
+    "window whole whenever the name is typed or the field takes the keyboard by itself, also when the answer gets "
+    "longer and when the visible window shrinks; the keyboard and the caret stay in the field, a page that already "
+    "shows the block does not move, and once the tester scrolls away themselves it is not brought back until the "
+    "next letter. Show the picture is offered whenever the picture is not in the window nearly whole")
+for _path, _part in (
+        ("src/sentinel/web/dashboard.js", "the block is kept in the window, and the way back is offered or withdrawn"),
+        ("src/sentinel/web/dashboard.css", "the block's layout"),
+        ("src/sentinel/status_page.py", "the block's markup")):
+    _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_path]
+    CHANGED_SINCE_ACCEPTED[_path] = (
+        _old_reason + ". Also " + _NAME_BLOCK + ". In this file: " + _part,
+        _old_tests + (". Beta.2 fix15: in a test browser at four window sizes in both themes, on a phone-sized touch "
+                      "page with the window made lower, and with the keyboard alone; no phone and no on-screen "
+                      "keyboard has shown it" if _path.endswith("dashboard.js") else ""))
+PACKAGE_FILES_CHANGED["QUICKSTART.md"] += ". Also beta.2 fix15: the name's block in the window while the name is typed"
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]

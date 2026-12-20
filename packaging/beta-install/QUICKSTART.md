@@ -297,8 +297,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod3d9a6ac-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod3d9a6ac-r10.tar.gz && cd sentinel-personal-beta-949da67-mod3d9a6ac-r10
+sha256sum -c sentinel-personal-beta-949da67-modd32cd59-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-modd32cd59-r10.tar.gz && cd sentinel-personal-beta-949da67-modd32cd59-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -582,7 +582,12 @@ sight.)` and **Show the picture**, which brings the picture back and leaves the 
 came it says so and how to ask again. Once the answer is shown, no picture is asked for while the picture stays out
 of sight, as before. After a zone **drawn** on the picture the page stays at the picture (a finger's drawing leaves
 the on-screen keyboard closed): type to name the zone. Before, the page went to the name field after every new
-zone and the draft read `Checking the draft…` until you scrolled back to the picture. **Save for the next launch** needs the operator's control key, as a feature
+zone and the draft read `Checking the draft…` until you scrolled back to the picture. **While you type the name**
+(beta.2 fix15) the name field, the answer beside it and **Show the picture** are brought into the window together,
+also in a short window and when a phone's on-screen keyboard makes the visible window smaller, and stay there
+until you scroll away yourself; **Show the picture** is offered whenever the picture is not in the window nearly
+whole. (Before, the first letter typed after a drawn zone left the field at the window's lower edge and the answer
+below it. Tried in a test browser's windows only, not on a phone.) **Save for the next launch** needs the operator's control key, as a feature
 switch does (unlock under Features; the key is in the run's `control-key` file and is new for each run). Saving
 never changes the run that is going: the dashboard lists **the zones active now (this run)** and, apart from them,
 **the zones for the next launch**, and says that they take effect when Sentinel is stopped and started again. What

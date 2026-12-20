@@ -204,6 +204,7 @@
     else delete sync.dataset.state;
   }
   let lastApplied = null;  // when the last valid update arrived (this browser's clock), for the reconnect line
+  const afterUpdate = [];  // beta.2 fix15: what a part of the page does once an update's regions are in place
 
   function schedule(ms) {
     clearTimeout(state.timer);
@@ -347,6 +348,7 @@
     lastApplied = new Date();
     state.currentUntil = sent + WINDOW;  // D99: what this document says is current until then, at most
     acknowledgeGuardNotice();  // beta.2 fix15
+    for (const after of afterUpdate) after();  // beta.2 fix15: the zone editor's name block stays in the window
     if (state.chosenInPlace) stripLinks();  // a region asked for before an in-place choice keeps no old appearance
     filterIncidents();
     markSelected();
@@ -2232,9 +2234,67 @@
       // the new zone was out of sight.)
       if (event.pointerType !== "touch") {
         const name = $("zone-name");
+        e.stayAtPicture = true;  // (beta.2 fix15) this focus must not bring the fields into the window
         name.focus({preventScroll: true});
+        e.stayAtPicture = false;
         name.select();
       }
+    }
+
+    // Beta.2 fix15 (the independent review of 20 December 2026, finding 8). After a zone drawn with a pointer the page
+    // stays at the picture and the name field has the keyboard. The first letter typed made the browser bring the
+    // caret to the window's lower edge: in a 1,280 x 900 window the field ended at 871 to 909 of 900, and the line
+    // beside it (the device's answer for the draft, and Show the picture) below the window, until the tester
+    // scrolled. The name field, that line and the button are one block (#zone-naming), and the block is in the
+    // window whole whenever the name is typed or the field takes the keyboard by itself: BEFORE the letter goes in
+    // (so the browser has nothing left to bring into view, and the page moves once, at once, not smoothly after
+    // it), after it, and when the visible part of the window changes while the field has the keyboard (a phone's
+    // on-screen keyboard), and when the answer beside it gets longer. Its top comes first where the window is too
+    // small for all of it: the field is never pushed out by its own line. Nothing else is scrolled, the keyboard is
+    // not taken from the field, and a page that already shows the block does not move at all. (Room kept free
+    // below the caret by the page's scroll padding was tried and not kept: it made the browser begin a smooth
+    // scroll of its own, which then undid the adjustment made when the answer arrived.)
+    function namingRoom() {
+      const view = window.visualViewport;
+      const top = view ? view.offsetTop : 0;
+      const height = view ? view.height : window.innerHeight;
+      const bar = document.querySelector("header.topbar");
+      const under = bar ? Math.max(0, bar.getBoundingClientRect().bottom) : 0;  // the page's bar lies over the top
+      return {top: Math.max(top, under) + 8, bottom: top + height - 8};
+    }
+
+    function pictureNearlyWhole() {
+      const pic = document.querySelector("#frame figure.frame .pic");
+      if (!pic) return false;
+      const room = namingRoom();
+      const box = pic.getBoundingClientRect();
+      const seen = Math.min(box.bottom, room.bottom + 8) - Math.max(box.top, room.top - 8);
+      return seen >= 0.9 * Math.min(box.height, room.bottom - room.top + 16);
+    }
+
+    // What is above the block can change its height in the same update, after the block was put in place (the lines
+    // under the picture get the same answer), and with any later update of the page: once more at the next frame.
+    function settleNaming() {
+      if (e.settling) return;
+      e.settling = requestAnimationFrame(() => {
+        e.settling = 0;
+        if (e.naming && document.activeElement === $("zone-name")) keepNamingInView();
+      });
+    }
+    afterUpdate.push(() => {
+      if (e.naming && document.activeElement === $("zone-name")) settleNaming();
+    });
+
+    function keepNamingInView() {
+      const block = $("zone-naming");
+      if (!block || $("zone-fields").hidden || !e.open) return;
+      const room = namingRoom();
+      const box = block.getBoundingClientRect();
+      let by = 0;
+      if (box.bottom > room.bottom) by = box.bottom - room.bottom;
+      if (box.top - by < room.top) by = box.top - room.top;  // its top first: the field itself
+      if (Math.abs(by) >= 1) window.scrollBy({top: by, left: 0, behavior: "instant"});
+      e.namingY = window.scrollY;  // where this put the page: a scroll to anywhere else is the tester's own
     }
 
     function add(polygon, stem, said) {
@@ -2295,8 +2355,18 @@
       } else if (away) {
         text += " (The picture with this draft is out of sight.)";
       }
+      // Beta.2 fix15: the way back is offered whenever the picture is not in the window nearly whole (nine tenths of
+      // it, or of what the window can hold), not only when none of it is: after a typed letter a strip of the picture
+      // can be left at the window's top, with the zone that was drawn out of sight above it.
+      const offer = away || !pictureNearlyWhole();
+      const changed = line.textContent !== text || button.hidden !== !offer;
       if (line.textContent !== text) line.textContent = text;
-      button.hidden = !away;
+      button.hidden = !offer;
+      // (beta.2 fix15) an answer that makes the name's block taller while the name is being typed stays in the window
+      if (changed && e.naming && document.activeElement === $("zone-name")) {
+        keepNamingInView();
+        settleNaming();
+      }
     }
 
     function hide() {
@@ -2415,8 +2485,47 @@
     $("zone-show-picture").addEventListener("click", () => {
       const back = document.activeElement === $("zone-show-picture") ? $("zone-name") : document.activeElement;
       document.getElementById("frame").scrollIntoView({block: "center", behavior: "instant"});
+      e.stayAtPicture = true;  // (beta.2 fix15) the keyboard goes back to the field; the page stays at the picture
       if (back && back !== document.body && typeof back.focus === "function") back.focus({preventScroll: true});
+      e.stayAtPicture = false;
+      zoneLayer.sight();  // (beta.2 fix15) the picture is back: the line and the button say so now
     });
+    // Beta.2 fix15: the tester's own scrolling brings the picture back, or takes it away, as well: the way back is
+    // offered or withdrawn when that changes (read once a frame, and only while the editor is open)
+    window.addEventListener("scroll", () => {
+      // The tester scrolled the page themselves (to the picture, to another field): the name's block is no longer
+      // brought back, until the next letter or until the field takes the keyboard again. Without this the page
+      // returned to the block with every update while the field had the keyboard.
+      if (e.naming && Math.abs(window.scrollY - e.namingY) > 1) e.naming = false;
+      if (!e.open || e.sighting) return;
+      e.sighting = requestAnimationFrame(() => {
+        e.sighting = 0;
+        const whole = pictureNearlyWhole();
+        if (whole !== e.pictureWhole) {
+          e.pictureWhole = whole;
+          zoneLayer.sight();
+        }
+      });
+    }, {passive: true});
+    // Beta.2 fix15: the name's block in the window while the name is typed (keepNamingInView, above)
+    // (e.naming: the block is being kept in the window. Not after a drawn zone or Show the picture, where the page
+    // stays at the picture until the next letter.)
+    $("zone-name").addEventListener("focus", () => {
+      e.naming = !e.stayAtPicture;
+      if (e.naming) keepNamingInView();
+    });
+    $("zone-name").addEventListener("blur", () => {
+      e.naming = false;
+    });
+    $("zone-name").addEventListener("beforeinput", () => {
+      e.naming = true;
+      keepNamingInView();
+    });
+    if (window.visualViewport) {
+      window.visualViewport.addEventListener("resize", () => {
+        if (e.naming && document.activeElement === $("zone-name")) keepNamingInView();
+      });
+    }
     $("zone-add-box").addEventListener("click", () => add([[0.3, 0.3], [0.7, 0.3], [0.7, 0.7], [0.3, 0.7]], "zone",
       "A box was added in the middle of the picture. Move its corners, give it a name, then Save for the next launch."));
     $("zone-add-whole").addEventListener("click", () => add([[0, 0], [1, 0], [1, 1], [0, 1]], "whole-view",
@@ -2434,6 +2543,9 @@
       zone.name = $("zone-name").value;
       tell(nameProblem(zone));
       bump();
+      e.naming = true;
+      keepNamingInView();  // (beta.2 fix15) after the letter too: what was shown above it may have changed its height
+      settleNaming();
     });
     $("zone-enabled").addEventListener("change", () => {
       const zone = current();

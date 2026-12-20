@@ -2447,9 +2447,11 @@ def _zone_editor() -> str:
 <div class="row zone-new"><button type=button class=ghost id=zone-hold aria-pressed=false>{icon("image")}<span>Hold this picture</span></button><button type=button class=ghost id=zone-draw aria-pressed=false>{icon("scan")}Draw a zone</button><button type=button class=ghost id=zone-add-box>Add a box</button><button type=button class=ghost id=zone-add-whole>Add a whole-view zone</button><span class=muted id=zone-count></span></div>
 <fieldset class=zone-pick id=zone-pick><legend>Zone to edit</legend><p class=muted id=zone-pick-empty>No zone yet. Press Draw a zone and drag on the picture, or press Add a box. No zone is needed for tracking: a zone only adds alerts.</p><div id=zone-pick-list></div></fieldset>
 <div id=zone-fields class=zone-fields hidden>
+<div id=zone-naming class=zone-naming>
 <label for=zone-name>Name <span class=muted>(letters, digits, dots, hyphens, underscores; at most 32)</span></label>
 <div class=field><input id=zone-name type=text maxlength=32 autocomplete=off spellcheck=false></div>
 <div class="row zone-draft-check"><p id=zone-draft-verdict class="note zone-draft-verdict" role=status aria-live=polite></p><button type=button class=ghost id=zone-show-picture hidden>Show the picture</button></div>
+</div>
 <label class=zone-enabled><input type=checkbox id=zone-enabled> Enabled from the next launch</label>
 <fieldset class=zone-corners-edit><legend id=zone-corners-legend>Corners, as fractions of the picture (x to the right, y downwards)</legend><div id=zone-corner-list></div></fieldset>
 <fieldset class=zone-line-edit id=zone-line-edit><legend>Threshold line (optional): which way a person crossed</legend>
