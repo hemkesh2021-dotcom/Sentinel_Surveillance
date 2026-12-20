@@ -1314,7 +1314,9 @@ _NAME_BLOCK = (
     "window whole whenever the name is typed or the field takes the keyboard by itself, also when the answer gets "
     "longer and when the visible window shrinks; the keyboard and the caret stay in the field, a page that already "
     "shows the block does not move, and once the tester scrolls away themselves it is not brought back until the "
-    "next letter. Show the picture is offered whenever the picture is not in the window nearly whole")
+    "next letter (a scroll of the browser's own, right after the field takes the keyboard or when something above "
+    "grows, is not taken for the tester's: a full suite showed the answer line left below a 650 px window after Add "
+    "a whole-view zone). Show the picture is offered whenever the picture is not in the window nearly whole")
 for _path, _part in (
         ("src/sentinel/web/dashboard.js", "the block is kept in the window, and the way back is offered or withdrawn"),
         ("src/sentinel/web/dashboard.css", "the block's layout"),

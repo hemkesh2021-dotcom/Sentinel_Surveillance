@@ -1970,3 +1970,64 @@ def test_with_the_keyboard_alone_a_whole_view_zone_is_named_and_the_picture_brou
         assert back["pictureWhole"] and back["focus"] == "zone-name", back
     finally:
         page.close()
+
+
+# ---------------------------------------------------------------- whose scroll it is (found by a full suite)
+#
+# The keeping of the name's block ends when the tester scrolls away. A full suite showed the keyboard-alone test above
+# fail once: after Add a whole-view zone the answer line was left below a 650 px window. Read every frame, the page
+# did so about one time in two. Two scrolls of the browser's own had been taken for the tester's.
+
+
+def test_a_scroll_of_the_browsers_own_right_after_the_field_took_the_keyboard_does_not_end_the_keeping(
+        browser: Browser, site: dict[str, Any]) -> None:
+    """Right after the name field takes the keyboard the browser may move the page a little further by its own rule
+    (seen: 8 px, in the frame after). That is not the tester scrolling away: when the device's answer then makes the
+    block taller, the block is still kept in the window. The scroll is made here in the same task as the press, which
+    is when the browser's own comes; a scroll that the tester makes later still ends the keeping (the tests above)."""
+    page = opened(browser, site["url"], 1280, 650)
+    try:
+        until(page, lambda s: s["pageEditor"] == "on" and not s["opener"]["disabled"])
+        press(page, "#zones-edit")
+        until(page, lambda s: s["open"] and s["shapes"])
+        page.evaluate("document.getElementById('zone-add-whole').click(); "
+                      "window.scrollBy({top: 8, left: 0, behavior: 'instant'});")
+        until(page, lambda s: len(s["list"]) == 2 and s["focus"] == "zone-name")
+        assert wait_until(lambda: "would be IN" in naming(page)["verdict"], 8.0), naming(page)  # (three lines high)
+        seen = came_to_rest(page)
+        assert in_window(seen, "name") and in_window(seen, "line") and seen["focus"] == "zone-name", seen
+        if seen["button"] is not None:
+            assert in_window(seen, "button"), seen
+    finally:
+        page.close()
+
+
+def test_the_browsers_adjustment_when_something_above_grows_does_not_end_the_keeping(
+        browser: Browser, site: dict[str, Any]) -> None:
+    """When something above the window gets taller, the browser keeps what is on screen in place by changing the
+    scroll position. That is not the tester scrolling away either: when the visible window then gets lower (as when
+    an on-screen keyboard opens), the name's block is still brought into it. (A tester's scroll never changes where
+    the field lies in the document; this one does.)"""
+    page = opened(browser, site["url"], 1280, 650)
+    try:
+        until(page, lambda s: s["pageEditor"] == "on" and not s["opener"]["disabled"])
+        press(page, "#zones-edit")
+        until(page, lambda s: s["open"] and s["shapes"])
+        press(page, "#zone-add-whole")
+        until(page, lambda s: len(s["list"]) == 2 and s["focus"] == "zone-name")
+        assert wait_until(lambda: "would be IN" in naming(page)["verdict"], 8.0), naming(page)
+        before = came_to_rest(page)
+        assert in_window(before, "name") and in_window(before, "line"), before
+        # 60 px more above the picture, which is above the window: the browser moves the scroll position by as much
+        page.evaluate("(() => { const frame = document.getElementById('frame'); const more = "
+                      "document.createElement('div'); more.style.height = '60px'; "
+                      "frame.parentNode.insertBefore(more, frame); })()")
+        assert wait_until(lambda: naming(page)["scrollY"] >= before["scrollY"] + 59, 5.0), (before, naming(page))
+        moved = came_to_rest(page)
+        assert in_window(moved, "name") and in_window(moved, "line") and moved["focus"] == "zone-name", moved
+        page.viewport(1280, 650 - 140)  # the visible window gets lower
+        lower = came_to_rest(page)
+        assert lower["bottom"] <= 650 - 140 + 1
+        assert in_window(lower, "name") and in_window(lower, "line") and lower["focus"] == "zone-name", lower
+    finally:
+        page.close()

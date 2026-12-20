@@ -2237,6 +2237,7 @@
         e.stayAtPicture = true;  // (beta.2 fix15) this focus must not bring the fields into the window
         name.focus({preventScroll: true});
         e.stayAtPicture = false;
+        e.naming = false;  // (also when the field had the keyboard already and no focus came)
         name.select();
       }
     }
@@ -2294,7 +2295,50 @@
       if (box.bottom > room.bottom) by = box.bottom - room.bottom;
       if (box.top - by < room.top) by = box.top - room.top;  // its top first: the field itself
       if (Math.abs(by) >= 1) window.scrollBy({top: by, left: 0, behavior: "instant"});
-      e.namingY = window.scrollY;  // where this put the page: a scroll to anywhere else is the tester's own
+      e.namingY = window.scrollY;  // where this put the page, and where the field then lies in the document
+      e.namingTop = fieldTop();
+    }
+
+    // Whose scroll is it? The keeping ends when the tester scrolls away themselves. Two scrolls are not theirs, and
+    // were taken for theirs (found by a full suite: after Add a whole-view zone the answer line was left below a
+    // 650 px window, about one time in two when the page was read every frame). (1) The browser's own, right after
+    // the field took the keyboard or a letter: it reveals the field by its own rule, here 8 px further than this
+    // page had put it. After such an act the page is left to come to rest (four frames without moving), and then
+    // the block is put in place once more, unless the field has been moved out of the window meanwhile (that was
+    // the tester). (2) The browser's adjustment when something above grows: it keeps what is on screen in place by
+    // changing the scroll position. A tester's scroll never changes where the field lies in the document; that one
+    // does, and is told by it. Neither of the browser's two takes the field out of the window: a scroll that does is
+    // the tester's whatever else happened in the same frame.
+    function fieldTop() {
+      return $("zone-name").getBoundingClientRect().top + window.scrollY;
+    }
+
+    function fieldInRoom() {
+      const room = namingRoom();
+      const box = $("zone-name").getBoundingClientRect();
+      return box.bottom > room.top && box.top < room.bottom;
+    }
+
+    function restAfterOwn() {
+      if (e.resting) return;
+      e.resting = true;
+      let frames = 0;
+      let still = 0;
+      let last = window.scrollY;
+      const frame = () => {
+        frames += 1;
+        still = window.scrollY === last ? still + 1 : 0;
+        last = window.scrollY;
+        if (still < 4 && frames < 120) {  // (bounded: two seconds of frames at most)
+          requestAnimationFrame(frame);
+          return;
+        }
+        e.resting = false;
+        if (!e.naming || document.activeElement !== $("zone-name")) return;
+        if (fieldInRoom()) keepNamingInView();
+        else e.naming = false;
+      };
+      requestAnimationFrame(frame);
     }
 
     function add(polygon, stem, said) {
@@ -2488,6 +2532,7 @@
       e.stayAtPicture = true;  // (beta.2 fix15) the keyboard goes back to the field; the page stays at the picture
       if (back && back !== document.body && typeof back.focus === "function") back.focus({preventScroll: true});
       e.stayAtPicture = false;
+      e.naming = false;  // (also when the field kept the keyboard through the press and no focus came: a phone's tap)
       zoneLayer.sight();  // (beta.2 fix15) the picture is back: the line and the button say so now
     });
     // Beta.2 fix15: the tester's own scrolling brings the picture back, or takes it away, as well: the way back is
@@ -2495,8 +2540,14 @@
     window.addEventListener("scroll", () => {
       // The tester scrolled the page themselves (to the picture, to another field): the name's block is no longer
       // brought back, until the next letter or until the field takes the keyboard again. Without this the page
-      // returned to the block with every update while the field had the keyboard.
-      if (e.naming && Math.abs(window.scrollY - e.namingY) > 1) e.naming = false;
+      // returned to the block with every update while the field had the keyboard. (Not the browser's own scroll
+      // after the field took the keyboard, and not its adjustment when something above grew: restAfterOwn, above.)
+      if (e.naming && Math.abs(window.scrollY - e.namingY) > 1) {
+        if (!fieldInRoom()) e.naming = false;  // the field itself is out of the window: whoever moved it, let go
+        else if (e.resting) return;
+        else if (Math.abs(fieldTop() - e.namingTop) <= 0.5) e.naming = false;
+        else settleNaming();
+      }
       if (!e.open || e.sighting) return;
       e.sighting = requestAnimationFrame(() => {
         e.sighting = 0;
@@ -2512,7 +2563,10 @@
     // stays at the picture until the next letter.)
     $("zone-name").addEventListener("focus", () => {
       e.naming = !e.stayAtPicture;
-      if (e.naming) keepNamingInView();
+      if (e.naming) {
+        keepNamingInView();
+        restAfterOwn();
+      }
     });
     $("zone-name").addEventListener("blur", () => {
       e.naming = false;
@@ -2546,6 +2600,7 @@
       e.naming = true;
       keepNamingInView();  // (beta.2 fix15) after the letter too: what was shown above it may have changed its height
       settleNaming();
+      restAfterOwn();
     });
     $("zone-enabled").addEventListener("change", () => {
       const zone = current();
