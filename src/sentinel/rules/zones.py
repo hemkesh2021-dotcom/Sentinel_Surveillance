@@ -642,7 +642,7 @@ class _Episode:
     out_short: bool = False
     # beta.2 fix14: the other tracks' presences it began over and has not been measured apart from (track -> when that
     # presence began, its episode ID); emptied pair by pair when the two boxes are measured apart
-    shadow: dict[TrackKey, tuple[int, str]] = field(default_factory=dict)
+    shadow: dict[_Number, tuple[int, str]] = field(default_factory=dict)
 
 
 @dataclass
@@ -701,9 +701,14 @@ class ZoneRule:
         self._schedule = zone.schedule.build() if zone.schedule is not None else None
         self._severity = Severity(zone.severity)
         self._revision = zone.revision
-        self._episodes: dict[TrackKey, _Episode] = {}
-        self._seen: dict[TrackKey, int] = {}  # latest processed detection time per current track
-        self._before: dict[TrackKey, _Before] = {}  # each current track's latest decided detection (how a presence begins)
+        # Beta.2 fix15: everything the rule keeps per track is kept under the fields of the track's key as a plain
+        # tuple (``_number``: equal exactly when the keys are), as ``_last_box`` and ``_apart`` already were. A track's
+        # key is a validated model: building one for every track in every zone on every step, hashing it for every
+        # lookup and comparing it field by field on every hit was about a third of a step's time, for the same
+        # identity. A key is built only where one leaves the rule: in an observation and in the opt-in trace.
+        self._episodes: dict[_Number, _Episode] = {}
+        self._seen: dict[_Number, int] = {}  # latest processed detection time per current track
+        self._before: dict[_Number, _Before] = {}  # each current track's latest decided detection (how a presence begins)
         self._policy = ContinuityPolicy()  # when a box jumped, and when two boxes overlap too much to tell them apart
         # beta.2 fix15: its two bounds as this rule compares them, at the bound reached (``_HALF_QUANTUM``)
         self._step_iou = self._policy.min_step_iou - _HALF_QUANTUM
@@ -719,7 +724,7 @@ class ZoneRule:
         line = zone.line
         self._line = None if line is None else LineWatch(
             Line((line.a[0], line.a[1]), (line.b[0], line.b[1]), line.inside, line.dead_band), zone.gap_tolerance_ns)
-        self._line_in: dict[TrackKey, int] = {}
+        self._line_in: dict[_Number, int] = {}
         self._frame_ns: int | None = None  # the newest moment decided up to with live video (a new frame moves it)
         # beta.2 fix13: each current confirmed track's latest detected box (when, and where), for a neighbour that has
         # just gone undetected (``_step_break``)
@@ -752,12 +757,16 @@ class ZoneRule:
         live: StreamIdentity | None,
         now: MonoInstant,
         trace: list[ZoneDecision] | None = None,
+        current: dict[_Number, TrackObservation] | None = None,
     ) -> list[ZoneObservation]:
         """Call on every runtime step with the current tracks (empty while video is not live). ``now`` is the time
         a presence's gap is measured to: the newest frame's ingest time in the runtime (see the module's notes).
-        ``trace``: a list to append this step's decisions to (the opt-in diagnostic); None records nothing."""
+        ``trace``: a list to append this step's decisions to (the opt-in diagnostic); None records nothing.
+        ``current``: the same tracks by ``_number``, when the caller has them (``ZoneRules`` makes them once a step
+        for all its zones); nothing else is taken from it."""
         out: list[ZoneObservation] = []
-        current = {track.key: track for track in tracks}
+        if current is None:
+            current = {_number(track): track for track in tracks}
         if self._note_coverage(live, now):
             # beta.2 fix13: the video resumed after longer than the stall threshold with no step in between (a loop
             # that froze, or a frame that came that late). When the steps go on through such a stall the tracks expire
@@ -793,7 +802,6 @@ class ZoneRule:
         detected = [(key, track) for key, track in current.items()
                     if not track.predicted and track.status is TrackStatus.CONFIRMED
                     and track.last_measured_mono_ns > self._seen.get(key, -1)]
-        others = [(key, track.box) for key, track in detected]
         # beta.2 fix13 (the second independent review, defect 2): a confirmed person detected within the gap tolerance
         # but not on this step. A box that now lies over theirs may be theirs: the tracker can pass a number to the box
         # of a person who has just gone undetected beside it, and "left the zone" then followed the other person. Whose
@@ -801,11 +809,11 @@ class ZoneRule:
         # The boxes are kept under the fields of the track's key as a plain tuple (``_number``): the same identity, so
         # the same boxes are neighbours as when they were kept under the key itself, without building and hashing a
         # key for each lookup on every step of every zone (beta.2 fix13: that cost 0.2 ms a step).
-        held = {_number(track) for track in current.values()}
+        held = current  # (its keys are the tracks' numbers)
         for gone in [number for number in self._apart if number not in held]:
             self._forget_apart(gone)
             del self._apart[gone]
-        around = [(_number(track), track.box) for _, track in detected]  # the same people as ``others``
+        around = [(key, track.box) for key, track in detected]
         detected_now = {number for number, _ in around}
         vanished = [(number, box) for number, (ns, box) in self._last_box.items()
                     if number in held and number not in detected_now
@@ -814,8 +822,8 @@ class ZoneRule:
         # number that jumps onto the place another number has just left is an exchange, not a walk: ``_detection``)
         earlier = [(number, self._last_box[number][1]) for number in detected_now
                    if number in self._last_box and 0 <= now.ns - self._last_box[number][0] <= self.zone.gap_tolerance_ns]
-        for _, track in detected:
-            self._last_box[_number(track)] = (track.last_measured_mono_ns, track.box)
+        for key, track in detected:
+            self._last_box[key] = (track.last_measured_mono_ns, track.box)
         self._last_box = {number: value for number, value in self._last_box.items() if number in held}
         new_frame = self._frame_ns is None or now.ns > self._frame_ns
         if live is not None:
@@ -828,7 +836,7 @@ class ZoneRule:
                     trace.append(self._skipped(key, track, PREDICTION if track.predicted else NOT_NEW, now.ns))
                 continue  # predictions are not measurements; each detection counts once
             self._seen[key] = track.last_measured_mono_ns
-            out += self._detection(key, track, trace, others, vanished, around, earlier)
+            out += self._detection(key, track, trace, vanished, around, earlier)
         for key, episode in list(self._episodes.items()):
             if now.ns - episode.last.observed_mono_ns > self.zone.gap_tolerance_ns:
                 del self._episodes[key]
@@ -1001,7 +1009,7 @@ class ZoneRule:
             return True
         return _within(a, b) or _within(b, a)
 
-    def _left_place(self, key: TrackKey, box: NormalizedBox, at_ns: int) -> int | None:
+    def _left_place(self, key: _Number, box: NormalizedBox, at_ns: int) -> int | None:
         """For a track first detected in the zone (beta.2 fix14, finding 1b): whether its box lies where a presence
         that was measured leaving last stood in the zone (their boxes overlap by ``min_step_iou``: where that track
         would have been followed to), while that presence's track, detected within the gap tolerance, is no longer
@@ -1012,8 +1020,7 @@ class ZoneRule:
         for other, before in self._before.items():
             if other == key or not before.left or before.ref is None:
                 continue
-            latest = self._last_box.get((other.camera_id, other.boot_id, other.run_id, other.stream_epoch,
-                                         other.track_id))
+            latest = self._last_box.get(other)
             if latest is None or not 0 <= at_ns - latest[0] <= self.zone.gap_tolerance_ns:
                 continue
             if (iou(box, before.ref) >= self._step_iou
@@ -1022,8 +1029,7 @@ class ZoneRule:
         return nearest
 
     def _detection(
-        self, key: TrackKey, track: TrackObservation, trace: list[ZoneDecision] | None = None,
-        others: Sequence[tuple[TrackKey, NormalizedBox]] = (),
+        self, key: _Number, track: TrackObservation, trace: list[ZoneDecision] | None = None,
         vanished: Sequence[tuple[_Number, NormalizedBox]] = (),
         around: Sequence[tuple[_Number, NormalizedBox]] = (),
         earlier: Sequence[tuple[_Number, NormalizedBox]] = (),
@@ -1034,7 +1040,7 @@ class ZoneRule:
         episode = self._episodes.get(key)
         before = self._before.get(key)
         at = track.observed_mono_ns
-        beside = [box for other, box in others if other != key]
+        beside = [box for other, box in around if other != key]
         # beta.2 fix14: the track's reference box in the zone; fix15: and the place its box had there. Where this box
         # would be tested if it showed only a part of the person (``_held_back``) is asked of a detection outside
         # the polygon, and of every confirmed detection of a zone with a line (for which side of it the person is on)
@@ -1048,7 +1054,7 @@ class ZoneRule:
             if within and place is not None:
                 doubts.append(anchor_point(place, self._anchor))
             self._at_the_line(key, track, anchor, why_out, episode, beside, doubts)
-        own = _number(track)
+        own = key
         step = self._step_break(before, track, [*beside, *(box for number, box in vanished if number != own)])
         move: Move | None = None
         if before is not None and at > before.last_ns:
@@ -1078,7 +1084,7 @@ class ZoneRule:
         self._measured_apart(own, track, step, around)
         if episode is not None and episode.shadow:
             # beta.2 fix14: measured apart from a presence it began over, on a step that detected both: two, not one
-            for other, box in others:
+            for other, box in around:
                 if other in episode.shadow and not self._one_over(track.box, box):
                     del episode.shadow[other]
         if why_out is not None:
@@ -1152,7 +1158,7 @@ class ZoneRule:
                 episode.shadow = {
                     other: (held.first.observed_mono_ns, held.episode_id)
                     for other, held in self._episodes.items()
-                    if other != key and _number(held.last) not in apart
+                    if other != key and other not in apart
                     and 0 <= at - held.last.observed_mono_ns <= self.zone.gap_tolerance_ns
                     and self._one_over(track.box, held.last.box)}
             self._episodes[key] = episode
@@ -1201,7 +1207,7 @@ class ZoneRule:
         if landed.kind == "in":
             if (episode is not None and not episode.entered
                     and episode.first.observed_mono_ns == landed.last_ns and prior.kind != "in"):
-                episode.began = self._began(prior, landed.last_ns, None, episode.first.key, episode.first.box)
+                episode.began = self._began(prior, landed.last_ns, None, _number(episode.first), episode.first.box)
                 episode.from_outside = episode.began.startswith("seen entering")
             return landed
         if landed.kind not in ("clear", "edge"):
@@ -1277,7 +1283,7 @@ class ZoneRule:
             clear_box = track.box
         return _Before(at, "clear" if clear else "edge", track.box, since, last, lapse, stepped, clear_box=clear_box)
 
-    def _at_the_line(self, key: TrackKey, track: TrackObservation, anchor: Point, why_out: str | None,
+    def _at_the_line(self, key: _Number, track: TrackObservation, anchor: Point, why_out: str | None,
                      episode: _Episode | None, others: Sequence[NormalizedBox], doubts: Sequence[Point] = ()) -> None:
         """One decided detection, for the zone's threshold line (``rules.line``): a confirmed detection is followed,
         a tentative one breaks the evidence, and outside the zone's schedule the line is not watched. A confirmed
@@ -1312,7 +1318,7 @@ class ZoneRule:
             if episode is not None:
                 episode.line_out_ns = event.at_ns
 
-    def _began(self, before: _Before | None, at_ns: int, step: str | None = None, key: TrackKey | None = None,
+    def _began(self, before: _Before | None, at_ns: int, step: str | None = None, key: _Number | None = None,
                box: NormalizedBox | None = None) -> str:
         """How a presence that starts with a detection at ``at_ns`` began, as the fixed clause its ENTERED
         observation's reason ends with (``begin_facts`` reads it back): from the track's latest decided detection
@@ -1372,7 +1378,7 @@ class ZoneRule:
         return "first seen in the zone (no entry observed)"
 
     def _decided(
-        self, key: TrackKey, track: TrackObservation, anchor: Point, label: str, episode: _Episode | None
+        self, key: _Number, track: TrackObservation, anchor: Point, label: str, episode: _Episode | None
     ) -> ZoneDecision:
         """The trace of one detection decided on: the point tested, and the presence as it stands after it."""
         if label == OUTSIDE:
@@ -1385,23 +1391,23 @@ class ZoneRule:
         if episode is not None:
             presence = (episode.last.observed_mono_ns - episode.first.observed_mono_ns) // NS_PER_MS
             unseen = max(0, track.observed_mono_ns - episode.last.observed_mono_ns) // NS_PER_MS
-        return ZoneDecision(self.zone.zone_id, key, label, frame_seq=track.frame.frame_seq, box=track.box,
+        return ZoneDecision(self.zone.zone_id, track.key, label, frame_seq=track.frame.frame_seq, box=track.box,
                             anchor=anchor, inside=inside, confirmed=track.status is TrackStatus.CONFIRMED,
                             confidence=track.detector_confidence, presence_ms=presence, unseen_ms=unseen)
 
-    def _skipped(self, key: TrackKey, track: TrackObservation, label: str, now_ns: int) -> ZoneDecision:
+    def _skipped(self, key: _Number, track: TrackObservation, label: str, now_ns: int) -> ZoneDecision:
         """The trace of a current track with no new detection on this step (shown as text: its box is older)."""
         episode = self._episodes.get(key)
         presence = unseen = None
         if episode is not None:
             presence = (episode.last.observed_mono_ns - episode.first.observed_mono_ns) // NS_PER_MS
             unseen = max(0, now_ns - episode.last.observed_mono_ns) // NS_PER_MS
-        return ZoneDecision(self.zone.zone_id, key, label, frame_seq=track.frame.frame_seq,
+        return ZoneDecision(self.zone.zone_id, track.key, label, frame_seq=track.frame.frame_seq,
                             confirmed=track.status is TrackStatus.CONFIRMED, presence_ms=presence, unseen_ms=unseen)
 
-    def _stopped(self, key: TrackKey, episode: _Episode, why: str, at_ns: int) -> ZoneDecision:
+    def _stopped(self, key: _Number, episode: _Episode, why: str, at_ns: int) -> ZoneDecision:
         """The trace of a presence that stopped: RESET if it had not entered (the dwell starts again), else ENDED."""
-        return ZoneDecision(self.zone.zone_id, key, ENDED if episode.entered else RESET, why=why,
+        return ZoneDecision(self.zone.zone_id, episode.last.key, ENDED if episode.entered else RESET, why=why,
                             presence_ms=(episode.last.observed_mono_ns - episode.first.observed_mono_ns) // NS_PER_MS,
                             unseen_ms=max(0, at_ns - episode.last.observed_mono_ns) // NS_PER_MS)
 
@@ -1415,15 +1421,10 @@ class ZoneRule:
         return None
 
     @staticmethod
-    def _gone_reason(key: TrackKey, live: StreamIdentity | None, *, stalled: bool = False) -> str:
+    def _gone_reason(key: _Number, live: StreamIdentity | None, *, stalled: bool = False) -> str:
         if live is None:
             return "no fresh video (stall, outage or disconnect)"
-        if (key.camera_id, key.boot_id, key.run_id, key.stream_epoch) != (
-            live.camera_id,
-            live.boot_id,
-            live.run_id,
-            live.stream_epoch,
-        ):
+        if key[:4] != (live.camera_id, live.boot_id, live.run_id, live.stream_epoch):
             return "stream reconnected (new epoch)"
         if stalled:
             return _STALLED
@@ -1527,7 +1528,8 @@ class ZoneRules:
         trace: list[ZoneDecision] | None = None,
     ) -> list[ZoneObservation]:
         out: list[ZoneObservation] = []
+        current = {_number(track): track for track in tracks}  # beta.2 fix15: once a step, for every zone
         for rule in self._rules:
-            out += rule.evaluate(tracks, live, now, trace)
+            out += rule.evaluate(tracks, live, now, trace, current)
         self._evaluated = now
         return out

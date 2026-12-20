@@ -1235,6 +1235,17 @@ for _name, _also in (
 PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (
     ". Also beta.2 fix15: a box that shows a part of the person (rule 5), what that costs, and how the statements "
     "depend on the frame rate as measured offline (in place of 'reads the same at 15 and at 5 frames a second')")
+# Beta.2 fix15: what one step of the zone rules costs (the review of 20 December 2026, the 15 to 18 % of fix14)
+_old_reason, _old_tests = CHANGED_SINCE_ACCEPTED["src/sentinel/rules/zones.py"]
+CHANGED_SINCE_ACCEPTED["src/sentinel/rules/zones.py"] = (
+    _old_reason + ". Also beta.2 fix15 (cost; no decision changes): what a zone's rule keeps per track is kept under "
+    "the fields of the track's key as a plain tuple, made once a step for all zones, in place of a validated key "
+    "model built for every track in every zone, hashed for every lookup and compared field by field on every hit; a "
+    "key is built only in an observation and in the opt-in trace. On the same scripted workload (four people, four "
+    "zones, one with a line, 3,000 frames, the reference device's interpreter) one step took 1.61 ms before fix15 and "
+    "takes 0.96 ms; the scripted fixtures' outputs are the same record for record",
+    _old_tests + ". The cost change: every scripted fixture's output compared before and after, and the step timed on "
+    "one workload on both builds, alternated; not measured in a running loop on a device")
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]
