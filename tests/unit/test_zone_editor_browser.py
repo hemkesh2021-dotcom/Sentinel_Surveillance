@@ -222,15 +222,41 @@ def box_of(shown: dict[str, Any]) -> tuple[float, float, float, float]:
 
 def picture_box(page: Page) -> tuple[float, float, float, float]:
     """The picture's own box, after bringing it into view: in the middle of the window, clear of the page's bar at
-    its top."""
-    page.evaluate("document.querySelector('#frame').scrollIntoView({block: 'center', behavior: 'instant'})")
+    its top, with the page at rest there."""
+    look(page)
     time.sleep(0.3)
     return box_of(editor(page))
 
 
+# Beta.2 fix14 (found by a full suite; the test of it is the last of this file). The page scrolls smoothly (html:
+# scroll-behavior: smooth), also when the browser itself brings a field that is typed into to the window. Such a
+# scroll begins a few frames after it was asked for, and an instant scroll to where the page still is moves nothing
+# and stops nothing: the page then travels on, away from the picture. So the look back waits until the page has not
+# moved for eight frames, puts the picture in the middle of the window, and sees that the page stays there for eight
+# more. Frames are counted, not seconds: a scroll that was asked for is begun by the frames that follow it, however
+# long they take on a busy device. true: at rest at the picture (false after ten seconds).
+AT_PICTURE = """(async () => {
+  const end = performance.now() + 10000;
+  const frame = () => new Promise((done) => requestAnimationFrame(() => done(window.scrollY)));
+  const rest = async () => {
+    let last = await frame(), still = 0;
+    while (still < 8 && performance.now() < end) { const now = await frame(); still = now === last ? still + 1 : 0; last = now; }
+    return still >= 8;
+  };
+  while (performance.now() < end) {
+    if (!(await rest())) break;
+    document.querySelector('#frame').scrollIntoView({block: 'center', behavior: 'instant'});
+    const put = window.scrollY;
+    if ((await rest()) && window.scrollY === put) return true;
+  }
+  return false;
+})()"""
+
+
 def look(page: Page) -> None:
-    """Back to the picture, as a tester looks up from the fields: pictures are asked for only while it is in view."""
-    page.evaluate("document.querySelector('#frame').scrollIntoView({block: 'center', behavior: 'instant'})")
+    """Back to the picture, as a tester looks up from the fields: pictures are asked for only while it is in view.
+    A scroll the page is still making (to a field that was typed into) is over first, as it is for a person."""
+    assert page.evaluate(AT_PICTURE) is True, "the page did not come to rest at the picture"
 
 
 def mouse(page: Page, kind: str, x: float, y: float, *, down: bool = False) -> None:
@@ -1638,5 +1664,55 @@ def test_a_discarded_draft_says_nothing_and_asks_for_nothing(browser: Browser, s
         press(page, "#zones-edit")
         again = until(page, lambda s: s["open"] and len(s["list"]) == 1)
         assert "Porch" not in again["said"] and "Porch" not in (sight(page)["verdict"] or "")
+    finally:
+        page.close()
+
+
+# ---------------------------------------------------------------- found by a full suite (20 December, beta.2 fix14)
+#
+# Since fix14 a zone drawn with a pointer leaves the page at the picture, and the name field, below the window, has
+# the keyboard. Typing there makes the browser bring the field to the window, smoothly, a few frames after the letter.
+# These tests' look back at the picture was an instant scroll: sent before the page had begun to move it went nowhere
+# and stopped nothing, the page travelled on to the field, and the next press landed on the page's bar at its top
+# (the packaged journey's drag of a zone it had just named: once in four full suites; its steps alone, 3 of 60 runs,
+# none of 60 on the page before fix14, which was at the field already when the name was typed).
+
+PLACES = """(() => {
+  const box = (n) => { const r = n.getBoundingClientRect(); return [Math.round(r.top), Math.round(r.bottom)]; };
+  return {window: innerHeight, bar: box(document.querySelector('header.topbar'))[1], scrollY: Math.round(scrollY),
+          picture: box(document.querySelector('#frame figure.frame .pic')), name: box(document.getElementById('zone-name'))};
+})()"""
+
+
+def test_a_look_back_at_the_picture_straight_after_typing_finds_the_page_at_rest_there(browser: Browser,
+                                                                                     site: dict[str, Any]) -> None:
+    page = opened(browser, site["url"])
+    try:
+        until(page, lambda s: s["pageEditor"] == "on" and not s["opener"]["disabled"])
+        press(page, "#zones-edit")
+        until(page, lambda s: s["open"] and s["shapes"])
+        press(page, "#zone-draw")
+        until(page, lambda s: s["drawing"] == "true")
+        drag(page, (0.55, 0.25), (0.85, 0.95))
+        until(page, lambda s: len(s["list"]) == 2 and len(s["handles"]) == 4 and s["focus"] == "zone-name")
+        for letter in "Door":
+            picture_box(page)  # the picture in the middle of the window, the page at rest
+            before = page.evaluate(PLACES)
+            assert before["name"][0] >= before["window"], before  # the field that has the keyboard is below the window
+            page.call("Input.insertText", {"text": letter})
+            look(page)  # at once
+            places = [page.evaluate(PLACES) for _ in range(6) if not time.sleep(0.2)]
+            assert [place["scrollY"] for place in places] == [places[0]["scrollY"]] * 6, places  # at rest for a second
+            top, bottom = places[0]["picture"]
+            assert before["bar"] <= top and bottom <= before["window"], places[0]  # the whole picture, under the bar
+            # a press in the middle of the zone lands on the zone's own shape (not on the page's bar)
+            left, top, width, height = box_of(editor(page))
+            assert page.evaluate(f"document.elementFromPoint({left + 0.70 * width}, {top + 0.60 * height}).getAttribute('class')"
+                                 ) == "zone-grab-shape"
+        assert editor(page)["name"] == "Door"
+        # what the look back has to wait out: typing does send the page to the field (it is in the window afterwards)
+        picture_box(page)
+        page.call("Input.insertText", {"text": "s"})
+        assert settled(page)["nameInView"] is True
     finally:
         page.close()
