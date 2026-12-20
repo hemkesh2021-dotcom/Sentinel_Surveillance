@@ -231,8 +231,8 @@ def test_an_earlier_builds_left_the_zone_does_not_prove_two_visits(store: Store)
     assert old["began_unrecorded"] == 2 and old["visits"] == {"at_least": 1, "undecided": 1}
 
 
-@pytest.mark.parametrize("margin, at_least", [("; edge margin 0.01; step 2; rule 4", 2), ("; edge margin 0.01", 1),
-                                              ("", 1)])
+@pytest.mark.parametrize("margin, at_least", [("; edge margin 0.01; step 2; rule 5", 2), ("; edge margin 0.01", 1),
+                                              ("; edge margin 0.01; step 2; rule 4", 1), ("", 1)])
 def test_this_builds_left_the_zone_separates_two_visits(tmp_path: Path, margin: str, at_least: int) -> None:
     """A record whose ENTERED observation states the rule it was decided under (its edge margin, its step multiple and
     the rule's version) is this build's: its "left the zone" was measured clear of the zone on a track followed
@@ -253,7 +253,11 @@ def test_this_builds_left_the_zone_separates_two_visits(tmp_path: Path, margin: 
 
 
 @pytest.mark.parametrize("suffix, policy, counted", [
-    ("; edge margin 0.01; step 2; rule 4", "current", True),
+    ("; edge margin 0.01; step 2; rule 5", "current", True),
+    # beta.2 fix15: fix14's candidate (never installed) stated rule 4, under which a box that changed its width with
+    # the legs hidden, a box narrowed from one side and a box cut by the picture's top still read "left" and "seen
+    # entering" (the review of 20 December 2026, findings 1 and 2): shown as recorded, not counted as seen
+    ("; edge margin 0.01; step 2; rule 4", "other_rule", False),
     ("; edge margin 0.01", "one_margin", False),  # the build installed on 17 December (and fix13's uninstalled candidate)
     ("; edge margin 0.01; step 2; rule 9", "other_rule", False),  # a rule this build does not know
     ("", None, False),  # the build before the margin
@@ -288,7 +292,8 @@ def test_only_a_record_that_states_this_builds_rule_is_seen_for_the_bound(tmp_pa
                     "asked)") in overview
             assert "entry recorded as seen (as a build with one edge margin recorded it" in overview
         if policy == "other_rule":
-            assert "then left (as recorded under rule 9, which this build does not count)" in overview
+            stated = suffix.rsplit(" ", 1)[1]
+            assert f"then left (as recorded under rule {stated}, which this build does not count)" in overview
         if policy is None:
             assert "2 recorded by an earlier build" in overview
         if counted:
@@ -299,9 +304,9 @@ def test_only_a_record_that_states_this_builds_rule_is_seen_for_the_bound(tmp_pa
             detail = read_incident(made.path, made.case()["incident_id"], finished=finished)
             page = text_of("".join(incident_regions({"generated_utc": "2026-12-19T00:00:00+00:00", **detail}).values()))
             if counted:
-                assert "decided under rule 4: edge margin 0.01, a step beyond 2 margins" in page
+                assert "decided under rule 5: edge margin 0.01, a step beyond 2 margins" in page
             else:
-                assert ("none of these presences was decided under this build's rule (rule 4: edge margin 0.01, a step "
+                assert ("none of these presences was decided under this build's rule (rule 5: edge margin 0.01, a step "
                         "beyond 2 margins): each is shown as recorded, and none counts as seen entering or seen "
                         "leaving") in page
             assert detail["entries"]["visits"]["at_least"] == (2 if counted else 1)
@@ -633,7 +638,7 @@ def test_a_cases_own_page_states_its_entries_and_its_question(store: Store) -> N
     summary = text_of(incident_regions({"generated_utc": T0.isoformat(), **detail})["summary"])
     assert ("Presences 2 presences recorded in restricted zone door: at least 1 separate visit; 1 more presence may be "
             "further visits or continuations (the record cannot tell); seen entering: 0; seen leaving: 0; 2 recorded by "
-            "an earlier build; none of these presences was decided under this build's rule (rule 4: edge margin 0.01, "
+            "an earlier build; none of these presences was decided under this build's rule (rule 5: edge margin 0.01, "
             "a step beyond 2 margins): each is shown as recorded, and none counts as seen entering or seen leaving; "
             "1 without an observed departure; 1 began or ended with an interruption of the "
             "video.") in summary

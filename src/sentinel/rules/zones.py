@@ -108,10 +108,19 @@ times and dwell exactly as they were, and only narrows what the record says abou
   the track's latest box in the zone (its top edge and its width, with that box's height for its width) is clear
   of the zone too; for a centre anchor likewise with the upper part missing (a crouch). A box that keeps its
   proportions, as a person's does who walks away from or towards the camera, is trusted as before. Otherwise the
-  end says "only while its box was shorter", and a presence that begins after such a stretch, or whose latest
-  detection clear of the zone is explained by the entering box cut short, was not seen entering. NOT COVERED: a
-  box narrowed from one side, and a box cut by the picture's top edge (the frame's cut is no measurement of where
-  the person's top is, so its bottom is taken as before).
+  end says "only while its box showed less of the person" (rule 4: "was shorter"), and a presence that begins after
+  such a stretch, or whose latest detection clear of the zone is explained by the entering box cut short, was not
+  seen entering. **Beta.2 fix15 (rule 5; the review of 20 December 2026, findings 1 and 2):** rule 4 took the box's
+  width for the measure of the person, and left a box narrowed from one side and a box cut by the picture's top
+  unjudged; one stay still read as two visits on those paths. Now (``ZoneRule._held_back``): a box that lies
+  within the place the track's box had in the zone, but for the edge margin, shows nothing of the person anywhere
+  else and proves no exit, whatever its shape; and a box elsewhere is asked at every point between its own and
+  the one a whole box of the reference's proportions would have (shorter for its width: below it, or above it for a
+  centre anchor; narrower for its height: on either hand), with ``PART_TOLERANCE`` of the whole more, since neither a
+  width nor a height is an exact measure of a person. NOT COVERED, and stated: a person who walks straight away
+  from a camera at head height shrinks about their own top and stays within their place; a box that the picture
+  cuts at the top while its foot moves up gives the detections of a standing person whose legs are hidden little
+  by little; in both the visit is counted and the exit is not stated.
 - *A new number where it stood.* When a track that was measured leaving is no longer detected, or lies over the
   place, and a new track is first detected in the zone where that presence's box last was, the detections are those
   of a departure and a second arrival, and equally those of one person whose box was displaced and who was then
@@ -124,17 +133,26 @@ times and dwell exactly as they were, and only narrows what the record says abou
   one visit at least. Two boxes measured apart once are two, also when that was before the later presence began
   (on any step that detected both, in the zone or not) and each track was followed from there without a gap or a
   jump; a presence that was seen entering is its own. NOT COVERED: a second box on one person that overlaps the
-  first by less than that and does not lie within it reads as a second person, as two people side by side do.
+  first by less than that and does not lie within it reads as a second person, as two people side by side do (the
+  same detections: lowering the bound would leave genuine pairs undecided). Beta.2 fix15: an overlap at exactly the
+  bound has reached it, for every pair of boxes (``_HALF_QUANTUM``).
 - *The track's own motion.* Two consecutive boxes of a walking person overlap less the further apart the frames
   are, so the jump bound alone depended on the frame rate. A step whose boxes overlap less than ``min_step_iou``
   is still followed when the new box lies where the motion measured over the step before carries the old one
   (``rules.geometry.carried``): never further than that motion, never beside it, and never from standing.
+  Beta.2 fix15: a step that is too far to be followed in that way (a first step from standing at a low frame rate,
+  or one that more than doubles the step before) is kept apart, and taken as followed when the very next detection
+  goes on with the same motion (``rules.geometry.continues``) and no other track's box, detected within the gap
+  tolerance, lay over the place it left or the place it reached. A displaced detection that then stands, returns
+  or goes another way, two numbers that change places, a gap and a new epoch stay breaks: nothing is carried
+  through a frame that measured nothing. What it cannot tell, and does not claim to: a number that moves onto a
+  person never tracked nearby who walks on the same way gives the detections of one person who starts walking.
 
 Distances from a zone's edge are compared in whole millionths of the picture (``QUANTUM``): a point at exactly the
 margin is within it (not clear of the zone), and one at exactly ``STEP_MARGINS`` margins has stepped (a detection
 "beyond twice the margin" is one at twice the margin or further), whichever way the edge runs and whatever a
 subtraction's last bit says. Every ENTERED reason of this build ends with the rule it was decided
-under ("; edge margin 0.01; step 2; rule 4": ``BeginFacts.rule``), see ``RULE_VERSION``.
+under ("; edge margin 0.01; step 2; rule 5": ``BeginFacts.rule``), see ``RULE_VERSION``.
 
 Durations come from source ingest times on the monotonic clock, so they do not
 move with wall-clock steps: the runtime (``EdgeCore``) passes the ingest time of
@@ -193,7 +211,18 @@ from ..contracts import (
 )
 from ..identity.continuity import ContinuityPolicy, iou
 from ..media.clock import MonoInstant
-from .geometry import Anchor, Move, Point, anchor_point, carried, centre, contains, edge_distance
+from .geometry import (
+    Anchor,
+    Move,
+    Point,
+    anchor_point,
+    carried,
+    centre,
+    contains,
+    continues,
+    edge_distance,
+    segment_clearance,
+)
 from .line import CROSSED_IN, CROSSED_OUT, SHORTER, SIDE_IN, Line, LineWatch
 from .scene_hazard import Severity
 
@@ -231,9 +260,22 @@ STEP_MARGINS = 2.0
 #      the margin, followed without a break. States "; edge margin 0.01" and no step multiple.
 #   3  fix13's candidate (never installed): as 2, and a detection beyond STEP_MARGINS margins. It wrote the same words
 #      as 2, so its records cannot be told from 2's and are read as 2's: decided on one margin.
-#   4  this build: as 3, with the boundary decided in whole millionths, and the four readings of the module's notes
-#      (a shorter box, a new number where it stood, two boxes on one place, the track's own motion).
-RULE_VERSION = 4
+#   4  fix14's candidate (never installed): as 3, with the boundary decided in whole millionths, and the four readings
+#      of the module's notes (a shorter box, a new number where it stood, two boxes on one place, the track's own
+#      motion). Its "shorter box" trusted the box's width: a box that got narrower or wider with its lower part
+#      missing, a box narrowed from one side and a box cut by the picture's top edge still read "left", "seen entering".
+#   5  this build (beta.2 fix15; the review of 20 December 2026, findings 1 and 2): as 4, and a detection is evidence
+#      of leaving or of coming only when no place the person could stand, for a box that may show only a part of
+#      them, is in the zone (``ZoneRule._held_back``); overlap bounds decided in whole millionths; a step too far to
+#      be followed is followed when the next detection goes on with it (``ZoneRule._rejoined``).
+RULE_VERSION = 5
+# Beta.2 fix15 (PROPOSED for evaluation, not signed off): how far a box's width, or its height, is trusted as the
+# measure of the person's size when the other is short of the reference's proportions. A box with its lower part
+# missing says how tall the person is only through its width, and a width changes by itself (an arm, a turn, the
+# detector): the missing height is taken as anything from nothing to what the proportions give and this share of the
+# whole height more, never more than twice what the proportions give as missing. A quarter covers a width that
+# changed by a fifth as long as the box lost at least twice that share of its height.
+PART_TOLERANCE = 0.25
 # Distances from a zone's edge are compared in whole millionths of the picture (beta.2 fix14; the review's finding 7):
 # 0.72 - 0.7 computes to 0.020000000000000018 and 0.3 - 0.28 to 0.01999999999999996, so "beyond twice the margin" was
 # decided by the last bit of a subtraction, one way across one edge and the other way across its opposite. A millionth
@@ -243,6 +285,11 @@ RULE_VERSION = 4
 # twelve of fix13's 172 scripted true steps end exactly there and were counted (0.72 - 0.7 rounds up), and counting
 # them loses nothing that was counted; the opposite reading would have left them undecided.
 QUANTUM = 1_000_000
+# Beta.2 fix15 (the review's finding 10): the overlap bounds too. An intersection over union that is exactly a bound
+# in the picture's own numbers computes to a last bit above or below it (0.4 as 0.39999999999999997), so "at least
+# 0.4" was decided by that bit. A value within half a millionth below a bound is at the bound: at exactly the bound
+# the bound is reached, for every pair of boxes.
+_HALF_QUANTUM = 0.5 / QUANTUM
 REASON_LENGTH = 300  # what an observation's reason may hold (``incidents.signals``)
 
 
@@ -253,6 +300,21 @@ def _millionths(distance: float) -> int:
 def _taller(a: NormalizedBox, b: NormalizedBox) -> bool:
     """Whether ``a`` is taller for its width than ``b`` (compared without a division: a box may have no width)."""
     return (a.y2 - a.y1) * (b.x2 - b.x1) > (b.y2 - b.y1) * (a.x2 - a.x1)
+
+
+def _within(inner: NormalizedBox, outer: NormalizedBox) -> bool:
+    """Whether ``inner`` lies within ``outer`` but for the edge margin on each side, in whole millionths of the
+    picture (beta.2 fix15: a side at exactly the margin beyond is within, whatever a subtraction's last bit says)."""
+    m = _millionths(EDGE_MARGIN)
+    return (_millionths(inner.x1) >= _millionths(outer.x1) - m and _millionths(inner.x2) <= _millionths(outer.x2) + m
+            and _millionths(inner.y1) >= _millionths(outer.y1) - m
+            and _millionths(inner.y2) <= _millionths(outer.y2) + m)
+
+
+def _smaller(part: NormalizedBox, whole: NormalizedBox) -> bool:
+    """Whether ``part`` is narrower or shorter than ``whole`` by a millionth of the picture or more."""
+    return (_millionths(part.x2 - part.x1) < _millionths(whole.x2 - whole.x1)
+            or _millionths(part.y2 - part.y1) < _millionths(whole.y2 - whole.y1))
 
 
 # The fields of a track's key (``TrackObservation.key``), in its order, as a plain tuple: equal exactly when the keys are
@@ -331,8 +393,12 @@ _OUT_NO_STEP = "measured outside the zone's edge margin, but never beyond twice 
 # beta.2 fix14 (the review of 19 December 2026, finding 1a): outside the zone only on detections whose box was shorter
 # than the track's latest box in the zone, so that the point the box would test with that box's proportions is not
 # clear of the zone: the legs hidden, a partial detection. No departure was measured.
+# Beta.2 fix15: the same label for every box that may show only a part of the person where they stood (the lower
+# body hidden, one side hidden, a box cut by the picture, with or without a change of width): rule 5's words; rule 4
+# wrote the earlier ones, which are read as before.
 OUT_SHORT = "out_short"
-_OUT_SHORT = "measured outside the zone only while its box was shorter, as with the legs hidden"
+_OUT_SHORT_4 = "measured outside the zone only while its box was shorter, as with the legs hidden"
+_OUT_SHORT = "measured outside the zone only while its box showed less of the person, as with a part hidden"
 _OUT_UNSEEN = "measured outside the zone, then not detected"
 _OUT_BRIEF = "measured outside the zone's edge margin only briefly"
 _OUT_EDGE = "measured outside the zone only within its edge margin"
@@ -347,7 +413,7 @@ _OUT_BROKEN = {lapse: f"measured outside the zone, not followed without a break 
 # departure was measured: it left), NOT_CONFIRMED, OUTSIDE_SCHEDULE, UNDETECTED, OUT_UNSEEN, OUT_BRIEF, OUT_EDGE,
 # OUT_BROKEN, OUT_NO_STEP, OUT_SHORT, NO_VIDEO, NEW_EPOCH, EXPIRED, STALLED.
 END_CAUSES = {**_NOT_IN_ZONE, **_GONE, _UNDETECTED: UNDETECTED, _OUT_UNSEEN: OUT_UNSEEN, _OUT_BRIEF: OUT_BRIEF,
-              _OUT_EDGE: OUT_EDGE, _OUT_NO_STEP: OUT_NO_STEP, _OUT_SHORT: OUT_SHORT,
+              _OUT_EDGE: OUT_EDGE, _OUT_NO_STEP: OUT_NO_STEP, _OUT_SHORT: OUT_SHORT, _OUT_SHORT_4: OUT_SHORT,
               **{text: OUT_BROKEN for text in _OUT_BROKEN.values()}}
 _ENDED = " ended: "
 
@@ -404,6 +470,9 @@ _BEGAN_TEXTS = (
     (NOT_FOLLOWED, re.compile(
         rf"measured outside the zone before, not followed into it without a break \({_LAPSE}\) \(entry not confirmed\)")),
     (SHORT_BOX_OUTSIDE, re.compile(
+        r"measured outside the zone before only while its box showed less of the person, as with a part hidden "
+        r"\(entry not confirmed\)")),
+    (SHORT_BOX_OUTSIDE, re.compile(  # as rule 4 wrote it (fix14's candidate)
         r"measured outside the zone before only while its box was shorter, as with the legs hidden "
         r"\(entry not confirmed\)")),
     (AT_LEFT_PLACE, re.compile(
@@ -605,6 +674,16 @@ class _Before:
     short: bool = False
     clear_box: NormalizedBox | None = None
     left: bool = False
+    # beta.2 fix15: the box of the track's latest detection in the zone (the place the person's box had there), kept
+    # while the track is outside the polygon: a box that lies within it shows nothing of the person anywhere else
+    place: NormalizedBox | None = None
+    # beta.2 fix15: this detection did not continue the one before it only because its box had moved too far to be
+    # followed (a jump: a first step from standing, or one far beyond the step before), with no other track's box at
+    # the place it left or the place it reached: the motion over that step, and the track's latest decided
+    # detection before it (``held``). If the next detection goes on with that motion, the step was a person's
+    # (``ZoneRule._rejoined``); otherwise it stays the break it was. None: no such step.
+    leap: Move | None = None
+    held: _Before | None = None
 
 
 class ZoneRule:
@@ -626,6 +705,9 @@ class ZoneRule:
         self._seen: dict[TrackKey, int] = {}  # latest processed detection time per current track
         self._before: dict[TrackKey, _Before] = {}  # each current track's latest decided detection (how a presence begins)
         self._policy = ContinuityPolicy()  # when a box jumped, and when two boxes overlap too much to tell them apart
+        # beta.2 fix15: its two bounds as this rule compares them, at the bound reached (``_HALF_QUANTUM``)
+        self._step_iou = self._policy.min_step_iou - _HALF_QUANTUM
+        self._overlap_iou = self._policy.overlap_iou - _HALF_QUANTUM
         self._exit_ns = round(zone.gap_tolerance_ns * EXIT_SHARE)  # what a measured departure's detections must span
         # When the video last began to be watched (the first decision with a live stream after none), and as what.
         self._live: StreamIdentity | None = None  # the stream of the latest decision (None: no live video then)
@@ -728,6 +810,10 @@ class ZoneRule:
         vanished = [(number, box) for number, (ns, box) in self._last_box.items()
                     if number in held and number not in detected_now
                     and 0 <= now.ns - ns <= self.zone.gap_tolerance_ns]
+        # beta.2 fix15: where the tracks detected on this step were detected before it, within the gap tolerance (a
+        # number that jumps onto the place another number has just left is an exchange, not a walk: ``_detection``)
+        earlier = [(number, self._last_box[number][1]) for number in detected_now
+                   if number in self._last_box and 0 <= now.ns - self._last_box[number][0] <= self.zone.gap_tolerance_ns]
         for _, track in detected:
             self._last_box[_number(track)] = (track.last_measured_mono_ns, track.box)
         self._last_box = {number: value for number, value in self._last_box.items() if number in held}
@@ -742,7 +828,7 @@ class ZoneRule:
                     trace.append(self._skipped(key, track, PREDICTION if track.predicted else NOT_NEW, now.ns))
                 continue  # predictions are not measurements; each detection counts once
             self._seen[key] = track.last_measured_mono_ns
-            out += self._detection(key, track, trace, others, vanished, around)
+            out += self._detection(key, track, trace, others, vanished, around, earlier)
         for key, episode in list(self._episodes.items()):
             if now.ns - episode.last.observed_mono_ns > self.zone.gap_tolerance_ns:
                 del self._episodes[key]
@@ -804,43 +890,72 @@ class ZoneRule:
             # beta.2 fix14: a step whose boxes overlap too little is still followed when the new box lies where the
             # track's own motion, measured over the step before, carries the old one (``geometry.carried``): the
             # overlap of two consecutive boxes of a walking person falls with the frame rate, their motion does not
-            if (iou(before.box, track.box) < self._policy.min_step_iou
+            if (iou(before.box, track.box) < self._step_iou
                     and not carried(before.box, before.move, track.box, track.observed_mono_ns - before.last_ns,
-                                    self._policy.min_step_iou)):
+                                    self._step_iou)):
                 return JUMP
-        if any(iou(track.box, other) >= self._policy.overlap_iou for other in beside):
+        if any(iou(track.box, other) >= self._overlap_iou for other in beside):
             return OVERLAP
         return None
 
-    def _other_points(self, ref: NormalizedBox | None, box: NormalizedBox) -> tuple[Point, ...]:
-        """The points ``box`` would test if it showed less of the person than ``ref`` does (beta.2 fix14; see the
-        module's notes): with its lower part missing, the point of a box that keeps ``box``'s top edge and width and
-        has ``ref``'s height for its width; for a centre anchor also with its upper part missing (a crouch), from
-        its bottom edge. Empty when ``box`` is no shorter for its width than ``ref`` (a box that kept its
-        proportions, or grew taller), or without ``ref``. An edge on the picture's border is the frame's cut, not a
-        measurement of the person: a box that reaches the picture's top says nothing of where its top is, so no
-        point is worked out from it, and its own bottom is taken as before (likewise the picture's bottom, for a
-        centre anchor's second point). NOT COVERED therefore: the lower body hidden of a person whose box is cut
-        by the picture's top edge."""
-        if ref is None:
-            return ()
-        ref_width, width = ref.x2 - ref.x1, box.x2 - box.x1
-        if ref_width <= 0 or width <= 0:
-            return ()
-        full = width * (ref.y2 - ref.y1) / ref_width  # the height of a box of this width with ref's proportions
-        if _millionths(full) <= _millionths(box.y2 - box.y1):
-            return ()
-        x = (box.x1 + box.x2) / 2
-        border = _millionths(EDGE_MARGIN)
-        from_top = () if _millionths(box.y1) <= border else (
-            ((x, box.y1 + full),) if self._anchor is Anchor.BOTTOM_CENTER else ((x, box.y1 + full / 2),))
-        if self._anchor is Anchor.BOTTOM_CENTER or _millionths(1.0 - box.y2) <= border:
-            return from_top
-        return (*from_top, (x, box.y2 - full / 2))
+    def _held_back(self, ref: NormalizedBox | None, place: NormalizedBox | None,
+                   box: NormalizedBox) -> tuple[bool, tuple[tuple[Point, Point], ...]]:
+        """Where else the person could be standing when ``box`` shows only a part of them (beta.2 fix15; the review of
+        20 December 2026, findings 1 and 2; rule 5). Returns ``(within, stretches)``.
 
-    def _from_edge(self, point: Point) -> int | None:
-        """How far ``point`` lies outside the polygon, in whole millionths of the picture; None for a point in it."""
-        return None if contains(self._polygon, point) else _millionths(edge_distance(self._polygon, point))
+        ``within``: ``box`` lies within ``place``, the box of the track's latest detection in the zone, but for the
+        edge margin on each side. It then shows nothing of the person anywhere their box was not: the lower body
+        hidden, one side hidden, a crouch, a box that also got narrower, a box cut by the picture, are all a part of
+        the person where they stood, and none is evidence that they moved. (A whole box of the same size cannot lie
+        within the place and have its point clear of the zone: the place's own point was in it.)
+
+        ``stretches``: for a box that is not within the place (the person did move, or the place is not known), the
+        straight stretches of points it would be tested at if it showed less of the person than ``ref`` does, the
+        track's reference box in the zone, whose proportions are taken for the person's. *Shorter for its width*:
+        the lower part may be missing (for a centre anchor the upper part too), so the person's height is what the
+        width gives with the reference's proportions, and the tested point lies anywhere from the box's own to the one
+        of a box that tall with the same top (or bottom). A width is no exact measure of a person, so the missing
+        height is taken as up to ``PART_TOLERANCE`` of the whole height more, never more than twice what the
+        proportions give as missing: a box that got narrower by a few pixels with its legs hidden projected a point
+        short of the feet, 0.02 of the picture outside a shallow zone (the review's finding 1), and one that got wider
+        projected a point beyond the zone's far edge, which read as clear of it because only that point was asked.
+        Every point of the stretch is asked now (``geometry.segment_clearance``). *Narrower for its height*: one side
+        may be missing, on either hand; the tested point lies anywhere on the level stretch between the points of the
+        two boxes of the proportions' width that keep one side each, with the same allowance. A box of the
+        reference's own proportions, however much smaller (a person further from the camera), gives no stretch and is
+        trusted as before. The picture's border is no exception any more: a box cut by the picture's top keeps its
+        own bottom only when nothing is missing below, and the same stretch says where the feet may be.
+
+        Nothing here says who the box belongs to, and nothing is taken from a box of another track."""
+        within = place is not None and _within(box, place) and _smaller(box, place)
+        if ref is None or within:
+            return within, ()
+        ref_width, ref_height = ref.x2 - ref.x1, ref.y2 - ref.y1
+        width, height = box.x2 - box.x1, box.y2 - box.y1
+        if ref_width <= 0 or ref_height <= 0 or width <= 0 or height <= 0:
+            return False, ()
+        x = (box.x1 + box.x2) / 2
+        bottom = self._anchor is Anchor.BOTTOM_CENTER
+        full = width * ref_height / ref_width  # the height of a box of this width with ref's proportions
+        missing = full - height
+        if _millionths(missing) > 0:
+            tall = full + min(missing, PART_TOLERANCE * full)
+            if bottom:
+                return False, (((x, box.y2), (x, box.y1 + tall)),)
+            return False, (((x, box.y2 - tall / 2), (x, box.y1 + tall / 2)),)
+        wide = height * ref_width / ref_height  # the width of a box of this height with ref's proportions
+        missing = wide - width
+        if _millionths(missing) > 0:
+            half = (wide + min(missing, PART_TOLERANCE * wide) - width) / 2
+            y = box.y2 if bottom else (box.y1 + box.y2) / 2
+            return False, (((x - half, y), (x + half, y)),)
+        return False, ()
+
+    def _stretch_from_edge(self, stretch: tuple[Point, Point]) -> int | None:
+        """How far a stretch of points lies outside the polygon, in whole millionths of the picture; None when some
+        point of it is in the polygon."""
+        found = segment_clearance(self._polygon, stretch[0], stretch[1])
+        return None if found is None else _millionths(found)
 
     def _forget_apart(self, own: _Number) -> None:
         """What this track was measured apart from no longer holds for its number (it was not followed, or is gone)."""
@@ -882,15 +997,9 @@ class ZoneRule:
         could be the other's continuation), or one lies within the other but for the edge margin (a box of a part
         of a person). Two people who stand side by side with their boxes overlapping by less than that are two:
         ``overlap_iou``, at which a track is no longer followed, is deliberately not the bound here."""
-        if iou(a, b) >= self._policy.min_step_iou:
+        if iou(a, b) >= self._step_iou:  # beta.2 fix15: at exactly the bound they are one over the other
             return True
-        m = EDGE_MARGIN
-
-        def within(inner: NormalizedBox, outer: NormalizedBox) -> bool:
-            return (inner.x1 >= outer.x1 - m and inner.x2 <= outer.x2 + m
-                    and inner.y1 >= outer.y1 - m and inner.y2 <= outer.y2 + m)
-
-        return within(a, b) or within(b, a)
+        return _within(a, b) or _within(b, a)
 
     def _left_place(self, key: TrackKey, box: NormalizedBox, at_ns: int) -> int | None:
         """For a track first detected in the zone (beta.2 fix14, finding 1b): whether its box lies where a presence
@@ -907,8 +1016,8 @@ class ZoneRule:
                                          other.track_id))
             if latest is None or not 0 <= at_ns - latest[0] <= self.zone.gap_tolerance_ns:
                 continue
-            if (iou(box, before.ref) >= self._policy.min_step_iou
-                    and iou(box, latest[1]) >= self._policy.overlap_iou):
+            if (iou(box, before.ref) >= self._step_iou
+                    and iou(box, latest[1]) >= self._overlap_iou):
                 nearest = at_ns - latest[0] if nearest is None else min(nearest, at_ns - latest[0])
         return nearest
 
@@ -917,6 +1026,7 @@ class ZoneRule:
         others: Sequence[tuple[TrackKey, NormalizedBox]] = (),
         vanished: Sequence[tuple[_Number, NormalizedBox]] = (),
         around: Sequence[tuple[_Number, NormalizedBox]] = (),
+        earlier: Sequence[tuple[_Number, NormalizedBox]] = (),
     ) -> list[ZoneObservation]:
         out: list[ZoneObservation] = []
         anchor = anchor_point(track.box, self._anchor)  # the one point this rule tests (and the trace shows)
@@ -925,19 +1035,46 @@ class ZoneRule:
         before = self._before.get(key)
         at = track.observed_mono_ns
         beside = [box for other, box in others if other != key]
-        # beta.2 fix14: the track's latest box in the zone, and the points this box would test if it showed less of
-        # the person than that one (its lower part missing): only a detection outside the polygon is asked
+        # beta.2 fix14: the track's reference box in the zone; fix15: and the place its box had there. Where this box
+        # would be tested if it showed only a part of the person (``_held_back``) is asked of a detection outside
+        # the polygon, and of every confirmed detection of a zone with a line (for which side of it the person is on)
         ref = None if before is None else before.ref
-        shorter = self._other_points(ref, track.box) if why_out != "track not confirmed" else ()
-        doubts = shorter if why_out == "left the zone" else ()
+        place = None if before is None else before.place
+        within, stretches = False, ()
+        if why_out == "left the zone" or (self._line is not None and why_out != "track not confirmed"):
+            within, stretches = self._held_back(ref, place, track.box)
         if self._line is not None:
-            self._at_the_line(key, track, anchor, why_out, episode, beside, shorter)
+            doubts = [point for stretch in stretches for point in stretch]
+            if within and place is not None:
+                doubts.append(anchor_point(place, self._anchor))
+            self._at_the_line(key, track, anchor, why_out, episode, beside, doubts)
         own = _number(track)
         step = self._step_break(before, track, [*beside, *(box for number, box in vanished if number != own)])
         move: Move | None = None
         if before is not None and at > before.last_ns:
             (x0, y0), (x1, y1) = centre(before.box), centre(track.box)
             move = (x1 - x0, y1 - y0, at - before.last_ns)
+        # beta.2 fix15 (the review of 20 December 2026, the walks not seen at low frame rates): a step too far to be
+        # followed may be a person's first step from standing, or one that more than doubled the step before: at
+        # 100 and 200 ms a frame the scripted and the eased walks into a zone lost what had been measured outside
+        # it on such a step. It is kept apart here (``leap``) when no other track's box, detected now or within the
+        # gap tolerance, lies over the place it left or the place it reached (a number that takes another's
+        # place, or leaves its own to another, is an exchange); and when the very next detection goes on with the
+        # same motion (``geometry.continues``: at least half of it, the same way) the step is taken as followed,
+        # with what was measured before it. One displaced detection, a detection that returns, a number that
+        # moves to a box that stands, a gap and a new stream epoch stay the breaks they were: nothing is carried
+        # through a frame that measured nothing.
+        leap: Move | None = None
+        if before is not None:
+            if step == JUMP and move is not None:
+                nearby = [*beside, *(box for number, box in vanished if number != own),
+                          *(box for number, box in earlier if number != own)]
+                if not any(iou(before.box, other) >= self._overlap_iou or iou(track.box, other) >= self._overlap_iou
+                           for other in nearby):
+                    leap = move
+            elif (step is None and before.leap is not None and before.held is not None
+                  and continues(before.box, before.leap, track.box, at - before.last_ns, self._step_iou)):
+                before = self._rejoined(before, episode)
         self._measured_apart(own, track, step, around)
         if episode is not None and episode.shadow:
             # beta.2 fix14: measured apart from a presence it began over, on a step that detected both: two, not one
@@ -958,13 +1095,18 @@ class ZoneRule:
             # edge, which that bit left out, is counted too)
             stepped = clear and distance >= far
             short = False
-            if clear and doubts:
-                # beta.2 fix14: with the proportions of its latest box in the zone, the same box would test these
-                # points: clear of the zone, and beyond twice the margin, only if they are too
-                others_from_edge = [self._from_edge(point) for point in doubts]
-                if any(found is None or found <= margin for found in others_from_edge):
+            if clear and within:
+                # beta.2 fix15: the box lies within the place the track's box had in the zone: a part of the person
+                # where they stood, which proves no departure
+                clear, stepped, short = False, False, True
+            elif clear and stretches:
+                # beta.2 fix14: with the proportions of its reference box in the zone, the same box would test other
+                # points: clear of the zone, and beyond twice the margin, only if they are too. Fix15: every point
+                # of the stretch from the box's own to the furthest of them is asked, not that last point alone
+                found = [self._stretch_from_edge(stretch) for stretch in stretches]
+                if any(distance is None or distance <= margin for distance in found):
                     clear, stepped, short = False, False, True
-                elif any(found < far for found in others_from_edge):  # type: ignore[operator]
+                elif any(distance < far for distance in found):  # type: ignore[operator]
                     stepped = False
             if episode is not None:
                 episode.out_reason, episode.out_last_ns = why_out, at
@@ -972,6 +1114,10 @@ class ZoneRule:
                 self._measured_out(episode, why_out, clear, step, at, stepped)
             latest = self._outside(before, why_out, clear, step, track, stepped)
             latest.move, latest.ref, latest.ref_ns = move, ref, 0 if before is None else before.ref_ns
+            latest.place = place
+            if leap is not None and before is not None:
+                before.held = None  # one step back, never a chain of them
+                latest.leap, latest.held = leap, before
             if why_out == "left the zone":
                 carried_on = before is not None and before.kind in ("clear", "edge") and step is None
                 latest.short = short or (carried_on and before.short)  # type: ignore[union-attr]
@@ -1020,7 +1166,10 @@ class ZoneRule:
         if (before is not None and before.kind == "in" and before.ref is not None
                 and at - before.ref_ns <= self.zone.gap_tolerance_ns and _taller(before.ref, track.box)):
             tall, tall_ns = before.ref, before.ref_ns
-        self._before[key] = _Before(at, "in", track.box, move=move, ref=tall, ref_ns=tall_ns)
+        if leap is not None and before is not None:
+            before.held = None  # one step back, never a chain of them
+        self._before[key] = _Before(at, "in", track.box, move=move, ref=tall, ref_ns=tall_ns, place=track.box,
+                                    leap=leap, held=before if leap is not None else None)
         episode.last = track
         # in the polygon (again): whatever was measured outside it, and whatever it crossed, it has not left the zone
         episode.out_reason = episode.out_last_ns = episode.out_lapse = episode.out_clear_since_ns = None
@@ -1039,6 +1188,41 @@ class ZoneRule:
         if trace is not None:
             trace.append(self._decided(key, track, anchor, label, episode))
         return out
+
+    def _rejoined(self, landed: _Before, episode: _Episode | None) -> _Before:
+        """A step too far to be followed (``landed.leap``, from ``landed.held`` to ``landed``) turned out to be the
+        first of a walk: the next detection went on with its motion (beta.2 fix15). Returns ``landed`` as it would
+        have been had that step been followed, and puts right what the step did to an open presence: a stretch
+        measured outside the zone before the step goes on through it (how the next presence begins); a presence
+        that began on the step began as its track was followed into the zone; and for a presence whose track left
+        the zone on the step, the measurement of its departure starts with that detection instead of ending there."""
+        prior = landed.held
+        assert prior is not None
+        if landed.kind == "in":
+            if (episode is not None and not episode.entered
+                    and episode.first.observed_mono_ns == landed.last_ns and prior.kind != "in"):
+                episode.began = self._began(prior, landed.last_ns, None, episode.first.key, episode.first.box)
+                episode.from_outside = episode.began.startswith("seen entering")
+            return landed
+        if landed.kind not in ("clear", "edge"):
+            return landed
+        if prior.kind == "in":
+            if episode is not None and episode.out_lapse == JUMP and episode.out_clear_since_ns is None:
+                episode.out_lapse = None
+                if landed.kind == "clear":
+                    episode.out_clear_since_ns = landed.last_ns
+                    episode.out_moved = episode.out_moved or landed.stepped
+            return landed
+        if prior.kind not in ("clear", "edge") or prior.lapse is not None:
+            return landed
+        joined = _Before(landed.last_ns, landed.kind, landed.box,
+                         prior.clear_since_ns if prior.clear_since_ns is not None else landed.clear_since_ns,
+                         landed.clear_last_ns if landed.clear_last_ns is not None else prior.clear_last_ns,
+                         None, prior.stepped or landed.stepped, move=landed.move, ref=landed.ref,
+                         ref_ns=landed.ref_ns, short=prior.short or landed.short,
+                         clear_box=landed.clear_box if landed.clear_box is not None else prior.clear_box,
+                         left=landed.left or prior.left, place=landed.place)
+        return joined
 
     def _measured_out(self, episode: _Episode, why_out: str, clear: bool, step: str | None, at_ns: int,
                       stepped: bool = False) -> None:
@@ -1109,7 +1293,8 @@ class ZoneRule:
             return
         if any(self._line.line.side(point) != self._line.line.side(anchor) for point in doubts):
             # beta.2 fix14: the same box with its lower part missing would be on another side of the line (the legs
-            # hidden): which side the person is on is not measured, and nothing is crossed on such a detection
+            # hidden); fix15: or a part of the person where their box was, or with one side missing: which side
+            # the person is on is not measured, and nothing is crossed on such a detection
             self._line.unsure(key, SHORTER)
             return
         event = self._line.observe(key, anchor, track.box, track.observed_mono_ns, others)
@@ -1145,18 +1330,22 @@ class ZoneRule:
             if lapse is not None:  # what was measured outside the zone is not connected to this detection
                 return (f"measured outside the zone before, not followed into it without a break "
                         f"({_LAPSE_WORDS[lapse]}) (entry not confirmed)")
-            short = ("measured outside the zone before only while its box was shorter, as with the legs hidden "
-                     "(entry not confirmed)")
+            short = ("measured outside the zone before only while its box showed less of the person, as with a part "
+                     "hidden (entry not confirmed)")
             if before.clear_since_ns is None or before.clear_last_ns is None:
-                if before.short:  # beta.2 fix14: outside the margin only on detections whose box was shorter
+                if before.short:  # beta.2 fix14: outside the margin only on detections whose box showed a part
                     return short
                 return "measured outside the zone before only within its edge margin (entry not confirmed)"
             if box is not None and before.clear_box is not None:
                 # beta.2 fix14: its latest detection clear of the zone, with this box's proportions, would test a
-                # point that is not clear of it: the box grew downward into the zone, which proves no entry
+                # point that is not clear of it: the box grew into the zone, which proves no entry. Fix15: likewise
+                # when that detection's box lies within this one (a part of the person where they now stand)
                 margin = _millionths(EDGE_MARGIN)
-                for point in self._other_points(box, before.clear_box):
-                    found = self._from_edge(point)
+                within, stretches = self._held_back(box, box, before.clear_box)
+                if within:
+                    return short
+                for stretch in stretches:
+                    found = self._stretch_from_edge(stretch)
                     if found is None or found <= margin:
                         return short
             outside = before.clear_last_ns - before.clear_since_ns

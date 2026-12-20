@@ -1192,6 +1192,49 @@ PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (
     "this build has run on no device. The helpers' memory is given for the packaged helper (its own anonymous "
     "memory, Pss_Anon, 11,100,160 B where it was 13,705,216 B), with the statement that no reduction of the whole "
     "system's memory in use was demonstrated")
+# Beta.2 fix15: the independent review of 20 December 2026 (findings 1, 2, 7 and 10) on what a case says of visits
+_PART_OF_A_PERSON = (
+    "beta.2 fix15 (the independent review of 20 December 2026, findings 1, 2, 7 and 10; rule 5; its values are "
+    "proposed for evaluation, not signed off): fix14's reading of a shorter box took the box's width for the measure "
+    "of the person, so one stay still read 'left the zone', 'seen entering', at least two visits when the box also "
+    "got narrower or wider in a shallow zone (four pixels of 640 in a small one), when it was narrowed from one side "
+    "at a side edge, and when the picture cut it at the top. A detection outside the zone is now evidence only when "
+    "no place the person could stand, for a box that may show a part of them, is in the zone: a box within the place "
+    "the track's box had in the zone proves nothing; a box elsewhere that is shorter for its width, or narrower for "
+    "its height, than the track's reference box is asked at every point between its own and the one a whole box "
+    "would have, with a quarter of the whole more for a width or height that changed by itself. The price is stated "
+    "in the guide: a person who leaves while only a part of them is detected is counted and their exit not stated; "
+    "a walk straight away from a camera at head height, and a walk up the picture of a box the frame cuts at the "
+    "top, are not seen leaving. The overlap bounds are compared at the bound, in whole millionths. A step too far to "
+    "be followed (a first step from standing at 5 or 10 frames a second) is taken as followed when the very next "
+    "detection goes on with the same motion and no other track's box was at the place it left or reached: the "
+    "scripted and eased walks into a zone that fix14 left unseen at 100 and 200 ms a frame are seen, and one "
+    "displaced detection, a detection that returns, two numbers that change places, a gap and a new stream epoch "
+    "stay breaks. Records state rule 5; a record of rule 4 (fix14's candidate, never installed) is shown as "
+    "recorded and not counted as seen. The alert rule, cases, presences, their IDs, times and dwell are unchanged, "
+    "and no stored row is rewritten. Not decided, and said so: a second box that overlaps the first by less than "
+    "0.4 and does not lie within it reads as a second person, as two people side by side do")
+_PART_OF_A_PERSON_TEST = (
+    "synthetic scenes on a fake clock, each failing on the build before: the review's shallow-zone case at four "
+    "frame intervals, wider, narrower and displaced boxes, four pixels of width in a small zone at four picture "
+    "sizes, a box narrowed from either side for 1.5 and 2 s, a box cut by the picture's top, two boxes just below, "
+    "at and above the overlap bound on both sides of the picture, genuine walks out, returns and departures that "
+    "begin with the same shrinkage, two people together, crossing, separating and exchanging numbers, walks from "
+    "standing at four frame intervals with their challenges (a displaced detection, a return, another way, "
+    "exchanged numbers, a stall, a reconnection, a gap); no run with a camera or a model has used it")
+for _name, _also in (
+        ("rules/zones.py", ""),
+        ("rules/geometry.py", ". In this file: how far a stretch of points lies from a polygon, and whether a box "
+         "goes on with a measured motion"),
+        ("rules/line.py", ". In this file: the line's two overlap bounds are compared at the bound"),
+        ("status_page.py", ". In this file: the words for a box that shows a part of the person")):
+    _filename = "src/sentinel/" + _name
+    _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_filename]
+    CHANGED_SINCE_ACCEPTED[_filename] = (_old_reason + ". Also " + _PART_OF_A_PERSON + _also,
+                                        _old_tests + (". " + _PART_OF_A_PERSON_TEST if _name == "rules/zones.py" else ""))
+PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (
+    ". Also beta.2 fix15: a box that shows a part of the person (rule 5), what that costs, and how the statements "
+    "depend on the frame rate as measured offline (in place of 'reads the same at 15 and at 5 frames a second')")
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]

@@ -51,8 +51,8 @@ def test_one_detection_with_hidden_legs_is_one_visit_at_least_with_or_without_a_
         assert (case["seen_entering"], case["seen_leaving"]) == (0, 0)
         # beta.2 fix14: the one detection outside the zone is the same box with its lower half missing, and the end
         # says so (before: "measured outside the zone, then not detected"); the counts are as they were
-        assert reasons(run)[1] == ("presence in zone 'door' ended: measured outside the zone only while its box was "
-                                   "shorter, as with the legs hidden")
+        assert reasons(run)[1] == ("presence in zone 'door' ended: measured outside the zone only while its box "
+                                   "showed less of the person, as with a part hidden")  # beta.2 fix15: rule 5's words
         assert len(run.cases) == 1 and run.alerts == 1  # the alert and the case as before
     # beta.2 fix14: no crossing either. The foot point of a box with its lower half missing is on the line's other
     # side without the person having moved (fix13 counted one outward crossing here, "and only as that")
@@ -63,15 +63,23 @@ def test_one_detection_with_hidden_legs_is_one_visit_at_least_with_or_without_a_
         "entered", "ended", "entered"]
 
 
-def walk(scene: Scene, track: int, points: list[tuple[int, float, float]]) -> Scene:
-    return scene.path(track, points, width=0.2, height=0.7)
+def walk(scene: Scene, track: int, points: list[tuple[int, float, float]], height: float = 0.7) -> Scene:
+    return scene.path(track, points, width=0.2, height=height)
+
+
+# beta.2 fix15: the positive controls below walk a box that the picture does not cut. With the 0.7 these tests used
+# until then, the frame cuts the box at the top once its foot is above 0.7, and from there only its bottom moves:
+# the detections of a walk up the picture and of a standing person whose legs are hidden little by little are then
+# the same (the review of 20 December 2026, finding 2), and rule 5 states neither an exit nor an entry from them.
+# The original scenes are kept with that corrected expectation (test_the_original_cut_walkers_are_not_judged...).
+WHOLE = 0.4
 
 
 def test_a_walk_out_across_the_line_measured_clear_of_the_zone_is_still_a_departure_across_the_line(
         tmp_path: Path) -> None:
     """The positive control: standing in the zone, then walking out over the line and staying in view, clear of the
     zone for longer than the exit's share of the tolerance."""
-    scene = walk(Scene("walk-out"), 1, [(0, 0.8, 0.9), (2000, 0.8, 0.9), (3000, 0.8, 0.45), (6000, 0.8, 0.45)])
+    scene = walk(Scene("walk-out"), 1, [(0, 0.8, 0.9), (2000, 0.8, 0.9), (3000, 0.8, 0.45), (6000, 0.8, 0.45)], WHOLE)
     run = run_scene(scene, tmp_path, end_ms=6000, zones=[door(line=LINE_ON_THE_TOP_EDGE)])
     assert run.lines == {"door": {"crossed_in": 0, "crossed_out": 1}}
     assert reasons(run)[1] == "presence in zone 'door' (crossed the line outward in view) ended: left the zone"
@@ -84,16 +92,39 @@ def test_an_entry_across_the_line_needs_the_polygons_own_measured_entry_and_the_
     """Two walks in over the line. One was clear of the zone for 1.5 s before it: seen entering, across the line. The
     other was first detected 0.3 s before it reached the zone: the crossing is counted, the entry is not confirmed
     (before, one detection clear of the zone was enough for 'crossed the line inward')."""
-    long_walk = walk(Scene("long"), 1, [(0, 0.8, 0.3), (1500, 0.8, 0.3), (2300, 0.8, 0.9), (5000, 0.8, 0.9)])
+    long_walk = walk(Scene("long"), 1, [(0, 0.8, 0.3), (1500, 0.8, 0.3), (2300, 0.8, 0.9), (5000, 0.8, 0.9)],
+                     0.29)  # (the foot starts at 0.3: a box 0.29 tall is whole there)
     run = run_scene(long_walk, tmp_path / "long", end_ms=5000, zones=[door(line=LINE_ON_THE_TOP_EDGE)])
     assert run.lines["door"]["crossed_in"] == 1
-    assert "began: crossed the line inward in view; edge margin 0.01; step 2; rule 4" in reasons(run)[0]
+    assert "began: crossed the line inward in view; edge margin 0.01; step 2; rule 5" in reasons(run)[0]
     assert (run.entries()["seen_entering"], run.entries()["line_in"]) == (1, 1)
     short_walk = walk(Scene("short"), 1, [(0, 0.8, 0.5), (300, 0.8, 0.7), (5000, 0.8, 0.7)])
     run = run_scene(short_walk, tmp_path / "short", end_ms=5000, zones=[door(line=LINE_ON_THE_TOP_EDGE)])
     assert run.lines["door"]["crossed_in"] == 1  # the crossing, counted
     began = reasons(run)[0]
     assert "crossed the line inward" not in began and "(entry not confirmed)" in began, began
+    assert (run.entries()["seen_entering"], run.entries()["line_in"]) == (0, 0)
+
+
+def test_the_original_cut_walkers_are_not_judged_as_a_walk_across_the_line(tmp_path: Path) -> None:
+    """The two scenes above as they were scripted until beta.2 fix15 (a box 0.7 tall, cut by the picture's top while
+    it crosses the line on the zone's top edge), kept as regressions with their corrected expectation: the presence,
+    its case and its alert are as before; no exit, no entry and no crossing is stated from a box whose bottom alone
+    moved, because a standing person whose legs are hidden or shown little by little gives the same detections."""
+    out = walk(Scene("walk-out-cut"), 1, [(0, 0.8, 0.9), (2000, 0.8, 0.9), (3000, 0.8, 0.45), (6000, 0.8, 0.45)])
+    run = run_scene(out, tmp_path / "out", end_ms=6000, zones=[door(line=LINE_ON_THE_TOP_EDGE)])
+    assert len(run.cases) == 1 and run.alerts == 1
+    assert run.lines == {"door": {"crossed_in": 0, "crossed_out": 0}}  # was crossed_out 1
+    assert reasons(run)[1] == ("presence in zone 'door' ended: measured outside the zone only while its box showed "
+                               "less of the person, as with a part hidden")
+    case = run.entries()
+    assert (case["presences"], case["seen_leaving"], case["line_out"], case["visits"]["at_least"]) == (1, 0, 0, 1)
+    into = walk(Scene("long-cut"), 1, [(0, 0.8, 0.3), (1500, 0.8, 0.3), (2300, 0.8, 0.9), (5000, 0.8, 0.9)])
+    run = run_scene(into, tmp_path / "in", end_ms=5000, zones=[door(line=LINE_ON_THE_TOP_EDGE)])
+    assert len(run.cases) == 1 and run.alerts == 1
+    assert run.lines["door"]["crossed_in"] == 1  # the line's own count, as before: a crossing is a crossing
+    assert ("began: measured outside the zone before only while its box showed less of the person, as with a part "
+            "hidden (entry not confirmed)") in reasons(run)[0]
     assert (run.entries()["seen_entering"], run.entries()["line_in"]) == (0, 0)
 
 
@@ -257,7 +288,7 @@ def test_a_person_standing_on_the_edge_a_few_pixels_outside_is_one_visit_at_leas
     if row >= 437:  # clear of the margin for long enough, but never beyond twice it
         assert NO_STEP_END in reasons(run)[1], reasons(run)
         assert reasons(run)[2].endswith("before, but never beyond twice that margin (entry not confirmed); "
-                                        "edge margin 0.01; step 2; rule 4")
+                                        "edge margin 0.01; step 2; rule 5")
 
 
 # The proposal challenged (fix13/repro/b3_challenge.py is the wider, private form). The steps below are scripted as

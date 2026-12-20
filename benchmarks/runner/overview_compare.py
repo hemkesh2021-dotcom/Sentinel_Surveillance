@@ -493,6 +493,7 @@ _UNKNOWN_WORDS = (  # the wording of an unknown departure, on either page -> its
     ("edge margin only briefly", "left_briefly"), ("only within its edge margin", "edge_only"),
     ("never beyond twice that margin", "no_step"),
     ("only while its box was shorter", "short_box"),  # beta.2 fix14
+    ("only while its box showed less", "short_box"),  # beta.2 fix15: rule 5's words for the same cause
     ("not followed without a break", "left_broken"),
     ("video was lost", "video_lost"), ("no fresh video", "video_lost"), ("video stalled", "video_lost"),
     ("stream reconnected", "reconnected"), ("track was lost", "track_lost"), ("track expired", "track_lost"),

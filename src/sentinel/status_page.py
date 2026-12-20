@@ -2261,8 +2261,10 @@ LINE_UNCONFIRMED = {  # why a change of side at a threshold line was not a confi
     "gap": "detections too far apart", "unmeasured": "a frame without a detection of the track",
     "tentative": "a detection that was not confirmed", "jump": "a jump of the box",
     "overlap": "another person's box over it",
-    # beta.2 fix14: a detection whose box was shorter, so that which side the person stood on was not measured
-    "shorter": "a shorter box (the lower body may have been hidden)", "endpoint": "around an end of the line"}
+    # beta.2 fix14: a detection whose box was shorter, so that which side the person stood on was not measured;
+    # fix15: any box that shows only a part of the person (rule 5)
+    "shorter": "a box that showed only a part of the person (a part may have been hidden)",
+    "endpoint": "around an end of the line"}
 
 
 def _line_text(line: Mapping[str, Any], counts: Mapping[str, Any] | None) -> str:
@@ -2588,9 +2590,10 @@ DEPARTURE_NOT_OBSERVED = {
     zone_entries.NO_STEP: ("measured outside the zone's edge margin, but never beyond twice that margin (the person "
                            "may not have left)"),
     zone_entries.LEFT_BROKEN: "measured outside the zone, but the track was not followed without a break ({lapse})",
-    # beta.2 fix14 (the review of 19 December 2026): a box that only got shorter proves no exit
-    zone_entries.SHORT_BOX: ("measured outside the zone only while its box was shorter, as with the lower body hidden "
-                             "(the person may not have left)"),
+    # beta.2 fix14 (the review of 19 December 2026): a box that only got shorter proves no exit; fix15 (the review
+    # of 20 December): nor does any box that shows only a part of the person where they stood
+    zone_entries.SHORT_BOX: ("measured outside the zone only while its box showed less of the person, as with a part "
+                             "of the body hidden (the person may not have left)"),
 }
 # Why a track was not followed from one detection to the next (rules.zones.LAPSES), as the page says it.
 LAPSE_TEXT = {zone_rules.GAP: "a detection gap", zone_rules.JUMP: "its box jumped",
@@ -2659,8 +2662,8 @@ BEGAN_TEXT = {
     zone_rules.SCHEDULE_BEGAN: "entry not observed: already in the zone when its schedule began",
     zone_rules.LINE_IN: "seen entering: crossed the line inward",
     # beta.2 fix14: a box that only grew proves no entry; a new number where a presence stood decides nothing
-    zone_rules.SHORT_BOX_OUTSIDE: ("entry not confirmed: measured outside the zone before only while its box was "
-                                   "shorter, as with the lower body hidden"),
+    zone_rules.SHORT_BOX_OUTSIDE: ("entry not confirmed: measured outside the zone before only while its box showed "
+                                   "less of the person, as with a part of the body hidden"),
     zone_rules.AT_LEFT_PLACE: ("entry not observed: first seen where a track measured leaving had stood, {t} after "
                                "that track's last detection (may be the same person, who then did not leave: the "
                                "record cannot tell)"),

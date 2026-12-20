@@ -24,10 +24,13 @@ from sentinel.status_page import incident_regions
 LINE_ON_THE_TOP_EDGE = {"a": [0.6, 0.6], "b": [1.0, 0.6], "inside": "right"}
 HIDDEN = [0.65, 0.2, 0.85, 0.55]  # INSIDE with its lower half missing: its foot point is 0.05 above the zone's top edge
 CADENCES = (33, 66, 100, 200)  # ms between frames
-SHORT_END = "presence in zone 'door' ended: measured outside the zone only while its box was shorter, as with the legs hidden"
-SHORT_BEGIN = ("began: measured outside the zone before only while its box was shorter, as with the legs hidden "
-               "(entry not confirmed)")
-RULE = "; edge margin 0.01; step 2; rule 4"
+# beta.2 fix15: rule 5's words (rule 4 wrote "only while its box was shorter, as with the legs hidden": the same
+# label for a record of that rule, see test_visit_shape.py)
+SHORT_END = ("presence in zone 'door' ended: measured outside the zone only while its box showed less of the person, "
+             "as with a part hidden")
+SHORT_BEGIN = ("began: measured outside the zone before only while its box showed less of the person, as with a part "
+               "hidden (entry not confirmed)")
+RULE = "; edge margin 0.01; step 2; rule 5"
 
 
 def play(scene: Scene, tmp_path: Path, end_ms: int, *, zone: dict[str, Any] | None = None, frame_ms: int = 66,
@@ -77,8 +80,9 @@ def test_the_lower_body_hidden_for_longer_than_the_tolerance_is_one_visit_at_lea
     if lined:  # nothing crossed the line either: where the person stood on those detections was not measured
         assert run.lines == {"door": {"crossed_in": 0, "crossed_out": 0}}
     page = run.pages[run.cases[0]["incident_id"]]
-    assert "departure not observed: measured outside the zone only while its box was shorter, as with the lower body hidden" in page
-    assert "entry not confirmed: measured outside the zone before only while its box was shorter" in page
+    assert ("departure not observed: measured outside the zone only while its box showed less of the person, as with "
+            "a part of the body hidden") in page
+    assert "entry not confirmed: measured outside the zone before only while its box showed less of the person" in page
 
 
 @pytest.mark.parametrize("seconds, presences", [(0.3, 1), (2.0, 2)])
@@ -160,17 +164,30 @@ def test_true_exits_and_a_genuine_return_keep_their_statements(tmp_path: Path, f
     assert stated(play(away, tmp_path, 8000, frame_ms=frame_ms)) == (1, 1, 0, 0, 1)
 
 
-def test_a_box_cut_by_the_pictures_top_edge_is_not_judged_and_its_bottom_is_taken_as_before(tmp_path: Path) -> None:
-    """NOT COVERED, and pinned so that it stays said: a box that reaches the picture's top is cut by the frame, so its
-    top says nothing of the person and no other point is worked out from it. A walk up and out of view of a box 0.7
-    tall is seen leaving, as before; so is the same person standing with the lower body hidden, whose box the frame
-    cuts at the top."""
+def test_a_box_cut_by_the_pictures_top_edge_whose_bottom_alone_moves_proves_no_exit(tmp_path: Path) -> None:
+    """Fix14 pinned a limit here: a box that reaches the picture's top was not judged, so a person standing with the
+    lower body hidden, whose box the frame cuts at the top, read "left", "seen entering", at least 2 for one stay
+    (the review of 20 December 2026, finding 2: "pinned"). CORRECTED in beta.2 fix15 (rule 5): that box lies within
+    the place the person's box had, and proves no exit: one visit at least, one undecided.
+
+    The other half of the original example changes with it, and is kept with its corrected expectation: a "walk up
+    and out of view" scripted with a box 0.7 tall, which the frame cuts at the top from the moment its foot passes
+    0.7: from there only its bottom moves, exactly as the bottom of a standing person's box moves whose legs are
+    hidden little by little. The same detections fit both, so no exit is stated (before: seen leaving). The same
+    walk with a box that the picture does not cut is seen leaving, as before."""
     walk = Scene("up").path(1, [(0, 0.8, 0.9), (2000, 0.8, 0.9), (3000, 0.8, 0.45), (6000, 0.8, 0.45)], width=0.2,
                            height=0.7)
-    assert stated(play(walk, tmp_path, 6000)) == (1, 1, 0, 0, 1)
+    run = play(walk, tmp_path, 6000)
+    assert stated(run) == (1, 1, 0, 0, 0), reasons(run)  # was (1, 1, 0, 0, 1): the frame cuts this box
+    assert reasons(run)[1] == SHORT_END
+    whole = Scene("up-whole").path(1, [(0, 0.8, 0.9), (2000, 0.8, 0.9), (3000, 0.8, 0.45), (6000, 0.8, 0.45)],
+                                  width=0.2, height=0.4)  # its top stays in the picture: the whole box moves
+    assert stated(play(whole, tmp_path, 6000)) == (1, 1, 0, 0, 1)
     tall = [0.65, 0.0, 0.85, 0.9]
     cut = Scene("cut").see(1, tall, 0, 3000).see(1, [0.65, 0.0, 0.85, 0.55], 3000, 4500).see(1, tall, 4500, 7000)
-    assert stated(play(cut, tmp_path, 7000)) == (2, 2, 0, 1, 1)  # the limit: still at least 2 for one stay
+    run = play(cut, tmp_path, 7000)
+    assert stated(run) == (2, 1, 1, 0, 0), reasons(run)  # was (2, 2, 0, 1, 1): at least 2 for one stay
+    assert reasons(run)[1] == SHORT_END and SHORT_BEGIN in reasons(run)[2]
 
 
 # ---------------------------------------------------------------- 1b: a new number where a presence stood
@@ -358,8 +375,8 @@ def test_a_record_states_its_rule_and_keeps_that_statement_whatever_the_zones_na
     run = play(scene, tmp_path, end)
     assert reasons(run)[0].endswith(f"(no entry observed){RULE}")
     facts = begin_facts(reasons(run)[2])
-    assert facts is not None and (facts.label, facts.margin, facts.step, facts.rule) == ("short_box_outside", 0.01, 2.0, 4)
-    assert zones.RULE_VERSION == 4 and zone_entries.RULES_COUNTED == (4,)
+    assert facts is not None and (facts.label, facts.margin, facts.step, facts.rule) == ("short_box_outside", 0.01, 2.0, 5)
+    assert zones.RULE_VERSION == 5 and zone_entries.RULES_COUNTED == (5,)  # beta.2 fix15: rule 5
     name = "a-zone-name-of-thirty-two-chars0"
     assert len(name) == 32
     scene = Scene("long").see(1, INSIDE, 0, 5000).see(2, SHIFTED, 1000, 5000)
@@ -367,7 +384,7 @@ def test_a_record_states_its_rule_and_keeps_that_statement_whatever_the_zones_na
     for reason in reasons(run):
         assert len(reason) <= 300
         facts = begin_facts(reason)
-        assert facts is not None and facts.rule == 4 and facts.step == 2.0, reason
+        assert facts is not None and facts.rule == 5 and facts.step == 2.0, reason
     assert begin_facts(reasons(run)[1]).beside == run.evidence[0]["episode_id"][:17]  # type: ignore[union-attr]
 
 

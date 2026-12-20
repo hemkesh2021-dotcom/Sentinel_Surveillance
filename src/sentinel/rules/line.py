@@ -146,6 +146,10 @@ class LineWatch:
         self.line = line
         self._gap_ns = gap_tolerance_ns
         self._policy = policy or ContinuityPolicy()
+        # beta.2 fix15: the two bounds as they are compared: an overlap within half a millionth below a bound is at
+        # it, so that boxes whose overlap is exactly the bound read the same whatever the division's last bit says
+        self._step_iou = self._policy.min_step_iou - 0.5e-6
+        self._overlap_iou = self._policy.overlap_iou - 0.5e-6
         self._tracks: dict[TrackKey, _Followed] = {}
         self.counts: Counter[str] = Counter()
 
@@ -190,15 +194,15 @@ class LineWatch:
         distance = self.line.signed(point)
         state = self._tracks.get(key)
         # whose box is whose is not certain on this detection: evidence that starts from it starts broken
-        overlapped = OVERLAP if any(iou(box, other) >= self._policy.overlap_iou for other in others) else None
+        overlapped = OVERLAP if any(iou(box, other) >= self._overlap_iou for other in others) else None
         if state is None:  # its first detection here: wherever it is, it crossed nothing
             self._tracks[key] = _Followed(beyond, point, box, at_ns, (distance > 0) - (distance < 0), False, overlapped)
             return None
         broken = state.broken
         if at_ns - state.ns > self._gap_ns:
             broken = broken or GAP
-        elif (iou(state.box, box) < self._policy.min_step_iou
-              and not carried(state.box, state.move, box, at_ns - state.ns, self._policy.min_step_iou)):
+        elif (iou(state.box, box) < self._step_iou
+              and not carried(state.box, state.move, box, at_ns - state.ns, self._step_iou)):
             # beta.2 fix14: unless the box lies where the track's own measured motion carries it (the zone rule's
             # test, ``geometry.carried``: the overlap of consecutive boxes of a walking person falls with the frame rate)
             broken = broken or JUMP
