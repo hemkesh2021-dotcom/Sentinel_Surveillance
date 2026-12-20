@@ -72,7 +72,7 @@ def test_the_dashboard_changes_a_case_in_place_from_its_entry_to_its_unknown_dep
             case = " ".join(page.evaluate(body).split())
             assert ("1 presence recorded in restricted zone door: at least 1 separate visit; seen entering: 0; seen leaving: 0; "
                     "1 recorded by an earlier build; none of these presences was decided under this build's rule (rule "
-                    "4: edge margin 0.01, a step beyond 2 margins): each is shown as recorded, and none counts as seen "
+                    "5: edge margin 0.01, a step beyond 2 margins): each is shown as recorded, and none counts as seen "
                     "entering or seen leaving; 1 without an observed departure; 1 began or ended with an "
                     "interruption of the video.") in case
             assert "Did this person leave door? Departure not observed: video was lost" in case

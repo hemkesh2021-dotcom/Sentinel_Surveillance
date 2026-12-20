@@ -141,9 +141,13 @@ def test_an_allowance_taken_back_is_a_guard_stop_that_says_why(mod, tmp_path, mo
     assert line.startswith("status=guard_stop") and "swap_warnings=1" in line
     assert "GUARD STOP: the memory guard stopped monitoring" in said
     assert ("When it happened it could not be written to this terminal or put into the dashboard's notice.") in said
-    assert ("The trial rule did not let this change pass: the warning of the page that had been let pass could be "
-            "written neither to this terminal nor to the dashboard's notice, so the allowance was taken back. It "
-            "stopped the run as the strict rule does.") in said
+    # beta.2 fix15: the guard names the place that failed first, and the terminal is asked first (fix14's guard said
+    # "written neither to this terminal nor to the dashboard's notice"; the sentence above still says both places)
+    assert ("The warning was NOT delivered and the allowance was withdrawn (the warning of the page that had been let "
+            "pass could not be written on this terminal): the run was stopped as under the strict rule.") in said
+    assert ("The trial rule did not let this change pass: the warning of the page that had been let pass could not be "
+            "written on this terminal, so the allowance was taken back. It stopped the run as the strict rule "
+            "does.") in said
 
 
 def test_a_condition_read_when_the_runtime_had_ended_by_itself_is_not_called_a_guard_stop(mod, tmp_path) -> None:  # noqa: F811
