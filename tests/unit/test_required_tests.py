@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import ast
 import os
+import shlex
 import signal
 import subprocess
 import sys
@@ -346,7 +347,9 @@ DEVICE = "tests/test_page.py::test_only_on_the_device"
 def tree(tmp_path: Path) -> Path:
     """A project of its own: its configuration (the test helpers' folder on the path, as this repository has it)
     and one test file."""
-    (tmp_path / "pytest.ini").write_text(f"[pytest]\npythonpath = {SUPPORT}\n")
+    # (quoted: pytest splits this value as a shell would, and a checkout may lie on a path with spaces; beta.2 fix15:
+    # from the second drive, "Internal Part B", the helpers were not found and three tests failed)
+    (tmp_path / "pytest.ini").write_text(f"[pytest]\npythonpath = {shlex.quote(str(SUPPORT))}\n")
     (tmp_path / "tests").mkdir()
     (tmp_path / "tests/test_page.py").write_text(PAGE_TESTS)
     return tmp_path
