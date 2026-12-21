@@ -305,8 +305,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-modcc66aa3-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-modcc66aa3-r10.tar.gz && cd sentinel-personal-beta-949da67-modcc66aa3-r10
+sha256sum -c sentinel-personal-beta-949da67-mod0035eb6-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod0035eb6-r10.tar.gz && cd sentinel-personal-beta-949da67-mod0035eb6-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -884,6 +884,19 @@ none of it: Sentinel itself answers from fixed text, with what chat cannot do an
 (Edit zones with the run's control key, Settings → Features, `sentinel incident ack` with monitoring stopped,
 `identity.sh`, `bash start.sh --position` outside a monitoring session). The scene model is not asked such a
 question, and the card says that the answer is Sentinel's, not the model's.
+
+*What chat does not count (beta.2 fix16).* Asked how many people or visits there **were** ("How many people came
+to the door today?"), chat answers from the records, not from the picture: each zone case's presences, the fewest
+separate visits its presences can be ("at least"), how many presences that leaves undecided, and that no count of
+people or visits is recorded. A presence is one tracked stay in a zone: a tracker that loses a person and finds
+them again records two, so three trips can read as one case with four presences, at least two visits and two
+undecided. That is the record's honest state, and chat never turns it into an exact number. A question about the
+picture ("How many people are in the picture?") or about now ("How many people are there?") is read as before.
+
+*When chat cannot answer.* While memory pressure is high or cannot be read, chat waits and says why; it opens
+again by itself once pressure has been low for 60 s. If the scene worker itself has stopped, chat and scene
+analysis say so (Features shows an error of the scene worker) instead of "busy": monitoring continues, and
+restarting Sentinel starts the worker again.
 
 **Headless preparation (visual chat only; a separate step, never part of a launch).** For a Jetson whose owner
 decides to run it without a desktop, from a plain SSH shell (not a terminal inside the desktop):

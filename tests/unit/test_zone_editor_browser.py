@@ -2031,3 +2031,227 @@ def test_the_browsers_adjustment_when_something_above_grows_does_not_end_the_kee
         assert in_window(lower, "name") and in_window(lower, "line") and lower["focus"] == "zone-name", lower
     finally:
         page.close()
+
+
+# ---------------------------------------------------------------- a phone's keyboard up: 390 x 415 (beta.2 fix16)
+#
+# On 21 December 2026 a 390 x 415 window (a 390 px wide touch screen with its on-screen keyboard up, emulated) twice
+# cut the lower 22 px of Show the picture (it lay at 401 to 437). The name's block (the field, the device's answer
+# for the draft, the way back) was taller than the room the window left under the page's bar. Its top came first,
+# rightly (the field is never pushed out by its own line), so its last line was what the window cut: the button. The
+# answer keeps room free for its longest sentence on a phone (7.5 lines), and that reserve is what can give way.
+
+VERDICT = """(() => {
+  const line = document.getElementById('zone-draft-verdict');
+  const button = document.getElementById('zone-show-picture');
+  const box = (n) => { const r = n.getBoundingClientRect(); return [r.top, r.bottom, r.left, r.right]; };
+  const view = window.visualViewport;
+  return {bounded: line.dataset.bounded === 'true', maxHeight: line.style.maxHeight, tabIndex: line.tabIndex,
+          clientHeight: line.clientHeight, scrollHeight: line.scrollHeight, scrollTop: Math.round(line.scrollTop),
+          line: box(line), button: button.hidden ? null : box(button),
+          window: [view ? view.width : innerWidth, view ? view.offsetTop + view.height : innerHeight],
+          theme: document.documentElement.dataset.theme || '',
+          enabled: document.getElementById('zone-enabled').getBoundingClientRect().top};
+})()"""
+
+KEYBOARD_UP = [415, 450, 500]  # the visible window's height with the keyboard up; the first is the one that failed
+
+
+def phone_page(browser: Browser, site: dict[str, Any], theme: str) -> Page:
+    page = browser.page(width=390, height=844, mobile=True)
+    page.call("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 2})
+    page.navigate(site["url"] + f"?theme={theme}")
+    assert wait_until(lambda: page.evaluate("document.readyState") == "complete", 30.0), "the page did not load"
+    assert wait_until(lambda: page.evaluate("!!document.querySelector('#frame canvas.pic[data-drawn]')"), 30.0)
+    until(page, lambda s: s["pageEditor"] == "on" and not s["opener"]["disabled"])
+    press(page, "#zones-edit")
+    until(page, lambda s: s["open"])
+    return page
+
+
+def the_whole_block_is_in_the_window(page: Page, seen: dict[str, Any]) -> dict[str, Any]:
+    """The field, its answer and the way back, each whole in the visible window, under the page's bar: nothing of
+    the button is cut, by a pixel or by twenty-two."""
+    assert in_window(seen, "name") and in_window(seen, "line"), seen
+    assert seen["button"] is not None and in_window(seen, "button"), seen
+    more = page.evaluate(VERDICT)
+    assert more["button"][1] <= more["window"][1] - 7.5, more  # the room's own 8 px under it, as on every side
+    return more
+
+
+@pytest.mark.parametrize("height", KEYBOARD_UP)
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_with_a_phones_keyboard_up_the_way_back_is_in_the_window_whole_after_a_tap_into_the_name(
+        browser: Browser, site: dict[str, Any], height: int, theme: str) -> None:
+    """A finger draws the zone; the tester scrolls to the name field and presses into it (emulated as in the test of
+    the 412 and 360 px screens above); the on-screen keyboard comes up, which leaves a 390 x ``height`` window
+    (EMULATED: the test browser's window is made that low); a letter is committed as such a keyboard commits it; the
+    device's answer for the draft arrives. Each time the page has come to rest the field, the answer and Show the
+    picture are in the window whole, the caret and the keyboard are where they were, and the live picture is still
+    asked for."""
+    page = phone_page(browser, site, theme)
+    try:
+        def touch(kind: str, x: float, y: float) -> None:
+            points = [] if kind == "touchEnd" else [{"x": x, "y": y, "id": 1}]
+            page.call("Input.dispatchTouchEvent", {"type": kind, "touchPoints": points})
+
+        at_the_button(page, "#zone-draw")
+        left, top, wide, high = picture_box(page)
+        (x0, y0), (x1, y1) = [(left + fx * wide, top + fy * high) for fx, fy in ((0.5, 0.3), (0.9, 0.9))]
+        touch("touchStart", x0, y0)
+        for step in (0.3, 0.6, 1.0):
+            touch("touchMove", x0 + (x1 - x0) * step, y0 + (y1 - y0) * step)
+        touch("touchEnd", x1, y1)
+        until(page, lambda s: len(s["list"]) == 2 and s["note"].startswith("A zone was drawn."))
+        page.evaluate("document.getElementById('zone-name').scrollIntoView({block: 'center', behavior: 'instant'})")
+        resting = came_to_rest(page)
+        n_top, n_bottom, n_left, n_right = resting["name"]
+        x, y = (n_left + n_right) / 2, (n_top + n_bottom) / 2
+        mouse(page, "mouseMoved", x, y)
+        mouse(page, "mousePressed", x, y, down=True)
+        mouse(page, "mouseReleased", x, y)
+        assert wait_until(lambda: naming(page)["focus"] == "zone-name", 5.0), naming(page)
+        came_to_rest(page)
+        page.viewport(390, height, mobile=True)  # the on-screen keyboard is up
+        lower = came_to_rest(page)
+        assert lower["bottom"] <= height + 1 and lower["focus"] == "zone-name", lower
+        the_whole_block_is_in_the_window(page, lower)
+        page.evaluate("document.getElementById('zone-name').select()")
+        page.call("Input.insertText", {"text": "G"})
+        typed = came_to_rest(page)
+        assert (typed["value"], typed["caret"], typed["focus"]) == ("G", [1, 1], "zone-name"), typed
+        the_whole_block_is_in_the_window(page, typed)
+        # the live preview goes on: the answer for the draft as it now is arrives, though the picture is out of sight
+        assert wait_until(lambda: "would be IN G" in naming(page)["verdict"], 8.0), naming(page)
+        answered = came_to_rest(page)
+        shown = the_whole_block_is_in_the_window(page, answered)
+        assert shown["theme"] == theme and (answered["focus"], answered["caret"]) == ("zone-name", [1, 1])
+        if height in (415, 450):  # the two windows that cut the button before: here the answer had to give way
+            assert shown["bounded"], shown
+        # nothing of the answer is lost where it had to give way: it can be read to its end inside its own box
+        if shown["bounded"]:
+            assert shown["scrollHeight"] > shown["clientHeight"] or shown["maxHeight"], shown
+            assert shown["tabIndex"] == 0, shown  # and reached with the keyboard
+            assert shown["clientHeight"] >= 40, shown  # two lines of it at least
+        # a second letter moves nothing
+        page.call("Input.insertText", {"text": "a"})
+        assert wait_until(lambda: "would be IN Ga" in naming(page)["verdict"], 8.0), naming(page)
+        more = came_to_rest(page)
+        assert more["scrollY"] == answered["scrollY"], (answered, more)
+        the_whole_block_is_in_the_window(page, more)
+        # Show the picture, pressed where it is: the picture comes back and the keyboard stays in the name field
+        click_where_it_is(page, "#zone-show-picture")
+        assert wait_until(lambda: naming(page)["pictureInSight"], 8.0), naming(page)
+        back = came_to_rest(page)
+        assert (back["focus"], back["value"], back["caret"]) == ("zone-name", "Ga", [2, 2]), back
+        # the keyboard goes down again: the answer has its own room back, and nothing stays bounded
+        page.evaluate("document.getElementById('zone-name').blur()")
+        page.viewport(390, 844, mobile=True)
+        assert wait_until(lambda: not page.evaluate(VERDICT)["bounded"], 5.0), page.evaluate(VERDICT)
+        released = page.evaluate(VERDICT)
+        assert released["maxHeight"] == "" and released["tabIndex"] == -1, released
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("height", KEYBOARD_UP)
+def test_with_a_phones_keyboard_up_the_keyboard_alone_names_a_zone_with_the_way_back_in_the_window(
+        browser: Browser, site: dict[str, Any], height: int) -> None:
+    """No pointer: in the low window, Tab to Add a whole-view zone and Enter give the name field the keyboard; a
+    letter; the answer arrives. The block is in the window whole each time, and Tab from the field reaches Show the
+    picture (through the answer's own box where that had to give way), whose Enter brings the picture back."""
+    page = phone_page(browser, site, "light")
+    try:
+        page.viewport(390, height, mobile=True)
+        page.evaluate("document.getElementById('zone-hold').focus()")
+        for _ in range(8):
+            if page.evaluate("document.activeElement.id") == "zone-add-whole":
+                break
+            page.key("Tab")
+        assert page.evaluate("document.activeElement.id") == "zone-add-whole"
+        page.key("Enter")
+        until(page, lambda s: len(s["list"]) == 2 and s["focus"] == "zone-name")
+        added = came_to_rest(page)
+        assert in_window(added, "name") and in_window(added, "line"), added
+        type_letter(page, "W")
+        seen = came_to_rest(page)
+        assert (seen["value"], seen["caret"], seen["focus"]) == ("W", [1, 1], "zone-name"), seen
+        assert wait_until(lambda: "would be IN W" in naming(page)["verdict"], 8.0), naming(page)
+        answered = came_to_rest(page)
+        shown = the_whole_block_is_in_the_window(page, answered)
+        for _ in range(2):  # the answer's own box, where it is bounded, then the button
+            page.key("Tab")
+            if page.evaluate("document.activeElement.id") == "zone-show-picture":
+                break
+        assert page.evaluate("document.activeElement.id") == "zone-show-picture", (shown, naming(page))
+        page.key("Enter")
+        assert wait_until(lambda: naming(page)["pictureInSight"], 8.0), naming(page)
+        back = came_to_rest(page)
+        assert back["focus"] == "zone-name" and back["value"] == "W", back
+    finally:
+        page.close()
+
+
+def wheel(page: Page, x: float, y: float, delta: float) -> None:
+    page.call("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": delta})
+
+
+def test_with_a_phones_keyboard_up_a_deliberate_scroll_is_the_testers_inside_the_answer_and_of_the_page(
+        browser: Browser, site: dict[str, Any]) -> None:
+    """Two scrolls of the tester's own in the 390 x 415 window. Inside the answer's box (where it had to give way)
+    the answer moves and the page does not, and the block stays where it is. Of the page itself: it goes where the
+    tester takes it and is not brought back, until the next letter, which brings the block back whole."""
+    page = phone_page(browser, site, "light")
+    try:
+        page.viewport(390, 415, mobile=True)
+        at_the_button(page, "#zone-add-whole")
+        until(page, lambda s: len(s["list"]) == 2 and s["focus"] == "zone-name")
+        type_letter(page, "W")
+        assert wait_until(lambda: "would be IN W" in naming(page)["verdict"], 8.0), naming(page)
+        answered = came_to_rest(page)
+        shown = the_whole_block_is_in_the_window(page, answered)
+        top, bottom, left, right = shown["line"]
+        if shown["bounded"] and shown["scrollHeight"] > shown["clientHeight"] + 1:
+            wheel(page, (left + right) / 2, (top + bottom) / 2, 30)
+            assert wait_until(lambda: page.evaluate(VERDICT)["scrollTop"] > 0, 5.0), page.evaluate(VERDICT)
+            inside = came_to_rest(page)
+            assert inside["scrollY"] == answered["scrollY"], (answered, inside)  # the page did not move
+            the_whole_block_is_in_the_window(page, inside)
+            assert inside["focus"] == "zone-name" and inside["caret"] == [1, 1]
+        # the page itself, taken away by the tester (a wheel over the page's bar side of the window)
+        wheel(page, 195, 100, -260)
+        assert wait_until(lambda: naming(page)["scrollY"] <= answered["scrollY"] - 200, 5.0), (answered, naming(page))
+        away = came_to_rest(page)
+        time.sleep(1.2)  # updates of the page come and go: it is not brought back
+        still = came_to_rest(page)
+        assert still["scrollY"] == away["scrollY"] and still["focus"] == "zone-name", (away, still)
+        type_letter(page, "x")  # the next letter is typed into the field: its block comes back, whole
+        assert wait_until(lambda: naming(page)["value"] == "Wx", 5.0), naming(page)
+        again = came_to_rest(page)
+        the_whole_block_is_in_the_window(page, again)
+    finally:
+        page.close()
+
+
+@pytest.mark.parametrize("width, height", [(1280, 650), (1280, 900)])
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_in_a_desktop_window_the_answer_keeps_its_own_height_and_the_block_is_in_the_window(
+        browser: Browser, site: dict[str, Any], width: int, height: int, theme: str) -> None:
+    """Where the window has room for the whole block nothing is bounded: the answer is as high as its text, no box of
+    its own scrolls, and Tab goes from the field straight to Show the picture, as before."""
+    page = drawn_with_the_mouse(browser, site, width, height, theme)
+    try:
+        came_to_rest(page)
+        type_letter(page, "G")
+        assert wait_until(lambda: "would be IN G" in naming(page)["verdict"], 8.0), naming(page)
+        answered = came_to_rest(page)
+        assert in_window(answered, "name") and in_window(answered, "line"), answered
+        shown = page.evaluate(VERDICT)
+        assert not shown["bounded"] and shown["maxHeight"] == "" and shown["tabIndex"] == -1, shown
+        assert shown["scrollHeight"] <= shown["clientHeight"] + 1, shown
+        if answered["button"] is not None:
+            assert in_window(answered, "button"), answered
+            page.key("Tab")
+            assert page.evaluate("document.activeElement.id") == "zone-show-picture"
+    finally:
+        page.close()

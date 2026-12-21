@@ -1516,6 +1516,23 @@ for _path, _part in (
     _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_path]
     CHANGED_SINCE_ACCEPTED[_path] = (_old_reason + ". Also " + _COUNTS + ". In this file: " + _part,
                                     _old_tests + ". Beta.2 fix16: " + _COUNTS_RUN_WITH)
+# Beta.2 fix16: the zone editor's name block in a window too low for it (a phone with its keyboard up)
+_old_reason, _old_tests = CHANGED_SINCE_ACCEPTED["src/sentinel/web/dashboard.js"]
+CHANGED_SINCE_ACCEPTED["src/sentinel/web/dashboard.js"] = (
+    _old_reason + ". Also the zone editor's name block in a low window (beta.2 fix16; a 390 x 415 window, a phone "
+    "with its on-screen keyboard up, cut the lower 22 px of Show the picture): while the name field has the "
+    "keyboard and the block would not fit under the page's bar, the answer beside the field gives way (it is as "
+    "high as the room leaves, two lines at least, and is read to its end inside its own box, which the keyboard "
+    "reaches), so that the field, the answer and Show the picture are in the window whole; where the block fits, "
+    "and once the field gives the keyboard up, nothing is bounded",
+    _old_tests + ". Beta.2 fix16: the real dashboard in a test browser at 390 x 415, 450 and 500 (an emulated "
+    "on-screen keyboard: the window made that low) by touch and by keyboard in both themes, with a deliberate "
+    "scroll inside the answer and of the page, and at 1,280 x 650 and 1,280 x 900. No phone and no real on-screen "
+    "keyboard was used")
+PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (
+    ". Also beta.2 fix16: what chat does not count (presences, the fewest visits and what is undecided, never a "
+    "number of people), and what chat says when it cannot answer (pressure, an unreadable reading, a stopped scene "
+    "worker)")
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]

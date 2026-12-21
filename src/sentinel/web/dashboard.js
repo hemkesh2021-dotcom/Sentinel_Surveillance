@@ -2286,10 +2286,54 @@
       if (e.naming && document.activeElement === $("zone-name")) settleNaming();
     });
 
+    // Beta.2 fix16 (the retest of 21 December 2026). In a 390 x 415 window (a phone with its on-screen keyboard up)
+    // the block was taller than the room under the page's bar. Its top came first, rightly, so the window cut its
+    // last line: Show the picture, by 22 px (it lay at 401 to 437). What can give way is the answer: on a phone it
+    // keeps room free for its longest sentence, and that reserve, then as much of its text as must, is given up
+    // while the name field has the keyboard and the block would not fit. The answer is then as high as the room
+    // leaves (two lines at least), is read to its end inside its own box (which the keyboard reaches), and the
+    // field, the answer and the button are in the window whole. Where the block fits nothing is bounded, and when
+    // the field gives the keyboard up the answer has its own height again. In a window too low even for that (two
+    // lines of the answer), the top still comes first, as before.
+    function letVerdictBe() {
+      const line = $("zone-draft-verdict");
+      if (!line || line.dataset.bounded !== "true") return;
+      line.style.minHeight = "";
+      line.style.maxHeight = "";
+      line.style.overflowY = "";
+      line.removeAttribute("tabindex");
+      delete line.dataset.bounded;
+    }
+
+    function fitVerdict(block, room) {
+      const line = $("zone-draft-verdict");
+      if (!line) return;
+      const bounded = line.dataset.bounded === "true";
+      // what the answer would take by itself: its text, and the room its style keeps free for it
+      const natural = bounded ? Math.max(line.scrollHeight, e.verdictReserve || 0) : line.getBoundingClientRect().height;
+      if (!bounded) e.verdictReserve = parseFloat(getComputedStyle(line).minHeight) || 0;
+      const others = block.getBoundingClientRect().height - line.getBoundingClientRect().height;
+      const left = room.bottom - room.top - others;
+      if (natural <= left + 0.5) {
+        letVerdictBe();
+        return;
+      }
+      const least = 2 * 1.5 * (parseFloat(getComputedStyle(line).fontSize) || 14);
+      const height = `${Math.floor(Math.max(least, left))}px`;
+      if (line.style.maxHeight !== height) line.style.maxHeight = height;
+      if (!bounded) {
+        line.style.minHeight = "0";
+        line.style.overflowY = "auto";
+        line.tabIndex = 0;
+        line.dataset.bounded = "true";
+      }
+    }
+
     function keepNamingInView() {
       const block = $("zone-naming");
       if (!block || $("zone-fields").hidden || !e.open) return;
       const room = namingRoom();
+      fitVerdict(block, room);  // beta.2 fix16
       const box = block.getBoundingClientRect();
       let by = 0;
       if (box.bottom > room.bottom) by = box.bottom - room.bottom;
@@ -2425,6 +2469,7 @@
       if (e.handles) e.handles.remove();
       zoneLayer.setDraft(null);
       $("zone-draft-verdict").textContent = "";  // (beta.2 fix14) a draft that is closed or discarded has no verdict
+      letVerdictBe();  // (beta.2 fix16)
       $("zone-show-picture").hidden = true;
       opener.focus();
     }
@@ -2571,6 +2616,13 @@
     $("zone-name").addEventListener("blur", () => {
       e.naming = false;
     });
+    // Beta.2 fix16: the answer has its own height again once the keyboard has left the name's block. Not while it
+    // only moves inside it (a press on Show the picture, or into the answer's own box): giving the answer its height
+    // back between the press and its release would move the button from under the pointer, and the press was lost.
+    $("zone-naming").addEventListener("focusout", (event) => {
+      const to = event.relatedTarget;
+      if (!(to instanceof Node) || !$("zone-naming").contains(to)) letVerdictBe();
+    });
     $("zone-name").addEventListener("beforeinput", () => {
       e.naming = true;
       keepNamingInView();
@@ -2578,6 +2630,10 @@
     if (window.visualViewport) {
       window.visualViewport.addEventListener("resize", () => {
         if (e.naming && document.activeElement === $("zone-name")) keepNamingInView();
+        // beta.2 fix16: the field has the keyboard but the page is the tester's (they scrolled away): the answer is
+        // fitted to the window as it now is, and the page is not moved
+        else if (document.activeElement === $("zone-name") && $("zone-naming") && e.open) fitVerdict($("zone-naming"), namingRoom());
+        else letVerdictBe();
       });
     }
     $("zone-add-box").addEventListener("click", () => add([[0.3, 0.3], [0.7, 0.3], [0.7, 0.7], [0.3, 0.7]], "zone",
