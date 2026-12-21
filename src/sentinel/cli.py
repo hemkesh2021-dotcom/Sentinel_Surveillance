@@ -50,6 +50,7 @@ from .media.clock import Clock, SystemClock
 from .media.frames import FrameStamper
 from .memory_policy import policy_from_flags
 from .media.probe import run_probe
+from .scene.chat_admission import support_statement as chat_support_statement
 from .scene.models import (
     DEFAULT_SCENE_MODEL_SET,
     FALLBACK_SCENE_MODEL_SET,
@@ -530,13 +531,15 @@ def main(
     run.add_argument(
         "--chat", action="store_true",
         help="D74 (off by default): offer advisory questions about the live frame on the status page, answered by the "
-        "admitted scene model on its own worker, monitoring first. It needs --scene and a chat admission, which this "
-        "build does not have, so chat stays unavailable and says why. Needs the status page",
+        "admitted scene model on its own worker, monitoring first. It needs --scene and a chat admission, which only "
+        "a qualification record of the build gives, for the exact run it measured (beta.2 fix16; no option, file or "
+        "environment value stands for one): " + chat_support_statement() + ". Needs the status page",
     )
     run.add_argument(
         "--chat-validation", action="store_true",
         help="D77: a guarded validation run only: chat may ask the scene model although it is not admitted, so that "
-        "its resource and interference checks can be made; the page and the status say so. Needs --chat",
+        "its resource and interference checks can be made; the page and the status say so, on any build, and the "
+        "run's incidents are kept apart from monitoring history. Needs --chat",
     )
     run.add_argument(
         "--device-artifacts", type=Path, default=None, metavar="FILE",

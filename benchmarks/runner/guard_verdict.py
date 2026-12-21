@@ -46,7 +46,8 @@ PREFIX = re.compile(r"[A-Z]{1,4}_")
 READINESS = ("tracking_diagnostic", "landmark_diagnostic", "face_chat",  # step5_guard.READINESS (sessions 80, 90, 103)
              "face_windows", "face_chat_windows",  # route B (session 116, part 17)
              "face_windows_capture_raw", "face_windows_shadow",  # the multi-pose comparison
-             "core", "core_chat")  # beta.2: the detector and tracker alone, or with visual chat
+             "core", "core_chat",  # beta.2: the detector and tracker alone, or with visual chat
+             "core_chat_supported")  # beta.2 fix16: with chat admitted by a qualification record
 
 
 def _status(value: Any) -> str:

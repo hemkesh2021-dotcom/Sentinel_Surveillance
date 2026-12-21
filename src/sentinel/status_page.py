@@ -213,10 +213,11 @@ EARLIER_READ = (*EARLIER_COLUMNS, "last_boot_id", "last_mono_ns")  # the last tw
 EARLIER_NOTE = (f"Incidents that this installation's earlier runs recorded, each run in its own records folder: the "
                 f"latest {MAX_EARLIER_INCIDENTS} from the latest {MAX_EARLIER_RUNS} runs. They are read only; each opens "
                 "its page, which names the run that recorded it. A case of an older run still opens from its address. "
-                "Runs with face recognition or visual chat are validation runs, kept apart: a monitoring run lists "
-                "only monitoring runs, and a validation run only validation runs.")
+                "Runs with face recognition, or with visual chat as a validation run, are validation runs, kept "
+                "apart: a monitoring run lists only monitoring runs, and a validation run only validation runs.")
 # Review R7: which history a run's records belong to. A run with face recognition or visual chat (the guarded
-# --face-validation and --chat-validation runs) is a validation run; every other run is a monitoring run. Each run
+# --face-validation and --chat-validation runs) is a validation run; every other run is a monitoring run (beta.2
+# fix16: also a run whose chat a qualification record of the build admits, which needs no --chat-validation). Each run
 # lists, and opens, only the earlier runs of its own history. Which one a run was is read from the launcher's own
 # record beside its data directory (LAUNCH_RECORD): this revision's "history=" line; for a run of an earlier revision,
 # what that record already says ("features_launched=", written for every launch but the full selection; a record
@@ -1928,7 +1929,11 @@ FEATURE_FLAGS = {  # added to sentinel run, besides what the run already uses
 FEATURE_VALIDATION = {
     "pending_validation": "Experimental · pending validation: turning it on does not admit or validate it.",
     "validation_run": "Validation run: chat is not admitted, and turning it on does not admit it.",
-    "not_admitted": "Not admitted in this build.",
+    "not_admitted": "Not admitted for this run.",
+    # beta.2 fix16: admitted by a chat qualification record of this build (scene.chat_admission): what was measured
+    # is this build, model and device with scene analysis and chat and no face recognition; answers stay advisory
+    "qualified": "Supported: a qualification record of this build covers this model, device and selection. Answers "
+                 "stay advisory.",
 }
 FEATURES_NOTE = ("These controls change what the runtime does, for every viewer. Appearance changes only this "
                  "browser. Core monitoring (the camera, detection, tracking, rules, incidents and alerts) has no switch "

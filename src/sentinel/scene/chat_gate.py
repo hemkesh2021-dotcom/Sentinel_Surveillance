@@ -101,6 +101,9 @@ class ChatGate:
             while self._misses and now_ns - self._misses[0] > self._window_ns:
                 self._misses.popleft()
             if pressure_bytes is None:
+                # beta.2 fix16: counted, so that a run can show that every sample was readable (a status capture
+                # alone shows only the latest one)
+                self.counters["unreadable"] += 1
                 self._above = 0
                 self._calm_since = None
                 self._close("memory pressure cannot be read, so chat waits until it can")

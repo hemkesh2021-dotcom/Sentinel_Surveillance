@@ -393,8 +393,9 @@ def test_the_earlier_runs_section_states_what_it_covers() -> None:
     assert status_page.EARLIER_NOTE == (
         "Incidents that this installation's earlier runs recorded, each run in its own records folder: the latest 20 "
         "from the latest 20 runs. They are read only; each opens its page, which names the run that recorded it. A "
-        "case of an older run still opens from its address. Runs with face recognition or visual chat are validation "
-        "runs, kept apart: a monitoring run lists only monitoring runs, and a validation run only validation runs.")
+        "case of an older run still opens from its address. Runs with face recognition, or with visual chat as a "
+        "validation run, are validation runs, kept apart: a monitoring run lists only monitoring runs, and a "
+        "validation run only validation runs.")  # beta.2 fix16: chat admitted by a record is a monitoring run's
 
 
 def test_a_beta1_runs_records_are_listed_as_they_are_and_open_while_this_runs_database_is_not_there(

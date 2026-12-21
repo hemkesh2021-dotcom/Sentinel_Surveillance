@@ -2026,8 +2026,14 @@ def test_a_launch_with_a_record_keeps_every_gate_and_says_that_nothing_was_valid
     accepted = '"${G[@]}" --out "$OBS/guard" "${READY[@]}" --duration-s "$DURATION_S" --ready-timeout-s 300 -- \\'
     # beta.2 fix13: the guard's command has one more word, "${SWAP_ARGS[@]}", an empty array unless the supervised
     # trial's swap rule was taken; without that word it is the accepted command, word for word, and it is the only one
-    command = accepted.replace(' "${READY[@]}" ', ' "${READY[@]}" "${SWAP_ARGS[@]}" ')
-    assert command != accepted and command.replace(' "${SWAP_ARGS[@]}"', "") == accepted
+    # Beta.2 fix16: and one more, "${CAPTURE_ARGS[@]}": an empty array unless the chat qualification run was asked
+    # for (--chat-qualification), whose four status captures it then holds. It names no limit and no gate.
+    command = accepted.replace(' "${READY[@]}" ', ' "${READY[@]}" "${SWAP_ARGS[@]}" "${CAPTURE_ARGS[@]}" ')
+    assert command != accepted
+    assert command.replace(' "${SWAP_ARGS[@]}"', "").replace(' "${CAPTURE_ARGS[@]}"', "") == accepted
+    assert script.count('CAPTURE_ARGS=(); [ "$QUALIFY" != 1 ] || CAPTURE_ARGS=("${QUALIFY_CAPTURES[@]}")\n') == 1
+    assert script.count("CAPTURE_ARGS=") == 2 and script.count("QUALIFY=0") == 1  # set there only; off unless asked for
+    assert script.count('--ready-timeout-s 300 -- \\') == 1  # the guard is started in one place only
     for line in ("DURATION_S=3600  # the guard's own maximum", "FLOOR=$((5647138816 + HELD_PICTURES_BYTES))",
                  "IN_USE_LIMIT=$((1327566848 - HELD_PICTURES_BYTES))", '[ "$A" = START ] || stop_now "you did not type START"',
                  "11) READY=(--require-ready face_chat_windows --scene-layers 25/25) ;;", command):

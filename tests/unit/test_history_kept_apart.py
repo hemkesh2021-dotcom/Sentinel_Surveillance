@@ -224,4 +224,5 @@ def test_the_runtime_lists_the_history_of_its_own_kind(tmp_path: Path) -> None:
 
 
 def test_the_earlier_runs_section_says_that_validation_runs_are_kept_apart() -> None:
-    assert "Runs with face recognition or visual chat are validation runs, kept apart:" in status_page.EARLIER_NOTE
+    assert ("Runs with face recognition, or with visual chat as a validation run, are validation runs, kept apart:"
+            in status_page.EARLIER_NOTE)  # beta.2 fix16: an admitted chat run is a monitoring run

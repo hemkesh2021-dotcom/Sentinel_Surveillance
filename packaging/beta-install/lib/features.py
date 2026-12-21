@@ -65,6 +65,11 @@ def main() -> int:
             f"pending; identities enrolled: {face.get('identities_enrolled')})")
     server, problem = startup.get("scene_server"), startup.get("scene_problem")
     chat = startup.get("chat")
+    # Beta.2 fix16: chat is "supported" only by the runtime's own starting line (chat_admission: the decision made
+    # from a qualification record of the build), never by what this launch was asked to start
+    decided = startup.get("chat_admission") if isinstance(startup.get("chat_admission"), dict) else {}
+    supported = (decided.get("state") == "supported" and isinstance(decided.get("qualification"), str)
+                 and isinstance(chat, dict) and chat.get("reason") == "ask about the picture the camera is showing now")
     if not with_chat:
         say("visual chat (scene analysis and chat): not selected for this launch")
     else:
@@ -72,7 +77,11 @@ def main() -> int:
             say(f"scene analysis: UNAVAILABLE ({problem or 'the scene server is not ready'})")
         else:
             say(f"scene analysis: on (capped LFM3-VL, layers {server.get('layers')}, vision on GPU: {server.get('vision_on_gpu')})")
-        if isinstance(chat, dict) and chat.get("state") == "available":
+        if isinstance(chat, dict) and chat.get("state") == "available" and supported:
+            # beta.2 fix16: the runtime's own statement that a chat qualification record of this build covers the run
+            say(f"chat: on, supported for this build, model and device by qualification {decided.get('qualification')}"
+                " (answers are advisory: one frame, described by the on-device scene model, and can be wrong)")
+        elif isinstance(chat, dict) and chat.get("state") == "available":
             say(f"chat: on, EXPERIMENTAL ({chat.get('reason')})")
         else:
             say("chat: UNAVAILABLE (" + str((chat or {}).get("reason") if isinstance(chat, dict) else "not started") + ")")
@@ -99,7 +108,8 @@ def main() -> int:
             f"track for at most {retention.get('max_since_match_s'):g} s after its last match, and says 'retained'"
             if isinstance(retention, dict) else "OFF (the run did not start with --identity-retention)"))
     if with_chat:
-        say("chat extras, EXPERIMENTAL: recorded-fact answers, follow-ups, Analyse again, automatic refresh (off until "
+        say(("chat extras: " if supported else "chat extras, EXPERIMENTAL: ")
+            + "recorded-fact answers, follow-ups, Analyse again, automatic refresh (off until "
             "started), zoom into a region and scan (held pictures: memory only, never saved)")
     say("incident snapshots: off; external notifications: none configured")
     return 0

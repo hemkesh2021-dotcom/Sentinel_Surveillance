@@ -1,0 +1,377 @@
+#!/usr/bin/env python3
+"""The predeclared reading of a chat qualification run (beta.2 fix16; criteria ``chat-core-v1``).
+
+    chat_qualify.py read RUN_DIR [--load chat-load.jsonl] [--launch launch.txt] [--core CORE_RUN_DIR] [--out REPORT]
+
+Operator tooling, not part of the runtime and not in the package: run it from a checkout of the build that the
+candidate package was made from (``PYTHONPATH=src``), on the device or anywhere the run's folder was copied to. It
+reads; it never writes into the run's folder, never touches the registry of records and admits nothing.
+
+RUN_DIR is the guard's folder of ONE launch of ``bash start.sh --chat-qualification`` (``<records>/obs-.../guard``:
+``result.json``, ``guard.jsonl``, ``run.jsonl`` and the four ``status-*.json`` the guard saved), with the question
+load's record beside it (``alpha_load.py chat``'s ``chat-load.jsonl``; ``--load`` names it elsewhere) and the
+launcher's own ``launch.txt`` one folder up (``--launch``).
+
+Each item prints PASS, FAIL or MISSING; missing evidence never passes; DESCRIPTIVE lines are never judged. The last
+line says ``chat-qualification: eligible for the maintainer's review`` or ``not eligible``, and the exit status is 0
+only for the first. The items, each with where its limit comes from:
+
+- **Execution.** The guard ended the run at its full duration and the runtime exited 0; nothing was left running;
+  the run was the launcher's qualification run (a validation run under the strict swap rule, with the readiness
+  ``core_chat``); it lasted at least ``MIN_DURATION_S`` from readiness (PROPOSED by fix16); the scene server was
+  ready and fully on the GPU; every status capture shows scene analysis available, the video fresh and chat in its
+  validation run.
+- **What ran.** The starting line states what the run was (``chat_admission.facts``): core monitoring with scene
+  analysis and chat and no face recognition, the substream, the reference file identity, an accepted scene resource
+  profile, the device as it reports itself, and the SHA-256 of the build's own runtime files, which must be THIS
+  checkout's (a reading by another build judges with another build's limits and names another build).
+- **Memory** (D80's reading, alpha_check: the guard's own samples, decimal bytes): every sample from 120 s after
+  readiness at most 5,000,000,000, every sample of the run at most 5,400,000,000.
+- **Monitoring first** (D80, D81): no scene job missed its deadline and no enrichment was skipped; the largest wait
+  of a scene job behind a question at most 2,000 ms with the declared 1,500 ms grace (both PROPOSED there); no
+  incident signal lost and no detector failure; the processed frame rate of every capture at least
+  ``MIN_PROCESSED_FPS`` (step 4's window floor, reused: PROPOSED for this use).
+- **Cancellation verified** (D80): at least one scene job ended a running question, and the load saw a question
+  cancelled for it. A run in which no question outlasted its grace leaves this MISSING: never exercised is never
+  passed, and the separate preemption check (chat_preempt_check.py) does not stand for it.
+- **Real answers** (D80): at least ``MIN_ANSWERED`` questions answered (PROPOSED by fix16), each naming the frame
+  sent and its ages, marked historical exactly when it should be, 1 to 600 characters. No answer's text is read.
+- **Chat's pressure gate**: it sampled through the run (at least ``MIN_GATE_SAMPLE_SHARE`` of its seconds, PROPOSED)
+  and every sample was readable. Whether it closes, cancels and re-admits under pressure is NOT shown by a run that
+  never came under pressure: that is shown with scripted readings (tests), and the reading says so.
+- **Nothing left the device**: no external notification was attempted in the run.
+
+``--core CORE_RUN_DIR`` (optional): the guard's folder of a core-monitoring launch made the same day, for the
+measured difference in the processed frame rate and in the guard's memory figures; DESCRIPTIVE only.
+
+With ``--out REPORT`` (a new file, never overwritten) the reading is written as JSON, with the SHA-256 of every
+evidence file, and an eligible run's record is printed in the form ``scene/chat_qualifications.py`` takes. It is
+printed as PENDING and without a decision: pasted as it is, it admits nothing. The maintainer's own commit sets
+QUALIFIED and writes the decision; that commit changes the registry file alone among the runtime's files.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import sys
+from pathlib import Path
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import alpha_check  # noqa: E402
+import step5_check as s5  # noqa: E402
+
+REPORT_SCHEMA = "sentinel-chat-qualification-report/1"
+CAPTURES_REQUIRED = 4  # the launcher's qualification run saves four; the last is named "end"
+VALIDATION_AVAILABLE = {"state": "available", "reason": alpha_check.VALIDATION_REASON}
+SCOPE_NOTE = ("the pressure gate's closing, cancelling and re-admission are not exercised by a run that never came "
+              "under pressure: they are shown with scripted readings only; answer accuracy is not judged")
+
+
+def _admission():
+    """The runtime's own limits and record form, from this checkout (PYTHONPATH=src)."""
+    from sentinel.scene import chat_admission
+
+    return chat_admission
+
+
+def _launch(path: Path) -> Any:
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return s5.MISSING
+    values: dict[str, str] = {}
+    for line in lines:
+        key, sep, value = line.partition("=")
+        if sep and key not in values:
+            values[key] = value
+    return values
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for block in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _execution(r: s5.Reading, result: Any, launch: Any, starting: Any, captures: list[tuple[str, Any]],
+               ca: Any) -> None:
+    s5._supervision(r, result, "duration_stop", 0)
+    readiness = s5._get(result, "readiness")
+    r.item("the guard required the validation run's readiness (core_chat) and it was met", readiness,
+           isinstance(readiness, dict) and readiness.get("required") == "core_chat" and readiness.get("met") is True)
+    said = ({key: launch.get(key) for key in ("history", "chat_mode", "chat_qualification_run", "guard_swap_rule",
+                                              "features_launched")} if isinstance(launch, dict) else s5.MISSING)
+    r.item("the launcher's own record: the chat qualification run, a validation run under the strict swap rule",
+           said, isinstance(said, dict) and said == {
+               "history": "validation", "chat_mode": "validation", "chat_qualification_run": "requested",
+               "guard_swap_rule": "strict", "features_launched": "core,chat"})
+    duration = s5._get(result, "parameters", "duration_s")
+    r.item(f"the run lasted at least {ca.MIN_DURATION_S:g} s from readiness (PROPOSED, fix16)", duration,
+           isinstance(duration, (int, float)) and not isinstance(duration, bool) and duration >= ca.MIN_DURATION_S)
+    server = s5._get(starting, "scene_server")
+    layers = s5.expected_layers(result)
+    r.item(f"scene server ready, {layers} layers, vision encoder on GPU; scene admitted",
+           {"scene_server": server, "scene_problem": s5._get(starting, "scene_problem")},
+           isinstance(server, dict) and server.get("state") == "ready" and server.get("problem") is None
+           and server.get("layers") == layers and server.get("vision_on_gpu") is True
+           and s5._get(starting, "scene_problem") is None)
+    r.item("chat offered as a validation run (not admitted); the detector loaded",
+           {"chat": s5._get(starting, "chat"), "detector_problem": s5._get(starting, "detector_problem")},
+           s5._get(starting, "chat") == VALIDATION_AVAILABLE and s5._get(starting, "detector_problem") is None)
+    names = [name for name, _ in captures]
+    seen = [{"capture": name, "scene": s5._get(c, "components", "scene", "state"), "video": s5._get(c, "live", "video"),
+             "chat_validation_run": s5._get(c, "components", "chat", "validation_run"),
+             "chat": s5._get(c, "components", "chat", "state")} for name, c in captures]
+    r.item(f"at least {CAPTURES_REQUIRED} status captures, the last named end; at each: scene analysis available, the "
+           "video fresh, chat available in its validation run", seen if seen else s5.MISSING,
+           len(seen) >= CAPTURES_REQUIRED and names[-1] == "end" and not s5._has_missing(seen) and all(
+               s["scene"] == "available" and s["video"] == "fresh" and s["chat_validation_run"] is True
+               and s["chat"] == "available" for s in seen))
+    s5._listeners(r, result, {18081, 18090})
+    s5._clean_stop(r, result)
+
+
+def _what_ran(r: s5.Reading, starting: Any, ca: Any) -> dict[str, Any]:
+    """The run's own statement of what it was; returns the facts (empty when they cannot be read)."""
+    decided = s5._get(starting, "chat_admission")
+    facts = s5._get(decided, "facts")
+    state = s5._get(decided, "state")
+    r.item("the starting line states the decision of a validation run and what the run was",
+           {"state": state, "criteria": s5._get(decided, "criteria"), "facts": isinstance(facts, dict)},
+           state == "validation_run" and s5._get(decided, "criteria") == ca.CRITERIA_ID and isinstance(facts, dict))
+    if not isinstance(facts, dict):
+        return {}
+    selection = {key: facts.get(key, s5.MISSING) for key in ("features", "stream_profile", "device_artifacts")}
+    r.item("core monitoring with scene analysis and chat, no face recognition, the substream, the reference files",
+           selection, selection == {"features": list(ca.QUALIFIED_FEATURES), "stream_profile": ca.QUALIFIED_STREAM,
+                                    "device_artifacts": False})
+    from sentinel.adapters import RESOURCE_PROFILES, accepted_profile_problem
+    from sentinel.scene.models import DEFAULT_SCENE_MODEL_SET
+
+    profile_id, model_set = facts.get("profile_id"), facts.get("model_set")
+    problem = accepted_profile_problem(profile_id, RESOURCE_PROFILES) if isinstance(profile_id, str) else "not stated"
+    r.item("an accepted scene resource profile, and the scene model set this reading knows the llama.cpp commit of",
+           {"profile_id": profile_id if profile_id is not None else s5.MISSING,
+            "model_set": model_set if model_set is not None else s5.MISSING, "problem": problem},
+           problem is None and model_set == DEFAULT_SCENE_MODEL_SET)
+    platform = facts.get("platform")
+    r.item("the device as it reports itself: its model, its L4T release and its kernel",
+           platform if isinstance(platform, dict) else s5.MISSING,
+           isinstance(platform, dict) and all(isinstance(platform.get(key), str) and platform.get(key)
+                                              for key in ("device_model", "l4t", "kernel")))
+    identity = facts.get("code_identity")
+    try:
+        mine = ca.code_identity()
+    except OSError:
+        mine = None
+    r.item("the build that ran is this checkout: the SHA-256 of the runtime's own files is the same",
+           {"run": identity if identity is not None else s5.MISSING, "this_checkout": mine if mine else s5.MISSING},
+           isinstance(identity, str) and bool(ca.HEX64.fullmatch(identity)) and identity == mine)
+    return facts
+
+
+def _gate(r: s5.Reading, last: Any, result: Any, ca: Any) -> dict[str, Any]:
+    gate = s5._get(last, "components", "chat", "gate")
+    counters = s5._get(gate, "counters")
+    samples = alpha_check._counter(counters, "samples")
+    unreadable = alpha_check._counter(counters, "unreadable")
+    duration = s5._get(result, "parameters", "duration_s")
+    value = {"samples": samples, "unreadable": unreadable, "closed": alpha_check._counter(counters, "closed"),
+             "cancel_requests": alpha_check._counter(counters, "cancel_requests")}
+    r.item(f"chat's pressure gate sampled through the run (at least {ca.MIN_GATE_SAMPLE_SHARE:g} of its seconds, "
+           "PROPOSED) and every sample was readable", value,
+           isinstance(samples, int) and isinstance(duration, (int, float)) and not isinstance(duration, bool)
+           and samples >= ca.MIN_GATE_SAMPLE_SHARE * duration and unreadable == 0)
+    r.describe("the gate's closing, cancelling and re-admission under pressure", SCOPE_NOTE)
+    return value
+
+
+def _rates(r: s5.Reading, captures: list[tuple[str, Any]], ca: Any) -> Any:
+    rates = [[name, s5._get(c, "rates", "processed_fps")] for name, c in captures]
+    numbers = [fps for _, fps in rates if isinstance(fps, (int, float)) and not isinstance(fps, bool)]
+    r.item(f"processed frame rate at every capture at least {ca.MIN_PROCESSED_FPS:g} (step 4's window floor, "
+           "reused: PROPOSED)", rates if rates else s5.MISSING,
+           bool(rates) and len(numbers) == len(rates) and min(numbers) >= ca.MIN_PROCESSED_FPS)
+    return min(numbers) if numbers and len(numbers) == len(rates) else None
+
+
+def _deliveries(r: s5.Reading, last: Any, starting: Any) -> Any:
+    totals = s5._get(last, "delivery", "totals")
+    attempted = (sum(totals.get(key, 0) for key in ("attempted", "delivered", "failed", "ambiguous"))
+                 if isinstance(totals, dict) else s5.MISSING)
+    r.item("nothing left the device: no external notification was attempted in the run",
+           {"totals": totals, "attempted": attempted, "notifier_problems": s5._get(starting, "notifier_problems")},
+           attempted == 0)
+    return attempted
+
+
+def read(run_dir: Path, *, load: Path | None = None, launch: Path | None = None) -> tuple[s5.Reading, dict[str, Any]]:
+    """The reading of one qualification run, and the numbers a record would carry (complete only when it passed)."""
+    ca = _admission()
+    r = s5.Reading()
+    result = s5._load(run_dir / "result.json")
+    starting = alpha_check._starting(run_dir)
+    captures = alpha_check._captures(run_dir, result)
+    last = captures[-1][1] if captures else s5.MISSING
+    _execution(r, result, _launch(launch if launch is not None else run_dir.parent / "launch.txt"), starting,
+               captures, ca)
+    facts = _what_ran(r, starting, ca)
+    alpha_check._memory(r, run_dir, result)
+    alpha_check._scene_deadlines(r, last)
+    waits = alpha_check._chat_delay(r, last)
+    asked_all = alpha_check._jsonl(load if load is not None else run_dir / "chat-load.jsonl")
+    asked = [] if asked_all is s5.MISSING else [x for x in asked_all if "state" in x]
+    worker = alpha_check._cancellation(r, last, asked)
+    answered = alpha_check._answers(r, asked_all, asked)
+    r.item(f"at least {ca.MIN_ANSWERED} questions answered by the model (PROPOSED, fix16)",
+           len(answered) if asked_all is not s5.MISSING else s5.MISSING, len(answered) >= ca.MIN_ANSWERED)
+    alpha_check._monitoring(r, last)
+    fps_min = _rates(r, captures, ca)
+    gate = _gate(r, last, result, ca)
+    attempted = _deliveries(r, last, starting)
+    alpha_check._no_userinfo(r, run_dir)
+    # Descriptive only.
+    r.describe("guard peak pressure, min MemFree, min MemAvailable (B)",
+               [s5._get(result, "guard", key) for key in s5.GUARD_FIGURES])
+    counters = s5._get(last, "components", "chat", "counters")
+    r.describe("chat's own counters at the last capture (fixed-text and recorded-fact answers among them)", counters)
+    alpha_check._chat_described(r, asked, answered, waits, worker, last)
+    samples = alpha_check._jsonl(run_dir / "guard.jsonl")
+    ready = s5._get(result, "child", "ready_mono_s")
+    pressures = [] if samples is s5.MISSING else [
+        (s.get("t_mono"), s.get("pressure_bytes")) for s in samples
+        if isinstance(s.get("t_mono"), (int, float)) and isinstance(s.get("pressure_bytes"), int)]
+    steady = [p for t, p in pressures if isinstance(ready, float) and t - ready >= alpha_check.STEADY_FROM_S]
+    cancelled = [x for x in asked if x.get("state") == "cancelled"
+                 and x.get("reason") == alpha_check.CANCELLED_FOR_SCENE]
+    lane = s5._get(last, "components", "scene", "lane")
+    measured = {
+        "duration_s": s5._get(result, "parameters", "duration_s"), "guard_status": s5._get(result, "status"),
+        "steady_max_bytes": max(steady) if steady else None,
+        "peak_bytes": max(p for _, p in pressures) if pressures else None,
+        "scene_deadline_missed": lane.get("deadline_missed", 0) if isinstance(lane, dict) else None,
+        "scene_enrichment_skipped": lane.get("enrichment_skipped", 0) if isinstance(lane, dict) else None,
+        "chat_delay_max_ms": s5._get(waits, "max_ever_ms"), "chat_grace_ms": s5._get(waits, "grace_ms"),
+        "questions_answered": len(answered), "questions_cancelled_for_scene": len(cancelled),
+        "signals_lost": s5._get(last, "components", "incidents", "signals_dropped"),
+        "detector_failures": s5._get(last, "frames", "failed"),
+        "gate_samples": gate["samples"], "gate_unreadable": gate["unreadable"],
+        "processed_fps_min": fps_min, "deliveries_attempted": attempted,
+    }
+    measured = {key: (None if value is s5.MISSING else value) for key, value in measured.items()}
+    boot = s5._get(starting, "chat_admission", "boot_id")  # the runtime's own statement of its boot
+    return r, {"facts": facts, "measured": measured, "boot_id": boot if isinstance(boot, str) else None,
+               "run_dir": run_dir.parent.name if run_dir.name == "guard" else run_dir.name}
+
+
+def describe_against_core(r: s5.Reading, run_dir: Path, core_dir: Path) -> None:
+    """The measured difference to a core-monitoring launch: DESCRIPTIVE only, never judged."""
+    def figures(folder: Path) -> dict[str, Any]:
+        result = s5._load(folder / "result.json")
+        captures = alpha_check._captures(folder, result)
+        rates = [s5._get(c, "rates", "processed_fps") for _, c in captures]
+        numbers = [fps for fps in rates if isinstance(fps, (int, float)) and not isinstance(fps, bool)]
+        return {"processed_fps_min": min(numbers) if numbers else None,
+                **{key: s5._get(result, "guard", key) for key in s5.GUARD_FIGURES}}
+
+    with_chat, core = figures(run_dir), figures(core_dir)
+    r.describe("this run, and the core-monitoring launch it is compared with (processed fps; guard figures, B)",
+               {"with_chat": with_chat, "core": core})
+    difference = {key: (with_chat[key] - core[key]) if all(
+        isinstance(side[key], (int, float)) and not isinstance(side[key], bool) for side in (with_chat, core))
+        else None for key in with_chat}
+    r.describe("measured difference, with chat less core (two launches of one day; no cause is established by it)",
+               difference)
+
+
+def evidence_sums(run_dir: Path, load: Path | None, launch: Path | None) -> list[tuple[str, str]]:
+    files = sorted(path for path in run_dir.iterdir() if path.is_file() and (
+        path.name in ("result.json", "guard.jsonl", "run.jsonl", "chat-load.jsonl", "viewer.jsonl")
+        or re.fullmatch(r"status-[A-Za-z0-9_-]{1,40}\.json", path.name)))
+    extra = [path for path in (load, launch if launch is not None else run_dir.parent / "launch.txt")
+             if path is not None and path.is_file() and path not in files]
+    return [(path.name, _sha256(path)) for path in [*files, *extra]]
+
+
+def record_text(numbers: dict[str, Any], evidence: tuple[tuple[str, str], ...]) -> str:
+    """The entry ``scene/chat_qualifications.py`` takes, printed PENDING and without a decision: as printed it admits
+    nothing. Only for the default scene model set, whose llama.cpp commit this checkout pins."""
+    from sentinel.adapters import RESOURCE_PROFILES
+    from sentinel.scene.models import LFM3_LLAMA_CPP_COMMIT
+
+    facts, measured = numbers["facts"], numbers["measured"]
+    profile = RESOURCE_PROFILES[facts["profile_id"]]
+    platform = facts["platform"]
+    rid = "chatqual-" + re.sub(r"[^a-z0-9]+", "-", str(numbers["run_dir"]).lower()).strip("-")
+    lines = [
+        f'    "{rid}": ChatQualification(',
+        f'        qualification_id="{rid}",',
+        "        status=QualificationStatus.PENDING,  # QUALIFIED only by the maintainer's own commit, with the decision",
+        f'        code_identity="{facts["code_identity"]}",',
+        '        tested_commit="",  # the full commit the tested package was built from (its VERSION: package_commit)',
+        f'        profile_id="{facts["profile_id"]}",',
+        f'        model_set="{facts["model_set"]}",',
+        f'        llm_sha256="{profile.llm.sha256}",',
+        f'        mmproj_sha256="{profile.mmproj.sha256}",',
+        f'        llama_commit="{LFM3_LLAMA_CPP_COMMIT}",',
+        f'        platform=PlatformFacts({platform["device_model"]!r}, {platform["l4t"]!r}, {platform["kernel"]!r}),',
+        "        criteria_passed=True,  # the reading's own verdict: every item PASS",
+        f'        run_dir="{numbers["run_dir"]}",',
+        f'        boot_id="{numbers["boot_id"] or ""}",',
+        "        evidence_sha256=(" + ", ".join(f'("{name}", "{digest}")' for name, digest in evidence) + "),",
+        *[f"        {key}={value!r}," for key, value in measured.items()],
+        '        decision="",  # the maintainer\'s decision, by its number and date',
+        "    ),",
+    ]
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Read a chat qualification run's saved evidence (it admits nothing).")
+    commands = parser.add_subparsers(dest="command", required=True)
+    reader = commands.add_parser("read")
+    reader.add_argument("run_dir", type=Path, help="the guard's folder of the launch (<records>/obs-.../guard)")
+    reader.add_argument("--load", type=Path, help="alpha_load's chat-load.jsonl, when it is not in RUN_DIR")
+    reader.add_argument("--launch", type=Path, help="the launcher's launch.txt, when it is not one folder up")
+    reader.add_argument("--core", type=Path, help="a core-monitoring launch's guard folder, for the difference")
+    reader.add_argument("--out", type=Path, help="write the report here (a new file; never overwritten)")
+    args = parser.parse_args(argv)
+    if args.out is not None and (args.out.exists() or args.out.is_symlink()):
+        print(f"chat-qualification: refused: {args.out} exists (a report is never overwritten)", file=sys.stderr)
+        return 2
+    reading, numbers = read(args.run_dir, load=args.load, launch=args.launch)
+    if args.core is not None:
+        describe_against_core(reading, args.run_dir, args.core)
+    print("\n".join(reading.lines))
+    ca = _admission()
+    sums = evidence_sums(args.run_dir, args.load, args.launch) if args.run_dir.is_dir() else []
+    if args.out is not None:
+        report = {"schema": REPORT_SCHEMA, "criteria": ca.CRITERIA_ID, "eligible": reading.ok,
+                  "lines": reading.lines, "numbers": numbers, "evidence_sha256": sums, "scope": ca.SCOPE}
+        with args.out.open("x", encoding="utf-8") as handle:
+            json.dump(report, handle, indent=1, sort_keys=True, default=lambda o: None)
+            handle.write("\n")
+        print(f"report written: {args.out} (SHA-256 {_sha256(args.out)})")
+    if not reading.ok:
+        print(f"chat-qualification: not eligible ({ca.CRITERIA_ID}); nothing is admitted, and nothing here can admit")
+        return 1
+    print(f"chat-qualification: eligible for the maintainer's review ({ca.CRITERIA_ID}). This admits nothing: a "
+          "record enters a build only by the maintainer's own commit to scene/chat_qualifications.py")
+    if args.out is None:
+        print("(write the report with --out to have its checksum and the record's text printed)")
+        return 0
+    sums_text = "".join(f"{digest}  {name}\n" for name, digest in sums)
+    evidence = ((ca.REPORT_NAME, _sha256(args.out)), ("SHA256SUMS", hashlib.sha256(sums_text.encode()).hexdigest()))
+    print("The record, as the registry takes it (PENDING and without a decision: as printed it admits nothing):")
+    print(record_text(numbers, evidence))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -713,7 +713,8 @@ def test_readiness_met_needs_the_whole_marker_and_the_keys_are_the_runtimes(mod)
     assert mod.READINESS == ("tracking_diagnostic", "landmark_diagnostic", "face_chat",  # sessions 90 and 103 added two
                              "face_windows", "face_chat_windows",  # route B (session 116, part 17) added two
                              "face_windows_capture_raw", "face_windows_shadow",  # the multi-pose comparison's two
-                             "core", "core_chat")  # beta.2: the detector and tracker alone, or with visual chat
+                             "core", "core_chat",  # beta.2: the detector and tracker alone, or with visual chat
+                             "core_chat_supported")  # beta.2 fix16: with chat admitted by a qualification record
 
 
 # ---------------------------------------------------------------- beta.2: core readiness (no face, no enrollment)
@@ -771,6 +772,37 @@ def test_core_chat_readiness_adds_the_scene_server_and_chat_and_still_no_face(mo
             ({"chat": {"state": "paused", "reason": "x"}}, "chat_not_available_as_validation_run:paused"),
             ({"face": {"validation_run": True, "identities_enrolled": 1}}, "face_started")):
         assert mod.readiness_problem("core_chat", {**startup, **change}, "25/25") == told, change
+
+
+def test_the_admitted_chat_run_and_the_validation_run_never_stand_for_one_another(mod) -> None:
+    """Beta.2 fix16: ``core_chat_supported`` is met only by chat available with its plain reason AND the starting
+    line's own statement that a qualification record covers the run; ``core_chat`` only by the validation run."""
+    server = {"state": "ready", "problem": None, "layers": "25/25", "vision_on_gpu": True}
+    decided = {"state": "supported", "criteria": "chat-core-v1", "qualification": "chatqual-synthetic-0001",
+               "facts": {"features": ["core", "scene", "chat"]}}
+    admitted = {**CORE_STARTING["startup"], "scene_server": server, "chat": dict(mod.CHAT_SUPPORTED_AVAILABLE),
+                "chat_admission": decided}
+    validation = {**CORE_STARTING["startup"], "scene_server": server, "chat": dict(mod.CHAT_VALIDATION_AVAILABLE),
+                  "chat_admission": {"state": "validation_run", "criteria": "chat-core-v1", "facts": {}}}
+    assert mod.readiness_problem("core_chat_supported", admitted, "25/25") is None
+    assert mod.readiness_problem("core_chat", validation, "25/25") is None
+    assert mod.readiness_problem("core_chat", admitted, "25/25") == "chat_not_available_as_validation_run:available"
+    assert mod.readiness_problem("core_chat_supported", validation, "25/25") == "chat_not_available_as_admitted:available"
+    assert mod.readiness_problem("core", admitted) == "scene_or_chat_started"
+    for change, told in (
+            ({"chat_admission": None}, "chat_not_qualified"),  # the plain reason alone proves nothing
+            ({"chat_admission": {**decided, "state": "validation_only"}}, "chat_not_qualified"),
+            ({"chat_admission": {**decided, "state": "validation_run"}}, "chat_not_qualified"),
+            ({"chat_admission": {"state": "supported"}}, "chat_not_qualified"),
+            ({"chat_admission": {**decided, "qualification": "anything else"}}, "chat_not_qualified"),
+            ({"chat_admission": {**decided, "qualification": 7}}, "chat_not_qualified"),
+            ({"chat": {"state": "unavailable", "reason": "x"}}, "chat_not_available_as_admitted:unavailable"),
+            ({"chat": {"state": "paused", "reason": "x"}}, "chat_not_available_as_admitted:paused"),
+            ({"chat": None}, "chat_missing"),
+            ({"scene_server": None}, "scene_server_not_ready"),
+            ({"scene_problem": "server_failed:exit"}, "scene_problem:server_failed:exit"),
+            ({"face": {"validation_run": True, "identities_enrolled": 1}}, "face_started")):
+        assert mod.readiness_problem("core_chat_supported", {**admitted, **change}, "25/25") == told, change
 
 
 def test_a_clean_exit_before_the_starting_line_never_meets_the_requirement(mod, tmp_path, monkeypatch) -> None:

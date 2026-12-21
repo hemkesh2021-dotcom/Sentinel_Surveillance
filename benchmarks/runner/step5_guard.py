@@ -61,7 +61,10 @@ recognition, scene server or chat started; a run that started more is not this r
 problem only after its detector verified the engine's checksum, loaded it on the GPU and ran its warm-up frames
 through detection and tracking, so the requirement shows a working detector and tracker. It does not show the
 camera: frames are processed once the camera delivers them, which the status page shows. ``core_chat`` is the same
-with the scene server ready and chat available as a validation run, and still no face.
+with the scene server ready and chat available as a validation run, and still no face. ``core_chat_supported``
+(beta.2 fix16) is ``core_chat`` with chat ADMITTED instead: available with its plain reason, and the starting line
+stating that a chat qualification record covers the run (``chat_admission``: state ``supported`` and the record's
+id); a validation run does not meet it, and neither requirement stands for the other.
 
 At each ``--status-at SECONDS:NAME`` offset it saves ``status-NAME.json`` from the loopback status page, and it
 classifies the listeners on 18090 and 18081 as loopback, any or other. ``result.json`` holds numbers and fixed labels
@@ -142,9 +145,10 @@ READY_TIMEOUT_S = 300.0
 READINESS = ("tracking_diagnostic", "landmark_diagnostic", "face_chat",  # --require-ready values
              "face_windows", "face_chat_windows",  # route B (session 116, part 17): main_single validation runs
              "face_windows_capture_raw", "face_windows_shadow",  # the multi-pose comparison's B and E runs
-             "core", "core_chat")  # beta.2: the detector and tracker alone, or with visual chat; never a face
+             "core", "core_chat",  # beta.2: the detector and tracker alone, or with visual chat; never a face
+             "core_chat_supported")  # beta.2 fix16: the same with chat admitted by a qualification record
 ROUTE_B_READINESS = ("face_windows", "face_chat_windows", "face_windows_capture_raw", "face_windows_shadow")
-CORE_READINESS = ("core", "core_chat")
+CORE_READINESS = ("core", "core_chat", "core_chat_supported")
 # What the landmark diagnostic's startup marker must be before T0 (sentinel.identity.landmarks.marker(); kept equal by a
 # test; this script imports nothing from the runtime).
 LANDMARK_MARKER = {"version": 1, "score": 0.9, "min_eye_spacing_px": 4.0, "persons_max": 4}
@@ -166,6 +170,10 @@ CHAT_VALIDATION_AVAILABLE = {
     "state": "available",
     "reason": ("ask about the picture the camera is showing now (validation run: chat is not admitted; its answers "
                "and their effect on monitoring are being checked)")}
+# Beta.2 fix16: chat admitted (scene.chat_admission.decide found a qualification record that covers the run): its
+# plain reason, with no word of a validation run, and the starting line's own statement of the decision
+CHAT_SUPPORTED_AVAILABLE = {"state": "available", "reason": "ask about the picture the camera is showing now"}
+QUALIFICATION_ID = re.compile(r"chatqual-[a-z0-9][a-z0-9-]{2,60}")
 SCENE_LAYERS = "17/17"  # LFM2-VL and LFM2.5-VL; another set's count is passed with --scene-layers (session 116)
 # What the tracking diagnostic's startup marker must hold before T0: the tracker's settings as the runtime records
 # them under face.tracking_diagnostic.tracker (legacy_ultralytics.diagnostic_settings; equal to
@@ -641,6 +649,18 @@ def readiness_problem(required: str | None, startup: Any, scene_layers: str = SC
             return "scene_server_not_ready"
         if not isinstance(chat, dict):
             return "chat_missing"
+        if required == "core_chat_supported":
+            # beta.2 fix16: the admitted run. Chat available with its plain reason, and the runtime's own statement
+            # that a qualification record of the build covers this run; a validation run is not this run, and a run
+            # that merely lacks the validation words is not it either
+            decided = startup.get("chat_admission")
+            if chat != CHAT_SUPPORTED_AVAILABLE:
+                return f"chat_not_available_as_admitted:{chat.get('state')}"
+            if not (isinstance(decided, dict) and decided.get("state") == "supported"
+                    and isinstance(decided.get("qualification"), str)
+                    and QUALIFICATION_ID.fullmatch(decided["qualification"])):
+                return "chat_not_qualified"
+            return None
         if chat != CHAT_VALIDATION_AVAILABLE:
             return f"chat_not_available_as_validation_run:{chat.get('state')}"
         return None

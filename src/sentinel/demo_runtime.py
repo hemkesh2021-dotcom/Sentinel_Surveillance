@@ -234,6 +234,8 @@ from .runtime import (
 )
 from .scene.analyzer import IMAGES_KEPT, RecentImages, ThreadedSceneAnalyzer
 from .scene.chat import CHAT_ADMISSION, ChatAdmission, ChatService
+from .scene.chat_admission import CRITERIA_ID as CHAT_CRITERIA_ID, ChatQualification, PlatformFacts, RunFacts
+from .scene.chat_admission import code_identity, decide as decide_chat, read_platform
 from .scene.roi import PinnedFrames
 from .scene.chat_gate import SAMPLE_INTERVAL_S as CHAT_GATE_SAMPLE_S, ChatGate, read_pressure
 from .scene.llama_server import PROFILED_FLAGS, PROMPT_CACHE_FLAGS
@@ -460,6 +462,7 @@ class DemoRuntime:
         chat_run: Callable[..., Any] | None = None,
         chat_admission: ChatAdmission = CHAT_ADMISSION,
         chat_validation: bool = False,
+        chat_decision: Mapping[str, Any] | None = None,
         pressure: Callable[[], int | None] = read_pressure,
         feature_controls: bool = False,
         tracking_diagnostic: DiagnosticBounds | None = None,
@@ -543,6 +546,10 @@ class DemoRuntime:
                                      annotate=None if overlay is None else overlay.annotator)
                          if live_preview and self._recent is not None else None)
         self._chat: ChatService | None = None
+        # Beta.2 fix16: what decided chat in this run (scene.chat_admission.ChatDecision.summary: fixed labels), when
+        # assemble made the decision; reported with chat's status. None: as before (a validation run, or a runtime
+        # built with an admission of its own, as tests do).
+        self._chat_decision = None if chat_decision is None else dict(chat_decision)
         self._pins: PinnedFrames | None = None
         self._chat_gate: ChatGate | None = None  # D77: chat's pressure response, sampled on this loop at most once a second
         self._pressure = pressure
@@ -929,8 +936,10 @@ class DemoRuntime:
         if name == "face" and self._face is not None:
             item["validation"] = "pending_validation"  # the face admission is PENDING_VALIDATION (D61, D92)
         if name == "chat" and self._chat is not None:
+            # beta.2 fix16: an admitted chat rests on a qualification record of this build; said, never implied
+            qualified = self._chat_decision is not None and self._chat_decision.get("state") == "supported"
             item["validation"] = "validation_run" if self._chat.summary().get("validation_run") else (
-                None if self._chat.usable else "not_admitted")
+                ("qualified" if qualified else None) if self._chat.usable else "not_admitted")
         started = {"face": self._face, "scene": self._scene, "chat": self._chat, "live_view": self._preview,
                    "snapshots": self._snapshots}[name]
         if started is None:
@@ -1449,6 +1458,8 @@ class DemoRuntime:
                 components["preview"] = {**components["preview"], "zone_overlay": self._overlay.summary()}
         if self._chat is not None:  # only when enabled; availability and counters, never a question or an answer
             components["chat"] = self._chat.summary()
+            if self._chat_decision is not None:  # beta.2 fix16: only where assemble decided (never in a face run)
+                components["chat"]["admission"] = dict(self._chat_decision)
         snapshot = {
             "runtime": {
                 "state": self._state.value,
@@ -2210,6 +2221,40 @@ def face_admission(
     return None
 
 
+def chat_run_facts(config: SentinelConfig, options: RunOptions, *, platform: PlatformFacts | None = None,
+                   profiles: Mapping[str, ResourceProfile] = RESOURCE_PROFILES) -> RunFacts:
+    """Beta.2 fix16: what this run is, for chat's one decision (scene.chat_admission.decide). Everything is read
+    here, from the configuration, the options as parsed, the device and this build's own files; nothing of it can be
+    stated by a flag or a file of the run. ``platform``: tests only (None: the device is read)."""
+    features = ["core"]
+    if options.face is not None:
+        features.append("face")
+    if options.scene is not None:
+        features.append("scene")
+    if options.chat:
+        features.append("chat")
+    scene = [s for s in resolve(config.adapters, profiles=profiles) if s.manifest.adapter_id == SCENE_ADAPTER_ID]
+    try:
+        identity: str | None = code_identity()
+    except OSError:
+        identity = None  # this build's own files cannot be read: it then matches no record
+    return RunFacts(features=tuple(features), stream_profile=config.capture.stream_profile,
+                    profile_id=scene[0].manifest.resource_profile_id if scene else None,
+                    model_set=None if options.scene is None else options.scene.model_set,
+                    device_artifacts=options.device_artifacts is not None,
+                    platform=read_platform() if platform is None else platform, code_identity=identity)
+
+
+def chat_facts_record(facts: RunFacts) -> dict[str, Any]:
+    """``facts`` as the starting line states them (fixed labels, checksums and the device's own names): what a chat
+    qualification would have to name for this run (benchmarks/runner/chat_qualify.py reads it)."""
+    return {"features": list(facts.features), "stream_profile": facts.stream_profile, "profile_id": facts.profile_id,
+            "model_set": facts.model_set, "device_artifacts": facts.device_artifacts,
+            "code_identity": facts.code_identity,
+            "platform": {"device_model": facts.platform.device_model, "l4t": facts.platform.l4t,
+                         "kernel": facts.platform.kernel}}
+
+
 def _weights_dir(backend: Any, requested: Path | None) -> Path:
     files = getattr(backend, "weight_files", None)
     if files:
@@ -2300,8 +2345,16 @@ def assemble(
     *,
     profiles: Mapping[str, ResourceProfile] = RESOURCE_PROFILES,
     face_admissions: Mapping[str, FaceAdmission] = FACE_ADMISSIONS,
+    chat_qualifications: Mapping[str, ChatQualification] | None = None,
+    chat_platform: PlatformFacts | None = None,
 ) -> Assembly:
     """Check, open and load everything ``sentinel run`` needs, then build the runtime (not started).
+
+    Beta.2 fix16: whether chat is admitted in this run is decided here, once (scene.chat_admission.decide), from
+    what the run is (chat_run_facts) and the qualification records this build carries. ``chat_qualifications`` and
+    ``chat_platform`` are for tests, as ``profiles`` is: ``sentinel run`` has no option, file or environment value
+    that changes either, and None means the build's own registry and the device as it reports itself. A run started
+    with ``--chat-validation`` is a validation run on any build (D77): no record is asked for it.
 
     Refusals (StartupRefused) happen before any model is loaded: a missing or
     invalid stream URL, a scene request without an accepted, matching combined
@@ -2369,6 +2422,11 @@ def assemble(
                                                 artifacts=artifacts)
         if problem is not None:
             raise StartupRefused(f"scene_not_admitted: {problem}")
+    # Beta.2 fix16: chat's one decision. A validation run asks for none; a run with face recognition states no facts
+    # in its starting line (its evidence readers know every key of that line), and no record covers it either way.
+    chat_facts = chat_run_facts(config, options, platform=chat_platform, profiles=profiles) if options.chat else None
+    chat_decision = (decide_chat(chat_facts, chat_qualifications, profiles)
+                     if chat_facts is not None and not options.chat_validation else None)
     gallery: GalleryDocument | None = None
     face_problem: str | None = None
     face_backend = None
@@ -2732,6 +2790,8 @@ def assemble(
             face=face, face_problem=face_problem, enrollment=None if gallery is None else gallery.enrollment(),
             notifier_problems=notifier_problems, live_preview=options.live_preview, encode=devices.encode,
             snapshots=snapshots, chat=options.chat, chat_validation=options.chat_validation,
+            chat_admission=CHAT_ADMISSION if chat_decision is None else chat_decision.admission,
+            chat_decision=(None if chat_decision is None or options.face is not None else chat_decision.summary()),
             feature_controls=options.feature_controls,
             zone_overlay=options.zone_overlay, zone_render=devices.zone_render,
             chat_run=(devices.chat_request(config.scene_server.port, config.scene_server.request_timeout_s,
@@ -2748,6 +2808,14 @@ def assemble(
             startup["zone_overlay"] = runtime.zone_overlay.bounds()
         if runtime.chat is not None:
             startup["chat"] = runtime.chat.availability()
+            if chat_facts is not None and options.face is None:
+                # beta.2 fix16, only in a run with chat and without face recognition: what decided chat here (a
+                # validation run says that it is one), and what this run is, as a qualification would have to name it
+                startup["chat_admission"] = {
+                    **({"state": "validation_run", "criteria": CHAT_CRITERIA_ID} if chat_decision is None
+                       else chat_decision.summary()),
+                    "boot_id": clock.boot_id,  # which boot this run was: a record names its run's
+                    "facts": chat_facts_record(chat_facts)}
         if runtime.controls is not None:  # D99: which features this run can pause and resume (never the key)
             startup["feature_controls"] = {name: runtime.controls.switchable(name) for name in FEATURES}
     except BaseException as exc:

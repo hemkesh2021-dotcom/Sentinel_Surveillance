@@ -4,12 +4,15 @@ The operator may ask the on-device scene model a question about the picture the 
 only: an answer is text about one frame, never an action. Chat cannot acknowledge incidents, change rules, control
 the camera, run commands or establish an identity; nothing here holds a reference that could.
 
-- **Not admitted in this build.** The accepted resource profile measured scene analysis alone, with its one pinned
+- **Admitted only by a record.** The accepted resource profile measured scene analysis alone, with its one pinned
   request (SCENE_REQUEST_SHA256). A chat request is a different request on the same model, so concurrent scene and
   chat use is admitted only by a recorded ChatAdmission, after operator-run resource and interference checks.
-  CHAT_ADMISSION is not admitted: chat is unavailable, says why, and never reaches the model, except in a guarded
-  validation run (``sentinel run --chat-validation``, D77), which exists to make those checks; the page and the
-  status then say that chat is being validated, not admitted.
+  CHAT_ADMISSION, the default, is not admitted: chat is unavailable, says why, and never reaches the model, except
+  in a guarded validation run (``sentinel run --chat-validation``, D77), which exists to make those checks; the
+  page and the status then say that chat is being validated, not admitted. Beta.2 fix16: the record has a form of
+  its own (``scene.chat_admission``): a chat qualification names the build, the model, the device and the selected
+  features it measured, and ``decide`` gives a run an admitted ChatAdmission only when a record of the build covers
+  it exactly. This build carries no record (``scene.chat_qualifications``), so its decision is CHAT_ADMISSION.
 - **A running question yields (D77, D81).** An incident's scene job that arrives while a question runs ends it at
   once (the scene worker's ``abort``: the question's request connection is closed and llama-server cancels the
   task); a periodic scene job lets it finish within the worker's grace (analyzer.SIDE_GRACE_S, PROPOSED), then ends

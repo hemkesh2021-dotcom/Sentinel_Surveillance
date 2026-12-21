@@ -651,10 +651,15 @@ SWAP_TRIAL = ("benchmarks/runner/operator_check.py", "src/sentinel/guard_notice.
 # Beta.2 fix16: what this chat can do, answered by Sentinel's fixed text: the recognition and the answers (a new
 # file), the route for it, and the request that carries the question asked before
 CAPABILITY = ("src/sentinel/scene/chat.py", "src/sentinel/scene/chat_capability.py", "src/sentinel/scene/chat_routing.py")
+# Beta.2 fix16: chat's one decision (the record's form and the decision; the registry of records, empty), and the
+# pressure gate's count of samples it could not read
+CHAT_DECISION = ("src/sentinel/scene/chat_admission.py", "src/sentinel/scene/chat_gate.py",
+                 "src/sentinel/scene/chat_qualifications.py")
 CHANGED_APPLICATION_FILES = tuple(sorted([
     GUARD, *ROUTE, VERSION_FILE, PAGE_SCRIPT, *NOTIFY, *ZONE_TIMING, *ZONE_DIAGNOSTIC, *ZONE_ENTRIES, *DETECTOR_HEALTH,
     *RECORDING_HEALTH, *OVERLAP, *RAW_CAPTURES, *ROW_ORDER, *REVOCATION, *UPGRADE_BACKUP, *ZONE_VIEW, *DURABLE_QUEUE,
-    *POSITION_AND_TRACK, *DOORWAY, *EDGE_MARGIN, *SWAP_TRIAL, *CAPABILITY, "src/sentinel/config.py"]))
+    *POSITION_AND_TRACK, *DOORWAY, *EDGE_MARGIN, *SWAP_TRIAL, *CAPABILITY, *CHAT_DECISION,
+    "src/sentinel/config.py"]))
 NEW_PACKAGE_FILES: tuple = ("lib/launch_gate.py",  # since revision 9: the read-only reading of the guard's start conditions
                             "manifest/profiles.json", "prepare-headless.sh")  # beta.2 O2: lighter profiles; headless step
 REMOVED_PACKAGE_FILES: tuple = ("lib/hostprep.py",)  # beta.2 O2: the list of programs closed by name

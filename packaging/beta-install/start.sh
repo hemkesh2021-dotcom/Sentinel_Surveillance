@@ -21,6 +21,21 @@
 # The two optional features are experimental validation-run features, exactly as in the build this package was made
 # from. It validates and admits nothing. Snapshots and external notifications stay off.
 #
+# Visual chat, supported or a validation run (beta.2 fix16). Whether chat is admitted in a launch is ONE decision,
+# the runtime's own (scene.chat_admission.decide; lib/admission_check.py asks it for exactly this launch): admitted
+# only when the build carries a chat qualification record that covers this build, this model and llama.cpp build,
+# this device and its system software, and this selection (core monitoring with visual chat, WITHOUT face
+# recognition). Only then does this launcher start chat without the validation flag, as a monitoring run whose cases
+# the next core monitoring launch lists; it says so before START with the record's id. In every other case chat is
+# what it was: an experimental validation run, said as such, kept apart. Nothing typed here, no option and no file
+# of the installation can make a launch "supported": this build carries no such record, so every launch of chat
+# from it is a validation run.
+#   bash start.sh --chat-qualification   the guarded run a record is made from: core monitoring with visual chat as a
+#                           VALIDATION RUN (also on a build that carries a record), 30 minutes from readiness under
+#                           the strict swap rule, with the guard saving the runtime's status at four moments. It
+#                           qualifies nothing by itself: benchmarks/runner/chat_qualify.py reads its records, and a
+#                           record enters a build only by the maintainer's own commit (QUICKSTART.md, section 9).
+#
 # Before START this launcher changes nothing, whatever the selection: it closes no program, stops no desktop, drops
 # no cache and never asks for sudo (beta.2 O2). It reads memory and says READY or NOT READY, with each reading and the
 # one that limits the launch. A passing shortage may be waited for, for a bounded time, with a fresh reading; the wait
@@ -105,11 +120,13 @@ trap 'stop_now "interrupted before the camera was opened; nothing was started"' 
 trap 'stop_now "the terminal was lost before the camera was opened; nothing was started"' HUP
 
 MODE=launch; DEVICE_RECORD=""; ZONE_OVERLAY=0; SWAP_TRIAL_ASKED=0
-USAGE="usage: bash start.sh [--check] [--device-artifacts FILE] [--zone-overlay] [--swap-in-trial] or bash start.sh --position"
+QUALIFY=0  # beta.2 fix16: 1 only by the exact option --chat-qualification, never from the environment
+USAGE="usage: bash start.sh [--check] [--device-artifacts FILE] [--zone-overlay] [--swap-in-trial] [--chat-qualification] or bash start.sh --position"
 if [ "$#" = 1 ] && [ "$1" = --position ]; then MODE=position; shift; fi
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) MODE=check; shift ;;
+    --chat-qualification) QUALIFY=1; shift ;;  # beta.2 fix16: the guarded validation run a chat record is made from
     --device-artifacts) [ $# -ge 2 ] && [ -n "$2" ] || { echo "$USAGE"; exit 2; }
                         DEVICE_RECORD="$2"; shift 2 ;;
     --zone-overlay) ZONE_OVERLAY=1; shift ;;  # a diagnostic for this launch only (QUICKSTART.md, section 9)
@@ -189,6 +206,16 @@ if [ "$SWAP_TRIAL_ASKED" = 1 ]; then
   if [ "$FEATURES" = core ]; then SWAP_RULE="$SWAP_TRIAL"
   else SWAP_NOT_TAKEN="--swap-in-trial is for core monitoring alone, and this configuration also selects ${FEATURES#core,}: the strict rule is used"; fi
 fi
+# The chat qualification run (beta.2 fix16): one selection, one rule, one file identity, and nothing optional beside
+# it. What a record is made from must be what a record names; anything else is refused here, before anything starts.
+QUALIFY_S=1800  # from readiness to the guard's stop: scene.chat_admission.MIN_DURATION_S (a proposed value)
+QUALIFY_CAPTURES=(--status-at 120:steady --status-at 600:c10 --status-at 1200:c20 --status-at 1790:end)
+if [ "$QUALIFY" = 1 ]; then
+  [ "$FEATURES" = "core,chat" ] || stop_now "--chat-qualification is for core monitoring with visual chat and nothing else, and this configuration selects: $FEATURES (enable the scene adapter alone in $CONFIG)"
+  [ "$SWAP_TRIAL_ASKED" != 1 ] || stop_now "--chat-qualification runs under the strict swap rule only: leave --swap-in-trial out"
+  [ -z "$DEVICE_RECORD" ] || stop_now "--chat-qualification measures the reference files only: leave --device-artifacts out (a record made on that route would name files no build's records name)"
+  [ "$ZONE_OVERLAY" != 1 ] || stop_now "--chat-qualification runs without the zone diagnostic: leave --zone-overlay out"
+fi
 ZONES="$(grep -c '^  zone ' <<<"$VALID" || true)"
 # beta.2 S3: how many of them are enabled (a disabled zone has no rule), and whether they are the zones saved from the
 # dashboard's editor (a file beside the configuration, read in place of its zones: list; the runtime says so)
@@ -254,6 +281,19 @@ ADMIT="$(env -u SENTINEL_RTSP_URL -u SENTINEL_IDENTITY_PASSPHRASE PYTHONDONTWRIT
 STREAM="$(sed -n 's/^stream_profile=//p' <<<"$ADMIT" | head -n 1)"
 if [ "$HAS_FACE" = 1 ]; then WANT_STREAM=main_single; STREAM_NAME=MAIN; else WANT_STREAM=sub; STREAM_NAME=SUB; fi
 [ "$STREAM" = "$WANT_STREAM" ] || { printf '%s\n' "$ADMIT"; stop_now "the stream profile is '$STREAM' in $CONFIG, and this selection ($PROFILE) reads '$WANT_STREAM': main_single is for face recognition only (QUICKSTART.md, section 7)"; }
+# Beta.2 fix16: chat's one decision for this launch, as the runtime itself makes it (the check above prints it from
+# scene.chat_admission.decide over what this launch is). Supported only when the check says all of: the decision is
+# "supported", chat is admitted, and by which record; and only for the selection a record can cover (visual chat
+# without face recognition, on the reference file identity). Anything else, an incomplete answer among it, is the
+# validation run this launcher has always started. Nothing typed at this launcher takes part.
+CHAT_SUPPORTED=0; CHAT_QUALIFICATION=""
+if [ "$HAS_CHAT" = 1 ] && [ "$HAS_FACE" != 1 ] && [ -z "$DEVICE_RECORD" ] \
+   && grep -qxF 'chat_decision=supported' <<<"$ADMIT" && grep -qxF 'chat_admitted=True' <<<"$ADMIT" \
+   && grep -qxF 'chat_validation_run_allowed=False' <<<"$ADMIT"; then
+  CHAT_QUALIFICATION="$(sed -n 's/^chat_qualification=\(chatqual-[a-z0-9][a-z0-9-]\{2,60\}\)$/\1/p' <<<"$ADMIT" | head -n 1)"
+  [ -z "$CHAT_QUALIFICATION" ] || CHAT_SUPPORTED=1
+fi
+CHAT_DIFFERENCE="$(sed -n 's/^chat_difference=\([a-z_]\{1,40\}\)$/\1/p' <<<"$ADMIT" | head -n 1)"
 if [ "$MODE" = check ]; then
   printf '%s\n' "$ADMIT"
   [ -z "$ARTIFACTS" ] || printf '%s\n' "$ARTIFACTS"
@@ -266,13 +306,21 @@ set_launch() {
   FLAGS=(--engine "$ENGINE" --workload-thp-disable --post-load-release)
   [ "$RUN_CHAT" != 1 ] || FLAGS+=(--scene --scene-model-set lfm3-vl --llama-server "$LLAMA_SERVER" --scene-model "$SCENE_MODEL" --scene-mmproj "$SCENE_MMPROJ")
   [ "$RUN_FACE" != 1 ] || FLAGS+=(--face --face-validation --identity-retention --identity-dir "$IDENT")
-  [ "$RUN_CHAT" != 1 ] || FLAGS+=(--chat --chat-validation)
+  # Beta.2 fix16: how this launch runs chat. "supported": admitted by a qualification record (decided above), so no
+  # validation flag, and a monitoring run. "validation": the guarded validation run, as before, also when the
+  # operator asked for the qualification run. CHAT_MODE is what every later line of this launcher says and records.
+  CHAT_MODE=none
+  if [ "$RUN_CHAT" = 1 ]; then
+    if [ "$CHAT_SUPPORTED" = 1 ] && [ "$RUN_FACE" != 1 ] && [ "$QUALIFY" != 1 ]; then CHAT_MODE=supported; FLAGS+=(--chat)
+    else CHAT_MODE=validation; FLAGS+=(--chat --chat-validation); fi
+  fi
   FLAGS+=(--live-preview --feature-controls)
   [ "$ZONE_OVERLAY" != 1 ] || FLAGS+=(--zone-overlay)
   case "$RUN_FACE$RUN_CHAT" in
     11) READY=(--require-ready face_chat_windows --scene-layers 25/25) ;;
     10) READY=(--require-ready face_windows) ;;
-    01) READY=(--require-ready core_chat --scene-layers 25/25) ;;
+    01) if [ "$CHAT_MODE" = supported ]; then READY=(--require-ready core_chat_supported --scene-layers 25/25)
+        else READY=(--require-ready core_chat --scene-layers 25/25); fi ;;
     *)  READY=(--require-ready core) ;;  # the detector loaded and the tracker was built; nothing else was started
   esac
 }
@@ -565,6 +613,14 @@ if [ "$MODE" = check ]; then
     echo "guard_swap_rule=$SWAP_RULE (a supervised trial for this launch only, as asked: one page swapped in, once in the run, is a recorded warning; a candidate, not validated; every other limit stops the run as before; taken at the launch only with its warning on the terminal that is typed on, and a page is let pass only under live supervision: that terminal connected and the dashboard open in a visible tab)"
   fi
   if [ "$HAS_CHAT" = 1 ]; then
+    # beta.2 fix16: how a launch of this selection would run chat, from the decision above (never from an option)
+    if [ "$CHAT_MODE" = supported ]; then
+      echo "chat_support=supported (qualification $CHAT_QUALIFICATION covers this build, model, device and selection: chat starts without the validation flag, as a monitoring run; answers stay advisory)"
+    elif [ "$QUALIFY" = 1 ]; then
+      echo "chat_support=validation_run (the chat qualification run, as asked: a validation run of $QUALIFY_S s under the strict swap rule; it qualifies nothing by itself)"
+    else
+      echo "chat_support=validation_run (experimental: no chat qualification record of this build covers this launch${CHAT_DIFFERENCE:+; first difference: $CHAT_DIFFERENCE}; nothing typed here can change that)"
+    fi
     snap
     echo "memfree_bytes=$(meminfo MemFree) launch_floor_bytes=$FLOOR display_manager=$(systemctl is-active display-manager 2>/dev/null || true)"
     desktop_gate
@@ -584,8 +640,13 @@ if [ "$MODE" = check ]; then
   if [ -n "$DEVICE_RECORD" ]; then
     echo "BETA_CHECK_ROUTE=device_artifacts (opt-in, experimental validation runs only: this device's files equal its record; its resources are NOT validated, resource_validation=pending; platform $PLATFORM_STATE)"
   fi
-  # What no check here can supply: a measured run of this selection on this device.
-  echo "on_device_admission_evidence=pending (no run of this selection has been measured on this device; the memory limits are the reference device's and are limits, not evidence)"
+  # What no check here can supply: a measured run of this selection on this device. (Beta.2 fix16: but where the
+  # runtime's own decision found a chat qualification record that covers this launch, that record is such a run.)
+  if [ "$CHAT_MODE" = supported ]; then
+    echo "on_device_admission_evidence=chat_qualification_record ($CHAT_QUALIFICATION: a measured run of this build, model, device and selection; it covers nothing else, and this check measured nothing)"
+  else
+    echo "on_device_admission_evidence=pending (no run of this selection has been measured on this device; the memory limits are the reference device's and are limits, not evidence)"
+  fi
   echo "BETA_CHECK=passed (no credentials asked, no sudo, the camera was not opened, no model was loaded)"
   exit 0
 fi
@@ -616,8 +677,9 @@ cat <<BOX
   What starts           : $PROFILE
 BOX
 [ -z "$NOT_SELECTED" ] || echo "  Not selected          : $NOT_SELECTED (nothing of it is needed)"
-cat <<'BOX'
-  How long              : at most 60 minutes after the models are ready
+if [ "$QUALIFY" = 1 ]; then DURATION_S="$QUALIFY_S"; fi  # the qualification run's own length (beta.2 fix16)
+cat <<BOX
+  How long              : at most $((DURATION_S / 60)) minutes after the models are ready
                           (1-2 min to load); it then stops by itself.
   Where to be           : anywhere; ordinary use, nothing is cued.
   To stop early         : Ctrl-C ONCE in this window, then wait for OBS_exit.
@@ -633,6 +695,25 @@ if [ "$HAS_FACE" = 1 ]; then
   cat <<'BOX'
   Validates nothing     : face results and identity retention are
                           experimental; this admits nothing.
+BOX
+elif [ "$CHAT_MODE" = supported ]; then
+  cat <<BOX
+  Chat                  : SUPPORTED for this build, model and device by
+                          qualification $CHAT_QUALIFICATION
+                          (core monitoring with chat, no face recognition).
+                          Answers are advisory and can be wrong.
+  Validates nothing else: no other selection, model, device or build is
+                          covered, and nothing is measured by this launch.
+BOX
+elif [ "$QUALIFY" = 1 ]; then
+  cat <<BOX
+  CHAT QUALIFICATION RUN: a VALIDATION RUN, as you asked: $((QUALIFY_S / 60)) minutes from
+                          readiness, strict swap rule, the runtime's status
+                          saved at four moments. Start the question load
+                          from another shell BEFORE you type START.
+  Qualifies nothing     : its records are read afterwards by
+                          benchmarks/runner/chat_qualify.py; a record enters
+                          a build only by the maintainer's own commit.
 BOX
 else
   cat <<'BOX'
@@ -769,7 +850,9 @@ if [ -n "$SHORT" ]; then
     ACTIONS="WAIT"
   fi
   LIGHTER_ID=""; LIGHTER_WHY_NOT=""
-  if [ "$HAS_CHAT" = 1 ]; then
+  if [ "$HAS_CHAT" = 1 ] && [ "$QUALIFY" = 1 ]; then
+    echo "No lighter profile is offered: the chat qualification run is the selection with visual chat, or nothing."
+  elif [ "$HAS_CHAT" = 1 ]; then
     lighter_gate
     if [ -n "$LIGHTER_ID" ]; then
       echo "A validated lighter profile fits now: $LIGHTER_ID, which starts $LIGHTER_STARTED and leaves out $LIGHTER_LEFT_OUT."
@@ -837,7 +920,13 @@ else
   echo "core monitoring: person detection and tracking, your zones ($ZONES configured, $ZONES_ON enabled), incidents on this device, live"
   echo "view on, feature controls; no snapshots; no notifications."
   [ "$RUN_FACE" != 1 ] || echo "main-stream head-window recognition, experimental; your own enrollment; identity retention, experimental (PROPOSED values)."
-  [ "$RUN_CHAT" != 1 ] || echo "capped LFM3 scene analysis; chat, experimental (a validation run; not admitted)."
+  if [ "$RUN_CHAT" = 1 ] && [ "$CHAT_MODE" = supported ]; then
+    echo "capped LFM3 scene analysis; chat, supported for this build, model and device (qualification $CHAT_QUALIFICATION);"
+    echo "its answers are advisory. A monitoring run: its cases are listed by the next core monitoring launch."
+  elif [ "$RUN_CHAT" = 1 ]; then
+    echo "capped LFM3 scene analysis; chat, experimental (a validation run; not admitted)."
+    [ "$QUALIFY" != 1 ] || echo "THE CHAT QUALIFICATION RUN, as you asked: $((QUALIFY_S / 60)) minutes from readiness; it qualifies nothing by itself."
+  fi
   [ "$RUN_FACE" = 1 ] || echo "No face recognition: nobody is enrolled, compared or named, and no gallery is opened."
 fi
 [ -z "$LIGHTER_CHOSEN" ] || echo "LIGHTER LAUNCH, as you chose: $LIGHTER_CHOSEN; $LIGHTER_LEFT_OUT is left out this once."
@@ -858,14 +947,26 @@ make_obs
 if [ "$RUN_FACE" = 1 ]; then fingerprint > "$OBS/identity-before.txt" || stop_now "the enrollment could not be read"; fi
 # review R7: which history this run's cases belong to (the runtime lists the earlier runs of its own history only):
 # a run with face recognition or visual chat is a validation run, kept apart from core monitoring's history
-if [ "$RUN_FACE$RUN_CHAT" = 00 ]; then HISTORY=monitoring; else HISTORY=validation; fi
+# (beta.2 fix16: but for chat that a qualification record admits, started without the validation flag: such a run
+# is a monitoring run, and its cases are listed by the next core monitoring launch, as the runtime itself reads them)
+if [ "$RUN_FACE$RUN_CHAT" = 00 ] || { [ "$RUN_FACE" = 0 ] && [ "$CHAT_MODE" = supported ]; }; then HISTORY=monitoring; else HISTORY=validation; fi
 { echo "kind=live_observation_validates_nothing"; echo "history=$HISTORY"; echo "prepared_utc=$PREPARED_UTC"; echo "camera_start_typed_utc=$START_UTC"; echo "package=$(head -n 1 "$PKG/VERSION")"
   echo "memfree_before_launch_bytes=$FREE"; echo "in_use_before_launch_bytes=$IN_USE"; echo "memavailable_before_launch_bytes=$AVAIL"
   echo "display_manager_stopped_by_launcher=0"
   echo "zones_configured=$ZONES"; echo "zones_enabled=$ZONES_ON"; echo "zones_source=$([ -n "$ZONES_SAVED" ] && echo saved_file || echo configuration)"; } > "$OBS/launch.txt"
 if [ "$RUN_FACE$RUN_CHAT" != 11 ] || [ "$RUN_CHAT" != "$HAS_CHAT" ]; then  # said only when it is not the full selection, as configured
   { echo "features_configured=$FEATURES"; echo "features_launched=core$([ "$RUN_FACE" != 1 ] || echo ,face)$([ "$RUN_CHAT" != 1 ] || echo ,chat)"
-    echo "guard_readiness_required=${READY[1]}"; echo "on_device_admission_evidence=pending"; } >> "$OBS/launch.txt"
+    echo "guard_readiness_required=${READY[1]}"
+    # beta.2 fix16: with chat admitted, the evidence is the build's own record, named; in every other launch, pending
+    if [ "$CHAT_MODE" = supported ]; then echo "on_device_admission_evidence=chat_qualification_record"
+    else echo "on_device_admission_evidence=pending"; fi; } >> "$OBS/launch.txt"
+fi
+# beta.2 fix16: how chat ran in this launch, said only where it is not the plain validation run this launcher has
+# always started (whose record is unchanged): by which record it was admitted, or that it was the qualification run
+if [ "$RUN_CHAT" = 1 ] && { [ "$CHAT_MODE" = supported ] || [ "$QUALIFY" = 1 ]; }; then
+  { echo "chat_mode=$CHAT_MODE"
+    [ "$CHAT_MODE" != supported ] || echo "chat_qualification=$CHAT_QUALIFICATION"
+    [ "$QUALIFY" != 1 ] || { echo "chat_qualification_run=requested"; echo "chat_qualification_run_s=$QUALIFY_S"; }; } >> "$OBS/launch.txt"
 fi
 [ -z "$LIGHTER_CHOSEN" ] || { echo "lighter_profile=$LIGHTER_CHOSEN"; echo "lighter_profile_validated=$LIGHTER_VALIDATED"; } >> "$OBS/launch.txt"
 [ "$ZONE_OVERLAY" != 1 ] || echo "diagnostic=zone_overlay" >> "$OBS/launch.txt"
@@ -903,8 +1004,11 @@ echo "Start nothing else on this device until OBS_exit: extra memory use can tri
 echo "Feature controls key, once the run is ready (it is deleted at the stop); from another SSH shell: cat $OBS/db/control-key"
 # --earlier-runs: the dashboard also lists the incidents of this installation's earlier runs (each folder of
 # $OBS_ROOT), read only, and every incident's page names the run that recorded it (beta.2 phase 2)
+# (beta.2 fix16) the chat qualification run alone has the guard save the runtime's status at four moments, the last
+# just before its stop: the reading's counters are the runtime's own at those moments, never an operator's copy
+CAPTURE_ARGS=(); [ "$QUALIFY" != 1 ] || CAPTURE_ARGS=("${QUALIFY_CAPTURES[@]}")
 bash -c 'printf %s "$$" > "$1"; shift; exec "$@"' observe-guard "$OBS/guard.pid" \
-  "${G[@]}" --out "$OBS/guard" "${READY[@]}" "${SWAP_ARGS[@]}" --duration-s "$DURATION_S" --ready-timeout-s 300 -- \
+  "${G[@]}" --out "$OBS/guard" "${READY[@]}" "${SWAP_ARGS[@]}" "${CAPTURE_ARGS[@]}" --duration-s "$DURATION_S" --ready-timeout-s 300 -- \
   "${RT[@]}" run "$CONFIG" --data-dir "$OBS/db" --earlier-runs "$OBS_ROOT" "${FLAGS[@]}" "${RUN_ROUTE[@]}" "${NOTICE_ARGS[@]}" \
   > "$OBS/guard-console.log" 2>&1
 GX=$?
@@ -1274,6 +1378,11 @@ if [ "$RUN_FACE" = 1 ]; then
   echo "records: $OBS (per-face numbers from the run are in guard/run.jsonl; a validation run: its incidents are listed only by a later launch with face recognition or visual chat, never in core monitoring's history; no pictures; delete the folder when you no longer need it)"
 elif [ "$HISTORY" = validation ]; then
   echo "records: $OBS (the incidents of this run are in db/sentinel.db; a validation run: they are listed only by a later launch with face recognition or visual chat, never in core monitoring's history; no pictures; delete the folder when you no longer need it)"
+  if [ "$QUALIFY" = 1 ]; then
+    echo "CHAT QUALIFICATION RUN: nothing is qualified by this launch. Its records are read, from a checkout of the build this package was made from, by: python3 benchmarks/runner/chat_qualify.py read $OBS/guard (with the question load's chat-load.jsonl in that folder). It says PASS, FAIL or MISSING for each predeclared item and prints the record the maintainer may commit; missing evidence never passes."
+  fi
+elif [ "$CHAT_MODE" = supported ]; then
+  echo "records: $OBS (the incidents of this run are in db/sentinel.db, and the next core monitoring launch's dashboard lists them under Earlier runs: chat ran as supported under qualification $CHAT_QUALIFICATION, so this was a monitoring run; no pictures; delete the folder when you no longer need it)"
 else
   echo "records: $OBS (the incidents of this run are in db/sentinel.db, and the next core monitoring launch's dashboard lists them under Earlier runs; no pictures; delete the folder when you no longer need it)"
 fi

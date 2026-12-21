@@ -251,7 +251,8 @@ GUARD_STATUS = Either((vocab("duration_stop", "child_exited", "cleanup_failed", 
 STOP_BY = maybe(vocab("duration_elapsed", "guard_stop", "ready_timeout", "operator_interrupt", "readiness_refused"))
 READINESS = vocab("tracking_diagnostic", "landmark_diagnostic", "face_chat", "face_windows", "face_chat_windows",
                   "face_windows_capture_raw", "face_windows_shadow",  # step5_guard.READINESS (80, 90, 103)
-                  "core", "core_chat")  # beta.2: a launch without face recognition (and so without enrollment)
+                  "core", "core_chat",  # beta.2: a launch without face recognition (and so without enrollment)
+                  "core_chat_supported")  # beta.2 fix16: the same with chat admitted by a qualification record
 CAPTURE_RESULT = Either((vocab("saved", "too_large", "not_json", "not_reached"), template(r"unavailable:(.+)")))
 LISTENER = {"port": INT, "family": vocab("tcp", "tcp6"), "scope": vocab("loopback", "any", "other")}
 
@@ -439,7 +440,25 @@ CHAT_REASON = Either((template(
     fixed("ask about the picture the camera is showing now"),
     fixed("ask about the picture the camera is showing now (validation run: chat is not admitted; its answers and "
           "their effect on monitoring are being checked)"),
-    fixed("monitoring comes first"), fixed("chat is turned off in Features")), GATE_REASON))  # the last D99
+    fixed("monitoring comes first"), fixed("chat is turned off in Features"),  # the last D99
+    # beta.2 fix16: a build that carries a chat qualification record, and a run it does not cover (with face
+    # recognition, among others): the record's id and the first difference, in fixed words
+    r"not admitted: chat qualification (chatqual-[a-z0-9][a-z0-9-]{2,60}) does not cover this run \(([A-Za-z .,'-]{1,90})\), "
+    r"so chat stays unavailable"), GATE_REASON))
+# Beta.2 fix16: what decided chat in a run with chat and WITHOUT face recognition (scene.chat_admission.ChatDecision
+# and demo_runtime.chat_facts_record): fixed labels, checksums and the device's own names. A run with face
+# recognition never writes any of it.
+CHAT_DECISION = {
+    "state": vocab("supported", "validation_only"), "criteria": vocab("chat-core-v1"),
+    "qualification": form(r"chatqual-[a-z0-9][a-z0-9-]{2,60}"),
+    "difference": vocab("no_qualification_record", "device_artifacts", "features_face", "features", "stream_profile",
+                        "model", "build", "build_unreadable", "platform", "record_invalid")}
+CHAT_FACTS = {
+    "features[]": vocab("core", "face", "scene", "chat"), "stream_profile": vocab("sub", "main_single"),
+    "profile_id": maybe(form(r"[A-Za-z0-9._-]{1,80}")), "model_set": maybe(form(r"[a-z0-9._-]{1,40}")),
+    "device_artifacts": BOOL, "code_identity": maybe(HEX64),
+    "platform.device_model": maybe(form(r"[A-Za-z0-9 ._()/+-]{1,120}")),
+    "platform.l4t": maybe(form(r"[0-9.]{1,20}")), "platform.kernel": maybe(form(r"[A-Za-z0-9._+-]{1,80}"))}
 CHAT_ADVISORY = template(fixed(
     "Answers come from the on-device scene model and describe one frame: they are advisory. Chat cannot acknowledge "
     "incidents, change rules, control the camera, run commands or identify anyone."))
@@ -462,7 +481,8 @@ CHAT_COUNTERS = vocab(  # ChatService counters
 CHAT_TIMING_GROUPS = ("wait_ms", "run_ms", "max_tokens", "tokens")  # ChatService._timing (session 114)
 CHAT_TIMING_LIMITS = {"max_tokens": INT, "min_tokens": INT, "release_reserve_ms": NUM, "fallback_overhead_ms": NUM,
                       "fallback_ms_per_token": NUM}
-GATE_COUNTERS = vocab("samples", "closed", "reopened", "cancel_requests")  # ChatGate counters
+GATE_COUNTERS = vocab("samples", "closed", "reopened", "cancel_requests",  # ChatGate counters
+                      "unreadable")  # beta.2 fix16: samples whose pressure could not be read
 GATE_LIMITS = {"stop_new_bytes": INT, "stop_samples": INT, "cancel_bytes": INT, "readmit_bytes": INT,
                "readmit_s": NUM, "misses_window_s": NUM, "misses_to_stop": INT}
 # D99: --feature-controls adds the features block (DemoRuntime._features_view), the startup's switchable features and
@@ -472,7 +492,8 @@ FEATURE_STATES = ("on", "off")
 FEATURE_ACTUAL = ("running", "starting", "stopping", "off", "busy", "unavailable", "error")
 FEATURE_WHY = ("running", "pending", "finishing", "turned_off", "not_started", "failed_at_start", "not_admitted",
                "paused_by_gate", "worker_stopped", "server_not_ready", "writer_problem")
-FEATURE_VALIDATION = ("pending_validation", "validation_run", "not_admitted")
+FEATURE_VALIDATION = ("pending_validation", "validation_run", "not_admitted",
+                      "qualified")  # beta.2 fix16: chat admitted by a qualification record (never with face)
 FEATURE_RESULTS = ("accepted", "replaced", "applied", "unchanged", "refused")  # features.OUTCOMES
 FEATURE_COUNTERS = vocab("accepted", "replaced", "applied", "unchanged", "refused", "records_dropped",
                          "refused_invalid", "refused_not_switchable", "refused_busy", "refused_not_this_page",
@@ -517,6 +538,11 @@ OPTIONAL_STARTUP = {  # assemble's startup fields for the live view, snapshots a
     **{f"snapshots.{k}": INT for k in ("removed_temporary", "removed_unrecorded", "unexpected_files", "pruned")},
     **{f"snapshots.policy.{k}": v for k, v in SNAPSHOT_POLICY.items()},
     "chat.state": CHAT_STATE, "chat.reason": CHAT_REASON,
+    # beta.2 fix16 (a run with chat and without face recognition only): a validation run says that it is one
+    **{f"chat_admission.{k}": v for k, v in CHAT_DECISION.items() if k != "state"},
+    "chat_admission.state": vocab("supported", "validation_only", "validation_run"),
+    "chat_admission.boot_id": form(r"[A-Za-z0-9._:-]{1,64}"),
+    **{f"chat_admission.facts.{k}": v for k, v in CHAT_FACTS.items()},
     "feature_controls.*": BOOL,  # D99
     # Beta.2: the zone diagnostic (--zone-overlay only; zone_overlay.ZoneOverlay.bounds): the live view's pictures
     # were annotated with the zone rules' decisions, within these bounds (numbers only).
@@ -577,6 +603,7 @@ OPTIONAL_STATUS = {  # build_status's preview, and DemoRuntime's preview, snapsh
     "components.snapshots.pinned_frames": INT, "components.snapshots.not_queued": INT,
     "components.chat.state": CHAT_STATE, "components.chat.reason": CHAT_REASON, "components.chat.counters.*": INT,
     "components.chat.advisory": CHAT_ADVISORY, "components.chat.validation_run": BOOL,
+    **{f"components.chat.admission.{k}": v for k, v in CHAT_DECISION.items()},  # beta.2 fix16: where it was decided
     "components.chat.gate.open": BOOL, "components.chat.gate.reason": maybe(GATE_REASON),
     "components.chat.gate.pressure_bytes": COUNT, "components.chat.gate.peak_pressure_bytes": COUNT,
     "components.chat.gate.misses_in_window": INT, **{f"components.chat.gate.limits.{k}": v

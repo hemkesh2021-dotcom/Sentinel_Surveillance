@@ -32,7 +32,8 @@ import sys
 from pathlib import Path
 
 from sentinel.config import STREAM_MAIN_SINGLE, STREAM_SUB, load_config
-from sentinel.demo_runtime import FaceOptions, SceneOptions, device_engine_problem, face_admission, scene_admission
+from sentinel.demo_runtime import FaceOptions, RunOptions, SceneOptions, chat_run_facts, device_engine_problem
+from sentinel.demo_runtime import face_admission, scene_admission
 from sentinel.device_artifacts import CHAT, CORE, FACE, FEATURES, RESOURCE_VALIDATION_PENDING, DeviceArtifactsError
 from sentinel.device_artifacts import feature_problem
 from sentinel.device_artifacts import load as load_device_artifacts
@@ -41,6 +42,8 @@ from sentinel.identity.vault import Secret
 from sentinel.inference.legacy_ultralytics import LEGACY_ENGINE_SHA256, file_sha256
 from sentinel.memory_policy import CANDIDATE_POLICY
 from sentinel.scene.chat import CHAT_ADMISSION
+from sentinel.scene.chat_admission import ChatDecision
+from sentinel.scene.chat_admission import decide as decide_chat
 from sentinel.scene.models import scene_model_set
 
 SET = "lfm3-vl"
@@ -143,8 +146,10 @@ def main() -> int:
         if FACE in uncovered:
             face = False  # refused above; its weights are not in the record and are not compared with it
 
+    # Beta.2 fix16: chat's decision for this launch (only when it starts chat, and its scene files were not refused)
+    decided = chat_decision(config, args, options, face=face, record=record) if chat else None
     if not face:
-        return finish(failed, record, chat)
+        return finish(failed, record, chat, decided)
     weights = args.weights_dir
     secret = Secret("not-the-passphrase-no-gallery-is-opened")
     plain = face_admission(config, FaceOptions(identity_dir, secret, validation_run=False), policy=CANDIDATE_POLICY,
@@ -164,19 +169,43 @@ def main() -> int:
          plain_retention is not None)
     labels = len(config.identity.display_labels)
     line("display_labels", labels, labels == 0)  # nobody is named in chat's answers: "an enrolled person"
-    return finish(failed, record, chat)
+    return finish(failed, record, chat, decided)
 
 
-def finish(failed: list[str], record: object, chat: bool) -> int:
-    """Chat's own decision when the launch starts it, then the verdict."""
+def chat_decision(config: object, args: argparse.Namespace, scene: SceneOptions, *, face: bool,
+                  record: object) -> ChatDecision:
+    """Beta.2 fix16: chat's one decision for the launch this check is made for, by the runtime's own function over
+    what that launch is (demo_runtime.chat_run_facts: the selection, the stream, the scene profile and model set, the
+    device as it reports itself, this build's own files). Nothing the launcher or its operator says takes part."""
+    run = RunOptions(Path("."), args.engine, scene=scene, chat=True, device_artifacts=record,  # type: ignore[arg-type]
+                     face=(FaceOptions(args.identity_dir, Secret("not-the-passphrase-no-gallery-is-opened"),
+                                       validation_run=True) if face else None))
+    return decide_chat(chat_run_facts(config, run))  # type: ignore[arg-type]
+
+
+def finish(failed: list[str], record: object, chat: bool, decision: ChatDecision | None = None) -> int:
+    """Chat's own decision when the launch starts it, then the verdict.
+
+    Beta.2 fix16: the three lines are the decision's own (``decision``; a build that carries no chat qualification
+    record decides what every build before it decided, and prints exactly what it printed). Either outcome is as
+    expected: not admitted with a validation run allowed, or admitted by a record with no validation run needed. A
+    build that carries a record also says which decision it is, by which record, or the first difference; the
+    launcher starts chat without the validation flag only on ``chat_decision=supported``."""
     if chat:
-        for name, value, ok in (("chat_admitted", CHAT_ADMISSION.admitted, CHAT_ADMISSION.admitted is False),
-                                ("chat_validation_run_allowed", CHAT_ADMISSION.validation_allowed,
-                                 CHAT_ADMISSION.validation_allowed is True)):
-            print(f"{name}={value}")
-            if not ok:
-                failed.append(name)
-        print(f"chat_reason={CHAT_ADMISSION.reason}")
+        admission = CHAT_ADMISSION if decision is None else decision.admission
+        print(f"chat_admitted={admission.admitted}")
+        print(f"chat_validation_run_allowed={admission.validation_allowed}")
+        refused = admission.admitted is False and admission.validation_allowed is True
+        by_record = (admission.admitted is True and admission.validation_allowed is False
+                     and decision is not None and decision.supported)
+        if not (refused or by_record):  # anything else is no decision this package knows how to launch
+            failed.append("chat_admitted")
+        print(f"chat_reason={admission.reason}")
+        if decision is not None and decision.qualification_id is not None:  # only a build that carries a record
+            print(f"chat_decision={decision.state}")
+            print(f"chat_qualification={decision.qualification_id}")
+            if decision.difference is not None:
+                print(f"chat_difference={decision.difference}")
     if failed:
         print("admission_check=failed:" + ",".join(failed))
         return 1

@@ -35,6 +35,7 @@ import gzip
 import hashlib
 import io
 import json
+import re
 import subprocess
 import sys
 import tarfile
@@ -1366,6 +1367,68 @@ for _path, _part in (
     _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_path]
     CHANGED_SINCE_ACCEPTED[_path] = (_old_reason + ". Also " + _CAPABILITY + ". In this file: " + _part,
                                     _old_tests + ". Beta.2 fix16: " + _CAPABILITY_RUN_WITH)
+# Beta.2 fix16: whether visual chat runs as supported or as a validation run is ONE decision, made by the runtime from
+# a chat qualification record carried in the build (none is carried: every launch of chat is a validation run)
+_CHAT_DECISION = (
+    "visual chat, supported or a validation run (beta.2 fix16): whether chat may run without the validation label "
+    "is one decision, made by the runtime for each launch from a chat qualification record carried in the build. A "
+    "record names the build it measured (the SHA-256 of the runtime's own files, which the commit that adds a record "
+    "does not change), the scene model and llama.cpp build through their accepted resource profile, the device "
+    "model with its L4T release and kernel, and the selection (core monitoring with scene analysis and chat, no face "
+    "recognition, the substream, the reference file identity); its measured values are checked again against the "
+    "predeclared limits whatever its status says. A launch that a sound record covers exactly starts chat without "
+    "the validation flag, as a monitoring run; every other launch is what it was: chat unavailable with the reason, "
+    "or the guarded validation run, said as experimental and kept apart. No option, file or environment value "
+    "stands for a record. THIS BUILD CARRIES NO RECORD: no run of it has been measured, and every launch of chat "
+    "from it is a validation run")
+_CHAT_DECISION_RUN_WITH = (
+    "synthetic tests on the reference device only: the decision over synthetic records (every difference and every "
+    "limit, one by one); the runtime assembled on recording devices as a supported run, an unqualified run, a "
+    "validation run and core monitoring alone; the launcher with stand-ins for each; the reading of a qualification "
+    "run made by the real runtime over thirty simulated minutes. No qualification run has been made on any device, "
+    "and no record exists. No run with a camera or a model has used it")
+for _path, _part in (
+        ("src/sentinel/scene/chat_admission.py", "the record's form, the build's identity, the device's own "
+         "statement of what it is, the limits (the existing memory, scene-delay and grace values; a proposed minimum "
+         "duration, answer count, frame rate and share of gate samples), and the decision"),
+        ("src/sentinel/scene/chat_qualifications.py", "the registry of records: empty"),
+        ("src/sentinel/scene/chat_gate.py", "the pressure gate counts the samples it could not read, so that a run "
+         "can show that every sample was readable")):
+    CHANGED_SINCE_ACCEPTED[_path] = (_CHAT_DECISION + ". In this file: " + _part, _CHAT_DECISION_RUN_WITH)
+for _path, _part in (
+        ("src/sentinel/demo_runtime.py", "the decision is made once at assembly from what the run is; a run with "
+         "chat and without face recognition states it, its boot and those facts in its starting line; the status "
+         "and the Features panel say when chat rests on a record"),
+        ("src/sentinel/cli.py", "the help of --chat says what the build carries"),
+        ("src/sentinel/status_page.py", "the words for chat that rests on a record, and for which runs are "
+         "validation runs"),
+        ("src/sentinel/scene/chat.py", "the description of how chat comes to be available"),
+        ("benchmarks/runner/step5_guard.py", "the readiness requirement core_chat_supported: chat available with "
+         "its plain reason and the starting line's own statement that a record covers the run; the validation run's "
+         "requirement and this one never stand for one another")):
+    _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_path]
+    CHANGED_SINCE_ACCEPTED[_path] = (_old_reason + ". Also " + _CHAT_DECISION + ". In this file: " + _part,
+                                    _old_tests + ". Beta.2 fix16: " + _CHAT_DECISION_RUN_WITH)
+PACKAGE_FILES_CHANGED["lib/admission_check.py"] += (
+    ". Also " + _CHAT_DECISION + ". In this file: chat's three lines are the decision's own for the launch that is "
+    "checked (a build without a record prints exactly what it printed), and a build that carries a record also "
+    "prints which decision it is, by which record, or the first difference")
+PACKAGE_FILES_CHANGED["lib/features.py"] += (
+    ". Also beta.2 fix16: chat is said to be supported only from the runtime's own starting line (the decision "
+    "made from a record), otherwise experimental as before")
+PACKAGE_FILES_CHANGED["start.sh"] += (
+    ". Also " + _CHAT_DECISION + ". In this file: chat is started without the validation flag, with the guard's "
+    "core_chat_supported requirement and history=monitoring, only when the check says that the decision is "
+    "supported, by which record, and nothing in its answer contradicts that; check.sh's chat_support line, the box "
+    "before START and launch.txt say which a launch is; and --chat-qualification, the guarded validation run a "
+    "record is made from (core monitoring with visual chat alone, thirty minutes, the strict swap rule, four "
+    "status captures), which qualifies nothing by itself")
+PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (
+    ". Also beta.2 fix16: visual chat as supported or as a validation run, how a record comes to exist, and that "
+    "chat performs no action and says so from fixed text")
+PACKAGE_FILES_CHANGED["README.md"] += (
+    ". Also beta.2 fix16: when visual chat runs without the validation label, and that this build carries no "
+    "chat qualification record")
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]
@@ -1417,6 +1480,27 @@ def declared_exactly(differs: list[str], declared: dict, what: str) -> None:
         raise SystemExit(f"STOP: {what} are not exactly the ones this package declares as changed"
                          + (f"; changed but not declared: {' '.join(undeclared)}" if undeclared else "")
                          + (f"; declared but identical: {' '.join(same)}" if same else ""))
+
+
+# Beta.2 fix16: what the package says of visual chat is read from the registry of chat qualification records as it is
+# PACKAGED (scene/chat_qualifications.py; the runtime decides for each launch whether a record covers it). A build
+# without a record says that every launch of chat from it is an experimental validation run.
+CHAT_REGISTRY = "src/sentinel/scene/chat_qualifications.py"
+CHAT_RECORD = re.compile(rb'"(chatqual-[a-z0-9][a-z0-9-]{2,60})":\s*ChatQualification\(')
+
+
+def chat_support_line(registry: bytes) -> str:
+    """The VERSION line about visual chat, from the packaged registry's own entries."""
+    records = sorted({found.decode("ascii") for found in CHAT_RECORD.findall(registry)})
+    if not records:
+        return ("chat_support=experimental validation run only: this build carries no chat qualification record, so "
+                "every launch of visual chat from this package is a validation run, said as such (QUICKSTART.md, "
+                "section 9). No option, file or setting stands for a record\n")
+    return (f"chat_support=chat qualification record(s) in this build: {', '.join(records)}. Visual chat starts without "
+            "the validation label only in a launch that one of them covers exactly (this build, its scene model and "
+            "llama.cpp build, the device and its system software, core monitoring with visual chat and no face "
+            "recognition), as the runtime decides at each launch and check.sh says beforehand; every other launch of "
+            "chat is an experimental validation run. Answers are advisory in both\n")
 
 
 def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict[str, bytes]]:
@@ -1536,6 +1620,7 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
                "and they establish no memory need: none is measured as a requirement, and the launcher uses the "
                "memory guard's existing start conditions for it (on-device admission evidence pending). (Beta.2 "
                "fix14: until then this line read 'NEVER LAUNCHED on any device' beside that account.)\n"
+               f"{chat_support_line(application_files.get(CHAT_REGISTRY, b''))}"
                "route_verified=with revision 5, once, on the reference device's own real builds: the record, its "
                "verification and the route's decisions for that record (2026-11-15; no camera, no model loaded). "
                "check.sh stopped there at the missing enrollment, as it must: the complete check and a launch through "

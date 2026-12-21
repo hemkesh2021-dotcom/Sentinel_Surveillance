@@ -17,7 +17,10 @@ only the summary.
   Face recognition and visual chat are optional, each by itself (`QUICKSTART.md`, section 7).
 - **Experimental, and it validates nothing.** Face recognition, identity retention and chat run only as
   experimental validation-run features. Nothing here is accepted for production, and no feature is admitted for
-  normal use.
+  normal use. Visual chat runs without that label only from a build that carries a chat qualification record
+  covering the launch exactly (one build, model, device and selection, measured once and read by a predeclared
+  check); **this package's build carries no chat qualification record**, and nothing you set can stand for one
+  (`QUICKSTART.md`, section 9). Chat answers; it performs no action.
 - **The default check and launch refuse on your device.** The default admission accepts only the exact files of
   the reference device, and those are not in this archive. Your own files can be used only through the opt-in
   device-artifacts route (`--device-artifacts FILE`): for core monitoring, and for experimental validation runs of
