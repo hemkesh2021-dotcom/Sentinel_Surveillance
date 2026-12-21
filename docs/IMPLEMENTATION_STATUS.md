@@ -1,6 +1,6 @@
 # Sentinel v2 — implementation status
 
-## Beta.2 fix handoff — 2026-11-22 to 2026-12-20 (Claude Code)
+## Beta.2 fix handoff — 2026-11-22 to 2026-12-21 (Claude Code)
 
 Branch `codex/beta2-core`, base `2f99eec44b887b554a4cb4442c654d8e9c77bddf` (public `master`; its `src/` and
 `packaging/` equal the tag `v2.0.0-beta.1`, `59be406`). Source of the work: the beta.2 fix handoff and release plan
@@ -12,7 +12,7 @@ configuration and data kept); nothing is pushed, tagged, built for release or pu
 Selected packages, in the order committed: (1) S1/T2, a model-only smoke warning stays local; (2) E22 with S3, a
 zone edit opens a linked successor incident; (3) P1/E26/O2/O1, enrollment-free core monitoring; (4) the
 follow-ups from two independent reviews of those three commits, one commit per area; (5) the release plan's phase
-2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29); (12) stage 2: O2, a launch that fits around the operator's work, and R7, validation runs kept out of monitoring history (2026-11-30); (13) stage 3: S3, the zones shown where the rule uses them and an optional zone editor on the dashboard (2026-12-02); (14) stage 4: S3's two drawing details (a held frame, a zone moved whole), one independent review of E1, E16, O2, R7 and S3 together with its repairs, and the full suites (2026-12-02); (15) the overview comparison's two undercounts of the operator's work (2026-12-03); (16) Codex's E16 and R7 repairs (branch `codex/fable-beta2-dec03`), reviewed and integrated, with the release checks (2026-12-03); (17) S9's lost rule observations made visible with their time span, entry 16's two follow-ups repaired (R7, E16), and two costed storage options for durable replay (2026-12-14 and 15); (18) S9's durable replay as the maintainer's Option A: a queue file per launch before the record, ordered replay, recovery at the next start, two read-only reviews, and a read-only look at NVMe timeouts on the reference device (2026-12-15); (19) the owner trial, integrated from `codex/beta2-ptz-continuity`: manual camera positioning outside a monitoring session and a confirmed ByteTrack association followed without repeat face comparisons, with a conflict between the launcher's new lock and the zone editor's save found and repaired (2026-12-16); (20) the owner trial's installation upgraded to entry 19's package, offline, its configuration, data, environment and engine kept (2026-12-16); (21) the doorway batch from the owner trial's evidence: a case's presences stated apart from the visits they can be, framing guidance, zone drawing by pixels, foot-point calibration, an optional threshold line, a READY that says it is provisional, and no live activation (2026-12-16 and 17); (22) the seven findings of an independent review of that batch repaired: an entry or an exit stated only for a track measured clear of the zone's edge and followed without a break, coverage measured by processed frames, the memory guard's own later reading at the launcher, visits stated as a minimum, and three corrections to entry 21 (2026-12-17); (23) fix13: the memory guard's swap rule strict by default with a candidate for a supervised core-only trial, READY following each start figure on its own, a second independent review's doorway defects, and three proposals kept apart (2026-12-18 and 19); (24) fix14: the independent review of fix13 repaired offline: one stay no longer stated as two visits on three paths, a record that states its rule, the guard's stops and warnings said as they happened, the zone editor's answer beside the name field, and the package's own text (2026-12-19 and 20). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
+2, the tester's journey on the packaged dashboard (2026-11-23); (6) the doorway miss of the r10 rehearsal, traced offline: zone timing and an opt-in zone diagnostic with holds (2026-11-24); (7) incident analytics, increment 1: a zone's case states its entries on the dashboard's overview (2026-11-25); (8) the 105-ID register, the repair batch S11, R6, R10 and T3, and E10 and X1 integrated (2026-11-25 and 26); (9) the analytics replay scorer, the stop after Ctrl-C that did not end (P1/E26), and deleting the tester's data without the decryption dependency (E14, with P3's delete path) (2026-11-26 and 27); (10) three operator-reported demo findings, recognition beside other people (F1), known people first in Recognition (F2) and a steady chat box (F3), with E21 and the launcher's own-session regression for P1/E26 (2026-11-28); (11) E1, a revocation takes effect during the run, and E16, a verified copy of an earlier build's database before it is upgraded (2026-11-29); (12) stage 2: O2, a launch that fits around the operator's work, and R7, validation runs kept out of monitoring history (2026-11-30); (13) stage 3: S3, the zones shown where the rule uses them and an optional zone editor on the dashboard (2026-12-02); (14) stage 4: S3's two drawing details (a held frame, a zone moved whole), one independent review of E1, E16, O2, R7 and S3 together with its repairs, and the full suites (2026-12-02); (15) the overview comparison's two undercounts of the operator's work (2026-12-03); (16) Codex's E16 and R7 repairs (branch `codex/fable-beta2-dec03`), reviewed and integrated, with the release checks (2026-12-03); (17) S9's lost rule observations made visible with their time span, entry 16's two follow-ups repaired (R7, E16), and two costed storage options for durable replay (2026-12-14 and 15); (18) S9's durable replay as the maintainer's Option A: a queue file per launch before the record, ordered replay, recovery at the next start, two read-only reviews, and a read-only look at NVMe timeouts on the reference device (2026-12-15); (19) the owner trial, integrated from `codex/beta2-ptz-continuity`: manual camera positioning outside a monitoring session and a confirmed ByteTrack association followed without repeat face comparisons, with a conflict between the launcher's new lock and the zone editor's save found and repaired (2026-12-16); (20) the owner trial's installation upgraded to entry 19's package, offline, its configuration, data, environment and engine kept (2026-12-16); (21) the doorway batch from the owner trial's evidence: a case's presences stated apart from the visits they can be, framing guidance, zone drawing by pixels, foot-point calibration, an optional threshold line, a READY that says it is provisional, and no live activation (2026-12-16 and 17); (22) the seven findings of an independent review of that batch repaired: an entry or an exit stated only for a track measured clear of the zone's edge and followed without a break, coverage measured by processed frames, the memory guard's own later reading at the launcher, visits stated as a minimum, and three corrections to entry 21 (2026-12-17); (23) fix13: the memory guard's swap rule strict by default with a candidate for a supervised core-only trial, READY following each start figure on its own, a second independent review's doorway defects, and three proposals kept apart (2026-12-18 and 19); (24) fix14: the independent review of fix13 repaired offline: one stay no longer stated as two visits on three paths, a record that states its rule, the guard's stops and warnings said as they happened, the zone editor's answer beside the name field, and the package's own text (2026-12-19 and 20); (25) fix15: the independent review of fix14 repaired offline: a box that shows a part of the person where they stood proves no exit, the walks unseen at low frame rates recovered where the next detection goes on with them, the trial rule's one page only under supervision that is shown, a sampler that records swap in use, the zone editor's name block kept in the window, and a candidate told apart by its commit (2026-12-20 and 21). One entry each below, added with its commits. Entries 1 to 3 describe their commits as made; a statement there that a later finding showed to
 be wrong is marked *Corrected*, and entry 4 says what changed. Hardware checks and the next task are at the end.
 
 ### 1. S1/T2: a scene-model-only smoke warning stays on the device
@@ -3982,6 +3982,382 @@ once; whether an operator sees it on a real SSH session, and whether the dashboa
 load, are for the supervised run to show. The two stop samples of the installed build (MemFree 3,834,945,536 and
 3,785,379,840 B) are historical observations of that build.
 
+### 25. fix15: the independent review of fix14 repaired offline: a box that shows a part of the person, the walks unseen at low frame rates, supervision that is shown before the trial rule lets a page pass, a sampler that records swap in use, the editor's name block in the window, and a candidate that is told apart by its commit (local commits; not installed; hardware and release approval pending)
+
+**Request (the maintainer, 2026-12-20).** Implement fix15 on the reference device: all ten findings of the fourth
+independent read-only review (of fix14, `c9d8058..f50fd76`; a private planning file of 20 December) with their
+subparts, the items it left partial (1a, 8a, 8b) and its eight corrections of the owner's retest sheet; regression
+tests, local commits, a reproducible candidate and a new owner sheet for hardware check 21; stop before
+installation. One writer, no agents, one test job at a time, synthetic input only; each defect reproduced first on
+`f50fd76`; where a prediction is false, shown why; where the same observations fit different events, said so.
+
+**Commits** (local, on `codex/beta2-core` after `3f599d1`; the tested commit is `a27c544`,
+`a27c544fe32602120b4dc0fc180c4b20ce191670`; `891dffe`, `bb4ccba` and `cf3a299` change tests only; this entry's own
+commit changes this file only):
+
+| Commit | What |
+|---|---|
+| `04d6c91` | Findings 1, 2, 7 and 10 (the overlap bounds), and the walks fix14 left unseen: rule 5, a box that shows a part of the person where they stood proves no exit; an overlap at a bound has reached it; a step too far to be followed is the first of a walk when the next detection goes on with it; the guide's frame-rate claim replaced by measured limits |
+| `d8bfccf` | The cost of one step of the zone rules (no decision changes): the rule's own bookkeeping under plain tuples |
+| `f1f049d` | Findings 3, 4, 5 and 10 (the delivery race): the trial rule's page only under supervision that is shown; a provisional warning; the sampler with swap in use |
+| `735c18d` | Finding 8 (the editor, D0b): the name field, its answer and Show the picture in the window together |
+| `e46417d` | Finding 9: a candidate in its commit's own folder with a record, and a check before installation |
+| `891dffe` | Tests only: one test put its temporary folder's path into a shell line unquoted and failed from a folder whose path has spaces |
+| `bb4ccba` | Tests only: two expectations that fix15 changed on purpose and that the first full suite found still pinned (the case page's "rule 4"; fix14's reason for an allowance taken back) |
+| `cf3a299` | Tests only: the operator-check and step-4 tests no longer depend on where pytest's temporary folder lies; a generated test configuration quotes the checkout's path |
+| `a27c544` | Finding 8 again, a defect of `735c18d` found by the full suite: two scrolls of the browser's own were taken for the tester scrolling away, and the answer beside the name field could be left below a short window |
+
+**1 and 2, a box that shows a part of the person (`04d6c91`; rule 5; proposed for evaluation).** *Reproduced first*
+(34 of 58 new tests failed on `f50fd76`): fix14's rule 4 asked where a box would be tested with its lower part
+missing and took the box's WIDTH for the measure of the person. In the review's shallow zone
+(`[0.6,0.85]-[1,0.95]`: track 1 at `[0.65,0.2,0.85,0.9]` for 3 s, `[0.66,0.2,0.84,0.55]` for 1.5 s, the first box
+again) the projected point lay 0.02 outside the zone: "left the zone", "seen entering", at least 2, at 33, 66, 100
+and 200 ms a frame. A WIDER box projected a point beyond the zone's far edge, which read as clear of it because only
+that one point was asked. A box narrowed from one side at a side edge (`[0.52,0.2,0.72,0.9]`, then
+`[0.52,0.2,0.64,0.9]`), its mirror image, and a box cut by the picture's top with the legs hidden (which a fix14
+test pinned as "still at least 2") read the same. *The review's prediction that "4 px of 640 in width is enough"*
+was false as first scripted here (the review's shallow zone, feet 0.05 inside its top edge: the projected point
+stays in the zone) and true in the owner trial's small zone, with the feet about 13 px inside its top edge, at four
+picture sizes: the projection moves by the width's change times height over width, and leaves the zone only when
+the feet are nearer its edge than that less the margin.
+
+A detection outside a zone is now evidence of leaving, or later of coming, only when no place the person could
+stand, for a box that may show a part of them, is in the zone. (a) A box that lies within the place the track's
+box had at its latest detection in the zone, but for the edge margin, shows nothing of the person anywhere else:
+the lower body hidden, one side hidden, a crouch, a box cut by the picture, with or without a change of width. (b)
+A box elsewhere that is shorter for its width than the track's reference box is asked at every point between its
+own and the one a whole box of those proportions would have, with up to a quarter of the whole more, since a width
+changes by itself; a box narrower for its height likewise on either hand. (c) A box of the reference's own
+proportions elsewhere is trusted as before. The picture's top is no exception any more. The record's end reads
+"measured outside the zone only while its box showed less of the person, as with a part hidden" (on the page:
+"departure not observed: ... as with a part of the body hidden (the person may not have left)"); with a threshold
+line no side is taken from such a detection. Records state rule 5; a record of rule 4 (fix14's candidate, never installed)
+is shown as recorded and not counted as seen, as records of one margin are; no stored row is rewritten.
+
+**What rule 5 costs, tested and said in the guide.** The same detections fit two events in three places, and the
+record now says neither: a genuine departure whose first detections are those of an occlusion (the box narrowed for
+half a second, then the person walks away still narrowed) is counted, and its exit is stated only once the whole
+box is clear of the zone (rule 4 stated it from the first narrowed detection, which is finding 2's false statement);
+a walk straight away from a camera at head height (the box shrinks about its own top and stays within its place);
+and a walk up the picture of a box that the frame cuts at the top, where only the bottom moves, exactly as it does
+for a standing person whose legs are hidden little by little. Three existing tests scripted that last walk as their
+positive control (a box 0.7 tall whose foot rises to 0.45); the originals are kept with the corrected expectation
+(the visit, its case and its alert as before; no exit, no entry across the line) and the controls now walk a box
+the picture does not cut. A return after such a departure is still seen entering, so the count of visits is kept.
+
+**2, two boxes, and 10, the bounds (`04d6c91`).** A second box that overlaps the first by less than 0.4 and does
+not lie within it still reads as a second person: the same detections as two people side by side (the suite's own
+pair, overlap 0.31, labelled 2, one of the 123 checks that must stay at two). The bound is not lowered. What changed
+is that the bound is exact: an overlap of exactly 0.4 computed to a last bit above or below it depending on where
+in the picture the boxes lay; the rule's and the line's bounds are compared at the bound, in whole millionths
+(tested just below, at and above it, on both sides of the picture).
+
+**7 and 8a, the frame rate (`04d6c91`).** The guide said a walk "reads the same at 15 and at 5 frames a second".
+*Investigated:* the 7 scripted walks of 96 and the 2 eased walks of 72 that fix14 left unseen are all walks INTO a
+zone at 100 and 200 ms a frame: the first step from standing (or one that more than doubles the step before) moves
+the box too far to be followed, and what had been measured outside the zone before it was dropped ("measured
+outside ... for only 0.1 s before"). Such a step is now kept apart when no other track's box, detected within the
+gap tolerance, lies over the place it left or the place it reached, and is taken as followed when the very next
+detection goes on with the same motion (at least half of it, the same way). One displaced detection that stands,
+returns or goes another way, two numbers that change places, a stall, a reconnection and a detection gap stay
+breaks, at every frame rate (tested). All 96 and all 72 are now stated. *Not recovered, and why:* in a further set
+(polygon and line apart, 33/66/100/200 ms and uneven intervals) a half-second eased walk at 200 ms a frame has two
+or three frames and is not followed, each way; the 48th clear exit (one frame, 0.3 of the picture, then standing)
+and the 58 undecided short returns (36 that end within twice the margin, 22 one-frame steps) have nothing that
+corroborates a walk. No threshold is loosened and nothing is carried through frames that did not arrive. What the
+recovery cannot tell, and does not claim to: a number that moves onto a person never tracked nearby who walks on
+the same way gives the detections of one person who starts walking. The guide now states these limits.
+
+**The step's cost (`d8bfccf`; no decision changes).** Profiled on fix14's own workload: about a third of one step
+of the zone rules went on the track's key, a validated model that every zone built for every track on every step,
+hashed for every lookup and compared field by field on every hit. The rule's own bookkeeping is kept under the
+tuple of the key's five fields, made once a step for all zones; a key is built only where one leaves the rule. Every
+scripted fixture's output is the same before and after (byte for byte, or once the per-run reference is taken out
+where two runs of one build differ in it).
+
+**3 and 4, supervision that is shown (`f1f049d`; proposed values; the strict rule and every limit unchanged).**
+*Reproduced first:* with a plain file as the operator's stream (`start.sh --swap-in-trial 2>err.txt` hands the guard
+the launcher's standard error) `f50fd76`'s guard took the trial rule, wrote its warning into the file and let the
+run go on; with nobody at the dashboard a page was let pass and recorded as delivered; at the launcher, with the
+real guard on pseudo-terminals, 6 of 6 new or corrected tests failed. Written is not seen. The launcher now takes
+the trial rule only when its standard input, output and error are all the terminal that is typed on (else the
+strict rule, said before START with why), and the guard checks for itself that the stream it is given is a
+terminal, that same one, and connected. A page is let pass only while that terminal is still connected (asked with
+`poll`, never by writing to it) AND a dashboard page in a visible browser tab has acknowledged the guard's notice
+within 6 s: the page's script says so after each update, from this page only, and the runtime writes one small file
+beside the notice, which the guard reads. Both are checked off the sampling loop every second, and a check older
+than 3 s is no knowledge of now. Without live supervision a swapped-in page stops the run exactly as under the
+strict rule, with the reason recorded; a terminal kept alive by tmux proves nothing by itself; losing the terminal
+or the dashboard stops no run by itself. Ten fix14 tests that pinned "one place is enough" or the earlier notice
+are kept with corrected expectations.
+
+**10, the delivery race (`f1f049d`).** A page that is let pass is a PROVISIONAL warning and its line promises
+nothing: unless the line is written on the terminal and the notice within 2 s, and a visible dashboard tab
+acknowledges the warning itself within 6 s, the allowance is withdrawn and the next reading stops the run. One lock
+decides between the acknowledgement and the deadline; the terminal then says "acknowledged ... the run goes on" or
+"NOT DELIVERED ... withdrawn", never both, and the notice (schema 3), the dashboard, the launch record and the
+closing say the same one (tested with acknowledgements 5.6 and 6.4 s after the warning, exactly at the deadline in
+either order, a terminal lost before, during and after the warning, and a second page).
+
+**5, the sampler (`f1f049d`).** On 20 December the device had `pswpin 0`, `pswpout 0` and SwapFree equal to
+SwapTotal: an interval that starts so cannot show a swap-in unless a swap-out comes first, and the sheet's sampler
+did not record swap in use. `benchmarks/runner/swap_intervals.sh` (not packaged; a copy lies beside the owner's
+sheet): `sample` writes one line a second with the shell's builtins and one `sleep`, begins a new file with
+MemTotal, Shmem, SwapTotal, SwapFree, both counters and the seconds since boot, and has SwapFree in every sample;
+`score` gives, for each interval, the counters' change, the lowest MemFree and MemAvailable, SwapFree at its start
+and lowest, the longest pause, and marks an interval that began with nothing in swap "swap-in coverage: UNMEASURED".
+It names no process and causes no swapping. Tested against synthetic /proc files.
+
+**8, the editor (`735c18d`).** *Reproduced first, before the page was changed* (10 of 11 new browser tests failed on
+`f50fd76`; the eleventh, the keyboard alone, passes on both): after a zone drawn with a pointer and
+one typed letter, in a 1,280 x 900 window the name field lay at 891 to 929 of 900 and the line beside it (the
+device's answer for the draft, and Show the picture) below the window; in a 650 px high window the field was cut by
+the window's edge. The name's label, field, answer line and Show the picture are one block, put in the visible part
+of the window whole whenever the name is typed or the field takes the keyboard by itself: before the letter goes in,
+after it, when the answer gets longer, at the next frame after anything above it changed its height, and when the
+visible window shrinks; the keyboard and the caret stay in the field, a page that already shows the block does not
+move, and once the tester scrolls away themselves the block is no longer brought back until the next letter (a first
+form pulled the page back with every update, which ten existing tests showed; what counts as the tester's own
+scroll was still wrong in that commit, and is repaired in `a27c544`, below). Show the picture is offered
+whenever the picture is not in the window nearly whole. Tested in a test browser's windows (1,280 x 900, 1,280 x
+650, 853 x 600 as the review's window at 150 % zoom, 1,024 x 700, both themes; a phone-sized touch page 412 and
+360 wide with the window made 380 px lower; the keyboard alone): no real phone and no real on-screen keyboard.
+
+**9, which archive (`e46417d`).** Three archives of fix14 had one file name and different contents (three commits
+that differ in tests only). `packaging/build_archive.py --candidate-dir DIR` writes the archive into
+`DIR/<full commit>/` with its `.sha256` and `CANDIDATE.json`, the record that binds the file name, the bytes, the
+SHA-256 and the full tested commit, read-only, and never replaces one; `--out` alone is what it was.
+`packaging/verify_candidate.py ARCHIVE --record CANDIDATE.json` (or `--sha256` with `--package-commit`) refuses,
+before anything is installed and without extracting anything, an archive whose size, digest or `package_commit` in
+its own VERSION is another's, however it is named. Tested with three archives of one name, a changed byte, a forged
+`.sha256`, a renamed file, a record of another commit, and the real builder on this checkout.
+
+**6, the clone in memory.** fix14's clean clone is still in memory-backed storage (`/dev/shm/sentinel-claude-fix14`,
+56,908,916 B) and counts as memory in use. It was not removed here, at the maintainer's word; the owner's sheet asks
+for it, and for every Claude Code session, to be gone before any measurement. fix15 added none: its clean clone,
+pytest's temporary folders and its bulky outputs were on the second drive, whose mount point has spaces; the private
+runners refuse to start without that drive and never fall back onto the root volume.
+
+**On identical data, against `f50fd76`** (`final-extra.sh` on the clean clone of `a27c544`, 21 December: 96
+commands, every one at exit 0, each script on both builds with Python 3.10.14 and with 3.12.3; the baseline is a
+`git archive` export of `f50fd76` on the second drive; the same run on `891dffe` and on `cf3a299` gave the same
+answers, as commits that change no rule must: all 24 comparison texts are the same). Raw and normalized comparisons are recorded apart, and what a normalized
+one takes out is exactly this: (1) `zone-<12 hex>`, a record's reference to another presence, made from a run ID that
+is new in every run, so that it differs between any two runs of ONE build; (2) for the before-and-after comparison of
+reasons only (fix14's script, unchanged), the stated rule at the end of an ENTERED reason. Every difference that is
+left is printed in the comparison's log, not dropped.
+- *Is the baseline the baseline?* Its outputs for fix14's seven fixture sets against fix14's kept outputs for
+  `f50fd76`: byte for byte in five (raw `cmp` 0); in the two whose records refer to another presence (the labelled
+  scenes, the random runs) raw `cmp` 1 and masked `cmp` 0, on both interpreters.
+- *The two interpreters, on the candidate:* byte for byte the same in seven of nine sets (raw `cmp` 0); the labelled
+  scenes and the random runs differ raw in 4 and in 436 per-run references and in nothing else (masked `cmp` 0). The
+  comparison texts of the two interpreters are the same once the file names in them are taken out.
+- *The second review's eleven single-visit cases, in both timings:* at least 1 with one undecided, in all eleven, on
+  both builds; no case or alert differs; two reasons read in rule 5's words.
+- *fix14's 27 labelled scenes:* the minimum above the truth in none on either build, equal to it in all 27 on both; no
+  minimum raised or lowered; 21 reasons read in rule 5's words (the same label as before). The six scenes that read at
+  least 2 still do.
+- *fix15's own 22 labelled shape scenes* (`a1_shape_cases.py`: the review's shallow zone at four frame intervals, a
+  wider box, two seconds, gaps, one side hidden at either edge, the top-cut box, four pixels of width in the trial's
+  small zone at four picture sizes, a crouch, controls, a true departure that begins narrowed): the minimum ABOVE the
+  truth in 11 on `f50fd76` and in none now; lowered in those 11, raised in none; no case or alert differs. One
+  labelled true exit is no longer stated (the departure that begins narrowed: counted, at least 1 on both; the price
+  named above).
+- *The 172 true short returns:* 114 counted as two visits and 58 undecided on both builds, scene by scene. *The 48
+  clear exits:* 47 seen leaving on both; the 48th, a jump of 0.3 of the picture in one frame, on neither. All 220
+  scenes are identical once the stated rule is taken out of the reasons.
+- *The 96 walks by frame interval:* not seen at 33 / 66 / 100 / 200 ms a frame: 0 / 0 / 2 / 5 on `f50fd76`, 0 / 0 / 0 /
+  0 now. *The 72 eased walks:* 0 / 0 / 0 / 2, now 0 / 0 / 0 / 0. Each of the nine reads "seen entering (measured outside
+  the zone's edge margin for 2.0 to 2.2 s before, without a break)" where it read "for only 0.0 to 0.2 s before". *The 56
+  jitter scenes:* at least 1 on both. No minimum is raised or lowered.
+- *The cadence probe* (120 labelled walks; a polygon alone and with a line, 33, 66, 100 and 200 ms and uneven
+  intervals, six walks each way): into the zone at 100 ms a frame 4 of 6 stated on `f50fd76`, 6 of 6 now; at 200 ms 2
+  of 6, now 5 of 6; out of it unchanged (6 of 6, and 5 of 6 at 200 ms); the line's confirmed crossings unchanged (5 of 6
+  each way at 200 ms); the same with and without a line; no case and no minimum differs.
+- *The 360 random runs* (343 with a case, 17 without; the script has no truth of its own): identical on both builds
+  once the stated rule is taken out, all 360; no minimum is higher or lower. Nothing here is counted as a gain.
+- *The seven labelled doorway replays:* 9 visits a detector could see, 6 cases and 6 alerts on both builds; no false,
+  duplicate or missed one; the statement about visits holds on all seven and overcounts on none; `re_entry`,
+  `four_presences_two_visits` and `two_people` read at least 2 on both. *The 26 stored rows*, in their order, with one
+  sequence of run IDs: identical apart from the reason text, none otherwise different (the 13 ENDED rows' reasons are
+  the same; the 13 ENTERED rows state rule 5 where they stated rule 4, and nothing else differs). *The labelled
+  overview replays* (`--require-success`) and *the seven-check verifier* (0 mismatching cases): exit 0 on both
+  interpreters.
+- *The 123 recorded checks that must stay at two visits* (114 returns, 6 scenes, 3 replays): all 123 still at two.
+- *The guard's supervision cases* (a scripted guard and scripted readings, both builds): with a plain file as the
+  operator's stream `f50fd76` selects the trial rule, writes the warning into the file and ends at the scripted
+  duration; the candidate selects the strict rule (`operator_stream_not_a_terminal`), writes nothing into the file and
+  stops at the page. With no dashboard open `f50fd76` lets the page pass and records it as delivered; the candidate
+  lets none pass (`supervision_not_live:dashboard_not_seen`) and stops.
+- *A defect of my own runner, and its repair.* In the run on `891dffe` the shape scenes and the cadence probe were
+  given one work folder for both builds and both interpreters; those two scripts keep a run folder per scene, so three
+  of their four runs read the earlier runs' records as well (the candidate's lines read twice their counts; it showed
+  as the two interpreters' outputs differing). Those four outputs are kept and count for nothing; both scripts were
+  run again with a folder of its own for every run (the two interpreters byte for byte the same on both builds; the
+  one run of the first pass that had a folder of its own byte for byte the new one), and the runner gives every run
+  its own folder since. The figures above are the final run's, on `a27c544`.
+
+**What the full suites found, each time before a chain could count** (none was repeated for a pass; each cause was
+shown first, repaired, and every final run made again on the new commit).
+- *A temporary folder and a checkout that are not where the tests assumed* (`891dffe`, `cf3a299`; tests only). The
+  final runs were made from a clean clone on the second drive with pytest's temporary folder there: not under `/tmp`,
+  and on a path with spaces. A first try on six modules failed one test, which put its temporary path unquoted into a
+  shell line (`891dffe`). The first full suite that way (Python 3.12 on `891dffe`: 72 failed, 5,560 passed, 10
+  skipped) failed 70 more for the same kind of reason and none for a defect of the code under test: 67 tests of the
+  operator check and of step 4 ended "refused", because that tool takes a private result only from under `/tmp` and
+  the tests wrote theirs under pytest's temporary folder (their fixtures now let the session's base temporary folder
+  stand for `/tmp` where it lies elsewhere; the tool is unchanged, and so is the test that pins its default); one
+  fixture named its synthetic files in a systemd field in which the tool rightly takes no path with a space; three
+  tests wrote the helpers' folder unquoted into a generated `pytest.ini`.
+- *Two expectations that fix15 changed on purpose and that I had left pinned* (`bb4ccba`; tests only; the same
+  suite's other two failures): the case page's sentence about presences recorded by an earlier build named rule 4;
+  and the closing's reason for an allowance taken back was fix14's "written neither to this terminal nor to the
+  dashboard's notice", where the guard now names the place that failed first. Neither file had been in a focused run
+  of mine.
+- *A defect of fix15's own editor change* (`a27c544`; the page's script). The Python 3.10 suite on `cf3a299` failed
+  one test (1 failed, 5,631 passed, 10 skipped): with the keyboard alone, after Add a whole-view zone in a 1,280 x
+  650 window, the name field was in the window and the answer line beside it below it. `735c18d` let go of the name's
+  block once "the tester scrolled", and told that by any scroll event at another position than the one it had put
+  the page at. Repeated with a passive trace of the page (read every frame, never moved), the page left the line
+  below the window in 22 of 40 rounds: in the frame after the field took the keyboard the browser moved the page 8 px
+  further by its own rule; the keeping ended there, and when the device's answer made the block three lines taller
+  nothing brought it back. The browser's adjustment when something above the window grows was taken for the tester's
+  in the same way. Now the page is left to come to rest after the field takes the keyboard or a letter (four frames
+  without moving) and the block is put in place once more; a scroll that leaves the field's place in the document
+  unchanged is the tester's, one that comes with that place changed is the browser's; a scroll that takes the field
+  out of the window is always the tester's; and Show the picture and a drawn zone end the keeping themselves. (A
+  first form of this repair pulled the page back after Show the picture on a phone-sized page, where the field keeps
+  the keyboard through the press and no focus event comes; the existing whole-view test showed it on both
+  interpreters before anything was committed.) Two new tests fail on `cf3a299`'s page and pass now; the traced
+  repetition passes 40 of 40 on both interpreters; the editor's browser files, the packaged journey, the zone view,
+  the chat box and the status page, 65 passed on each interpreter.
+
+**Costs** (private scripts on identical workloads, the two builds alternated, with nothing else running; the final
+run, on `a27c544`; live throughput on the device's loop is not measured and stays pending):
+- *One step of the zone rules* (4 people, 4 zones, 3,000 frames; medians, each build twice, alternated). Python 3.10:
+  1.589 and 1.617 ms on `f50fd76`, 0.956 and 0.965 ms now (0.63 to 0.65 ms less a frame, -40 %; the 99th percentile
+  1.78 and 1.79 ms, now 1.30 ms twice). Python 3.12: 1.107 and 1.106 ms, now 0.630 and 0.626 ms (-43 %; the 99th
+  percentile 1.26 and 1.28 ms, now 0.85 ms twice). The runs on `891dffe` and on `cf3a299`, whose rule code is the
+  same, gave 0.966 and 0.962, and 0.948 and 0.957 ms (3.10), and 0.628 and 0.632, and 0.627 and 0.632 ms (3.12). That
+  is below what one step cost before fix14's readings were added (1.40 and 1.37 ms, and 0.96 ms, on `6719bc0`, entry
+  24), with rule 5's readings in it. The earlier increase was in this one function; nothing is claimed for the frame
+  loop.
+- *What the rule holds* (the same workload, Python's own allocation trace; bytes held at the end and at the peak):
+  Python 3.10, 181,742 and 218,570 B on `f50fd76`, 149,320 and 179,598 B now; Python 3.12, 83,999 and 119,555 B, now
+  65,695 and 94,187 B (between the three runs each build's own figures moved by up to 7 %).
+  *The tradeoff:* what a rule keeps per track is keyed by the tuple of the key's five fields, and the validated key
+  is built only where one leaves the rule; a reader of the rule's own state sees tuples there. No decision changes:
+  every fixture's output was the same before and after that commit.
+- *The calibration record and the zone editor's request* (16 zones, 512 samples): the same within the run-to-run
+  spread (the record with its trail 67.6 against 66.7 µs on 3.10 and 57.1 against 57.9 µs on 3.12; the request 102.8
+  against 102.5 ms, and 68.7 ms on both). *The framing guidance* (512 samples, 50 repeats): 17.2 ms for 4 corners on
+  both and 73.6 against 75.5 ms for 32 (3.10); 11.8 ms on both and 50.2 against 50.0 ms (3.12).
+- *The launcher's helpers*, five repeats on each build: the watch helper's own anonymous memory 11,100,160 B and the
+  features helper's 5,308,416 B, on `f50fd76` and now. **An interpreter that has imported the guard's module and
+  taken one sample holds about 0.4 MB more: 18,038,784 B on `f50fd76`, 18,444,288 B now** (medians of five; 18,046,976
+  and 18,440,192 B in the run on `891dffe`): the guard's module is larger by the supervision checks. It is no
+  statement about the guard while it runs. MemFree's fall while the three ran: medians 32.5 MB on `f50fd76` and 33.0
+  MB now: no system-wide difference is demonstrated, in either direction. *What one run showed about the measurement
+  itself:* in the run on `cf3a299` the candidate's clone had a bytecode cache of the guard's module, left there by
+  test runs, and the baseline's export had none; the same interpreter then held 11,956,224 B against 18,042,880 B,
+  and MemFree fell by 24.7 MB against 33.7 MB. About 6 MB of such an interpreter's memory is the compiling of that
+  one module in the process: a property of how the interpreter is started, not of a build, and no build difference
+  is claimed from it. Whether the installed package's guard starts from a cache was not looked at (an observation
+  for the open question of what adds 33 to 38 MB between the launcher's last reading and the guard's first; nothing
+  was changed).
+
+**Verification.**
+*Shown first on the code before each repair* (private logs, each named in the batch's checklist; every scene
+scripted): the visit rules, 34 of 58 new tests failed on `f50fd76`, and eleven scripted one-stay scenes read at least
+2 there; the guard given a plain file as the operator's stream, and with no dashboard open (a page was let pass in
+both); the launcher with the real guard on pseudo-terminals, 6 of 6; the zone editor in a test browser, before the
+page was changed, 10 of 11 (the eleventh, the keyboard alone, passed on both, and is the test that later found the
+defect described above); the editor's two new tests on `cf3a299`'s page, 2 of 2; the tests that depended on where
+the temporary folder or the checkout lay, 71 in the logs of the first tries. The candidate record and the sampler
+are new tools: what stood before them is fix14's three archives of one name and the earlier sheet's five-column
+loop. Each passes on its repair.
+
+*The final runs, on `a27c544`* (one clean clone, one job at a time, each exit read from its own file; file mask 0002,
+SIGINT not ignored, Chromium 158.0.8127.88 in its namespace): all four at exit 0, on 21 December from 05:28 to 08:59.
+Python 3.10.14: the full suite, **5,634 passed, 10 skipped** in 1 h 28 min 31 s; the package check as CI runs it (a
+clean environment, an empty home, a namespace without the Jetson-only folders, BusyBox as `sleep`), **330 passed, 49
+skipped**. Python 3.12.3: the full suite, **5,634 passed, 10 skipped** in 1 h 25 min 51 s; the package check, **330
+passed, 49 skipped**. No failure, no error, no run stopped for the reserve. That is 127 tests more in the suite and 4
+more in the package check than entry 24's. The skips are the same on both interpreters and each states its reason: in
+the full suite, modules this test environment does not have (numpy five times, cv2 four times, torch once); in the
+package check, all 49, "build-llama.sh stops where the CUDA 12.6 compiler's path does not exist". No browser test was
+skipped. The root volume's free space stayed at least 58,435,584 B above the snapshot reserve (24.9 MB above the
+runner's stop line; 69.4 MB above the reserve at the start, which is 2.3 MB above the runner's own start rule: the
+volume is that full, and during the run I moved my own finished logs to the second drive so that the later jobs could
+start; nothing was deleted and no cache was cleared). The clone was at `a27c544` with no changed and no untracked file
+afterwards. These are scripted tests on this device's interpreters: no camera, no model, no launch. Hosted CI has not
+run: nothing is pushed.
+
+*Where they ran.* The clean clone, pytest's temporary folders and the package check's empty home were on the second
+drive, under a mount point with spaces, not in memory and not on the root volume; the runners refuse to start without
+that drive. The browser's own temporary folder stays at its default: put on that drive too, in the first try,
+Chromium refused its socket ("Socket path too long") and twelve browser tests were SKIPPED, by my setting. Every
+skip's reason was read after every run.
+
+*Runs that count for nothing, and why.* The chain on `891dffe` (21 December, 00:23 to 02:25): the package check on
+Python 3.12 at exit 0 (330 passed, 49 skipped), the 3.12 suite at exit 1 (72 failed, as above); I then ended the
+chain's shell so that the 3.10 suite would not start, and the 3.10 package check already running finished at exit 0
+(330 passed, 49 skipped). The chain on `cf3a299` (02:46 to 04:15): the 3.10 suite at exit 1 (1 failed, as above);
+I ended the chain and its whole process tree as the 3.12 suite began. Before those: a first form of `735c18d`
+failed ten existing editor tests (the page went back to the name's block with every update while the field had the
+keyboard) and was repaired in the page before it was committed; two exploratory browser runs of mine were cut off
+by a time limit I had set on them and left two browser profile folders in the temporary folder (mine; removed); the
+first pass of the shape scenes and the cadence probe shared a work folder (above); in the comparison on `cf3a299`
+the guard interpreter's memory read 6 MB low because of a bytecode cache (above). One text edit of mine was made
+with a one-line Python command at the very end of a baseline run that was expected to fail, against the batch's
+rule that only files are edited beside a running job; no result depends on it. The session stopped once between
+jobs when its usage allowance ran out, with no job running, and went on from its written state.
+
+*The package.* `sentinel-personal-beta-949da67-mod7dd510c-r10.tar.gz`, SHA-256
+`99e440ff067eb01b3c3e73c3c9fe2798be9f6b24d0be624027ee3357f9f1e585`, 1,082,838 bytes, 144 files (package commit
+`a27c544fe32602120b4dc0fc180c4b20ce191670`; 44 declared application files), built twice from the clean clone, byte
+for byte the same, and checked from the outside against Git as entry 24's was (every member HEAD's blob with mode
+0644 or 0755 and owner 0:0; `SHA256SUMS`; `VERSION` with the package commit and one line for each declared file; the
+name's mark computed from the packaged files; the packaged guide names this package: result ok). It lies in its
+commit's own folder with `CANDIDATE.json`, read-only, and `packaging/verify_candidate.py` accepts it against that
+record. Two superseded archives of this batch were built on the way and are kept: from `891dffe` and from `cf3a299`,
+which have ONE file name (`...modd32cd59-r10.tar.gz`: commits of tests leave the name as it is) and differ in
+`VERSION`'s `package_commit`; held against the other's record, `verify_candidate.py` refuses each by its size. Kept
+with the logs: not installed, not transferred, not published. The earlier batches' archives are unchanged.
+
+**Verdicts** (none is a release decision; hardware and release approval are pending).
+- *Independent review:* ready to be read; not yet read by anyone but the implementing session. What to read:
+  `f50fd76..a27c544`, the package, the new retest sheet and the private evidence (each before-and-after log is named
+  in its checklist). Worth a reviewer's doubt above all: rule 5's price (three true departures it no longer states),
+  the walk recovered from a first step too far to be followed (and the number that moves onto a person never tracked
+  nearby), and whether "a visible tab said so within 6 s" is enough to call supervision shown.
+- *Strict hardware retest (check 21):* the candidate is ready to be installed for it by the owner, once that review
+  allows, after `verify_candidate.py` has accepted the archive. The strict rule, its limits and its defaults are what
+  the installed build's are. Nothing of this build has run on a device: device validation is pending.
+- *Optional supervised swap experiment:* not approved, not asked for by this work, and not recommended before the
+  strict intervals exist with swap in use: on 20 December nothing was in swap, and with nothing in swap neither the
+  matched intervals nor the trial rule can show a swap-in. If it is separately decided after them, the candidate
+  takes the trial rule only on the terminal that is typed on, lets a page pass only while that terminal is connected
+  and a visible dashboard tab has just acknowledged the guard's notice, withdraws an allowance that is not
+  acknowledged within 6 s, and stays core-only, per launch, one page; every one of its values is proposed, and whose
+  page moved stays unknown.
+- *Public release:* not ready and not proposed. On hold until the review, live evidence and the maintainer's approval.
+
+**What this does not show.** No camera, model, device run or launch: nothing of this build has run on a device. The
+real tracker's boxes are not these scripted ones: how often a real box shows a part of a person, how a real exit
+looks while only a part is detected, and what the quarter allowance does to real exits across each edge of a zone
+are not known; rule 5 does not state three true departures it could not tell from an occlusion, and a second box
+that overlaps the first by less than 0.4 still reads as a person. The recovered first step rests on one following
+detection; at five frames a second a walk of half a second is still not followed. That a tab is visible does not
+show that a person looks at it; `poll` on a terminal shows a hang-up, not an absent operator; the 6 s, the 3 s and
+the 1 s of the supervision checks are proposed values, tried against scripted clocks and pseudo-terminals, never
+against a real SSH session or a real browser under load. The sampler was tried against synthetic `/proc` files;
+with nothing in swap an interval measures no swap-in. The editor was tried in a test browser's windows: no real
+phone, no real on-screen keyboard, no touch but an emulated press; telling the browser's own scrolls from the
+tester's was tried in that one browser (Chromium 158), and another browser's own scrolls were not looked at. Costs are of one function and of helpers at
+rest: the frame loop's throughput and the whole device's memory are not measured. Hosted CI has not run (nothing is
+pushed).
+
 **Decisions left open (maintainer's), from all entries.**
 
 - *Core's memory figure* (entry 3). No run of core monitoring alone has been measured. The launcher uses the guard's
@@ -4127,6 +4503,39 @@ load, are for the supervised run to show. The two stop samples of the installed 
   same, are in it; whether the page should bring that line into view itself is open (found on the way, not changed).
   (9) One step of the zone rules costs 15 to 18 % more than on `6719bc0` (0.2 ms a frame for four people and four
   zones): accepted here as the price of the new readings, not measured on the device's loop.
+- *Entry 25's (fix15):* every value below is proposed, none signed off. (1) **Rule 5, a part of a person**: a
+  detection outside a zone is evidence only when no place the person could stand, for a box that may show a part of
+  them, is in the zone: a box within the place of the track's latest detection in the zone (but for the edge margin)
+  shows nothing elsewhere; a box shorter for its width, or narrower for its height, than the track's reference box is
+  asked along the stretch a whole box would reach, with a quarter of the whole more. Its price is three true
+  departures it does not state (one that begins with only a part detected, a walk straight away from a camera at head
+  height, a walk up the picture of a box the frame cuts at the top): whether that price is right for a doorway, and
+  the quarter, are for the device (check 21 d and m). (2) **A second box that overlaps the first by less than 0.4**
+  still reads as a second person: the bound is not lowered, because two people side by side at 0.31 must stay two.
+  (3) **Overlap bounds are compared in whole millionths**: at exactly the bound an overlap has reached it. (4) **A
+  first step too far to be followed** is the first of a walk when the very next detection goes on with at least half
+  of the same motion and no other track's box lies over the place left or the place reached within the gap
+  tolerance; a number that moves onto a person never tracked nearby who walks on the same way then reads as one
+  person walking. Whether "half" and "the very next detection" are right is for the device's frame rate; at five
+  frames a second a walk of half a second is still not followed. (5) **A record counts as seen only if it states
+  rule 5**: a record of rule 4 (fix14's candidate, never installed) or of one margin (the build installed on 17
+  December) is shown as recorded. (6) **Supervision that is shown**: the trial rule is taken only when standard
+  input, output and error are the terminal that is typed on; a page is let pass only while that terminal is
+  connected and a visible dashboard tab has acknowledged the guard's notice within 6 s; both are checked every
+  second, and a check older than 3 s is no knowledge; a warning is provisional until a visible tab acknowledges it
+  within 6 s. Whether a visible tab is enough to call a person supervising, each of those seconds, and whether the
+  trial rule should exist at all (entry 23's question) are the maintainer's. (7) **The dashboard's acknowledgement**
+  comes from the page's own script with the page's origin and token, not with the operator's control key, and writes
+  one small file beside the guard's notice: whether it should need that key. (8) **The name's block** is brought
+  into the window whenever the name is typed and no longer once the tester has scrolled away; a scroll counts as the
+  tester's when it takes the field out of the window, or leaves the field's place in the document unchanged outside
+  the four frames of rest after the field took the keyboard or a letter (the browser's own scrolls are told apart
+  that way; four frames is a proposed value, and a scroll bar dragged in those frames is not seen); **Show the
+  picture** is offered whenever the picture is not in the window nearly whole (a proposed measure). (9) **A candidate's folder is
+  named by its full commit** and never rewritten; `--out` alone is what it was: whether the release procedure should
+  require `packaging/verify_candidate.py`. (10) The sampler `benchmarks/runner/swap_intervals.sh` is not packaged
+  (a copy lies beside the owner's sheet): whether it belongs in the package. (11) An interpreter with the guard's
+  module imported holds 393,216 B more than on `f50fd76` (at rest, one sample): accepted here, not measured in a run.
 - *Entry 19's:* listed at the end of entry 19 (whether `--check` should say that a framing check is pending; whether
   Home is offered, or only with a confirmation; a label of its own for a face job dropped because everyone in view is
   followed; whether a followed name should have any upper bound in time; the positioning page's vendor wording;
@@ -4266,21 +4675,38 @@ load, are for the supervised run to show. The two stop samples of the installed 
     beside the name field after Add a whole-view zone, and Show the picture; and, on the desktop, where the name field
     and the line beside it are once a letter is typed after a zone drawn with the mouse (an open point, no
     expectation). The two stop samples of the installed build (MemFree 3,834,945,536 and 3,785,379,840 B) are
-    historical observations, not part of this check.
+    historical observations, not part of this check. *(Entry 25, fix15:)* check 21 is
+    made on fix15's candidate (`sentinel-personal-beta-949da67-mod7dd510c-r10.tar.gz`, package commit `a27c544`) with
+    fix15's sheet, which replaces fix14's; fix14's candidate is superseded and is not to be installed. The sheet adds:
+    (h) before anything is installed, `packaging/verify_candidate.py` on the archive against its record (the digest
+    and the full `package_commit`; a file name proves nothing); (i) a preflight before any measurement, the owner's
+    to do: every Claude Code session on the device closed, no verification clone left in memory-backed storage,
+    Shmem, SwapTotal, SwapFree and the swap counters written down; (j) the sampler's file with SwapFree in every
+    line: an interval that starts with nothing in swap measures no swap-in and is scored UNMEASURED; (k) for each
+    active interval the closing's `status=` and `memory_stop=`, scored by its cause (`swap_counter_change` apart from
+    `sampling_gap` and from a condition read during the operator's own shutdown); (l) the trial rule stays unapproved:
+    only after the strict intervals and a separate decision, with swap already in use at START, no stream
+    redirected, the dashboard's tab in front and the operator at the terminal; if a condition fails it is not run
+    and the reason is written down; (m) the zone's corners written down exactly; the legs hidden for two seconds
+    with the box's width stable, and with it changing; one side hidden for two seconds at a side edge: at least 1
+    visit each, never 2; (n) the name field after a drawn zone and a typed letter in the browser's usual window, in a
+    short one (about 650 px) and on the phone after a tap into the field: the field, the line beside it and Show the
+    picture in the window together.
 
-**Next concrete task.** An independent read-only review of fix14 (`c9d8058..f50fd76`, its package and its retest
-sheet), then, by the owner and only after that review, the installation of its candidate and the supervised retest of
-check 21 with the corrected sheet: READY, the matched idle and active intervals under the strict rule, the trial rule
-only if it is separately decided, the doorway with the ordinary zone first and the line last. Installed on the device
-today is entry 22's package (`mod56f7042`, installed and tested by the maintainer on 17 December 2026); fix13's
-candidate was never installed and fix14's is not: hardware and release approval are pending until that review and live
-evidence.
+**Next concrete task.** An independent read-only review of fix15 (`f50fd76..a27c544`, its package and its retest
+sheet), then, by the owner and only after that review, the installation of its candidate (once
+`packaging/verify_candidate.py` has accepted the archive against its record) and the supervised retest of check 21
+with fix15's sheet: the preflight, READY, the matched idle and active intervals under the strict rule, the trial rule
+only if it is separately decided and every one of its conditions holds, the doorway with the ordinary zone first and
+the line last. Installed on the device today is entry 22's package (`mod56f7042`, installed and tested by the
+maintainer on 17 December 2026); fix13's and fix14's candidates were never installed and fix15's is not: hardware and
+release approval are pending until that review and live evidence.
 Then, offline, and the maintainer's first: which of the review's
 implementation steps 2 and 3 the
 release condition requires (they set the denominator of 24 in-scope fixes; asked after entry 10, still undecided), and
 the owner questions of entries 8 to 13 and of the register (`register/owner-questions.txt`, private). Then the in-scope
 fixes not yet verified, one commit each with a test that fails first, and both full suites on the last commit (the last
-full suites are entry 24's, on `f50fd76`): E2 and
+full suites are entry 25's, on `a27c544`): E2 and
 E16 (entry 11 lists what E16 does not build: a restore command, replaying later operations, pruning; with O3/E2's staged
 versions and lifecycle lock); open O3, R8 and E9; S9 stays partial after entry 18 (the durable queue and its replay
 are built and shown offline; what is not proven is its storage budget under R5, a real power cut, a really full
