@@ -441,6 +441,9 @@ CHAT_REASON = Either((template(
     fixed("ask about the picture the camera is showing now (validation run: chat is not admitted; its answers and "
           "their effect on monitoring are being checked)"),
     fixed("monitoring comes first"), fixed("chat is turned off in Features"),  # the last D99
+    # beta.2 fix16: the scene worker's thread has ended (scene.chat.WORKER_STOPPED)
+    fixed("the scene worker has stopped, so chat cannot answer in this run; monitoring continues, and restarting "
+          "Sentinel starts the worker again"),
     # beta.2 fix16: a build that carries a chat qualification record, and a run it does not cover (with face
     # recognition, among others): the record's id and the first difference, in fixed words
     r"not admitted: chat qualification (chatqual-[a-z0-9][a-z0-9-]{2,60}) does not cover this run \(([A-Za-z .,'-]{1,90})\), "
@@ -491,7 +494,8 @@ FEATURES = ("face", "scene", "chat", "live_view", "snapshots")  # features.FEATU
 FEATURE_STATES = ("on", "off")
 FEATURE_ACTUAL = ("running", "starting", "stopping", "off", "busy", "unavailable", "error")
 FEATURE_WHY = ("running", "pending", "finishing", "turned_off", "not_started", "failed_at_start", "not_admitted",
-               "paused_by_gate", "worker_stopped", "server_not_ready", "writer_problem")
+               "paused_by_gate", "worker_stopped", "server_not_ready", "writer_problem",
+               "scene_worker_stopped")  # beta.2 fix16: the scene worker's thread ended (scene analysis and chat)
 FEATURE_VALIDATION = ("pending_validation", "validation_run", "not_admitted",
                       "qualified")  # beta.2 fix16: chat admitted by a qualification record (never with face)
 FEATURE_RESULTS = ("accepted", "replaced", "applied", "unchanged", "refused")  # features.OUTCOMES

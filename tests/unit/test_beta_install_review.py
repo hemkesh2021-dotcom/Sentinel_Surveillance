@@ -655,10 +655,13 @@ CAPABILITY = ("src/sentinel/scene/chat.py", "src/sentinel/scene/chat_capability.
 # pressure gate's count of samples it could not read
 CHAT_DECISION = ("src/sentinel/scene/chat_admission.py", "src/sentinel/scene/chat_gate.py",
                  "src/sentinel/scene/chat_qualifications.py")
+# Beta.2 fix16: the scene worker says when its thread has ended without being stopped (monitoring first under
+# sustained questions: scene analysis and chat then say so)
+PRIORITY = ("src/sentinel/scene/analyzer.py",)
 CHANGED_APPLICATION_FILES = tuple(sorted([
     GUARD, *ROUTE, VERSION_FILE, PAGE_SCRIPT, *NOTIFY, *ZONE_TIMING, *ZONE_DIAGNOSTIC, *ZONE_ENTRIES, *DETECTOR_HEALTH,
     *RECORDING_HEALTH, *OVERLAP, *RAW_CAPTURES, *ROW_ORDER, *REVOCATION, *UPGRADE_BACKUP, *ZONE_VIEW, *DURABLE_QUEUE,
-    *POSITION_AND_TRACK, *DOORWAY, *EDGE_MARGIN, *SWAP_TRIAL, *CAPABILITY, *CHAT_DECISION,
+    *POSITION_AND_TRACK, *DOORWAY, *EDGE_MARGIN, *SWAP_TRIAL, *CAPABILITY, *CHAT_DECISION, *PRIORITY,
     "src/sentinel/config.py"]))
 NEW_PACKAGE_FILES: tuple = ("lib/launch_gate.py",  # since revision 9: the read-only reading of the guard's start conditions
                             "manifest/profiles.json", "prepare-headless.sh",  # beta.2 O2: lighter profiles; headless step

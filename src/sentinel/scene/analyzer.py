@@ -220,6 +220,19 @@ class ThreadedSceneAnalyzer:
             self._thread = threading.Thread(target=self._work, name="sentinel-scene", daemon=True)
             self._thread.start()
 
+    def alive(self) -> bool:
+        """Whether the worker's thread is running now (started, not stopped, not ended)."""
+        with self._lock:
+            return self._thread is not None and self._thread.is_alive() and not self._stopping
+
+    def lost(self) -> bool:
+        """Beta.2 fix16: the worker was started and its thread has ended although nobody stopped it (an error that
+        its loop cannot catch). Nothing restarts it: scene jobs are then refused (the lane records each as a failed
+        submission) and no question can be answered, and the runtime and chat say so. Never true before ``start``
+        or once ``stop`` was called."""
+        with self._lock:
+            return self._thread is not None and not self._stopping and not self._thread.is_alive()
+
     def submit(self, job: AnalysisJob) -> None:
         image = self._images.get(job.frame.key)
         with self._lock:

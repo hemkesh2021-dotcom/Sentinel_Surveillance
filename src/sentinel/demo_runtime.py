@@ -958,11 +958,15 @@ class DemoRuntime:
             lane = self._core.lane
             if self._core.scene_on:
                 problem = self._scene_status().get("problem")
+                if problem == "worker_stopped":  # beta.2 fix16
+                    return state("error", "scene_worker_stopped", problem)
                 return state("error", "server_not_ready", problem) if problem else state("running", "running")
             return state("stopping", "finishing") if lane is not None and lane.in_flight else state("off", "turned_off")
         if name == "chat":
             if self._chat.operator_off:  # type: ignore[union-attr]
                 return state("off", "turned_off")
+            if self._chat.worker_lost:  # type: ignore[union-attr]  # beta.2 fix16: not "not admitted", and not "busy"
+                return state("error", "scene_worker_stopped", self._chat.availability()["reason"])  # type: ignore[union-attr]
             available = self._chat.availability()  # type: ignore[union-attr]
             if available["state"] == "paused":
                 return state("busy", "paused_by_gate", available["reason"])
@@ -1562,6 +1566,10 @@ class DemoRuntime:
                 **({"tracking": self._tracking_status()} if self._tracking is not None else {}),
                 **({"health": health} if health is not None else {})}
 
+    def _scene_worker_lost(self) -> bool:
+        lost = getattr(self._scene.analyzer, "lost", None) if self._scene is not None else None
+        return bool(lost()) if callable(lost) else False
+
     def _scene_status(self) -> dict[str, Any]:
         if self._scene is None:
             state = Capability.DISABLED if self._scene_problem is None else Capability.UNAVAILABLE
@@ -1574,6 +1582,10 @@ class DemoRuntime:
                       "vision_on_gpu": status.vision_on_gpu}
             if status.state.value != "ready":
                 problem = f"server_{status.state.value}"
+        if problem is None and self._scene_worker_lost():
+            # beta.2 fix16: the worker's thread has ended and nothing restarts it; every scene job is refused from
+            # then on. Before, scene analysis went on saying that it was available.
+            problem = "worker_stopped"
         lane = self._core.lane
         paused = lane is not None and not self._core.scene_on  # D99: turned off in Features; the model stays loaded
         return {

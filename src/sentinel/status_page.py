@@ -1956,6 +1956,7 @@ def _feature_why(name: str, item: Mapping[str, Any]) -> str:
         return FEATURE_RESTART.get(name, "This run did not start it.")
     text = {"failed_at_start": "Unavailable since startup", "not_admitted": "Unavailable",
             "paused_by_gate": "Paused by the runtime", "worker_stopped": "Error: the face worker stopped",
+            "scene_worker_stopped": "Error: the scene worker stopped",  # beta.2 fix16: scene analysis and chat
             "server_not_ready": "Error: the scene server is not ready", "writer_problem": "Error"}.get(str(why),
                                                                                                    str(why))
     return f"{text}: {problem}." if problem else f"{text}."

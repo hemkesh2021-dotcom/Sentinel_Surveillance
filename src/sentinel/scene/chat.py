@@ -175,6 +175,10 @@ OPERATOR_OFF = "chat is turned off in Features"  # D99
 VALIDATION_NOTE = ("validation run: chat is not admitted; its answers and their effect on monitoring are being "
                    "checked")
 CANCELLED = "cancelled"
+# Beta.2 fix16: the scene worker's thread has ended and nothing restarts it. Before, every question was then refused
+# as "the scene model is busy ... ask again shortly", for the rest of the run.
+WORKER_STOPPED = ("the scene worker has stopped, so chat cannot answer in this run; monitoring continues, and "
+                  "restarting Sentinel starts the worker again")
 
 
 class ChatRequestError(ValueError):
@@ -555,6 +559,8 @@ class ChatService:
         if self._scene is None or self._run is None:
             return {"state": "unavailable",
                     "reason": "the scene model is not running (start sentinel run with --scene)"}
+        if self.worker_lost:
+            return {"state": "unavailable", "reason": WORKER_STOPPED}
         if self._gate is not None:
             open_, why = self._gate.allows_new()
             if not open_:
@@ -600,6 +606,12 @@ class ChatService:
     @property
     def operator_off(self) -> bool:
         return self._operator_off
+
+    @property
+    def worker_lost(self) -> bool:
+        """Beta.2 fix16: the scene worker's thread ended without being stopped (ThreadedSceneAnalyzer.lost)."""
+        lost = getattr(self._scene, "lost", None)
+        return bool(lost()) if callable(lost) else False
 
     @property
     def usable(self) -> bool:
@@ -923,8 +935,14 @@ class ChatService:
         """Give up a question that could not start by CHAT_START_S (if it is still waiting, it is withdrawn from the
         worker) or finish by CHAT_DEADLINE_S; a late answer is then dropped."""
         gave_up = None
+        lost = self.worker_lost  # beta.2 fix16: read before the question's lock is taken
         with job.lock:
-            if job.state == "waiting" and now - job.accepted_ns > CHAT_START_S * NS_PER_SECOND:
+            if lost and job.state in ("waiting", "answering"):
+                # nothing will start or finish it: it ends now, with the reason, never left pending or called busy
+                job.state, job.reason, job.finished_ns = "error", WORKER_STOPPED, now
+                job.sent = None
+                gave_up = "worker_stopped"
+            elif job.state == "waiting" and now - job.accepted_ns > CHAT_START_S * NS_PER_SECOND:
                 if self._scene.cancel_side():
                     job.state, job.reason = "busy", "the scene model stayed busy; monitoring comes first"
                     job.finished_ns = now

@@ -1466,6 +1466,34 @@ PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (
     ". Also beta.2 fix16: what NOT READY says of the memory for a launch with visual chat, the typed word RELEASE "
     "and what it does and does not do, the verification that reads past the page cache, and a llama-server path "
     "that is the reader's own setting")
+# Beta.2 fix16: monitoring first while chat is asked without pause, and what chat says when it cannot answer
+_PRIORITY = (
+    "monitoring first under sustained questions (beta.2 fix16; found by exercising chat with synthetic inputs and "
+    "deterministic clocks, no threshold changed): a memory reading that is no number of bytes (not a whole number, "
+    "negative, not finite, a truth value) closes chat as an unreadable one does, where before a value that is not "
+    "a number raised on the runtime's loop and one that compares as low counted as calm; and a scene worker whose "
+    "thread has ended is said as that by scene analysis, by chat and by Features, where before scene analysis went "
+    "on saying that it was available and every question was refused as busy, to be asked again shortly")
+_PRIORITY_RUN_WITH = (
+    "synthetic tests on the reference device only: a scripted model stand-in, a recording scene worker, frames on a "
+    "fake clock and memory readings set by the test (twenty-four rounds of questions with an incident's scene job "
+    "in every third; a slow model, a dead one, a late reply, an answer that claims actions and a fire; pressure "
+    "above the existing threshold and its passing; nine kinds of invalid reading; a worker that ends). No pressure "
+    "was created on any device, and no run with a camera or a model has used it")
+CHANGED_SINCE_ACCEPTED["src/sentinel/scene/analyzer.py"] = (
+    _PRIORITY + ". In this file: the scene worker says whether its thread is running, and whether it ended without "
+    "being stopped", _PRIORITY_RUN_WITH)
+for _path, _part in (
+        ("src/sentinel/scene/chat_gate.py", "the gate takes only a whole, non-negative number of bytes as a reading"),
+        ("src/sentinel/scene/chat.py", "with the worker gone chat is unavailable with that reason, and a question "
+         "that was accepted before ends with it at the next look, never left pending"),
+        ("src/sentinel/demo_runtime.py", "scene analysis is unavailable with the problem worker_stopped, which the "
+         "status then lists among what is degraded, and Features shows scene analysis and chat as an error of the "
+         "scene worker"),
+        ("src/sentinel/status_page.py", "the words for that error")):
+    _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_path]
+    CHANGED_SINCE_ACCEPTED[_path] = (_old_reason + ". Also " + _PRIORITY + ". In this file: " + _part,
+                                    _old_tests + ". Beta.2 fix16: " + _PRIORITY_RUN_WITH)
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]
