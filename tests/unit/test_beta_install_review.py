@@ -661,20 +661,22 @@ CHANGED_APPLICATION_FILES = tuple(sorted([
     *POSITION_AND_TRACK, *DOORWAY, *EDGE_MARGIN, *SWAP_TRIAL, *CAPABILITY, *CHAT_DECISION,
     "src/sentinel/config.py"]))
 NEW_PACKAGE_FILES: tuple = ("lib/launch_gate.py",  # since revision 9: the read-only reading of the guard's start conditions
-                            "manifest/profiles.json", "prepare-headless.sh")  # beta.2 O2: lighter profiles; headless step
+                            "manifest/profiles.json", "prepare-headless.sh",  # beta.2 O2: lighter profiles; headless step
+                            "lib/startup_aid.py")  # beta.2 fix16: the page cache of the verified model files; desktops
 REMOVED_PACKAGE_FILES: tuple = ("lib/hostprep.py",)  # beta.2 O2: the list of programs closed by name
 # Revision 10's launcher changes (enrollment-free core monitoring), with the two documents: what differs from revision 9
 CHANGED_PACKAGE_FILES: tuple = (
     "QUICKSTART.md", "README.md", "check.sh", "configure.sh", "fetch-assets.sh", "identity.sh", "install.sh",
     "lib/admission_check.py", "lib/artifacts.py", "lib/beta.py", "lib/common.sh", "lib/features.py", "lib/hostprep.py",
-    "lib/launch_gate.py", "manifest/profiles.json", "prepare-headless.sh", "record-artifacts.sh", "start.sh",
-    "templates/live.yaml", "uninstall.sh")  # identity.sh, uninstall.sh: P3/E14; hostprep, profiles, prepare-headless: O2
+    "lib/launch_gate.py", "lib/startup_aid.py", "manifest/profiles.json", "prepare-headless.sh", "record-artifacts.sh",
+    "start.sh", "templates/live.yaml", "uninstall.sh")  # identity.sh, uninstall.sh: P3/E14; hostprep, profiles,
+# prepare-headless: O2; startup_aid: beta.2 fix16
 SINCE_REAL_EVIDENCE: tuple = (  # the package's own files that revision 5, which ran for real, did not have in this form
     "QUICKSTART.md", "README.md", "THIRD_PARTY_NOTICES.md", "build-engine.sh", "build-llama.sh", "check.sh",
     "configure.sh", "fetch-assets.sh", "guarded-build.sh", "identity.sh", "install.sh", "lib/admission_check.py",
     "lib/artifacts.py", "lib/beta.py", "lib/common.sh", "lib/features.py", "lib/guarded_build.py", "lib/guarded_run.py",
-    "lib/launch_gate.py", "manifest/profiles.json", "preflight.sh", "prepare-headless.sh", "record-artifacts.sh",
-    "setup-env.sh", "start.sh", "templates/live.yaml", "uninstall.sh")
+    "lib/launch_gate.py", "lib/startup_aid.py", "manifest/profiles.json", "preflight.sh", "prepare-headless.sh",
+    "record-artifacts.sh", "setup-env.sh", "start.sh", "templates/live.yaml", "uninstall.sh")
 # Revision 5's form of these two read and judged a real record once; revision 10 changed both
 REAL_RECORD = ("src/sentinel/demo_runtime.py", "src/sentinel/device_artifacts.py")
 

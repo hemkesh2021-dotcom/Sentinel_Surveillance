@@ -71,6 +71,18 @@
 # launcher says so). Which rule a launch runs under is said before START, kept in launch.txt, and said again at the
 # end with any warning the guard recorded and, after a guard stop, with the reading that stopped it. Nothing is
 # restarted, and no rule is ever chosen for the operator.
+#
+# A launch with visual chat that is short of memory (beta.2 fix16). On 21 December 2026 the reference device was NOT
+# READY right after its page cache had been released: this launcher's own verification had read the two model files
+# back into the cache (MemFree does not count cached pages as free), and a virtual desktop that no display manager
+# owns was running. Three things follow, and no limit is changed by any of them. The verification reads a large file
+# past the page cache (lib/beta.py), so it no longer fills it. NOT READY says what holds the memory: the figure that
+# limits most, the cache, the measured share of it that the two verified model files hold, every desktop process
+# with its owner and resident memory, and the logins (lib/startup_aid.py; read only: the launcher ends none of them,
+# and whether a desktop stays is its owner's decision). And where it can help, the operator may type RELEASE: the
+# kernel is then told that the cached pages of exactly those two files are not needed, what was given back and what
+# is left are measured and said, and memory is read again. Nothing else is touched, nothing is tried in its place
+# when it fails, no system-wide cache is released, and READY still needs the camera's address and START.
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 . "$HERE/lib/common.sh"
@@ -95,6 +107,12 @@ FLOOR=$((5647138816 + HELD_PICTURES_BYTES))
 IN_USE_LIMIT=$((1327566848 - HELD_PICTURES_BYTES))
 WAIT_MAX_S=300  # a wait for memory is bounded: after this long the launcher stops, with nothing started
 WAIT_STEP_S=5   # while waiting, a fresh reading this often
+# Beta.2 fix16: the startup aid. It measures the two verified model files' share of the page cache and reads which
+# desktop processes run and who is logged in; only on the operator's typed RELEASE does it advise the kernel that
+# those two files' cached pages are not needed. Below RELEASE_WORTH_BYTES their share is said and no release offered.
+PROCFS=/proc
+AID=(python3 -I -B "$PKG/lib/startup_aid.py")
+RELEASE_WORTH_BYTES=16777216
 
 CAMERA_STARTED=0; OBS=""; TMPCHECK=""
 stop_now() { printf '\a'; echo "STOP: $*"; [ "$CAMERA_STARTED" = 1 ] || echo "The camera was not opened."; exit 1; }
@@ -231,14 +249,48 @@ zones_note() {  # $1: the line's opening. Said when no zone can alert, with what
   fi
 }
 
-python3 -I -B "$PKG/lib/beta.py" verify-assets --package "$PKG" --features "$FEATURES" \
-  || stop_now "an asset is missing or is not the pinned file (above). bash $PKG/configure.sh shows every path"
+# Beta.2 fix16: when the llama-server path is the operator's own setting (LLAMA_SERVER in the settings file), a
+# missing file or another build there is said as that, with what the installation's own place holds: built there and
+# reporting the pinned commit, another commit, or nothing. Read only: no path is switched or written, and the advice
+# to build is given only where no build of the pinned commit is at either place. Sets LLAMA_NOTE and LLAMA_ADVICE.
+built_commit() { "$1" --version 2>&1 | sed -n 's/^version: .*commit \([0-9a-f]\{7,40\}\)).*/\1/p' | head -n 1; }
+llama_path_note() {
+  local own own_built
+  LLAMA_NOTE=""; LLAMA_ADVICE=" Run: bash $PKG/build-llama.sh"
+  grep -q '^LLAMA_SERVER=' "$SITE" 2>/dev/null || return 0  # the installation's own place: the advice stands as it is
+  own="$ASSETS/$(python3 -I -B "$PKG/lib/beta.py" asset --package "$PKG" llama_server path 2>/dev/null)"
+  LLAMA_NOTE=" That path is your own setting (LLAMA_SERVER in $SITE)."
+  if [ "$own" -ef "$LLAMA_SERVER" ]; then return 0; fi
+  if [ -f "$own" ] && [ -x "$own" ]; then
+    own_built="$(built_commit "$own")"
+    if [ -n "$own_built" ] && [ "${WANT#"$own_built"}" != "$WANT" ]; then
+      LLAMA_NOTE+=" The installation's own build, $own, reports the pinned commit: to use it, remove the LLAMA_SERVER line from $SITE. No path is switched for you."
+      LLAMA_ADVICE=" bash $PKG/configure.sh shows every path"
+    else
+      LLAMA_NOTE+=" The installation's own build, $own, reports commit '${own_built:-none}', which is not the pinned one either."
+    fi
+  else
+    LLAMA_NOTE+=" The installation has no build of its own at $own."
+  fi
+}
+WANT=""; LLAMA_NOTE=""; LLAMA_ADVICE=""
+if ! python3 -I -B "$PKG/lib/beta.py" verify-assets --package "$PKG" --features "$FEATURES"; then
+  if [ "$HAS_CHAT" = 1 ] && [ ! -f "$LLAMA_SERVER" ]; then
+    WANT="$(python3 -I -B "$PKG/lib/beta.py" asset --package "$PKG" llama_server commit 2>/dev/null)" || WANT=""
+    llama_path_note
+    [ -z "$LLAMA_NOTE" ] || echo "llama-server: nothing is at $LLAMA_SERVER.$LLAMA_NOTE"
+  fi
+  stop_now "an asset is missing or is not the pinned file (above). bash $PKG/configure.sh shows every path"
+fi
 if [ "$HAS_CHAT" = 1 ]; then
   # the llama.cpp build: its own version line names its commit ("version: ... (build N, commit 19cce6919)"); no model is loaded
   WANT="$(python3 -I -B "$PKG/lib/beta.py" asset --package "$PKG" llama_server commit)" || stop_now "the asset manifest names no llama.cpp commit"
-  BUILT="$("$LLAMA_SERVER" --version 2>&1 | sed -n 's/^version: .*commit \([0-9a-f]\{7,40\}\)).*/\1/p' | head -n 1)"
-  [ -n "$BUILT" ] && [ "${WANT#"$BUILT"}" != "$WANT" ] \
-    || stop_now "$LLAMA_SERVER is not the llama.cpp build this package needs (it reports commit '${BUILT:-none}', the pinned one is ${WANT:0:12}). Run: bash $PKG/build-llama.sh"
+  BUILT="$(built_commit "$LLAMA_SERVER")"
+  if [ -z "$BUILT" ] || [ "${WANT#"$BUILT"}" = "$WANT" ]; then
+    llama_path_note
+    [ -x "$LLAMA_SERVER" ] || LLAMA_NOTE=" It is not a program this account can run (no execute permission).$LLAMA_NOTE"
+    stop_now "$LLAMA_SERVER is not the llama.cpp build this package needs (it reports commit '${BUILT:-none}', the pinned one is ${WANT:0:12}).$LLAMA_NOTE$LLAMA_ADVICE"
+  fi
 fi
 if [ "$HAS_FACE" = 1 ]; then
   [ -f "$IDENT/gallery.sealed" ] || stop_now "there is no enrollment at $IDENT. Enroll yourself first, with your recorded consent: QUICKSTART.md, 'Your own enrollment' (nobody else's gallery comes with this package). Core monitoring needs none: remove the face adapter's line from $CONFIG"
@@ -558,6 +610,98 @@ desktop_gate() {
     *) HEADLESS_SHORT="visual chat needs a headless session, and the desktop (display-manager) is $DESKTOP" ;;
   esac
 }
+# Beta.2 fix16: what holds the memory that a launch with visual chat is short of, said under NOT READY. Read only: the
+# aid measures the share of the page cache that the two model files verified above hold, and reads the device's
+# desktop processes and logins. Sets MODEL_CACHE_BYTES (0 when not measured) and RELEASE_OFFER: 1 only when a typed
+# RELEASE can help (MemFree is what is short, and the two files hold at least RELEASE_WORTH_BYTES of the cache).
+MODEL_CACHE_BYTES=0; RELEASE_OFFER=0; MODEL_RELEASE=""
+model_cache_measured() {  # sets MODEL_CACHE_BYTES and MODEL_CACHE_DETAIL; 0 when the two files' share was measured
+  local out code n
+  MODEL_CACHE_BYTES=0; MODEL_CACHE_DETAIL=""
+  out="$("${AID[@]}" cache-measure "$SCENE_MODEL" "$SCENE_MMPROJ" 2>/dev/null)"; code=$?
+  n="$(sed -n 's/^model_cache_bytes=//p' <<<"$out" | head -n 1)"
+  if [ "$code" = 0 ] && [[ "$n" =~ ^[0-9]{1,15}$ ]] && grep -qx 'model_cache=measured' <<<"$out"; then
+    MODEL_CACHE_BYTES="$n"; return 0
+  fi
+  MODEL_CACHE_DETAIL="$(sed -n 's/^model_cache_unreadable=\(.*\):\(.*\)$/\1: \2/p' <<<"$out" | paste -sd '|' - | sed 's/|/, /g')"
+  MODEL_CACHE_DETAIL="${MODEL_CACHE_DETAIL:-no result was reported}"
+  return 1
+}
+host_read() {  # sets HOST_N (a count, or unread), HOST_LIST (one process per line), LOGINS_N and LOGINS_LIST
+  local out name kind display owner pid rss line
+  out="$("${AID[@]}" host --proc "$PROCFS" 2>/dev/null)"
+  HOST_N="$(sed -n 's/^desktop_processes=//p' <<<"$out" | head -n 1)"; [[ "$HOST_N" =~ ^[0-9]{1,6}$ ]] || HOST_N=unread
+  LOGINS_N="$(sed -n 's/^logins=//p' <<<"$out" | head -n 1)"; [[ "$LOGINS_N" =~ ^[0-9]{1,6}$ ]] || LOGINS_N=unread
+  HOST_LIST=""; HOST_SHORT=""
+  while IFS='|' read -r name kind display owner pid rss; do
+    [ -n "$name" ] || continue
+    [[ "$rss" =~ ^[0-9]{1,15}$ ]] && rss="$rss B resident" || rss="resident memory not read"
+    line="$name on display $display"
+    [ "$kind" != virtual ] || line+=", a virtual desktop that no display manager owns"
+    HOST_LIST+="${HOST_LIST:+; }$line (owner $owner, process $pid, $rss)"
+    HOST_SHORT+="${HOST_SHORT:+; }$name on display $display, $([ "$kind" != virtual ] || echo "virtual, ")owner $owner, $rss"
+  done < <(sed -n 's/^desktop_process=//p' <<<"$out")
+  LOGINS_LIST="$(sed -n 's/^login=\([^|]*\)|\([^|]*\)|\(.*\)$/\1 on \2, \3/p' <<<"$out" | paste -sd '|' - | sed 's/|/; /g')"
+}
+what_holds_the_memory() {
+  local short
+  RELEASE_OFFER=0
+  echo "What holds the memory (measured now, read only):"
+  tightest
+  if [ -n "$TIGHT_WHAT" ] && [ "${TIGHT_MARGIN#-}" != "$TIGHT_MARGIN" ]; then
+    echo "  The figure that limits most: $TIGHT_WHAT, $TIGHT_VALUE; it needs $TIGHT_LIMIT, and is ${TIGHT_MARGIN#-} B short."
+  fi
+  short="$(margin_of MemFree)"
+  if [[ "$short" =~ ^-[0-9]+$ ]]; then
+    if [[ "${AVAIL:-}" =~ ^[0-9]+$ ]] && [[ "${FREE:-}" =~ ^[0-9]+$ ]] && [ "$AVAIL" -ge "$FREE" ]; then
+      echo "  MemFree does not count the page cache: $((AVAIL - FREE)) B of this device's memory is cache or otherwise reclaimable (MemAvailable - MemFree, the same reading)."
+    fi
+  elif [ -n "$READINGS" ]; then
+    echo "  MemFree is not what is short. The page cache counts as available, so giving any of it back would not change this figure."
+  fi
+  if model_cache_measured; then
+    echo "  The two model files this launcher has just verified hold $MODEL_CACHE_BYTES B of the page cache (measured now; nothing was changed)."
+    if [[ "$short" =~ ^-[0-9]+$ ]] && [ "$MODEL_CACHE_BYTES" -ge "$RELEASE_WORTH_BYTES" ]; then
+      RELEASE_OFFER=1
+      echo "  Giving that back can raise MemFree by at most $MODEL_CACHE_BYTES B; it is ${short#-} B short$([ "$MODEL_CACHE_BYTES" -ge "${short#-}" ] || echo ", so that alone would not be enough")."
+    fi
+  else
+    echo "  The model files' share of the page cache could not be measured ($MODEL_CACHE_DETAIL); nothing was changed."
+  fi
+  host_read
+  case "$HOST_N" in
+    unread) echo "  Which desktop processes run on this device could not be read." ;;
+    0) echo "  No X, VNC or compositor process is running on this device." ;;
+    *) echo "  Also running on this device: $HOST_LIST."
+       echo "  The launcher stops none of them and does not judge them: whether a desktop stays is its owner's decision." ;;
+  esac
+  if [ "$LOGINS_N" = unread ]; then echo "  Who is logged in could not be read."
+  else echo "  Logged in: $LOGINS_N${LOGINS_LIST:+ ($LOGINS_LIST)}."; fi
+}
+# The operator typed RELEASE: the kernel is told that the cached pages of exactly the two verified model files are not
+# needed (the aid: one advice per file, on a read-only descriptor), and what was given back and what is left are said
+# as measured. A partial or failed release is said as that; nothing is tried in its place. Sets MODEL_RELEASE.
+release_model_cache() {
+  local out code detail
+  RELEASE_FREE_BEFORE="${FREE:-unread}"
+  out="$("${AID[@]}" cache-release "$SCENE_MODEL" "$SCENE_MMPROJ" 2>/dev/null)"; code=$?
+  REL_RESULT="$(sed -n 's/^model_cache_release=//p' <<<"$out" | head -n 1)"
+  REL_BYTES="$(sed -n 's/^model_cache_released_bytes=//p' <<<"$out" | head -n 1)"
+  REL_LEFT="$(sed -n 's/^model_cache_left_bytes=//p' <<<"$out" | head -n 1)"
+  [[ "$REL_BYTES" =~ ^[0-9]{1,15}$ ]] || REL_BYTES=unknown
+  [[ "$REL_LEFT" =~ ^[0-9]{1,15}$ ]] || REL_LEFT=unknown
+  case "$code:$REL_RESULT:$REL_BYTES:$REL_LEFT" in
+    0:done:[0-9]*:0)
+      echo "Released: $REL_BYTES B of the two model files' page cache. None of it is left in the cache." ;;
+    0:partial:[0-9]*:[0-9]*)
+      echo "Released: $REL_BYTES B of the two model files' page cache; $REL_LEFT B of them is still cached (the kernel keeps a page that is in use or not yet written to the disk). Nothing was forced." ;;
+    *)
+      detail="$(sed -n 's/^model_cache_advice_failed=\(.*\):\(.*\)$/\1: \2/p; s/^model_cache_unreadable=\(.*\):\(.*\)$/\1: \2/p' <<<"$out" | paste -sd '|' - | sed 's/|/, /g')"
+      REL_RESULT=failed
+      echo "The release did not work as asked (${detail:-no result was reported}): $REL_BYTES B was given back and $REL_LEFT B is still cached. Nothing else is tried in its place, and nothing else was touched." ;;
+  esac
+  MODEL_RELEASE="typed result=$REL_RESULT released_bytes=$REL_BYTES left_bytes=$REL_LEFT"
+}
 # A lighter profile instead of the selection, on a fresh reading (lib/launch_gate.py --lighter-for: offered only when
 # the package's record validates it on the target hardware and the reading fits what it was validated with). Sets
 # LIGHTER_ID (empty when none is offered), LIGHTER_FEATURES, LIGHTER_LEFT_OUT, LIGHTER_UNAVAILABLE, LIGHTER_STARTED,
@@ -625,6 +769,12 @@ if [ "$MODE" = check ]; then
     echo "memfree_bytes=$(meminfo MemFree) launch_floor_bytes=$FLOOR display_manager=$(systemctl is-active display-manager 2>/dev/null || true)"
     desktop_gate
     echo "headless_session=$([ -z "$HEADLESS_SHORT" ] && echo yes || echo "no: $HEADLESS_SHORT; the separate step for it: bash $PKG/prepare-headless.sh")"
+    # beta.2 fix16 (read only): the two verified model files' share of the page cache, the desktop processes, the logins
+    if model_cache_measured; then echo "model_files_page_cache_bytes=$MODEL_CACHE_BYTES (the two model files this check has just verified; measured, nothing changed)"
+    else echo "model_files_page_cache_bytes=not_measured ($MODEL_CACHE_DETAIL)"; fi
+    host_read
+    echo "desktop_processes=$HOST_N$([ -z "$HOST_SHORT" ] || echo " ($HOST_SHORT; read only: the launcher stops none)")"
+    echo "logins=$LOGINS_N"
     lighter_gate
     echo "lighter_offer_now=${LIGHTER_ID:-none}$([ -z "$LIGHTER_ID" ] || echo " ($LIGHTER_FEATURES; validated: $LIGHTER_VALIDATED)")"
     [ -z "$LIGHTER_WHY_NOT" ] || sed 's/^/lighter_not_offered=/' <<<"$LIGHTER_WHY_NOT"
@@ -839,6 +989,7 @@ if [ -n "$SHORT" ]; then
   print_readings
   NEED="$SHORT"
   echo "Nothing was started, closed or changed."
+  [ "$RUN_CHAT" != 1 ] || what_holds_the_memory  # beta.2 fix16: read only
   ACTIONS=""
   if [ -n "$HEADLESS_SHORT" ]; then
     # a blocker of its own: not a shortage that passes, so no wait is offered for it
@@ -848,6 +999,7 @@ if [ -n "$SHORT" ]; then
   else
     echo "What you can do yourself, in another shell: close programs you do not need. A passing shortage can be waited for."
     ACTIONS="WAIT"
+    [ "$RELEASE_OFFER" != 1 ] || ACTIONS="RELEASE WAIT"  # beta.2 fix16: only where it can help, and only as a typed word
   fi
   LIGHTER_ID=""; LIGHTER_WHY_NOT=""
   if [ "$HAS_CHAT" = 1 ] && [ "$QUALIFY" = 1 ]; then
@@ -863,7 +1015,10 @@ if [ -n "$SHORT" ]; then
       sed 's/^/  /' <<<"${LIGHTER_WHY_NOT:-no lighter profile is recorded for this selection}"
     fi
   fi
+  RELEASE_WORDS="RELEASE to give back the page cache of the two verified model files ($MODEL_CACHE_BYTES B measured; nothing else is touched)"
   case "$ACTIONS" in
+    "LIGHTER RELEASE WAIT") read -rp "type LIGHTER to launch $LIGHTER_ID this once, $RELEASE_WORDS, WAIT to wait for memory (at most $WAIT_MAX_S s), or press Enter to stop: " A || A="" ;;
+    "RELEASE WAIT") read -rp "type $RELEASE_WORDS, WAIT to wait for memory (at most $WAIT_MAX_S s), or press Enter to stop: " A || A="" ;;
     "LIGHTER WAIT") read -rp "type LIGHTER to launch $LIGHTER_ID this once, WAIT to wait for memory (at most $WAIT_MAX_S s), or press Enter to stop: " A || A="" ;;
     LIGHTER) read -rp "type LIGHTER to launch $LIGHTER_ID this once, or press Enter to stop: " A || A="" ;;
     WAIT) read -rp "type WAIT to wait for memory (at most $WAIT_MAX_S s; a fresh reading every $WAIT_STEP_S s), or press Enter to stop: " A || A="" ;;
@@ -876,6 +1031,20 @@ if [ -n "$SHORT" ]; then
       [ -z "$SHORT" ] || stop_now "not ready for $LIGHTER_CHOSEN either: $SHORT. Nothing was started"
       RUN_CHAT=0; set_launch
       echo "This launch: $LIGHTER_CHOSEN, without $LIGHTER_LEFT_OUT (your configuration is unchanged; the next launch asks again)." ;;
+    *" RELEASE"*":RELEASE")
+      # beta.2 fix16: the two verified model files' cached pages, and nothing else; then a fresh reading decides
+      release_model_cache
+      fits_now
+      echo "Read again after the release: MemFree is ${FREE:-unread} B (it was $RELEASE_FREE_BEFORE B)."
+      if [ -n "$SHORT" ]; then
+        echo "Still NOT READY: $SHORT"
+        print_readings
+        NEED="$SHORT"
+        [ -z "$HEADLESS_SHORT" ] || stop_now "not ready: $NEED. Nothing was started"
+        read -rp "type WAIT to wait for memory (at most $WAIT_MAX_S s; a fresh reading every $WAIT_STEP_S s), or press Enter to stop: " A || A=""
+        [ "$A" = WAIT ] || stop_now "not ready: $NEED. Nothing was started"
+        wait_for_memory || stop_now "not ready: $NEED. Nothing was started"
+      fi ;;
     *" WAIT"*":WAIT") wait_for_memory || stop_now "not ready: $NEED. Nothing was started" ;;
     *) stop_now "not ready: $NEED. Nothing was started" ;;
   esac
@@ -969,6 +1138,7 @@ if [ "$RUN_CHAT" = 1 ] && { [ "$CHAT_MODE" = supported ] || [ "$QUALIFY" = 1 ]; 
     [ "$QUALIFY" != 1 ] || { echo "chat_qualification_run=requested"; echo "chat_qualification_run_s=$QUALIFY_S"; }; } >> "$OBS/launch.txt"
 fi
 [ -z "$LIGHTER_CHOSEN" ] || { echo "lighter_profile=$LIGHTER_CHOSEN"; echo "lighter_profile_validated=$LIGHTER_VALIDATED"; } >> "$OBS/launch.txt"
+[ -z "$MODEL_RELEASE" ] || echo "model_cache_release=$MODEL_RELEASE" >> "$OBS/launch.txt"  # beta.2 fix16: only when RELEASE was typed
 [ "$ZONE_OVERLAY" != 1 ] || echo "diagnostic=zone_overlay" >> "$OBS/launch.txt"
 echo "guard_swap_rule=$SWAP_RULE" >> "$OBS/launch.txt"
 SWAP_ARGS=(); NOTICE_ARGS=()
@@ -1386,6 +1556,7 @@ elif [ "$CHAT_MODE" = supported ]; then
 else
   echo "records: $OBS (the incidents of this run are in db/sentinel.db, and the next core monitoring launch's dashboard lists them under Earlier runs; no pictures; delete the folder when you no longer need it)"
 fi
+[ -z "$MODEL_RELEASE" ] || echo "The model files' page cache that was released refills by itself when they are next read: nothing is to be restored."
 { echo "$RESULT"; echo "ended_by=$ENDED_BY"; echo "runtime_after_guard=$RESIDUE"; echo "enrollment=${ENROLL%% *}"; echo "guard_exit=$GX"; } >> "$OBS/launch.txt"
 if [ "$SWAP_RULE" != strict ]; then
   # (beta.2 fix14) the count is the guard's own record's (swap_warnings= in the result line above); when that record

@@ -184,6 +184,20 @@ PYTHON3 = r'''#!/bin/bash
 # Stand-in for python3 on the PATH: the system interpreter, as the device has it.
 exec "$REAL_SYSTEM_PYTHON" "$@"
 '''
+# Stand-in for lib/startup_aid.py (beta.2 fix16): what it would measure and read, from fixture files, and every call
+# logged in aid.log. A release that "works" replaces the device's memory reading with aid.meminfo-after, if that
+# fixture exists: the kernel reporting the freed pages.
+STARTUP_AID = r'''#!/bin/bash
+echo "$*" >> "$FIXTURE/aid.log"
+case "$1" in
+  cache-measure) cat "$FIXTURE/aid.measure"; exit "$(cat "$FIXTURE/aid.measure.rc")" ;;
+  cache-release) cat "$FIXTURE/aid.release"
+                 [ ! -e "$FIXTURE/aid.meminfo-after" ] || cp "$FIXTURE/aid.meminfo-after" "$FIXTURE/meminfo"
+                 exit "$(cat "$FIXTURE/aid.release.rc")" ;;
+  host) cat "$FIXTURE/aid.host"; exit 0 ;;
+esac
+exit 2
+'''
 # Stand-in for loginctl: the logged-in sessions of the synthetic device, from the fixture file "sessions" (one line per
 # session: its number, then its Name, Type and State); "loginctl.rc" other than 0 makes the listing fail.
 LOGINCTL = r'''#!/bin/bash
@@ -218,6 +232,11 @@ class Launch(World):
     OPTIONAL_FILES = True  # the scene model, its projector, the llama.cpp build and the face weights are in place
     ENROLLED = True  # a gallery placeholder is in the identity directory
     START_SUBSTITUTIONS: tuple[tuple[str, str], ...] = ()  # further one-line substitutions in start.sh, if any
+    # Beta.2 fix16: the startup aid (lib/startup_aid.py) measures the page cache of real files and reads the machine's
+    # process table. Here its answers are fixture files (standin/startup_aid; its calls are logged in aid.log, apart
+    # from calls.log), so that no test depends on what this machine has cached or runs. False: the shipped aid itself,
+    # reading the synthetic device's (empty) process table.
+    STAND_IN_AID = True
 
     def __init__(self, tmp: Path) -> None:
         super().__init__(tmp)
@@ -231,6 +250,12 @@ class Launch(World):
         start = (self.package / "start.sh").read_text()
         assert start.count('[ -e "$L4T_LIBCUDA" ]') == 1
         start = start.replace('[ -e "$L4T_LIBCUDA" ]', '[ -e "${SENTINEL_BETA_FACTS_ROOT:-}$L4T_LIBCUDA" ]')
+        assert start.count("PROCFS=/proc\n") == 1  # the process table the aid reads is the synthetic device's
+        start = start.replace("PROCFS=/proc\n", f'PROCFS="{tmp}/proc"\n')
+        if self.STAND_IN_AID:
+            shipped_aid = 'AID=(python3 -I -B "$PKG/lib/startup_aid.py")\n'
+            assert start.count(shipped_aid) == 1
+            start = start.replace(shipped_aid, f'AID=("{tmp}/standin/startup_aid")\n')
         for shipped, tested in self.START_SUBSTITUTIONS:  # a subclass's own, each named where it is declared
             assert start.count(shipped) == 1, shipped
             start = start.replace(shipped, tested)
@@ -281,6 +306,8 @@ class Launch(World):
         (tmp / "standin").mkdir()
         (tmp / "standin/step5_guard.py").write_text(GUARD)
         (tmp / "standin/runtime.py").write_text(RUNTIME)
+        self.script(tmp / "standin/startup_aid", STARTUP_AID)
+        (tmp / "proc").mkdir()
         real_system_python = os.path.realpath(self.bin / "python3")
         (self.bin / "python3").unlink()
         self.script(self.bin / "python3", PYTHON3)
@@ -293,6 +320,13 @@ class Launch(World):
         for name, text in (("meminfo", "MemTotal: 7802736 kB\nMemFree: 6300000 kB\nMemAvailable: 6600000 kB\n"),
                            ("admission.out", ADMITTED), ("admission.rc", "0\n"), ("desktop", "inactive\n"), ("sessions", ""), ("loginctl.rc", "0\n"),
                            ("llama.commit", COMMIT[:9] + "\n"), ("calls.log", ""),
+                           # the startup aid's answers (beta.2 fix16): nothing of the model files is cached, no
+                           # desktop process runs, nobody is logged in; a release, were one typed, gives back nothing
+                           ("aid.measure", "model_cache_file=model.gguf|5|0\nmodel_cache_file=mmproj.gguf|6|0\n"
+                                           "model_cache_bytes=0\nmodel_cache=measured\n"), ("aid.measure.rc", "0\n"),
+                           ("aid.release", "model_cache_bytes=0\nmodel_cache_released_bytes=0\n"
+                                           "model_cache_left_bytes=0\nmodel_cache_release=done\n"), ("aid.release.rc", "0\n"),
+                           ("aid.host", "desktop_processes=0\nlogins=0\n"), ("aid.log", ""),
                            # the stand-in build steps and the environment's installed versions (the device-artifacts route)
                            ("environment.json", json.dumps(ENVIRONMENT)), ("export.rc", "0\n"), ("llama.head", COMMIT + "\n"),
                            ("llama.status", ""), ("build.salt", "first build\n"), ("build.libraries", " ".join(LIBRARIES)),

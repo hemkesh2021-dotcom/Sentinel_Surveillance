@@ -676,13 +676,38 @@ checks every file your launch uses against your record again, and says what it w
 **Core monitoring** is then two questions: the camera's **sub-stream URL** (hidden, never saved), and last
 **START**. **Only typing START opens the camera.** Pressing Enter at any prompt stops without opening it. Before
 START the launcher changes nothing on your device, whatever you selected: it closes no program, stops no desktop,
-drops no cache and never asks for sudo. It reads memory and says **READY** or **NOT READY**:
+drops no cache and never asks for sudo. (By itself, that is: for a launch with visual chat that is short of memory
+there is one typed word, **RELEASE**, described below, which gives back only the page cache of the two model
+files the launcher has just verified.) It reads memory and says **READY** or **NOT READY**:
 
 - **NOT READY** names what is short and lists every reading with what the launch needs, marking the one that limits
   it (`LIMITING`). For a passing shortage you may type **WAIT**: the launcher then reads memory again every 5 s for
   at most 300 s and returns to READY as soon as a reading fits. Enter, Ctrl-C or a lost SSH session ends the wait;
   so does the time limit. Nothing is started by a wait, and what you free is your own step, in another shell
   (section 5, "Prepare memory yourself", describes the choices).
+- **With visual chat, NOT READY also says what holds the memory** (beta.2 fix16), read only: the figure that limits
+  most; how much of the device's memory is cache (MemFree does not count it); how much of that cache the two model
+  files hold that the launcher has just verified (measured, not estimated); every X, VNC or compositor process
+  with its display, owner, process number and resident memory, among them a virtual desktop that no display manager
+  owns (the launcher's desktop reading does not see one); and who is logged in. The launcher ends none of these and
+  does not judge them: whether a desktop stays is its owner's decision. `check.sh` prints the same readings
+  (`model_files_page_cache_bytes=`, `desktop_processes=`, `logins=`).
+- **RELEASE (visual chat only; offered only where it can help).** Where MemFree is what is short and those two
+  model files hold a measurable share of the cache, you may type **RELEASE**. The kernel is then told that the
+  cached pages of exactly those two files are not needed (an advice on files opened read-only: no sudo, no other
+  file, no system-wide cache, and no program is ended). The launcher says how many bytes were given back and how
+  many are left (a page in use or not yet written stays, and nothing is forced), reads memory again and says both
+  readings. If the launch then fits it says READY, and the camera's address and START are still yours; if not, it
+  says so with the readings, and WAIT is still offered. A release that fails is said with its reason, and nothing
+  is tried in its place. The pages return by themselves when the files are next read, so nothing is to be restored
+  afterwards; `launch.txt` records that RELEASE was typed and what it gave back. This is not a way around a limit:
+  the launch floor, the final check at START and the memory guard read memory exactly as before.
+- **The launcher's own verification no longer fills the cache** (beta.2 fix16). A file of 16 MiB or more is read
+  past the page cache when its SHA-256 is compared, so `check.sh` and `start.sh` leave free memory as they found
+  it. Where the filesystem gives no direct reads the file is read the ordinary way and a line says so (`asset
+  scene_model: read through the page cache ...`). A llama-server path that is your own setting (`LLAMA_SERVER` in
+  `site.conf`) is named as that when nothing, or another build, is there, with what the installation's own place
+  holds; no path is ever switched for you.
 - **READY is provisional.** It is one reading, not a reservation, and the launcher says so under it: the start
   figure closest to its limit, with the bytes to spare (`The tightest start figure: memory in use (MemTotal -
   MemAvailable) is 1969135616 B, and this launch needs it below 2000000000 B: 30864384 B to spare.`); how much memory

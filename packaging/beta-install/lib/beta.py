@@ -284,6 +284,47 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+# Beta.2 fix16. A file of at least this size is read past the page cache when it is verified. On 21 December 2026 the
+# reference device's launcher said NOT READY right after its page cache had been released: verifying the two model
+# files (1.25 GB) had read them back into the cache, and MemFree, which the launch floor and the memory guard's start
+# rule read, does not count cached pages as free.
+PAST_CACHE_FROM = 16 * 1024 * 1024
+DIRECT_BLOCK = 1 << 20  # a multiple of every block size in use; the buffer itself is page-aligned
+
+
+def sha256_past_cache(path: Path) -> tuple[str, bool]:
+    """(the file's SHA-256, whether it was read past the page cache). A direct read (O_DIRECT) puts nothing into the
+    cache, so verifying a file leaves the device's free memory as it was; pages of the file that were cached already
+    stay as they are (nothing is released or dropped here). Where the filesystem gives no direct reads, or one fails
+    part-way, the whole file is read again the ordinary way: the SHA-256 is always that of every byte, and the
+    second value says which way it was read."""
+    flag = getattr(os, "O_DIRECT", None)
+    if flag is not None:
+        import mmap  # here, not at the top: this file also runs for a whole launch as the watch-run helper (fix13, A3)
+
+        try:
+            descriptor = os.open(path, os.O_RDONLY | os.O_DIRECT | getattr(os, "O_CLOEXEC", 0))
+        except OSError:
+            descriptor = None
+        if descriptor is not None:
+            digest = hashlib.sha256()
+            buffer = mmap.mmap(-1, DIRECT_BLOCK)
+            view = memoryview(buffer)
+            try:
+                while True:
+                    count = os.readv(descriptor, [buffer])
+                    if count == 0:
+                        return digest.hexdigest(), True
+                    digest.update(view[:count])
+            except OSError:
+                pass  # read again below, from the first byte
+            finally:
+                view.release()
+                buffer.close()
+                os.close(descriptor)
+    return file_sha256(path), False
+
+
 def command_verify_package(args: argparse.Namespace) -> int:
     """The package is exactly its listed files: each is a regular file that equals its checksum, no directory or file
     in it is a link, and nothing else is in it (a stray module or a linked directory beside the checked files would
@@ -918,14 +959,25 @@ def asset_target(paths: dict[str, str], asset: dict) -> Path:
     return Path(paths["ASSETS"]) / relative
 
 
-def check_file(asset: dict, target: Path) -> str | None:
-    """None when the file is the one the manifest names; else what is wrong with it."""
+def check_file(asset: dict, target: Path, notes: list[str] | None = None) -> str | None:
+    """None when the file is the one the manifest names; else what is wrong with it. A large file is read past the
+    page cache (sha256_past_cache); where that was not possible, ``notes`` (if given) is told, so that the caller
+    can say that the file's bytes may now count as cache."""
     if not target.is_file():
         return "MISSING"
-    if asset.get("size") is not None and target.stat().st_size != int(asset["size"]):
-        return f"WRONG SIZE ({target.stat().st_size} bytes, expected {asset['size']})"
-    if asset.get("sha256") and file_sha256(target) != asset["sha256"]:
-        return "WRONG CHECKSUM"
+    size = target.stat().st_size
+    if asset.get("size") is not None and size != int(asset["size"]):
+        return f"WRONG SIZE ({size} bytes, expected {asset['size']})"
+    if asset.get("sha256"):
+        if size >= PAST_CACHE_FROM:
+            digest, direct = sha256_past_cache(target)
+            if not direct and notes is not None:
+                notes.append(f"read through the page cache (this filesystem gives no direct reads): its {size} bytes "
+                             "may now count as cache, not as free memory")
+        else:
+            digest = file_sha256(target)
+        if digest != asset["sha256"]:
+            return "WRONG CHECKSUM"
     return None
 
 
@@ -1021,12 +1073,15 @@ def command_verify(args: argparse.Namespace) -> int:
             say(f"asset {asset['id']}: not needed ({FEATURE_NAMES[ASSET_FEATURE[asset['id']]]} is not selected)")
             continue
         target = asset_target(paths, asset)
+        notes: list[str] = []
         if asset.get("kind") == "download":
-            problem = check_file(asset, target)
+            problem = check_file(asset, target, notes)
         else:  # built on this device: there is no checksum to compare; the scripts that use it check it further
             problem = None if target.is_file() else "MISSING"
         if problem is None:
             say(f"asset {asset['id']}: ok")
+            for note in notes:  # beta.2 fix16: a large file that could not be read past the page cache
+                say(f"asset {asset['id']}: {note}")
         else:
             failed += 1
             say(f"asset {asset['id']}: {problem} ({target}). {asset.get('how', '')}".rstrip())

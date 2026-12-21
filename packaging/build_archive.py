@@ -1429,6 +1429,43 @@ PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (
 PACKAGE_FILES_CHANGED["README.md"] += (
     ". Also beta.2 fix16: when visual chat runs without the validation label, and that this build carries no "
     "chat qualification record")
+# Beta.2 fix16: a launch with visual chat that is short of memory (the reference device, 21 December 2026: NOT READY
+# right after the page cache had been released, because the launcher's own verification had read the two model files
+# back into it, with a virtual desktop running that no display manager owns)
+_STARTUP = (
+    "a launch with visual chat that is short of memory (beta.2 fix16; the reference device on 21 December 2026 was "
+    "NOT READY right after its page cache had been released: the launcher's own verification had read the two "
+    "model files, 1.25 GB, back into the cache, which MemFree does not count as free, and a virtual desktop that no "
+    "display manager owns was running). No launch limit, no checksum and no guard rule is changed")
+_STARTUP_RUN_WITH = (
+    "Checked with synthetic files, a synthetic process table and stand-ins only: no model file was read, no real "
+    "desktop was looked at, and no launch was made with it on any device")
+PACKAGE_FILES_CHANGED["lib/startup_aid.py"] = (
+    "a new file: " + _STARTUP + ". In this file: how many bytes of the page cache are pages of exactly the files "
+    "named (measured, nothing read in or changed); on the operator's typed word, the advice to the kernel that those "
+    "files' cached pages are not needed, on a read-only descriptor, with a second measurement (what was given back "
+    "and what is left; a page the kernel keeps is left and counted, and nothing is tried in place of a refused "
+    "advice); and, read only, the X, VNC and compositor processes with their display, owner and resident memory, "
+    "and the logins. It ends no process, releases no other cache and asks for no further rights. "
+    + _STARTUP_RUN_WITH)
+PACKAGE_FILES_CHANGED["lib/beta.py"] += (
+    ". Also " + _STARTUP + ". In this file: a file of 16 MiB or more is read past the page cache when it is "
+    "verified (direct reads), so the verification leaves the device's free memory as it was; the SHA-256 and the "
+    "size decide as before, and where the filesystem gives no direct reads the file is read the ordinary way and "
+    "the verification says so in a line of its own. Nothing is released by it. " + _STARTUP_RUN_WITH)
+PACKAGE_FILES_CHANGED["start.sh"] += (
+    ". Also " + _STARTUP + ". In this file: NOT READY for such a launch says what holds the memory (the figure "
+    "that limits most, the cache, the measured share of it that the two verified model files hold, each desktop "
+    "process and the logins; read only, and no desktop is ended or judged); where MemFree is what is short and "
+    "those two files hold a measurable share, the operator may type RELEASE, which gives back the cached pages of "
+    "exactly those two files, says what was measured before and after, and reads memory again (READY still needs "
+    "the address and START; the launch's record says what was released); check.sh prints the same readings; and a "
+    "llama-server path that is the operator's own setting is said as that when nothing, or another build, is "
+    "there, with what the installation's own place holds. " + _STARTUP_RUN_WITH)
+PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (
+    ". Also beta.2 fix16: what NOT READY says of the memory for a launch with visual chat, the typed word RELEASE "
+    "and what it does and does not do, the verification that reads past the page cache, and a llama-server path "
+    "that is the reader's own setting")
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]
