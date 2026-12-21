@@ -26,3 +26,14 @@ tests/unit/test_zone_editor_browser.py::test_a_finger_moves_a_corner_by_a_pixel_
 tests/unit/test_zone_editor_browser.py::test_the_magnified_corner_shows_the_pictures_own_pixels_and_nothing_around_it_moves
 tests/unit/test_zone_editor_browser.py::test_the_editor_compares_recent_foot_points_with_the_active_zones_and_the_draft_as_the_edge_moves_by_pixels
 tests/unit/test_zone_editor_browser.py::test_a_threshold_line_is_added_checked_swapped_moved_saved_and_removed
+
+# Beta.2 fix16 (2026-12-21): a message that asks chat to DO something is answered by Sentinel's fixed text in the
+# page, never by the scene model; and the zone editor's name block (the field, the device's answer, Show the picture)
+# is in the window whole with a phone's keyboard up (390 x 415, 450 and 500), by touch and by keyboard.
+tests/unit/test_chat_capability_browser.py::test_the_four_questions_typed_into_the_page_are_answered_by_sentinel_and_never_by_the_model
+tests/unit/test_chat_capability_browser.py::test_a_follow_up_is_read_with_the_request_and_a_later_question_goes_to_the_model_without_it
+tests/unit/test_chat_capability_browser.py::test_a_request_that_is_refused_for_the_moment_comes_back_into_the_box_and_is_not_shown_as_answered
+tests/unit/test_zone_editor_browser.py::test_with_a_phones_keyboard_up_the_way_back_is_in_the_window_whole_after_a_tap_into_the_name
+tests/unit/test_zone_editor_browser.py::test_with_a_phones_keyboard_up_the_keyboard_alone_names_a_zone_with_the_way_back_in_the_window
+tests/unit/test_zone_editor_browser.py::test_with_a_phones_keyboard_up_a_deliberate_scroll_is_the_testers_inside_the_answer_and_of_the_page
+tests/unit/test_zone_editor_browser.py::test_in_a_desktop_window_the_answer_keeps_its_own_height_and_the_block_is_in_the_window

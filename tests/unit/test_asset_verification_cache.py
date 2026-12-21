@@ -18,6 +18,7 @@ import importlib.util
 import json
 import os
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,10 @@ import pytest
 from beta_install_fixture import World, said
 
 REPO = Path(__file__).resolve().parents[2]
+# Direct reads and the measuring of a file's cached pages are Linux's (the Jetson launcher's): elsewhere the package's
+# verification reads a file the ordinary way, which the tests of the installer cover, and these tests skip.
+pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux") or not hasattr(os, "O_DIRECT"),
+                                reason="direct reads and the page cache's measurement are for Linux")
 LIB = REPO / "packaging" / "beta-install" / "lib"
 LARGE = 24 * 1024 * 1024 + 4321  # above the size from which a file is read past the cache; not a whole block
 

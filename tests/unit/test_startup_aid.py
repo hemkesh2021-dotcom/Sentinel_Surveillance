@@ -23,6 +23,10 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[2]
 AID = REPO / "packaging" / "beta-install" / "lib" / "startup_aid.py"
+# The aid is the Jetson launcher's: the page cache of a file (mincore), the advice (posix_fadvise) and /proc are
+# Linux's. Elsewhere the file imports and does nothing useful, and these tests say so by skipping, with the reason.
+pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux") or not hasattr(os, "posix_fadvise"),
+                                reason="the launcher's startup aid is for Linux: mincore, posix_fadvise and /proc")
 
 
 @pytest.fixture(scope="module")
