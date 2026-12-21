@@ -185,8 +185,8 @@ def test_the_ask_panels_reasons_stay_in_view_except_available_whose_reason_and_t
     from datetime import datetime, timezone
 
     from sentinel.scene.chat import ADVISORY, VALIDATION_NOTE
-    from sentinel.status_page import (CHAT_ABOUT_NAME, CHAT_OFF, CHAT_STARTING, RECORDED_HINT, build_status, read_store,
-                                      status_regions)
+    from sentinel.status_page import (CAPABILITY_HINT, CHAT_ABOUT_NAME, CHAT_OFF, CHAT_STARTING, RECORDED_HINT,
+                                      build_status, read_store, status_regions)
 
     incident_store(tmp_path / "sentinel.db", count=1)
     store = read_store(tmp_path / "sentinel.db")
@@ -210,7 +210,7 @@ def test_the_ask_panels_reasons_stay_in_view_except_available_whose_reason_and_t
         assert html.escape(view["reason"]) + "." in seen["chat-state"] and seen["chat-about"] == "", view
     page = rig().request("GET", "/")[2].decode()
     card = page[page.index("<div class=about-card id=chat-about-card>"):page.index("<div data-region=chat-state>")]
-    for text in (ADVISORY, RECORDED_HINT):
+    for text in (ADVISORY, RECORDED_HINT, CAPABILITY_HINT):  # the last since beta.2 fix16
         assert page.count(html.escape(text)) == 1 and html.escape(text) in card
     assert f'aria-label="{CHAT_ABOUT_NAME}"' in page and "aria-expanded=false aria-controls=chat-about-card" in page
     assert '<div class=about-text data-region=chat-about><p class=note>ask about the picture' in card

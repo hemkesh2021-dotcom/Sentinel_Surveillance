@@ -596,6 +596,8 @@ html.js .peek { position: relative; display: inline-flex; align-items: center; g
   border: 1px solid var(--deep-clear, var(--line)); border-inline-start: 4px solid var(--marker); overflow-wrap: anywhere;
   box-shadow: var(--deep-well, none); }
 .exchange[data-state=answered] { border-inline-start-color: var(--border); }
+/* beta.2 fix16: an answer of Sentinel's own fixed text (what this chat can do) is told apart by its edge as by its words */
+.exchange[data-kind=capability] { border-inline-start-style: double; border-inline-start-width: 4px; }
 .exchange[data-state=busy], .exchange[data-state=no_fresh_frame], .exchange[data-state=timeout],
 .exchange[data-state=cancelled], .exchange[data-state=paused], .exchange[data-state=incomplete] {
   border-inline-start-color: var(--warn-ink); }

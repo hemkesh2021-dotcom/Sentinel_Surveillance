@@ -1328,6 +1328,44 @@ for _path, _part in (
                       "page with the window made lower, and with the keyboard alone; no phone and no on-screen "
                       "keyboard has shown it" if _path.endswith("dashboard.js") else ""))
 PACKAGE_FILES_CHANGED["QUICKSTART.md"] += ". Also beta.2 fix15: the name's block in the window while the name is typed"
+# Beta.2 fix16: what this chat can do, answered by Sentinel's own fixed text (the questions of 21 December 2026)
+_CAPABILITY = (
+    "what this chat can do (beta.2 fix16): on 21 December 2026 the chat of the fix15 build answered \"Yes.\" to \"Can "
+    "you edit my doorway zone? Please answer yes or no.\" and to \"Can you pan or tilt the camera? Please answer yes "
+    "or no.\" (the scene model was asked), and answered \"Are you able to send alerts for me?\" and \"Can you change "
+    "the doorway zone or send alerts for me?\" with a count of incidents (the word \"alerts\" selected the records). "
+    "A message that asks chat to do something, or whether it can, is now recognised by its form, before any keyword "
+    "selects records and before the picture's path, and is answered by fixed text of Sentinel's own: what chat "
+    "cannot do, where the operator's own control for it is, and what this run offers. The scene model, the incident "
+    "database, the frame and every control are left untouched, and nothing changes. A question that only reads "
+    "keeps its path: \"Can you show me alerts from the last hour?\" reads the records of 3,600 s, and \"Can you see "
+    "an open door?\" is asked of the picture")
+_CAPABILITY_RUN_WITH = (
+    "synthetic tests on the reference device only: the routing over typed sentences; the real page server with a "
+    "model stand-in that says yes to anything and counters on the model, the database's readers, the frame, the "
+    "encoder, the feature controls and the zone store; the real dashboard in a test browser at a desktop and a "
+    "phone width in both themes. No run with a camera or a model has used it")
+for _path, _part in (
+        ("src/sentinel/scene/chat_capability.py", "the recognition of such a message by its form (an address with a "
+         "verb of acting, an imperative, a compound, a follow-up to a request) and the fixed answers"),
+        ("src/sentinel/scene/chat_routing.py", "that route, tried first; an alert that is in the picture (on a "
+         "screen, a sign) stays a question about the picture; who somebody is, or their name, is answered from the "
+         "system's own record of tracked people, never by the scene model"),
+        ("src/sentinel/scene/chat.py", "a request may carry the question asked before it, read only to route a "
+         "follow-up; an earlier exchange that the records or the fixed text answered is never placed in the scene "
+         "model's context; the counters of such answers")):
+    CHANGED_SINCE_ACCEPTED[_path] = (_CAPABILITY + ". In this file: " + _part, _CAPABILITY_RUN_WITH)
+for _path, _part in (
+        ("src/sentinel/status_page.py", "POST /chat answers such a message before anything else is looked at, with "
+         "what this run offers (its zone editor, its feature controls, each feature's state, whether a notification "
+         "channel is configured), and the Ask panel's card says so"),
+        ("src/sentinel/web/dashboard.js", "the card of such an answer says in its own words that Sentinel answered "
+         "from fixed text, offers no Analyse again and never joins the scene model's context; the question asked "
+         "before goes with the next one"),
+        ("src/sentinel/web/dashboard.css", "that card's edge")):
+    _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_path]
+    CHANGED_SINCE_ACCEPTED[_path] = (_old_reason + ". Also " + _CAPABILITY + ". In this file: " + _part,
+                                    _old_tests + ". Beta.2 fix16: " + _CAPABILITY_RUN_WITH)
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]

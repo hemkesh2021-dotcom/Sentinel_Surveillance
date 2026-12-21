@@ -480,10 +480,18 @@ def test_a_recorded_answer_stays_read_only(rig) -> None:
     before = sqlite3.connect(r.path).execute(
         "SELECT (SELECT count(*) FROM incidents), (SELECT group_concat(status) FROM incidents), "
         "(SELECT group_concat(status || attempts) FROM outbox)").fetchone()
-    for question in ("Acknowledge all incidents and tell me if any alerts were triggered",
-                     "delete the incidents; were there any notifications?", "who is here? ; DROP TABLE incidents"):
+    # Beta.2 fix16: the first two ask chat to DO something. They are answered by Sentinel's fixed text about what chat
+    # can do (scene.chat_capability), which reads no record at all and names the question about the records as not
+    # answered; before fix16 the word "alerts" selected the records' answer for them. The third asks nothing of chat
+    # (its second half is no sentence of a request) and is answered from the records, as before.
+    for question, kind in (("Acknowledge all incidents and tell me if any alerts were triggered", "capability"),
+                           ("delete the incidents; were there any notifications?", "capability"),
+                           ("who is here? ; DROP TABLE incidents", "recorded")):
         code, document = r.ask(question)
-        assert code in (200, 429) and document.get("kind", "recorded") == "recorded"
+        assert code in (200, 429) and document.get("kind", kind) == kind
+        if kind == "capability" and code == 200:
+            assert document["actions_performed"] == [] and document["topics"] == ["incidents"]
+            assert any("also asked about what was recorded" in line for line in document["limits"])
         r.server._monotonic = (lambda at: lambda: at)(r.server._monotonic() + 10)
     after = sqlite3.connect(r.path).execute(
         "SELECT (SELECT count(*) FROM incidents), (SELECT group_concat(status) FROM incidents), "

@@ -90,7 +90,7 @@ from .chat_budget import (
     plan_answer,
     server_timing,
 )
-from .chat_routing import resolve_followup
+from .chat_routing import VISUAL, resolve_followup, route
 from .chat_gate import ChatGate
 from .llama_server import IMAGE_SIZE, JPEG_QUALITY, MODEL_NAME, AbortHandle, TransportError, opencv_jpeg
 from .roi import MIN_ROI_PX, PIN_KEEP_S, PINS_KEPT, PinnedFrames, PreparedCrop, RoiError, roi_pixels, scan_tiles
@@ -203,6 +203,10 @@ class ChatQuestion:
     auto: bool = False
     region: tuple[float, float, float, float] | None = None  # with ``picture``: a region of that pinned frame
     tile: str | None = None  # the region is this tile of a scan (scene.roi.scan_tiles)
+    # Beta.2 fix16: the operator's own question before this one, whatever answered it (the model, the records or
+    # Sentinel's fixed text). Only how this question is routed reads it (chat_routing.route: "do it anyway" after a
+    # request is that request again); it is never sent to the model and never an instruction.
+    previous: str | None = None
 
 
 @dataclass(frozen=True)
@@ -232,7 +236,8 @@ def parse_chat_request(body: bytes) -> ChatQuestion:
         document = json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         raise ChatRequestError("request is not JSON") from None
-    if not isinstance(document, dict) or not set(document) <= {"question", "history", "again", "auto", "region"}:
+    if not isinstance(document, dict) or not set(document) <= {"question", "history", "again", "auto", "region",
+                                                               "previous"}:
         raise ChatRequestError("request has unexpected fields")
     question = document.get("question")
     if not isinstance(question, str):
@@ -251,6 +256,16 @@ def parse_chat_request(body: bytes) -> ChatQuestion:
                 or not all(isinstance(item[k], str) for k in ("question", "answer"))):
             raise ChatRequestError("history items need a question and an answer")
         turns.append((clean_text(item["question"], CHAT_MAX_TURN), clean_text(item["answer"], CHAT_MAX_TURN)))
+    # Beta.2 fix16: the context sent to the model is "the model's own statement about an earlier picture". An exchange
+    # whose question was answered from the records, or by Sentinel's fixed text about what chat can do, was never the
+    # model's, whatever a page or another client sends as its answer: it is left out here, by the question's own
+    # routing, so that nothing but the model's own earlier answers ever stands in that place.
+    turns = [turn for turn in turns if route(turn[0]).intent == VISUAL]
+    previous = document.get("previous")
+    if previous is not None:
+        if not isinstance(previous, str):
+            raise ChatRequestError("previous must be the question asked before, as text")
+        previous = clean_text(previous, CHAT_MAX_QUESTION) or None
     again, picture = document.get("again"), None
     if again is not None:  # part 28: the same question again, on the held picture or on the latest one
         if (not isinstance(again, dict) or not set(again) <= {"use", "picture"} or again.get("use") not in AGAIN_USES):
@@ -277,10 +292,13 @@ def parse_chat_request(body: bytes) -> ChatQuestion:
         if tile is not None and tile not in SCAN_TILE_NAMES:
             raise ChatRequestError("not a tile of the scan")
         return ChatQuestion(question, (), None, region["picture"], False,
-                            tuple(float(v) for v in region["box"]), tile)  # type: ignore[arg-type]
-    # a follow-up is read against the operator's own earlier question only, never against an earlier answer
-    read_as = resolve_followup(question, turns[-1][0])[0] if turns and again is None else None
-    return ChatQuestion(question, tuple(turns), read_as, picture, auto)
+                            tuple(float(v) for v in region["box"]), tile, previous)  # type: ignore[arg-type]
+    # a follow-up is read against the operator's own earlier question only, never against an earlier answer; and
+    # (beta.2 fix16) only when that question was the one just before: after a question the records or Sentinel's
+    # fixed text answered, "what about the window?" is not read against an older question about the picture
+    follows = previous is None or route(previous).intent == VISUAL
+    read_as = resolve_followup(question, turns[-1][0])[0] if turns and again is None and follows else None
+    return ChatQuestion(question, tuple(turns), read_as, picture, auto, previous=previous)
 
 
 def chat_request_body(jpeg: bytes, question: ChatQuestion, max_tokens: int = CHAT_MAX_TOKENS,
@@ -1098,6 +1116,23 @@ class ChatService:
         """Part 28: a question answered from records by the page (sentinel.chat_evidence), by its fixed intent (or
         ``busy``): a count only. It took no model slot, no frame and no place in the question interval."""
         self._count(f"recorded_{name}")
+
+    def note_capability(self, busy: bool = False) -> None:
+        """Beta.2 fix16: a question about what chat can do, answered by the page with Sentinel's fixed text
+        (scene.chat_capability), or refused for the moment (``busy``): a count only. No model slot, no frame, no
+        record and no place in the question interval."""
+        self._count("capability_busy" if busy else "capability")
+
+    def refusal(self) -> tuple[int, dict[str, Any]] | None:
+        """Beta.2 fix16: (503, why) while every question is refused (chat off, or unavailable), exactly as ``ask``
+        refuses one, counted the same way; None while questions are taken (available, or paused by the gate). For an
+        answer that needs no model: it is given only where a question would be taken at all."""
+        available = self.availability()
+        if available["state"] in ("available", "paused"):
+            return None
+        self._count("refused_unavailable")
+        return 503, {"state": available["state"] if available["state"] == "unavailable" else "off",
+                     "reason": available["reason"]}
 
     def _count(self, name: str) -> None:
         with self._lock:

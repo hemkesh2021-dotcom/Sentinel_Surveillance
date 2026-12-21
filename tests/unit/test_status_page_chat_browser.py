@@ -1208,8 +1208,9 @@ def click_key(page: Page) -> int:
 
 def wording(reason: str | None) -> list[str]:
     """The card's paragraphs as the server writes them: the runtime's reason (only while chat is available), then
-    the scene model's advisory and the recorded-questions hint, each worded as before."""
-    return ([f"{reason}."] if reason else []) + [ADVISORY, status_page.RECORDED_HINT]
+    the scene model's advisory and the recorded-questions hint, each worded as before, and (beta.2 fix16) what
+    happens when chat is asked to do something."""
+    return ([f"{reason}."] if reason else []) + [ADVISORY, status_page.RECORDED_HINT, status_page.CAPABILITY_HINT]
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])

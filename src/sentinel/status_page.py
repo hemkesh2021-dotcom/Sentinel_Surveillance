@@ -186,7 +186,8 @@ from .zone_overlay import frame_token, line_shown, marks_of_held
 from .zone_overlay import saved as saved_zones
 from .chat_evidence import guide_answer, recorded_answer
 from .scene.chat import ADVISORY, CHAT_MAX_BODY, CHAT_MAX_QUESTION, ChatRequestError, parse_chat_request
-from .scene.chat_routing import GUIDES, HISTORY, VISUAL, Route, route
+from .scene.chat_capability import capability_answer
+from .scene.chat_routing import CAPABILITY, GUIDES, HISTORY, VISUAL, Route, route
 from .scene.roi import SCAN_DEADLINE_S
 from .scene.report import SceneReport
 from .scene.state import SCENE_STATE_KIND
@@ -360,6 +361,10 @@ ZOOM_NOTE = ("Experimental. A zoomed answer is about a crop cut from the held pi
 RECORDED_HINT = ("Questions about what was recorded (“what happened in the last 10 minutes?”, “who is in the room?”, "
                  "“were any alerts triggered?”) are answered from the system's own records, not by the scene model, "
                  "and say what they cover.")
+# Beta.2 fix16: a message that asks chat to DO something is answered by Sentinel's fixed text (scene.chat_capability)
+CAPABILITY_HINT = ("Asked to do something (move the camera, change a zone, send an alert, acknowledge an incident), "
+                   "chat does nothing: Sentinel itself answers, from fixed text, with what chat cannot do and where "
+                   "the operator's own control for it is.")
 # Part 35: the Ask panel's information key (its accessible name) and the compact flag of a validation run's chat
 CHAT_ABOUT_NAME = "About asking and answers"
 CHAT_EXPERIMENTAL = "Experimental"
@@ -3303,6 +3308,7 @@ def render_html(status: Mapping[str, Any], *, theme: Look | str | None = None,
 <div class=about-text data-region=chat-about>{regions["chat-about"]}</div>
 <p class=note>{_e(ADVISORY)}</p>
 <p class=note>{_e(RECORDED_HINT)}</p>
+<p class=note>{_e(CAPABILITY_HINT)}</p>
 </div></div></div>
 <div data-region=chat-state>{regions["chat-state"]}</div>
 <ol id=chat-log class=chat-log tabindex=0 aria-label="Conversation history" aria-live=polite></ol>
@@ -3958,6 +3964,60 @@ class StatusServer:
         service.note_recorded(routed.intent)
         return 200, answer
 
+    def capability(self, service: Any, routed: Route, *, held: bool = False) -> tuple[int, dict[str, Any]]:
+        """Beta.2 fix16: the answer to a message that asks chat to do something, or whether it can
+        (chat_routing.CAPABILITY): Sentinel's own fixed text (scene.chat_capability), with what this run offers. It
+        is decided before anything else is looked at: no model slot, no frame, no held picture, no record of the
+        incident database and no control is touched, and nothing changes. Where a question would not be taken at all
+        (chat off, or unavailable) it is refused exactly as any question is; while the memory gate holds chat paused
+        it is still answered, as a recorded-fact answer is. It shares that answer's small rate limit."""
+        refused = service.refusal()
+        if refused is not None:
+            return refused
+        now = self._monotonic()
+        with self._recorded_lock:
+            if len(self._recorded_times) == RECORDED_PER_S and now - self._recorded_times[0] < 1.0:
+                service.note_capability(busy=True)
+                return 429, {"state": "busy", "reason": f"at most {RECORDED_PER_S} such questions a second"}
+            self._recorded_times.append(now)
+        service.note_capability()
+        return 200, capability_answer(routed.asked, self.capability_view(service), also=routed.also, held=held)
+
+    def capability_view(self, service: Any) -> dict[str, Any]:
+        """What this run offers, for a capability answer: from the runtime's own status and this page's own state. It
+        reads no record and no picture; what cannot be read is left out, and the answer then says it is not known."""
+        view: dict[str, Any] = {}
+        try:
+            snapshot = self._snapshot()
+        except Exception:  # noqa: BLE001 - never show exception text; the answer says what is not known
+            snapshot = {}
+        components = snapshot.get("components") if isinstance(snapshot.get("components"), Mapping) else {}
+        notifications = components.get("notifications")
+        if isinstance(notifications, Mapping) and isinstance(notifications.get("channels"), Mapping):
+            channels = sorted(str(name) for name in notifications["channels"])
+            view["notifications"] = {"state": "on" if channels else "off", "channels": channels}
+        with self._key_lock:
+            controls = self._control_key is not None
+        view["controls"] = controls
+        # the zone editor saves only with the operator's key (the feature controls) and a zone store
+        view["zone_editor"] = None if self._zone_store is None else "on" if controls else "no_controls"
+        chat = service.availability()
+        view["chat"] = {"state": chat.get("state")}
+        block = snapshot.get("features") if isinstance(snapshot.get("features"), Mapping) else {}
+        items = block.get("items") if controls and isinstance(block.get("items"), Mapping) else {}
+        states = {}
+        for name in FEATURE_INFO:
+            item = items.get(name) if isinstance(items.get(name), Mapping) else None
+            if item is None:
+                preview = self._preview() if name == "live_view" and self._preview is not None else None
+                item = _feature_from_components(name, {"chat": chat, "preview": (
+                    {"enabled": True} if preview is not None else None)}, components)
+            states[name] = item.get("actual")
+        view["features"] = states
+        numbers = getattr(service, "pin_numbers", None)
+        view["zoom"] = bool(numbers is not None and numbers() is not None)
+        return view
+
     # ------------------------------------------------------------ D99: feature controls
 
     def enable_controls(self, controls: Callable[[], Any], key: str) -> None:
@@ -4326,7 +4386,14 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(400, {"state": "invalid", "reason": exc.label})
             return
         try:
-            routed = route(question.question)  # part 28: a question about records is answered from records
+            # Beta.2 fix16: first, whether the message asks chat to DO something (or whether it can): answered by
+            # Sentinel's fixed text, before any keyword selects records and before the picture's path. Such a message
+            # never reaches service.ask, whatever came with it (a held picture, a region, an earlier exchange).
+            routed = route(question.question, question.previous)
+            if routed.intent == CAPABILITY:
+                self._json(*self.page.capability(service, routed, held=question.picture is not None))
+                return
+            # part 28: a question about records is answered from records
             answer = self.page.recorded(service, routed) if routed.intent != VISUAL else None
             self._json(*(answer if answer is not None else service.ask(question)))
         except Exception:  # noqa: BLE001 - never show exception text

@@ -2878,7 +2878,10 @@
     const servedBy = state.instance;  // the token belongs to the server that sent this page
     const LIMIT = Number(box.getAttribute("maxlength")) || 300;
     const JOB = /^[0-9a-f]{16}$/;
-    const chat = {pending: false, history: []};
+    // ``previous`` (beta.2 fix16): the question asked just before, whatever answered it. Sent with the next one so
+    // that a follow-up to a request ("do it anyway", "what about tilt?") is read with that request; never shown to
+    // the scene model, and no answer is ever sent with it.
+    const chat = {pending: false, history: [], previous: ""};
     // The conversation scrolls inside its own bounded list; only this list is ever scrolled from here: never
     // scrollIntoView(), which would move the dashboard or the focused question box.
     // The view follows one exchange: the newest, or a card the reader asked again. Following shows that exchange
@@ -3075,11 +3078,17 @@
         status(exchange, state_, STATES[state_]);
         return false;
       }
-      if (state_ === "answered" && document_.kind === "recorded" && typeof document_.answer === "string") {
+      const fixed = document_.kind === "capability";
+      if (state_ === "answered" && (fixed || document_.kind === "recorded") && typeof document_.answer === "string") {
         // Part 28: answered from the system's own records, not by the scene model and not from the picture. Shown as
         // text only; it never joins the context sent with a later question about the picture.
-        status(exchange, "answered", "Answered from recorded facts, not from the picture.");
-        exchange.dataset.kind = "recorded";
+        // Beta.2 fix16: or answered by Sentinel's own fixed text about what this chat can do, when the message asked
+        // it to do something. Neither the scene model, the picture nor the records were asked, and the card says so
+        // in its own words: it is never shown as the model's answer and never joins the context either.
+        status(exchange, "answered", fixed
+          ? "Answered by Sentinel itself, from fixed text: what this chat can and cannot do. Not from the scene model, the picture or the records. Nothing was changed."
+          : "Answered from recorded facts, not from the picture.");
+        exchange.dataset.kind = fixed ? "capability" : "recorded";
         line(exchange, "answer", document_.answer.slice(0, 600));
         for (const [name, limit] of [["lines", 16], ["limits", 6]]) {
           const items = Array.isArray(document_[name]) ? document_[name].filter((t) => typeof t === "string") : [];
@@ -3165,12 +3174,19 @@
       status(exchange, "sending", STATES.sending);
       let shown = {state: "error", reason: "the question could not be sent"};
       try {
+        // the question before this one goes with a question of its own only: a card asked again, an automatic
+        // refresh or a region is that card's own question, not a follow-up to whatever was asked last
+        const before = typed && chat.previous ? {previous: chat.previous} : {};
         let document_ = await request("/chat", {method: "POST", headers: {"Content-Type": "application/json",
-          "X-Sentinel-Token": token}, body: JSON.stringify({question, history: chat.history, ...extra})}, 8000);
+          "X-Sentinel-Token": token}, body: JSON.stringify({question, history: chat.history, ...before, ...extra})}, 8000);
         const job = typeof document_.job === "string" && JOB.test(document_.job) ? document_.job : null;
         // Handed over, the box is cleared for the next question; one that was not taken stays in it, and one that
         // ends without an answer (cancelled, busy, ...) comes back into an empty box, to send again without retyping.
-        if (typed && (job || document_.kind === "recorded")) box.value = "";
+        if (typed && (job || document_.kind === "recorded" || document_.kind === "capability")) box.value = "";
+        // a follow-up that was read with the request before it ("do it anyway") names nothing by itself: the
+        // request stays the one a further follow-up ("yes or no?") belongs to
+        if (typed && (job || document_.state === "answered")
+          && !(document_.kind === "capability" && document_.followup === true)) chat.previous = question.slice(0, LIMIT);
         const started = performance.now();
         for (;;) {
           shown = document_;
@@ -3229,7 +3245,8 @@
     const AUTO_DEFAULT = Number(chatForm.dataset.autoDefault) || 30;
     const auto = {exchange: null, every: 0, wait: 0, timer: null};
     const actions = (exchange, document_) => {
-      if (exchange.dataset.kind === "recorded" || exchange.dataset.kind === "scan" || !exchange.isConnected) return;
+      if (exchange.dataset.kind === "recorded" || exchange.dataset.kind === "capability"
+        || exchange.dataset.kind === "scan" || !exchange.isConnected) return;
       if (exchange.dataset.region) {  // a region of a held picture: only "Try again" on that same region
         let row = exchange.querySelector("div.again");
         if (exchange.dataset.state === "answered" || document_.state === "picture_expired") {

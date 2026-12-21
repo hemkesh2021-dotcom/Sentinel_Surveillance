@@ -456,7 +456,9 @@ CHAT_COUNTERS = vocab(  # ChatService counters
     # part 28: follow-ups, "Analyse again" on a held picture, automatic refresh
     "followups", "same_picture", "picture_expired", "auto_accepted", "busy_auto_interval",
     # part 28: pinned frames and regions (scene.roi)
-    "held", "hold_refused", "hold_busy", "hold_not_live", "regions", "region_refused")
+    "held", "hold_refused", "hold_busy", "hold_not_live", "regions", "region_refused",
+    # beta.2 fix16: questions about what chat can do, answered by the page's fixed text (scene.chat_capability)
+    "capability", "capability_busy")
 CHAT_TIMING_GROUPS = ("wait_ms", "run_ms", "max_tokens", "tokens")  # ChatService._timing (session 114)
 CHAT_TIMING_LIMITS = {"max_tokens": INT, "min_tokens": INT, "release_reserve_ms": NUM, "fallback_overhead_ms": NUM,
                       "fallback_ms_per_token": NUM}
