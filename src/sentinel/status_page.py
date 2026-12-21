@@ -3966,7 +3966,10 @@ class StatusServer:
             routed, now_utc=self._now(), db_path=self._db_path, who=source.occupants(),
             window=history.window(None if routed.since_start else routed.period_s) if routed.intent == HISTORY else None,
             started_utc=history.started_utc, channels=list(channels) if isinstance(channels, Mapping) else None,
-            this_run_only=self._runs is not None)  # beta.2 phase 2: the launcher's one database per launch
+            this_run_only=self._runs is not None,  # beta.2 phase 2: the launcher's one database per launch
+            # beta.2 fix16: for a question about how many people or visits there were, the running rule's view of
+            # who is in a zone now, as the case's own page is given it
+            presence=self._snapshot().get("zone_presence") if routed.counting else None)
         service.note_recorded(routed.intent)
         return 200, answer
 

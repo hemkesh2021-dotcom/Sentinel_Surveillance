@@ -1494,6 +1494,28 @@ for _path, _part in (
     _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_path]
     CHANGED_SINCE_ACCEPTED[_path] = (_old_reason + ". Also " + _PRIORITY + ". In this file: " + _part,
                                     _old_tests + ". Beta.2 fix16: " + _PRIORITY_RUN_WITH)
+# Beta.2 fix16: what chat reports when it is asked how many people or visits there were
+_COUNTS = (
+    "how many people or visits there were (beta.2 fix16; three real trips through a doorway gave one case with "
+    "four presences, of which the record can show at least two visits and leaves two undecided): such a question, "
+    "about the past or over a period, is answered from the records with each zone case's presences, the fewest "
+    "visits it can show and what it leaves undecided, in the overview's own words, and with the statement that no "
+    "count of people or visits is recorded. Before, it was sent to the scene model with one current frame. No "
+    "record, rule or alert is changed by it, and a question about the picture or about who is there now keeps its "
+    "own path")
+_COUNTS_RUN_WITH = (
+    "synthetic tests on the reference device only: the repository's own synthetic scene with that record (one "
+    "case, four presences, at least two visits, two undecided), a scene of three trips measured in and out, an "
+    "empty one, and the real page server with a model stand-in that says yes to anything. No real run's data and "
+    "no footage was used, and no run with a camera or a model has used it")
+for _path, _part in (
+        ("src/sentinel/scene/chat_routing.py", "the recognition of such a question, and its route to the records"),
+        ("src/sentinel/chat_evidence.py", "the answer, and the reading of each case's presences as the case's own "
+         "page reads them"),
+        ("src/sentinel/status_page.py", "the running rule's view of who is in a zone now is given to that answer")):
+    _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_path]
+    CHANGED_SINCE_ACCEPTED[_path] = (_old_reason + ". Also " + _COUNTS + ". In this file: " + _part,
+                                    _old_tests + ". Beta.2 fix16: " + _COUNTS_RUN_WITH)
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]

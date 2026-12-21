@@ -79,6 +79,19 @@ _WHO = re.compile(
     r"(?:is|are) (?:there )?(?:anyone|anybody|someone|somebody|any people|people) "
     r"(?:here|home|present|in the room|in view|on camera|around)\b|"
     r"how many (?:people|persons) (?:are |is )?(?:there |here |present |in the room|in view|on camera))")
+# Beta.2 fix16 (three real trips through a doorway gave one case with four presences, of which the record can show
+# at least two visits and leaves two undecided). How many people or visits there WERE, in the past or over a period,
+# is asked of the records, which say what they hold and what they cannot tell. Before, such a question went to the
+# scene model with one current frame, whose answer is a number about that frame. A question about the picture, or in
+# the present tense with no period ("how many people are there?"), is read as before.
+_COUNT_PEOPLE = re.compile(
+    r"\bhow (?:many|often)\b[^?]*\b(?:people|persons?|visitors?|visits?|guests?|intruders?|strangers?|someone|"
+    r"somebody|anyone|anybody|entries|entrances|trips?|presences)\b|"
+    r"\b(?:number|count|total) of (?:people|persons|visitors|visits|guests|entries|entrances|trips|presences)\b")
+# (the past only: "have", "left" and a verb's plain form are also said of the picture now, "how many people have a
+# hat on?", "how many are on the left?", and "can be seen" is the present)
+_PAST = re.compile(r"\b(?:came|come|gone|entered|visited|passed|walked|went|arrived|been|were|was|did|showed up|"
+                   r"stopped by|dropped by|saw|counted|recorded|triggered)\b|(?<!be )\bseen\b")
 # the past, or "has been happening"; "what is happening?" asks about the picture now
 _HISTORY = re.compile(
     r"\bwhat(?:'s| has| have)? happened\b|\bwhat(?:'s| has| have| is) been happening\b|"
@@ -100,6 +113,9 @@ class Route:
     # message asked that this answer does not cover ("picture", "records" or "controls"; None: nothing else)
     asked: chat_capability.Asked | None = None
     also: str | None = None
+    # Beta.2 fix16, for ALERTS only: the question asked how many people or visits there were. The answer then says
+    # what the records hold of presences in zones and that no count of people or visits is recorded.
+    counting: bool = False
 
 
 def period(text: str) -> tuple[float | None, bool]:
@@ -133,15 +149,19 @@ def _route_reading(text: str) -> Route:
     """A question that asks chat to do nothing: about the records, or about the picture."""
     seconds, since_start = period(text)
     stated = seconds is not None or since_start
+    counting = bool(_COUNT_PEOPLE.search(text)) and (stated or bool(_PAST.search(text)))
     if _ALERTS.search(text) and not (not stated and not _RECORD_WORDS.search(text)
                                      and (_SHOWN.search(text) or _PICTURE.search(text))):
-        return Route(ALERTS, None if since_start else seconds or DEFAULT_ALERTS_S, since_start, stated)
+        return Route(ALERTS, None if since_start else seconds or DEFAULT_ALERTS_S, since_start, stated,
+                     counting=counting)
     if _SCAN.search(text):
         return Route(SCAN)
     if _ZOOM.search(text):
         return Route(ZOOM)
     if _PICTURE.search(text):
         return Route(VISUAL)
+    if counting:  # beta.2 fix16: the records' own figures, never a number read off one frame
+        return Route(ALERTS, None if since_start else seconds or DEFAULT_ALERTS_S, since_start, stated, counting=True)
     if _WHO.search(_ASKED_POLITELY.sub("", text, count=1)):
         return Route(WHO)
     if _HISTORY.search(text):
