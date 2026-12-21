@@ -1,8 +1,8 @@
 # Repository traffic — hemkesh2021-dotcom/Sentinel_Surveillance
 
-Last successful collection: **2026-12-20T02:20:25.011380Z**. Daily dates are UTC.
+Last successful collection: **2026-12-21T02:38:36.139535Z**. Daily dates are UTC.
 
-Observed daily coverage: **2026-10-05 → 2026-12-18**. Missing dates are unknown, not zero.
+Observed daily coverage: **2026-10-05 → 2026-12-19**. Missing dates are unknown, not zero.
 
 This report measures repository interest, not product usage or validated adoption. Clones may include automation and development activity. The collector uses API calls only, with no git clone/fetch/checkout.
 
@@ -12,8 +12,8 @@ GitHub supplies approximately the last 14 days. These window-level unique counts
 
 | Metric | Events | Unique visitors/cloners in API window | Latest daily bucket |
 | --- | ---: | ---: | --- |
-| Views | 50 | 8 | 2026-12-18 |
-| Clones | 427 | 165 | 2026-12-18 |
+| Views | 57 | 12 | 2026-12-19 |
+| Clones | 417 | 160 | 2026-12-19 |
 
 ## Totals across recorded days
 
@@ -21,8 +21,8 @@ These cover only observed dates, not the repository's lifetime. Daily unique cou
 
 | Metric | Recorded events | Sum of daily uniques | Observed dates |
 | --- | ---: | ---: | ---: |
-| Views | 410 | 98 | 75 |
-| Clones | 1288 | 623 | 75 |
+| Views | 417 | 103 | 76 |
+| Clones | 1301 | 635 | 76 |
 
 ## Monthly summary
 
@@ -30,7 +30,7 @@ Months may be partial. Separate coverage counts expose gaps in either metric.
 
 | Month | View dates | Views | Visitor-days | Clone dates | Clones | Cloner-days |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 2026-12 | 18 | 68 | 20 | 18 | 462 | 208 |
+| 2026-12 | 19 | 75 | 25 | 19 | 475 | 220 |
 | 2026-11 | 30 | 226 | 55 | 30 | 446 | 226 |
 | 2026-10 | 27 | 116 | 23 | 27 | 380 | 189 |
 
@@ -40,7 +40,9 @@ Absence from the top 10 does not establish zero traffic.
 
 | Referrer | Rolling-window views | Rolling-window uniques |
 | --- | ---: | ---: |
-| github.com | 13 | 4 |
+| github.com | 14 | 4 |
+| forums.developer.nvidia.com | 1 | 1 |
+| reddit.com | 1 | 1 |
 
 ## Historically observed referrer peaks
 
@@ -50,26 +52,26 @@ Peaks refer to overlapping rolling windows; they are not cumulative totals or cu
 | --- | ---: | ---: | --- |
 | Google | 3 | 2 | 2026-10-30T02:56:06.645220Z |
 | com.reddit.frontpage | 3 | 3 | 2026-12-11T12:18:57.121631Z |
-| forums.developer.nvidia.com | 1 | 1 | 2026-11-24T07:05:27.112750Z |
-| github.com | 34 | 4 | 2026-12-20T02:20:25.011380Z |
+| forums.developer.nvidia.com | 1 | 1 | 2026-12-21T02:38:36.139535Z |
+| github.com | 34 | 4 | 2026-12-21T02:38:36.139535Z |
 | hemkesh2021-dotcom.github.io | 5 | 3 | 2026-12-03T22:17:58.280154Z |
 | linkedin.com | 1 | 1 | 2026-12-13T10:15:57.086983Z |
-| reddit.com | 4 | 4 | 2026-12-13T10:15:57.086983Z |
+| reddit.com | 4 | 4 | 2026-12-21T02:38:36.139535Z |
 
 ## Popular paths in latest response
 
 | Path | Views | Uniques |
 | --- | ---: | ---: |
-| /hemkesh2021-dotcom/Sentinel_Surveillance | 16 | 8 |
+| /hemkesh2021-dotcom/Sentinel_Surveillance | 19 | 10 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/graphs/traffic | 7 | 1 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/pulse | 5 | 1 |
+| /hemkesh2021-dotcom/Sentinel_Surveillance/blob/v2.0.0-beta.1/packaging/beta-install/QUICKSTART.md | 3 | 3 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/blob/traffic-log/TRAFFIC_REPORT.md | 3 | 1 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/discussions | 2 | 1 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/actions | 1 | 1 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/actions/workflows/traffic-tracker.yml | 1 | 1 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/agents | 1 | 1 |
 | /hemkesh2021-dotcom/Sentinel_Surveillance/blob/master/.github/TRAFFIC_TRACKING.md | 1 | 1 |
-| /hemkesh2021-dotcom/Sentinel_Surveillance/blob/master/.github/workflows/traffic-tracker.yml | 1 | 1 |
 
 ## Daily breakdown
 
@@ -77,6 +79,7 @@ Recent dates may be partial or revised by GitHub. A later response replaces the 
 
 | UTC date | Views | Daily unique visitors | Clones | Daily unique cloners |
 | --- | ---: | ---: | ---: | ---: |
+| 2026-12-19 | 7 | 5 | 13 | 12 |
 | 2026-12-18 | 13 | 1 | 182 | 9 |
 | 2026-12-17 | 6 | 1 | 15 | 10 |
 | 2026-12-16 | 4 | 3 | 19 | 18 |
