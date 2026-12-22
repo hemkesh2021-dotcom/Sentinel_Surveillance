@@ -14,11 +14,16 @@ scroll position is kept, a deliberate scroll of the page by the reader is kept (
 the reader put it), the Recognition panel shows the new rows, and the question is then sent exactly once. At a desktop
 width and a phone's, in headless Chromium (browser_harness) and, where the system has it, in WebKitGTK
 (webkit_harness); each test says which engine ran it.
+
+Beta.2 fix16 (the last section): the same for what the live picture changes by itself, between updates and after
+them: its label when it leaves the window and says PAUSED, and its removal when the live view is turned off. While a
+question is being written and its box is in the window, the box stays where it is.
 """
 
 from __future__ import annotations
 
 import contextlib
+import json
 import threading
 import time
 from collections.abc import Iterator
@@ -209,10 +214,139 @@ def test_the_question_box_stays_put_in_webkit(view: str, served: dict[str, Any])
     insert = ("(() => { const q = document.getElementById('chat-q'); const at = q.selectionStart;"
               " q.setRangeText(%s, at, q.selectionEnd, 'end'); q.dispatchEvent(new InputEvent('input', {bubbles: true,"
               " inputType: 'insertText', data: %s})); return true; })()")
-    import json
-
     with webkit_page(served["url"], options["width"], options["height"]) as page:
         driven = Driven(f"WebKitGTK {page.version} (headless Weston)", page.evaluate,
                         lambda text: page.evaluate(insert % (json.dumps(text), json.dumps(text))))
         result = scenario(driven, served)
         print(f"F3 {view} {result}")
+
+
+# ------------------------------------------------- beta.2 fix16: the live picture's own changes, between updates
+
+# FOUND BY THE SUITE (the final chain on f92c8be, Python 3.12, WebKitGTK, the phone's width): after "5 tracks" the
+# box was 50.3 px lower. Not an update's doing. When the live picture leaves the window it stops being asked for and
+# says PAUSED, with why, and at a phone's width that label is 50 px higher than LIVE. The picture does that by
+# itself, a moment after it left the window (when the request then on its way has ended and its picture is decoded),
+# and nothing followed it: in a browser without scroll anchoring the question box under it moved by as much. The
+# scenario above takes its reference seconds after that moment, usually; in that run the picture's change came late.
+# Here the order is fixed: the places are read in the same task as the scroll that takes the picture out of the
+# window, so the picture's change always comes after the reading. The same for the picture's removal when the live
+# view is turned off (D99), which an update does after it has placed the regions (354 px at a phone's width).
+PLACES = """(() => {
+  const q = document.getElementById('chat-q'), live = document.getElementById('live');
+  const slot = document.getElementById('frame');
+  return {box: q.getBoundingClientRect().top, scrollY: window.scrollY, panel: live.getBoundingClientRect().height,
+          slotBottom: slot.getBoundingClientRect().bottom, window: window.innerHeight,
+          focused: document.activeElement === q, value: q.value, picture: live.dataset.player || null,
+          shown: Boolean(slot.querySelector('figure.frame canvas.pic')),
+          sequence: Number(document.documentElement.dataset.sequence || '-1')};
+})()"""
+WRITE = """(() => {
+  const q = document.getElementById('chat-q');
+  q.focus({preventScroll: true});
+  q.setRangeText(%s, 0, q.value.length, 'end');
+  q.dispatchEvent(new InputEvent('input', {bubbles: true, inputType: 'insertText', data: %s}));
+  return document.activeElement === q && window.scrollY === 0;
+})()"""
+# The scroll and the reading are ONE task: the picture learns that it left the window only after it.
+BRING = ("(() => { const at = document.getElementById('chat-q').getBoundingClientRect().top;"
+         " window.scrollTo({top: Math.round(window.scrollY + at - innerHeight * 0.55), behavior: 'instant'});"
+         " return %s; })()" % PLACES)
+# At the phone's width the panels stand one under another, so the picture is above the question box and leaves the
+# window when the box is brought into it. At the desktop's they stand side by side: the picture's label does not
+# move the box there (the scenario above covers that width: nothing may be scrolled for it).
+PHONE = VIEWS["phone"]
+
+
+def places(evaluate: Any, predicate: Any, what: str, timeout_s: float = 15.0) -> dict[str, Any]:
+    deadline, seen = time.monotonic() + timeout_s, None
+    while time.monotonic() < deadline:
+        with contextlib.suppress(DevToolsError, AssertionError):
+            seen = evaluate(PLACES)
+            if predicate(seen):
+                return seen
+        time.sleep(0.05)
+    raise AssertionError(f"never saw {what}; last seen: {seen!r}")
+
+
+def writing_under_the_picture(evaluate: Any, engine: str) -> dict[str, Any]:
+    """The reader writes a question and brings its box into the middle of the window; the live picture, above it,
+    leaves the window by that. Returns the places as they were in the task of that scroll."""
+    places(evaluate, lambda s: s["picture"] == "live" and s["shown"] and s["sequence"] >= 1, "a live picture")
+    # the page's panels rise into place for a moment after it has loaded: the reader acts on a page that is at rest
+    resting = None
+    for _ in range(100):
+        was, resting = resting, evaluate(PLACES)
+        if was is not None and was["box"] == resting["box"]:
+            break
+        time.sleep(0.2)
+    else:
+        raise AssertionError((engine, "the page never came to rest", resting))
+    # the box takes the keyboard where it is: the page is not moved by that, and the picture stays in the window
+    assert evaluate(WRITE % (json.dumps(DRAFT), json.dumps(DRAFT))), (engine, "the page moved with the focus")
+    before = evaluate(BRING)
+    assert before["slotBottom"] <= 0 < before["box"] < before["window"], (engine, before)
+    assert before["focused"] and before["value"] == DRAFT, (engine, before)
+    return before
+
+
+def kept(engine: str, what: str, before: dict[str, Any], seen: dict[str, Any], by: float) -> None:
+    assert abs(seen["box"] - before["box"]) <= 1, (engine, what, f"the box moved by {seen['box'] - before['box']:+.1f} px",
+                                                    f"the picture's panel changed by {by:+.1f} px", before, seen)
+    assert seen["focused"] and seen["value"] == DRAFT, (engine, what, seen)
+
+
+def the_picture_pauses(evaluate: Any, engine: str) -> dict[str, Any]:
+    before = writing_under_the_picture(evaluate, engine)
+    assert before["picture"] == "live", (engine, "the picture changed before it could know that it left the window", before)
+    paused = places(evaluate, lambda s: s["picture"] == "paused", "the picture paused")
+    grown = paused["panel"] - before["panel"]
+    assert abs(grown) >= 1, (engine, "the picture's panel kept its height: this test would show nothing", before, paused)
+    later = places(evaluate, lambda s: s["sequence"] > paused["sequence"] + 1, "two more updates")
+    for seen in (paused, later):
+        kept(engine, "the picture paused", before, seen, grown)
+        # the page followed the panel by exactly as much (the browser's scroll anchoring, or the page's own scroll)
+        assert abs((seen["scrollY"] - before["scrollY"]) - grown) <= 1, (engine, before, seen, grown)
+    return {"engine": engine, "panel_px": round(grown, 1)}
+
+
+def the_picture_is_removed(evaluate: Any, served: dict[str, Any], engine: str) -> dict[str, Any]:
+    writing_under_the_picture(evaluate, engine)
+    places(evaluate, lambda s: s["picture"] == "paused", "the picture paused")
+    before = places(evaluate, lambda s: s["sequence"] >= 1, "the places")  # the pause is over: only the removal is shown
+    served["camera"].preview.set_paused(True)  # D99: the live view is turned off in Features
+    off = places(evaluate, lambda s: s["picture"] == "turned_off" and not s["shown"], "the picture removed")
+    removed = off["panel"] - before["panel"]
+    assert abs(removed) >= 1, (engine, "the panel kept its height without its picture: this test would show nothing",
+                               before, off)
+    later = places(evaluate, lambda s: s["sequence"] > off["sequence"] + 1, "two more updates")
+    for seen in (off, later):
+        kept(engine, "the picture was removed", before, seen, removed)
+    return {"engine": engine, "panel_px": round(removed, 1)}
+
+
+def test_the_question_box_stays_put_when_the_picture_pauses_in_webkit(served: dict[str, Any]) -> None:
+    with webkit_page(served["url"], PHONE["width"], PHONE["height"]) as page:
+        print(f"fix16 {the_picture_pauses(page.evaluate, f'WebKitGTK {page.version} (headless Weston)')}")
+
+
+def test_the_question_box_stays_put_when_the_picture_is_removed_in_webkit(served: dict[str, Any]) -> None:
+    with webkit_page(served["url"], PHONE["width"], PHONE["height"]) as page:
+        print(f"fix16 {the_picture_is_removed(page.evaluate, served, f'WebKitGTK {page.version} (headless Weston)')}")
+
+
+@pytest.mark.parametrize("change", ["pauses", "is removed"])
+def test_the_question_box_stays_put_when_the_picture_changes_in_chromium(change: str, browser: Browser,
+                                                                         served: dict[str, Any]) -> None:
+    """Chromium anchors its scroll by itself. The page's own following must leave nothing to add to that (a page
+    that followed the picture twice would move the box the other way)."""
+    page: Page = browser.page(width=PHONE["width"], height=PHONE["height"], mobile=PHONE["mobile"])
+    try:
+        page.navigate(served["url"])
+        engine = "Chromium (headless, DevTools)"
+        result = (the_picture_pauses(page.evaluate, engine) if change == "pauses"
+                  else the_picture_is_removed(page.evaluate, served, engine))
+        print(f"fix16 the picture {change}: {result}")
+    finally:
+        with contextlib.suppress(Exception):
+            page.close()

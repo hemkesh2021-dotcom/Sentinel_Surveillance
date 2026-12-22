@@ -1529,6 +1529,19 @@ CHANGED_SINCE_ACCEPTED["src/sentinel/web/dashboard.js"] = (
     "on-screen keyboard: the window made that low) by touch and by keyboard in both themes, with a deliberate "
     "scroll inside the answer and of the page, and at 1,280 x 650 and 1,280 x 900. No phone and no real on-screen "
     "keyboard was used")
+# Beta.2 fix16: the question box while the live picture changes by itself (found by the full suite on f92c8be)
+_old_reason, _old_tests = CHANGED_SINCE_ACCEPTED["src/sentinel/web/dashboard.js"]
+CHANGED_SINCE_ACCEPTED["src/sentinel/web/dashboard.js"] = (
+    _old_reason + ". Also the question box while the live picture changes by itself (beta.2 fix16; in WebKit at a "
+    "phone's width the box was 50.3 px lower, once, in a full suite): when the picture leaves the window it says "
+    "PAUSED, with why, and that label is 50 px higher than LIVE there; when the live view is turned off the picture "
+    "is removed, 354 px. The picture does both by itself, outside the placing of the server's regions which the "
+    "page's hold of the box covers, and a browser without scroll anchoring moved the box by as much. While a "
+    "question is being written and its box is in the window, such a change is followed by the page's own scroll, "
+    "by as much as it moved the box; a page that is scrolling is left alone, and so is a reader who is not writing",
+    _old_tests + ". Beta.2 fix16: the real dashboard in WebKitGTK and in headless Chromium at a phone's width (the "
+    "picture pauses after the box was brought into the window; the live view is turned off while a question is "
+    "written), and the earlier scenario at both widths in both. Not in Safari, and no phone was used")
 PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (
     ". Also beta.2 fix16: what chat does not count (presences, the fewest visits and what is undecided, never a "
     "number of people), and what chat says when it cannot answer (pressure, an unreadable reading, a stopped scene "

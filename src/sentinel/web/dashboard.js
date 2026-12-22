@@ -530,14 +530,56 @@
       held: ["off", "clock", "HELD", ""],
     };
 
+    // Beta.2 fix16 (found by the suite on f92c8be: in WebKit the question box was 50.3 px lower, once). The picture
+    // changes its own label, and is removed, by itself: between the page's updates (it left the window, so it is
+    // no longer asked for and says PAUSED, with why; a request failed) and after them (the live view was turned off:
+    // the picture is taken away). At a phone's width, where the panels stand one under another, the PAUSED label is
+    // 50 px higher than LIVE and the picture's removal takes 354 px, and the question box under them moved by as
+    // much: a moment after it had taken the focus (which takes the picture out of the window), or whenever the
+    // picture's change came. The page's hold of the question box (F3, above) covers the placing of the server's
+    // regions only; a browser with scroll anchoring follows such a change by itself, and WebKit (Safari) has none.
+    // While a question is being written and its box is in the window, a change the picture makes by itself is now
+    // followed by the page's own scroll, by exactly as much as it moved the box and in the same task, before
+    // anything is drawn; where it did not move the box (panels side by side; a browser that has followed already),
+    // nothing is scrolled. Left alone: a page that is on its way (a smooth scroll to the field that took the
+    // focus, a finger's scroll), since a jump from here would end that scroll where it then is; and a reader who
+    // is not writing, whose page moves as before (reported, not changed here).
+    const onTheWay = {events: 0, at: [-1e9, -1e9]};  // the page's scroll events since its last scroll ended
+    window.addEventListener("scroll", () => {
+      onTheWay.events += 1;
+      onTheWay.at = [onTheWay.at[1], performance.now()];
+    }, {passive: true});
+    window.addEventListener("scrollend", () => {
+      onTheWay.events = 0;
+    }, {passive: true});
+
+    function scrolling() {  // one scroll event is a jump that is over; a second one before the end is a scroll on its way
+      if ("onscrollend" in window) return onTheWay.events >= 2;
+      const now = performance.now();  // a browser that does not say when a scroll has ended: two events close together
+      return now - onTheWay.at[1] < 150 && onTheWay.at[1] - onTheWay.at[0] < 150;
+    }
+
+    function keepQuestionBox(change) {
+      const box = document.getElementById("chat-q");
+      const first = box ? box.getBoundingClientRect() : null;
+      const written = first !== null && first.bottom > 0 && first.top < window.innerHeight
+        && (document.activeElement === box || box.value !== "");
+      change();
+      if (!written || scrolling()) return;
+      const moved = box.getBoundingClientRect().top - first.top;
+      if (Math.abs(moved) >= 0.5) window.scrollBy({top: moved, left: 0, behavior: "instant"});
+    }
+
     function clearPicture() {  // D99: turned off: the picture is removed, not kept dimmed; the server's empty frame
       p.shown = null;
       p.after = null;
       p.pending = null;
-      if (slot.querySelector("figure.frame")) slot.replaceChildren();
-      delete state.last["frame-empty"];
-      if (p.empty) place("frame-empty", p.empty);
-      if (zoneLayer) zoneLayer.shown(null);
+      keepQuestionBox(() => {  // beta.2 fix16
+        if (slot.querySelector("figure.frame")) slot.replaceChildren();
+        delete state.last["frame-empty"];
+        if (p.empty) place("frame-empty", p.empty);
+        if (zoneLayer) zoneLayer.shown(null);
+      });
     }
 
     function setState(name, reason) {
@@ -555,17 +597,19 @@
       if (p.state === name && p.reason === text) return;
       p.state = name;
       p.reason = text;
-      panel.dataset.player = name;
-      if (name === "live") {  // a claim that the picture is current: only while its own timer runs (D75)
-        label.replaceChildren(el("span", {class: "fs inl"}, [
-          el("span", {class: "pcur"}, [badge("ok", "LIVE", "video", true)]),
-          el("span", {class: "pold"}, [badge("stale", "NOT CURRENT: no newer picture in time", "clock", true)]),
-        ]));
-      } else {
-        const [kind, glyph, title, standing] = LABELS[name] || LABELS.error;
-        label.replaceChildren(badge(kind, title, glyph, true), el("span", {class: "muted"}, [text || standing]));
-      }
-      if (name !== "live") keep(name);
+      keepQuestionBox(() => {  // beta.2 fix16: the label's height differs from one state to the next
+        panel.dataset.player = name;
+        if (name === "live") {  // a claim that the picture is current: only while its own timer runs (D75)
+          label.replaceChildren(el("span", {class: "fs inl"}, [
+            el("span", {class: "pcur"}, [badge("ok", "LIVE", "video", true)]),
+            el("span", {class: "pold"}, [badge("stale", "NOT CURRENT: no newer picture in time", "clock", true)]),
+          ]));
+        } else {
+          const [kind, glyph, title, standing] = LABELS[name] || LABELS.error;
+          label.replaceChildren(badge(kind, title, glyph, true), el("span", {class: "muted"}, [text || standing]));
+        }
+        if (name !== "live") keep(name);
+      });
     }
 
     function keep(name) {  // the last picture stays, dimmed, with why it is old and when it was received

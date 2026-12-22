@@ -56,6 +56,11 @@ validation result.
   the cached pages of the two verified model files are given back. No limit, checksum or guard rule changed.
 - **The zone editor on a phone with its keyboard up** (390 x 415): the name field, the device's answer for the
   draft and Show the picture are in the window whole.
+- **The question box stays where it is while the live picture changes by itself** (at a phone's width, in a browser
+  without scroll anchoring): the picture's change to PAUSED when it leaves the window made its label 50 px higher,
+  and turning the live view off removed 354 px, and the box under them moved by as much. Checked in WebKitGTK and
+  Chromium on the reference device; not in Safari and not on a phone. A reader who is not writing a question is not
+  covered: their page still moves by as much there.
 
 ## Still missing (nothing here is claimed)
 
