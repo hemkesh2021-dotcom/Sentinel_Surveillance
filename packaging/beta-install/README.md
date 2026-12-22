@@ -1,7 +1,7 @@
 # Sentinel personal beta: installation package for testers
 
 This archive installs Sentinel v2 on your own NVIDIA Jetson, for experimental testing. It belongs to the
-experimental pre-release **v2.0.0-beta.1** of Sentinel (application version `2.0.0b1`):
+experimental pre-release **v2.0.0-beta.2** of Sentinel (application version `2.0.0b2`).
 <https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/releases>
 
 **The beta name is a release designation, not a validation result.**
@@ -12,7 +12,7 @@ only the summary.
 ## What you should know first
 
 - **A new installation starts core monitoring, and nobody is enrolled for it.** Person detection and tracking,
-  the zones you write into your configuration (none are needed), incidents kept on the device and the live view.
+  optional zones you draw in the dashboard or specify in the configuration, incidents kept on the device and the live view.
   It needs the detector engine you build on your device, and no photos, gallery, passphrase or optional model.
   Face recognition and visual chat are optional, each by itself (`QUICKSTART.md`, section 7).
 - **Experimental, and it validates nothing.** Face recognition, identity retention and chat run only as
@@ -35,8 +35,7 @@ only the summary.
     script: how the Ask panel's conversation is followed while a window is resized) and this revision's were
     checked **offline only**, with tests, temporary directories and stand-ins; the dashboard's script in a test
     browser.
-  - This revision, 10, is **in development and not released**: the archive of v2.0.0-beta.1 is revision 9. It
-    changes twenty-two application files and the launcher. The scene model's own unconfirmed fire/smoke warning stays
+  - This is revision 10. In this build, 51 application files differ from revision 9. The launcher has also changed. The scene model's own unconfirmed fire/smoke warning stays
     on the device and is no longer queued for a notification channel (synthetic tests only; the launcher keeps
     channels off). In one incident database, the first entry after a zone is edited opens a new incident linked
     to the earlier one (synthetic tests only); through the launcher an edit takes effect at the next launch, which
@@ -52,8 +51,8 @@ only the summary.
     nearly full disk before writes fail (real read-only and full volumes in a test namespace only).
     And a new installation starts core monitoring
     with no enrollment: the launcher changes nothing on the device before START, says when memory is short and
-    offers a bounded wait (stand-ins only: **no launch of core monitoring has been made on any device**, and its
-    memory need has not been measured).
+    offers a bounded wait. Earlier revision 10 builds ran core monitoring on the reference Jetson. Those
+    observations do not establish a memory requirement for this build.
   - **Never run:** a complete launch from this package; the complete check on real builds; anything on another
     Jetson.
 - **Stock JetPack is unverified.** The reference device runs L4T R36.4.7 with an Ubuntu 24.04 userland. On stock

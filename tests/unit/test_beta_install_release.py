@@ -11,6 +11,7 @@ import hashlib
 import json
 import re
 from pathlib import Path
+from shutil import copytree
 
 from beta_install_fixture import REPO, build_archive
 
@@ -113,13 +114,13 @@ def test_the_entry_page_says_what_ran_what_did_not_and_what_a_tester_supplies() 
             "**Device resource validation is pending.**",
             "**A new installation starts core monitoring, and nobody is enrolled for it.**",
             "Only for face recognition: your enrollment (photos of yourself, sealed with your own passphrase)",
-            "**no launch of core monitoring has been made on any device**",
+            "Earlier revision 10 builds ran core monitoring on the reference Jetson",
             "**yes, only after you type START**", "**yes: reads your photos and writes your sealed enrollment**",
             "ssh -N -o ExitOnForwardFailure=yes -L 18090:127.0.0.1:18090 <user>@<jetson>",
             "http://127.0.0.1:18090/dashboard", "Ctrl-C once, or `bash stop.sh`",
             "see `LICENSE`, the repository's own licence file, at the top of the archive",
             "[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)", "AGPL-3.0",
-            "experimental pre-release **v2.0.0-beta.1** of Sentinel (application version `2.0.0b1`)",
+            "experimental pre-release **v2.0.0-beta.2** of Sentinel (application version `2.0.0b2`)",
             "**The beta name is a release designation, not a validation result.**",
             "**The issue tracker is public.**", ISSUES):
         assert statement in page, statement
@@ -127,7 +128,7 @@ def test_the_entry_page_says_what_ran_what_did_not_and_what_a_tester_supplies() 
         assert claim not in page, claim
     guide = flat(PACKAGE / "QUICKSTART.md")
     assert "## 15. Licences" in guide and ISSUES in guide and "**The tracker is public.**" in guide
-    assert "An experimental tester pre-release (Sentinel v2.0.0-beta.1, application version `2.0.0b1`)" in guide
+    assert "An experimental tester pre-release (Sentinel v2.0.0-beta.2, application version `2.0.0b2`)" in guide
     assert "**The beta name is a release designation, not a validation result.**" in guide
     assert "https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/releases" in guide
 
@@ -156,11 +157,13 @@ def test_one_version_everywhere() -> None:
 
     project = re.search(r'^version = "([^"]+)"$', (REPO / "pyproject.toml").read_text(), re.M).group(1)
     _, members = build_archive.package_members(build_archive.DEFAULT_REVISION, worktree=True)
-    assert sentinel.__version__ == project == "2.0.0b1"
+    assert sentinel.__version__ == project == "2.0.0b2"
     assert f"application_version={project}\n" in members["VERSION"].decode()
     readme = (REPO / "README.md").read_text()
-    assert "git clone --branch v2.0.0-beta.1 " in readme and "# sentinel 2.0.0b1" in readme
-    assert "docs/RELEASE_NOTES_v2.0.0-beta.1.md" in readme and "packaging/beta-install/QUICKSTART.md" in readme
+    assert "git clone --branch v2.0.0-beta.2 " in readme and "# sentinel 2.0.0b2" in readme
+    assert "docs/RELEASE_NOTES_v2.0.0-beta.2.md" in readme and "packaging/beta-install/QUICKSTART.md" in readme
+    assert "v2.0.0-beta.2 / 2.0.0b2 / tester package r10" in (REPO / ".github/ISSUE_TEMPLATE/bug_report.yml").read_text()
+    assert "2.0.0b2" in (REPO / "docs/RELEASE_NOTES_v2.0.0-beta.2.md").read_text()
     assert "see [`LICENSE`](LICENSE)" in readme
     assert "The beta name is a release designation, not a validation" in " ".join(readme.split())
     for stale in ("alpha.3", "2.0.0a3"):  # the name that was prepared first and never published
@@ -168,6 +171,26 @@ def test_one_version_everywhere() -> None:
                      "packaging/beta-install/README.md", "packaging/beta-install/QUICKSTART.md",
                      "packaging/beta-install/THIRD_PARTY_NOTICES.md", "docs/ALPHA_CANDIDATE_NOTES.md"):
             assert stale not in (REPO / path).read_text(), (path, stale)
+
+
+def test_chat_qualification_is_bound_to_the_packaged_version_and_runtime(tmp_path: Path) -> None:
+    from sentinel.scene.chat_admission import code_identity
+
+    _, members = build_archive.package_members(build_archive.DEFAULT_REVISION, worktree=True)
+    prefix = "app/src/sentinel/"
+    packaged = tmp_path / "packaged"
+    for path, data in members.items():
+        if path.startswith(prefix):
+            target = packaged / path.removeprefix(prefix)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(data)
+    identity = code_identity(packaged)
+    assert identity == code_identity(REPO / "src/sentinel")
+    # Compare different roots because identity is cached per immutable installation.
+    other = copytree(packaged, tmp_path / "earlier")
+    version = other / "__init__.py"
+    version.write_bytes(version.read_bytes().replace(b'__version__ = "2.0.0b2"', b'__version__ = "2.0.0b1"'))
+    assert code_identity(other) != identity
 
 
 def test_every_link_in_the_packages_documents_leads_somewhere_in_the_repository_and_in_the_archive() -> None:

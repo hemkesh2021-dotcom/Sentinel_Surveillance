@@ -1,14 +1,10 @@
-# Sentinel v2.0.0-beta.2 — DRAFT release notes (not released)
+# Sentinel v2.0.0-beta.2 candidate
 
-**Status of this document: a draft, kept with the code it describes.** No tag `v2.0.0-beta.2` exists, nothing was
-published, and the Python package still says `2.0.0b1`. The branch is `codex/beta2-core`; the latest candidate
-package and what was and was not verified for it are in
-[`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md) (entries 14 to 26). These notes state what a release from
-this branch would say, so that the documents cannot drift from the code while the work goes on. A release is the
-maintainer's decision, after the device evidence listed under "Still missing".
+This candidate uses application version `2.0.0b2` and tester package revision 10.
+[Implementation status](IMPLEMENTATION_STATUS.md) records the changes and checks for each build.
+The maintainer will decide whether to publish after reviewing the results listed under “Still missing”.
 
-Like beta.1, beta.2 would be an **experimental pre-release**: not production-accepted, and its name records no
-validation result.
+This is a supervised, single-camera beta for one Jetson. It has no production acceptance.
 
 ## Visual chat: what is and is not claimed
 

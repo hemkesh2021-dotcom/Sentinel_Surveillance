@@ -724,10 +724,10 @@ def test_the_package_ships_the_corrected_guard_and_names_it_as_changed() -> None
             "and app/benchmarks/runner") in version
     # the fifth: one line of one file, the version string, and the package says so
     was, now = build.git("show", f"{build.ACCEPTED}:{VERSION_FILE}").decode(), members[f"app/{VERSION_FILE}"].decode()
-    assert now == was.replace('__version__ = "2.0.0a2"', '__version__ = "2.0.0b1"') != was
+    assert now == was.replace('__version__ = "2.0.0a2"', '__version__ = "2.0.0b2"') != was
     assert any(line.startswith(f"changed_file_reason=app/{VERSION_FILE}: the version string only") and
-               "nothing else reads it" in line for line in version)
-    assert "application_version=2.0.0b1" in version
+               "chat qualification includes this file" in line for line in version)
+    assert "application_version=2.0.0b2" in version
     # the sixth: the dashboard's script, in one rule of the Ask panel's conversation; the package says what was
     # changed, that nothing else of the page was, and that only a test browser has run it
     script, script_accepted = members[f"app/{PAGE_SCRIPT}"], build.git("show", f"{build.ACCEPTED}:{PAGE_SCRIPT}")
@@ -762,11 +762,9 @@ def test_the_package_ships_the_corrected_guard_and_names_it_as_changed() -> None
     reason = next(line for line in version if line.startswith("changed_file_reason=app/src/sentinel/status_page.py: "))
     assert "names the rule revision its evidence was observed under (revision 10, E22)" in reason
     # the beta name is a release designation: the package says so, and its status line is what it was
-    assert ("release_designation=v2.0.0-beta.1: the name of a pre-release only. It records no new validation result, "
+    assert ("release_designation=v2.0.0-beta.2: the name of a pre-release only. It records no new validation result, "
             "no acceptance and no change of any feature's status") in version
-    # a revision after that pre-release's archive says that it is not part of it and is not released
-    assert ("revision_status=in development: that pre-release's archive is revision 9. Every later revision is made "
-            "after it, is not part of it, and has been neither built for release nor published under any name") in version
+    assert "revision_status=Revision 10 belongs to beta.2. The beta.1 archive was revision 9." in version
     assert "The accepted guard itself has already stopped" not in members["start.sh"].decode()
 
 
@@ -811,10 +809,13 @@ def test_the_package_names_the_zone_entries_file_and_what_an_ended_presence_reco
     assert "A time given as \"at least\" is what was measured, not the length of the visit." in guide
     assert "a visit while no frame arrives is not recorded at all" in guide
     assert "a presence is recorded as having left the zone only when the person was detected outside it" in guide
-    assert "twenty-two files of the application" in guide and "the one of the zone entries" in guide
+    app = {p[4:]: data for p, data in members.items() if p.startswith("app/")}
+    previous = build.blobs(build.PREVIOUS_PACKAGE_COMMIT, build.APP_TREE, *build.GUARD_FILES)
+    count = len(build.differing(previous, app))
+    assert f"{count} application files differ from revision 9" in guide and "zone entries" in guide
     assert "no camera or model has shown them" in guide
     readme = " ".join(members["README.md"].decode().split())
-    assert "changes twenty-two application files and the launcher" in readme
+    assert f"{count} application files differ from revision 9" in readme
     assert "A zone's case states its entries in the dashboard's list" in readme
 
 
@@ -1024,11 +1025,12 @@ def test_the_version_names_every_file_of_the_route_and_every_package_file_that_c
     assert released.endswith("-r10") and build.DEFAULT_REVISION == 10
     guide = members["QUICKSTART.md"].decode()
     assert f"sha256sum -c {released}.tar.gz.sha256\ntar -xzf {released}.tar.gz && cd {released}\n" in guide
-    assert "**Twenty-three application files differ from the accepted build.**" in guide and "stops every `llama-server`" not in guide
+    assert f"**{len(CHANGED_APPLICATION_FILES)} application files differ from the accepted build.**" in guide
+    assert "stops every `llama-server`" not in guide
     assert "`app/src/sentinel/web/dashboard.js`" in guide and "mod960fcc3" not in guide  # revision 9's name is not this one's
     for path in NOTIFY:
         assert f"`app/{path}`" in guide, path
-    assert "This revision, 10, is in development after that archive and has not been released" in " ".join(guide.split())
+    assert "Revision 10 belongs to beta.2. The beta.1 archive was revision 9." in " ".join(guide.split())
     assert "opens a new incident linked to the earlier one instead of joining it" in " ".join(guide.split())
     for said_in_the_guide in ("**never been run on another device**", "**It does not validate your device.**",
                               "**The launch gates and the guard's limits are limits, not evidence**",

@@ -331,10 +331,9 @@ CHANGED_SINCE_ACCEPTED = {
         "latter says in a line of its own when the zones come from that file",
         _ROUTE_RUN_WITH + ". " + _ZONE_VIEW_RUN_WITH + ". " + _ZONE_EDITOR_RUN_WITH),
     VERSION_FILE: (
-        "the version string only (session 116, parts 48 and 49): 2.0.0b1, for the pre-release v2.0.0-beta.1, where "
-        "the accepted commit has 2.0.0a2. The beta name is a release designation, not a validation result. "
-        "`sentinel --version` prints it and nothing else reads it; no behaviour, threshold, guard or admission rule "
-        "is changed",
+        "the version string only. This beta.2 archive uses 2.0.0b2, while the accepted build uses 2.0.0a2. "
+        "`sentinel --version` prints it. The identity used for chat qualification includes this file. "
+        "Changing the version requires new qualification evidence",
         "the package's tests only; no run on any device with a camera or a model has used it"),
     "src/sentinel/web/dashboard.css": (
         "the dashboard's stylesheet, for " + _ZONE_VIEW + ". This file adds the rules of that list and of the layer "
@@ -1712,11 +1711,9 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
                f"package_revision={revision}\n"
                f"application_version={app_version}\n"
                "status=experimental tester pre-release; validates and admits nothing; not accepted for production\n"
-               "release_designation=v2.0.0-beta.1: the name of a pre-release only. It records no new validation "
+               "release_designation=v2.0.0-beta.2: the name of a pre-release only. It records no new validation "
                "result, no acceptance and no change of any feature's status\n"
-               "revision_status=in development: that pre-release's archive is revision 9. Every later revision is "
-               "made after it, is not part of it, and has been neither built for release nor published under any "
-               "name\n"
+               "revision_status=Revision 10 belongs to beta.2. The beta.1 archive was revision 9.\n"
                f"license=MIT for the files in this package ({LICENSE_FILE}, sha256 {hashlib.sha256(licence).hexdigest()}: "
                "the repository's own licence file at the package commit). The Python packages and model files that "
                "its scripts download, and what is built on the device, are not in this package and keep their own "

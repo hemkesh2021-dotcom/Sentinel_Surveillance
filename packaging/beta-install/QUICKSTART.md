@@ -9,7 +9,7 @@
 > **never been run on another device**. Section 1 says exactly what it does and does not do. Nothing in this package
 > works around admission, and you must not either (no copied private files, no changed file times, no edited record).
 
-An experimental tester pre-release (Sentinel v2.0.0-beta.1, application version `2.0.0b1`), under the MIT License
+An experimental tester pre-release (Sentinel v2.0.0-beta.2, application version `2.0.0b2`), under the MIT License
 (`LICENSE`; section 15). **The beta name is a release designation, not a validation result.** It validates and
 admits nothing: face recognition, identity retention and chat run as experimental validation-run features, exactly
 as in the build it was made from (code `949da67`). Snapshots and external notifications are off. Testing with more
@@ -23,8 +23,8 @@ such a record covers exactly starts chat without the validation label, as a moni
 carries no chat qualification record: every launch of chat from it is an experimental validation run**, said as
 such, and no option, file or setting of yours can change that (section 9 says how a record comes to exist).
 
-**A new installation starts core monitoring:** person detection and tracking, the zones you draw in your
-configuration (none are needed), incidents kept on this device, and the live view. **Nobody is enrolled for it:**
+**A new installation starts core monitoring:** person detection and tracking, optional zones drawn in the
+dashboard or set in the configuration, incidents kept on this device, and the live view. **Nobody is enrolled for it:**
 it needs no photos, no gallery, no passphrase, no face weights, no llama.cpp build and no scene model, only the
 detector engine you build here. Face recognition and visual chat are optional, each by itself, each with its own
 requirements (section 7). An installation that an earlier revision configured keeps its configuration, and with it
@@ -34,7 +34,7 @@ what it starts.
 llama.cpp build, no device-artifacts record, no observation data. For core monitoring you download the detector
 weights, build the detector engine and record it, on your own device; an optional feature adds its own files.
 
-**Twenty-three application files differ from the accepted build.** The package's name carries a modification mark (`-mod…`)
+**51 application files differ from the accepted build.** The package's name carries a modification mark (`-mod…`)
 for that reason, and `VERSION` names each of them with the accepted and the packaged SHA-256, and every file of the
 package itself that changed since revision 9. Everything else under `app/` equals `949da67`.
 
@@ -47,8 +47,8 @@ package itself that changed since revision 9. Everything else under `app/` equal
   exactly as the accepted build does. Revision 10: a record names the features it was made for and holds only
   their files; a record of the detector engine alone starts core monitoring, with no face recognition; a record
   never covers a feature it does not name. A record an earlier revision wrote is still read as it was.
-- The version string (`app/src/sentinel/__init__.py`): `2.0.0b1`. `sentinel --version` prints it; nothing else
-  reads it.
+- The version string (`app/src/sentinel/__init__.py`) is `2.0.0b2`. `sentinel --version` prints it. The file
+  contributes to the runtime identity used for chat qualification.
 - The dashboard's script (`app/src/sentinel/web/dashboard.js`): in the Ask panel, a scroll that the page makes
   itself is no longer taken for your own scrolling. Before, while a window was being resized in a browser that does
   not keep the view in place itself, the newest question could be left above the view. In revision 10, an
@@ -162,13 +162,12 @@ and the route's admission decision (section 14 has the details). Revision 6 chan
 installation's own cache locations, `guarded-build.sh`). Revision 7 changed the documentation and added the licence
 and notice files. Revision 8 corrected the release designation and the version string, and how two documents name
 the licence file. Revision 9, the archive of the pre-release v2.0.0-beta.1, changed one file of the application:
-the dashboard's script (above). This revision, 10, is in development after that archive and has not been released;
-it changes twenty-two files of the application (the six that decide which observations may notify a channel, the
-guard and the three files of the device-artifacts route, the dashboard's script again, the three of zone timing,
-the three of the zone diagnostic, the one of the zone entries, the two of detector health, the one of recording
-health and the notification configuration, all above) and the
-launcher: core monitoring from a new
-installation, with no enrollment (sections 7 to 9). `VERSION`
+the dashboard's script (above).
+
+Revision 10 belongs to beta.2. The beta.1 archive was revision 9.
+In total, 51 application files differ from revision 9. Changes include zone entries, the guard,
+incident recording, device checks and the dashboard. The launcher defaults to core monitoring without
+enrollment (sections 7 to 9). `VERSION`
 lists the files; **those changes were verified offline only**, with temporary directories and stand-ins, the
 dashboard's script in a test browser, and revision 10's files with synthetic databases, a stand-in notifier and
 stand-ins for the camera, the detector and the memory guard. Earlier
@@ -305,8 +304,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-moddadbef2-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-moddadbef2-r10.tar.gz && cd sentinel-personal-beta-949da67-moddadbef2-r10
+sha256sum -c sentinel-personal-beta-949da67-mod682789c-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod682789c-r10.tar.gz && cd sentinel-personal-beta-949da67-mod682789c-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -1286,7 +1285,7 @@ this guide's wording, `README.md`, `LICENSE` and `THIRD_PARTY_NOTICES.md`. Revis
 `v2.0.0-beta.1` with the version string `2.0.0b1`, and how two documents name the licence file. Revision 9:
 the dashboard's script, checked in a test browser with synthetic data (headless Chromium with its own scroll
 anchoring switched off for the conversation; not in a browser that has no scroll anchoring). This revision, 10
-(in development, not released): which observations may notify a channel, checked with synthetic incident databases,
+(beta.2): which observations may notify a channel, checked with synthetic incident databases,
 synthetic observations, a stand-in notifier and the upgrade of a synthetic database written by the released
 v2.0.0-beta.1 code; no notification provider was called. And the linked successor incident after a zone edit,
 checked with synthetic zone observations and the same synthetic database. And core monitoring from a new
