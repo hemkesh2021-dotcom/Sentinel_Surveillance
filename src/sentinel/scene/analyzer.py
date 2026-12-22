@@ -10,8 +10,10 @@ to ``EdgeCore.on_scene_outcome()``, so the core stays single-threaded.
   references to the images of the last few frames; the runtime puts every frame
   it passes to EdgeCore. submit() takes the job's own image from there. A job
   whose image is gone gets an error outcome at once, never another frame's image.
-- **Bounds.** At most one job runs and one waits, and at most IMAGES_KEPT
-  images are retained. The inbox keeps at most INBOX_LIMIT outcomes; older ones
+- **Bounds.** At most one job runs and one waits. In addition to the
+  IMAGES_KEPT cache, the lane can reserve one pending incident's exact
+  image until submission, replacement, pause, expiry or shutdown.
+  The inbox keeps at most INBOX_LIMIT outcomes; older ones
   are dropped and counted. A new job replaces a waiting one, which then gets an
   error outcome. The lane does not do this: it cancels a job before it submits
   the next.
@@ -76,7 +78,7 @@ from ..jobs import AnalysisJob, JobPurpose, OutcomeKind, WorkerOutcome
 from ..media.clock import NS_PER_SECOND
 
 SIDE = "side"  # what _running holds while a side request runs; never a job ID
-IMAGES_KEPT = 4  # 640x480 BGR: 921,600 B each, plus at most one waiting and one running job's image
+IMAGES_KEPT = 4  # 640x480 BGR: 921,600 B each, plus running, waiting and one queued incident
 INBOX_LIMIT = 8
 SIDE_WAITS_KEPT = 64
 PREEMPTED = "a scene job is waiting: monitoring comes first"
@@ -179,6 +181,7 @@ class ThreadedSceneAnalyzer:
             raise ValueError("periodic_interval_s must be positive")
         self._run_job = run_job
         self._images = images
+        self._reserved: tuple[FrameKey, Any] | None = None
         self._revision = revision
         self._now = now  # waits are measured on this monotonic clock (ns)
         self._side_grace_s = side_grace_s
@@ -233,11 +236,23 @@ class ThreadedSceneAnalyzer:
         with self._lock:
             return self._thread is not None and not self._stopping and not self._thread.is_alive()
 
+    def reserve_enrichment(self, key: FrameKey | None) -> None:
+        """Replace or release the one unsent incident frame. Never copy pixels or borrow a later frame."""
+        image = self._images.get(key) if key is not None else None
+        with self._lock:
+            self._reserved = None
+            if (key is not None and image is not None and not self._stopping
+                    and self._thread is not None and self._thread.is_alive()):
+                self._reserved = key, image
+
     def submit(self, job: AnalysisJob) -> None:
         image = self._images.get(job.frame.key)
         with self._lock:
             if self._stopping or self._thread is None or not self._thread.is_alive():
                 raise RuntimeError("scene worker not running")
+            if (job.purpose is JobPurpose.ENRICHMENT and self._reserved is not None
+                    and self._reserved[0] == job.frame.key):
+                image = self._reserved[1]
             if image is None:
                 self.counters["image_not_retained"] += 1
                 self._deliver(job.job_id, WorkerOutcome.failed(
@@ -381,6 +396,7 @@ class ThreadedSceneAnalyzer:
         """Drop any waiting job and stop the worker; False if a request is still running at the timeout."""
         with self._lock:
             self._stopping = True
+            self._reserved = None
             if self._waiting is not None:
                 self._waiting = None
                 self._waiting_since = None

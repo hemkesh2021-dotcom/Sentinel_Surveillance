@@ -1397,7 +1397,7 @@ for _path, _part in (
 for _path, _part in (
         ("src/sentinel/demo_runtime.py", "the decision is made once at assembly from what the run is; a run with "
          "chat and without face recognition states it, its boot and those facts in its starting line; the status "
-         "and the Features panel say when chat rests on a record"),
+         "and the Features panel say when chat rests on a record. Status also reports incident frames lost before submission"),
         ("src/sentinel/cli.py", "the help of --chat says what the build carries"),
         ("src/sentinel/status_page.py", "the words for chat that rests on a record, and for which runs are "
          "validation runs"),
@@ -1481,7 +1481,12 @@ _PRIORITY_RUN_WITH = (
     "was created on any device, and no run with a camera or a model has used it")
 CHANGED_SINCE_ACCEPTED["src/sentinel/scene/analyzer.py"] = (
     _PRIORITY + ". In this file: the scene worker says whether its thread is running, and whether it ended without "
-    "being stopped. It counts successful incident interruptions separately from periodic scans", _PRIORITY_RUN_WITH)
+    "being stopped. It counts successful incident interruptions separately from periodic scans and can hold one "
+    "pending incident image by its original frame key", _PRIORITY_RUN_WITH)
+CHANGED_SINCE_ACCEPTED["src/sentinel/scene/lane.py"] = (
+    "Reserve the source image for the one incident waiting behind an active scene check. Release the reservation "
+    "on replacement, submission, expiry, pause or shutdown. The original frame and deadline still apply.",
+    "synthetic tests only, including cache eviction while a periodic job runs")
 for _path, _part in (
         ("src/sentinel/scene/chat_gate.py", "the gate takes only a whole, non-negative number of bytes as a reading"),
         ("src/sentinel/scene/chat.py", "with the worker gone chat is unavailable with that reason, and a question "

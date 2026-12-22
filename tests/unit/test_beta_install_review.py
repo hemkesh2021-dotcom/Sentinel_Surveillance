@@ -657,7 +657,7 @@ CHAT_DECISION = ("src/sentinel/scene/chat_admission.py", "src/sentinel/scene/cha
                  "src/sentinel/scene/chat_qualifications.py")
 # Beta.2 fix16: the scene worker says when its thread has ended without being stopped (monitoring first under
 # sustained questions: scene analysis and chat then say so)
-PRIORITY = ("src/sentinel/scene/analyzer.py",)
+PRIORITY = ("src/sentinel/scene/analyzer.py", "src/sentinel/scene/lane.py")
 CHANGED_APPLICATION_FILES = tuple(sorted([
     GUARD, *ROUTE, VERSION_FILE, PAGE_SCRIPT, *NOTIFY, *ZONE_TIMING, *ZONE_DIAGNOSTIC, *ZONE_ENTRIES, *DETECTOR_HEALTH,
     *RECORDING_HEALTH, *OVERLAP, *RAW_CAPTURES, *ROW_ORDER, *REVOCATION, *UPGRADE_BACKUP, *ZONE_VIEW, *DURABLE_QUEUE,

@@ -1146,7 +1146,7 @@ STATUS = JsonProfile({  # demo_runtime.DemoRuntime.snapshot through status_page.
     "components.detector.tracking.problems": vocab(*TRACKING_PROBLEMS),  # session 79
     "components.scene.lane": vocab(  # scene.lane counters (JobPurpose: periodic, enrichment)
         "submitted_periodic", "submitted_enrichment", "enrichment_replaced", "result_for_unknown_job", "late_result",
-        "enrichment_skipped", "submit_failed", "cancel_failed", "timed_out_job_forgotten",
+        "enrichment_skipped", "enrichment_frame_gone", "submit_failed", "cancel_failed", "timed_out_job_forgotten",
         "deadline_missed",  # D77
         "enrichment_skipped_paused"),  # D99
     "components.scene.worker": vocab(  # scene.analyzer counters

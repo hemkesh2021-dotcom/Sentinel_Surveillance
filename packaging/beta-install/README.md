@@ -35,7 +35,7 @@ only the summary.
     script: how the Ask panel's conversation is followed while a window is resized) and this revision's were
     checked **offline only**, with tests, temporary directories and stand-ins; the dashboard's script in a test
     browser.
-  - This is revision 10. In this build, 51 application files differ from revision 9. The launcher has also changed. The scene model's own unconfirmed fire/smoke warning stays
+  - This is revision 10. In this build, 52 application files differ from revision 9. The launcher has also changed. The scene model's own unconfirmed fire/smoke warning stays
     on the device and is no longer queued for a notification channel (synthetic tests only; the launcher keeps
     channels off). In one incident database, the first entry after a zone is edited opens a new incident linked
     to the earlier one (synthetic tests only); through the launcher an edit takes effect at the next launch, which

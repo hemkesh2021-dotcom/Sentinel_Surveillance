@@ -120,6 +120,32 @@ def listing(folder: Path) -> list[tuple[str, int]]:
     return sorted((str(path.relative_to(folder)), path.stat().st_size) for path in folder.rglob("*") if path.is_file())
 
 
+@pytest.mark.parametrize(("group","name","value"), [
+    ("worker", "image_not_retained", 1),
+    ("worker", "image_not_retained", False),
+    ("lane", "enrichment_replaced", 1),
+    ("lane", "enrichment_frame_gone", 1),
+    ("lane", "enrichment_skipped_paused", 1),
+    ("lane", "enrichment_skipped", 1),
+    ("lane", "submit_failed", 1),
+    ("lane", "submitted_enrichment", 0),
+    ("lane", "submitted_enrichment", True),
+])
+def test_missing_incident_work_denies_qualification(mods, run, group, name, value):
+    edit_json(run / "guard/status-end.json", lambda s: s["components"]["scene"][group].update({name: value}))
+    result, facts = mods.qualify.read(run / "guard")
+    assert not result.ok
+    assert facts["measured"]["scene_enrichment_skipped"] != 0
+
+
+def test_pre_submission_count_is_explicit_in_capture_and_required(mods, run):
+    path = run / "guard/status-end.json"
+    assert json.loads(path.read_text())["components"]["scene"]["lane"]["enrichment_frame_gone"] == 0
+    edit_json(path, lambda s: s["components"]["scene"]["lane"].pop("enrichment_frame_gone"))
+    ok, text = lines(mods, run)
+    assert not ok and line_for(text, "incident source frames").startswith("MISSING ")
+
+
 def test_periodic_cancellation_alone_cannot_qualify_chat(mods, run: Path) -> None:
     def periodic_only(capture: dict) -> None:
         worker = capture["components"]["scene"]["worker"]

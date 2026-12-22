@@ -211,6 +211,29 @@ def _deliveries(r: s5.Reading, last: Any, starting: Any) -> Any:
     return attempted
 
 
+def _enrichment_losses(r: s5.Reading, lane: object, worker: object) -> int | None:
+    """The lane can lose a request before, during or after submission.
+
+    Most counters are sparse. The explicit runtime counter distinguishes a zero
+    from an older status document that never reported a missing source.
+    """
+    label = "incident source frames available, enrichment submitted and no work lost"
+    if not isinstance(lane, dict) or not isinstance(worker, dict) or "enrichment_frame_gone" not in lane:
+        r.item(label, s5.MISSING, False)
+        return None
+    lost = {name: lane.get(name, 0) for name in ("enrichment_frame_gone", "enrichment_skipped",
+                                                  "enrichment_skipped_paused", "enrichment_replaced",
+                                                  "submit_failed")}
+    lost["image_not_retained"] = worker.get("image_not_retained", 0)
+    submitted = lane.get("submitted_enrichment", 0)
+    count = worker.get("side_preempted_for_incident", 0)
+    valid = (all(type(n) is int and n >= 0 for n in (*lost.values(), submitted, count))
+             and 0 < submitted and count <= submitted)
+    total = sum(lost.values()) if valid else None
+    r.item(label, {**lost, "submitted_enrichment": submitted}, total == 0)
+    return total
+
+
 def _incident_interruptions(r: s5.Reading, worker: Any, cancelled: list[dict]) -> int | None:
     """Lower bound on questions in this load that the worker ended for an incident.
 
@@ -285,7 +308,7 @@ def read(run_dir: Path, *, load: Path | None = None, launch: Path | None = None)
         "steady_max_bytes": max(steady) if steady else None,
         "peak_bytes": max(p for _, p in pressures) if pressures else None,
         "scene_deadline_missed": lane.get("deadline_missed", 0) if isinstance(lane, dict) else None,
-        "scene_enrichment_skipped": lane.get("enrichment_skipped", 0) if isinstance(lane, dict) else None,
+        "scene_enrichment_skipped": _enrichment_losses(r, lane, worker),
         "chat_delay_max_ms": s5._get(waits, "max_ever_ms"), "chat_grace_ms": s5._get(waits, "grace_ms"),
         "questions_answered": len(answered), "questions_cancelled_for_scene": len(cancelled),
         "questions_cancelled_for_incident": incident_count,

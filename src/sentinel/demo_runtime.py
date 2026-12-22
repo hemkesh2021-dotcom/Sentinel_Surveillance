@@ -1595,7 +1595,8 @@ class DemoRuntime:
             **({"paused": True} if paused else {}),
             "server": server,
             "worker": dict(sorted(self._scene.analyzer.counters.items())),
-            "lane": dict(sorted(lane.counters.items())) if lane is not None else {},
+            "lane": {**dict(sorted(lane.counters.items())),
+                     "enrichment_frame_gone": self.counters["enrichment_frame_gone"]} if lane is not None else {},
         }
 
     def _face_status(self) -> dict[str, Any]:

@@ -34,7 +34,7 @@ what it starts.
 llama.cpp build, no device-artifacts record, no observation data. For core monitoring you download the detector
 weights, build the detector engine and record it, on your own device; an optional feature adds its own files.
 
-**51 application files differ from the accepted build.** The package's name carries a modification mark (`-mod…`)
+**52 application files differ from the accepted build.** The package's name carries a modification mark (`-mod…`)
 for that reason, and `VERSION` names each of them with the accepted and the packaged SHA-256, and every file of the
 package itself that changed since revision 9. Everything else under `app/` equals `949da67`.
 
@@ -165,7 +165,7 @@ the licence file. Revision 9, the archive of the pre-release v2.0.0-beta.1, chan
 the dashboard's script (above).
 
 Revision 10 belongs to beta.2. The beta.1 archive was revision 9.
-In total, 51 application files differ from revision 9. Changes include zone entries, the guard,
+In total, 52 application files differ from revision 9. Changes include zone entries, the guard,
 incident recording, device checks and the dashboard. The launcher defaults to core monitoring without
 enrollment (sections 7 to 9). `VERSION`
 lists the files; **those changes were verified offline only**, with temporary directories and stand-ins, the
@@ -304,8 +304,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-modea2c6a3-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-modea2c6a3-r10.tar.gz && cd sentinel-personal-beta-949da67-modea2c6a3-r10
+sha256sum -c sentinel-personal-beta-949da67-modc64e275-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-modc64e275-r10.tar.gz && cd sentinel-personal-beta-949da67-modc64e275-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -874,7 +874,9 @@ wait of a scene check behind a question at most 2,000 ms and **at least one ques
 Periodic checks allow a question 1,500 ms to finish. They cannot supply the required incident evidence.
 The trial also requires at least 100 answers bound to frames, no lost incident signals, at least 13.5 processed
 frames per second at every status capture, readable memory samples covering at least 90% of the run and no
-external notification attempts. Only a run
+external notification attempts. A queued incident can hold one extra source image in memory while a periodic
+check runs. At 640 × 480 BGR this can retain 921,600 bytes of pixel data. A missing image, replacement or
+failed submission blocks qualification even if the incident itself was saved. Only a run
 that passes every item gives a record, printed as *pending*; it enters a build by the maintainer's own commit with
 their decision, and that build is a new package. What no record says: that answers are accurate, or that chat's
 pause under memory pressure was exercised on a device (it is shown with scripted readings only).
