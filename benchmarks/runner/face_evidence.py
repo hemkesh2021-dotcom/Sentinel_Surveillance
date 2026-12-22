@@ -1155,6 +1155,7 @@ STATUS = JsonProfile({  # demo_runtime.DemoRuntime.snapshot through status_page.
         # chat's side requests (D74) and their preemption (D77)
         "side_accepted", "side_refused", "side_cancelled", "side_completed", "side_dropped_at_stop",
         "side_callback_failed", "side_preempted", "side_aborted", "jobs_waited_for_side",
+        "side_preempted_for_incident",  # incident jobs only, excluding periodic scans
         # D81: accepted behind a scene job, and the periodic job's grace
         "side_accepted_behind_scene", "side_grace_started", "side_finished_in_grace", "side_preempted_after_grace",
         # session 114: a side request waits for the next gap within its limit, or is given up (by its plan, at its
