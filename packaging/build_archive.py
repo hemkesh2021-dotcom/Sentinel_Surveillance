@@ -1388,8 +1388,8 @@ _CHAT_DECISION_RUN_WITH = (
     "and no record exists. No run with a camera or a model has used it")
 for _path, _part in (
         ("src/sentinel/scene/chat_admission.py", "the record's form, the build's identity, the device's own "
-         "statement of what it is, the limits (the existing memory, scene-delay and grace values; a proposed minimum "
-         "duration, answer count, frame rate and share of gate samples), and the decision"),
+         "statement of what it is, the limits (the existing memory, scene-delay and grace values; the required duration, answer count, "
+         "frame rate, share of gate samples and a question interrupted by an incident), and the decision"),
         ("src/sentinel/scene/chat_qualifications.py", "the registry of records: empty"),
         ("src/sentinel/scene/chat_gate.py", "the pressure gate counts the samples it could not read, so that a run "
          "can show that every sample was readable")):
@@ -1481,7 +1481,7 @@ _PRIORITY_RUN_WITH = (
     "was created on any device, and no run with a camera or a model has used it")
 CHANGED_SINCE_ACCEPTED["src/sentinel/scene/analyzer.py"] = (
     _PRIORITY + ". In this file: the scene worker says whether its thread is running, and whether it ended without "
-    "being stopped", _PRIORITY_RUN_WITH)
+    "being stopped. It counts successful incident interruptions separately from periodic scans", _PRIORITY_RUN_WITH)
 for _path, _part in (
         ("src/sentinel/scene/chat_gate.py", "the gate takes only a whole, non-negative number of bytes as a reading"),
         ("src/sentinel/scene/chat.py", "with the worker gone chat is unavailable with that reason, and a question "

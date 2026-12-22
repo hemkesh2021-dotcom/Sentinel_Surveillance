@@ -69,9 +69,9 @@ QUALIFIED_STREAM = "sub"
 # Decided before fix16, and only cited here:
 STEADY_LIMIT_BYTES = STEP4_TARGET_STEADY_BYTES  # 5,000,000,000: every steady sample (guide ch. 12/22; D80's reading)
 PEAK_LIMIT_BYTES = STEP4_MAX_PEAK_BYTES  # 5,400,000,000: every sample of the run (the same)
-MAX_CHAT_DELAY_MS = 2000.0  # D80 (PROPOSED there): the largest wait of a scene job behind a question
-GRACE_MS = 1500  # D81 (PROPOSED there): analyzer.SIDE_GRACE_S, the grace a periodic scene job gives a question
-# PROPOSED by fix16, for the owner's decision before any qualifying run (none is a measurement):
+MAX_CHAT_DELAY_MS = 2000.0  # D80, largest allowed wait of a scene job behind a question
+GRACE_MS = 1500  # D81, analyzer.SIDE_GRACE_S for periodic jobs only
+# The owner selected these criteria on 22 December 2026, before the live run.
 MIN_DURATION_S = 1800.0  # from readiness to the guard's stop: half an hour under sustained questions
 MIN_ANSWERED = 100  # questions answered by the model in that run (alpha_load asks one every 6 s)
 MIN_PROCESSED_FPS = STEP4_MIN_WINDOW_FPS  # 13.5: step 4's window floor, reused for every status capture
@@ -172,6 +172,7 @@ class ChatQualification:
     chat_grace_ms: int | None = None
     questions_answered: int | None = None
     questions_cancelled_for_scene: int | None = None  # a scene job ended a running question: never 0 in a pass
+    questions_cancelled_for_incident: int | None = None  # a subset, excluding periodic scans
     signals_lost: int | None = None
     detector_failures: int | None = None
     gate_samples: int | None = None  # chat's pressure gate
@@ -328,6 +329,7 @@ def _measured_problem(record: ChatQualification) -> str | None:
         ("chat_grace_ms", "exactly", GRACE_MS, lambda v: v == GRACE_MS),
         ("questions_answered", "at least", MIN_ANSWERED, lambda v: v >= MIN_ANSWERED),
         ("questions_cancelled_for_scene", "at least", 1, lambda v: v >= 1),
+        ("questions_cancelled_for_incident", "at least", 1, lambda v: v >= 1),
         ("signals_lost", "exactly", 0, lambda v: v == 0),
         ("detector_failures", "exactly", 0, lambda v: v == 0),
         ("gate_unreadable", "exactly", 0, lambda v: v == 0),
@@ -340,6 +342,10 @@ def _measured_problem(record: ChatQualification) -> str | None:
             return f"chat qualification {rid} lacks its recorded {name}"
         if not holds(value):
             return f"chat qualification {rid} {name} {value} is not {relation} {limit}"
+    incidents = record.questions_cancelled_for_incident
+    scenes = record.questions_cancelled_for_scene
+    if type(incidents) is not int or type(scenes) is not int or incidents > scenes:
+        return f"chat qualification {rid} has inconsistent interruption counts"
     if record.guard_status != "duration_stop":
         return f"chat qualification {rid} was not a run the guard ended at its full duration"
     if not _number(record.gate_samples) or record.gate_samples < MIN_GATE_SAMPLE_SHARE * record.duration_s:  # type: ignore[operator]

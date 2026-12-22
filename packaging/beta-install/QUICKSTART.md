@@ -304,8 +304,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod682789c-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod682789c-r10.tar.gz && cd sentinel-personal-beta-949da67-mod682789c-r10
+sha256sum -c sentinel-personal-beta-949da67-modea2c6a3-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-modea2c6a3-r10.tar.gz && cd sentinel-personal-beta-949da67-modea2c6a3-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -870,9 +870,11 @@ with the guard saving the runtime's own status at four moments; a steady load of
 shell first. It qualifies nothing by itself. Afterwards `benchmarks/runner/chat_qualify.py read <run>/guard`, from
 a checkout of the build this package was made from, says PASS, FAIL or MISSING for each predeclared item: memory
 within the existing 5,000,000,000 B steady and 5,400,000,000 B peak limits, no scene deadline missed, the largest
-wait of a scene check behind a question at most 2,000 ms, **at least one running question ended for a scene check**
-(never exercised is MISSING, never passed), at least 100 answers each bound to its frame, no incident signal lost,
-the processed frame rate, the pressure gate's samples all readable, and nothing sent off the device. Only a run
+wait of a scene check behind a question at most 2,000 ms and **at least one question interrupted by an incident**.
+Periodic checks allow a question 1,500 ms to finish. They cannot supply the required incident evidence.
+The trial also requires at least 100 answers bound to frames, no lost incident signals, at least 13.5 processed
+frames per second at every status capture, readable memory samples covering at least 90% of the run and no
+external notification attempts. Only a run
 that passes every item gives a record, printed as *pending*; it enters a build by the maintainer's own commit with
 their decision, and that build is a new package. What no record says: that answers are accurate, or that chat's
 pause under memory pressure was exercised on a device (it is shown with scripted readings only).

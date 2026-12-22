@@ -114,6 +114,7 @@ def test_under_sustained_questions_each_incident_job_runs_at_once_and_questions_
     assert r.transport.aborted == [PREEMPTED] * len(incidents)
     worker = r.analyzer.counters
     assert worker["side_accepted"] == ROUNDS and worker["side_preempted"] == len(incidents)
+    assert worker["side_preempted_for_incident"] == len(incidents)
     assert worker["delivered"] == len(incidents) and worker["replaced_waiting"] == 0
     assert worker["side_grace_started"] == 0  # an incident's job never waits out a grace
     waits = r.analyzer.side_delays()

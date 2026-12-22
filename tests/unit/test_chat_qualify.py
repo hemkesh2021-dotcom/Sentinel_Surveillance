@@ -1,7 +1,7 @@
 """Beta.2 fix16: the predeclared reading of a chat qualification run (benchmarks/runner/chat_qualify.py).
 
 The run folder is made by the real runtime (tests/support/chat_runs.build_run: DemoRuntime, a threaded scene worker,
-chat in its validation run, one question held until a scene job ends it) over thirty simulated minutes, with the
+chat in its validation run, one question held until a synthetic incident's scene job ends it) over thirty simulated minutes, with the
 guard's files as step5_guard writes them, the four status captures the launcher's qualification run asks for, the
 question load as alpha_load records it, and the launcher's own record beside it. What the simulation cannot give is
 set by the test and said here: the processed frame rate (the simulation steps twice a second), and the starting
@@ -83,7 +83,7 @@ def every_status(guard_dir: Path, change) -> None:
 def made(mods, tmp_path_factory) -> Path:
     """<records>/obs-20261224T100000Z/{launch.txt, guard/...}: a sound qualification run."""
     root = tmp_path_factory.mktemp("qualification")
-    built = build_run(mods, root, fps=2.0, duration=1800.0, captures_at=CAPTURES)
+    built = build_run(mods, root, fps=2.0, duration=1800.0, captures_at=CAPTURES, interrupt_with_incident=True)
     obs = root / "obs-20261224T100000Z"
     obs.mkdir()
     guard_dir = obs / "guard"
@@ -118,6 +118,57 @@ def line_for(text: str, start: str) -> str:
 
 def listing(folder: Path) -> list[tuple[str, int]]:
     return sorted((str(path.relative_to(folder)), path.stat().st_size) for path in folder.rglob("*") if path.is_file())
+
+
+def test_periodic_cancellation_alone_cannot_qualify_chat(mods, run: Path) -> None:
+    def periodic_only(capture: dict) -> None:
+        worker = capture["components"]["scene"]["worker"]
+        worker.pop("side_preempted_for_incident", None)
+        worker["side_preempted_after_grace"] = worker["side_preempted"]
+
+    every_status(run / "guard", periodic_only)
+    ok, text = lines(mods, run)
+    assert line_for(text, "cancellation verified").startswith("PASS ")
+    assert not ok
+    assert line_for(text, "incident interruption").startswith("MISSING ")
+
+
+@pytest.mark.parametrize("count", [False, True, -1, 1.5, 2, "1", None])
+def test_bad_or_unmatched_incident_counts_cannot_qualify_chat(mods, run: Path, count) -> None:
+    edit_json(run / "guard/status-end.json",
+              lambda s: s["components"]["scene"]["worker"].update(side_preempted_for_incident=count))
+    assert not lines(mods, run)[0]
+
+
+def test_a_cancellation_outside_the_load_cannot_cover_a_periodic_scan(mods, run: Path) -> None:
+    edit_json(run / "guard/status-end.json",
+              lambda s: s["components"]["scene"]["worker"].update(side_preempted=2, side_preempted_after_grace=1))
+    ok, text = lines(mods, run)
+    assert not ok and line_for(text, "incident interruption").startswith("MISSING ")
+
+
+def test_a_duplicate_cancelled_question_is_not_a_second_interruption(mods, run: Path) -> None:
+    load = run / "guard/chat-load.jsonl"
+    cancel = next(row for row in load.read_text().splitlines() if json.loads(row).get("state") == "cancelled")
+    with load.open("a") as sink:
+        print(cancel, file=sink)
+    ok, text = lines(mods, run)
+    assert not ok and line_for(text, "incident interruption").startswith("FAIL ")
+
+
+def test_one_event_cannot_count_as_both_periodic_and_incident(mods, run: Path) -> None:
+    edit_json(run / "guard/status-end.json",
+              lambda s: s["components"]["scene"]["worker"].update(side_preempted_after_grace=1))
+    ok, text = lines(mods, run)
+    assert not ok and line_for(text, "incident interruption").startswith("FAIL ")
+
+
+def test_mixed_cancellations_count_only_the_guaranteed_incident(mods) -> None:
+    reading = mods.qualify.s5.Reading()
+    worker = {"side_preempted": 3, "side_preempted_after_grace": 1, "side_preempted_for_incident": 2}
+    seen = [{"asked_mono_s": 10.0}, {"asked_mono_s": 16.0}]
+    assert mods.qualify._incident_interruptions(reading, worker, seen) == 1
+    assert reading.ok
 
 
 def test_a_sound_run_passes_every_item_and_nothing_is_written_into_its_folder(mods, run: Path, tmp_path: Path,
@@ -155,6 +206,7 @@ def test_the_printed_record_admits_nothing_as_printed_and_exactly_this_run_once_
     assert rid == "chatqual-obs-20261224t100000z" == record.qualification_id
     assert dict(record.evidence_sha256)[ca.REPORT_NAME] == mods.qualify._sha256(report)
     assert record.boot_id == BOOT and record.duration_s == 1800.0 and record.questions_cancelled_for_scene >= 1
+    assert record.questions_cancelled_for_incident == 1
     assert record.questions_answered >= ca.MIN_ANSWERED and record.processed_fps_min == 14.7
     # as printed: no status, no commit, no decision. It admits nothing.
     assert "is pending, not qualified" in ca.record_problem(record)

@@ -444,6 +444,7 @@ def test_when_the_grace_is_over_the_side_request_is_ended_for_the_waiting_period
     counters = analyzer.counters
     assert (counters["side_preempted"], counters["side_preempted_after_grace"], counters["side_finished_in_grace"]) == (
         1, 1, 0)
+    assert counters["side_preempted_for_incident"] == 0
     delays = analyzer.side_delays()
     assert delays["n"] == 1 and delays["run_ms"]["behind_side"]["n"] == 1 and delays["run_ms"]["others"]["n"] == 0
     assert analyzer.stop(2.0)
@@ -459,6 +460,7 @@ def test_an_incidents_job_ends_a_running_side_request_at_once(stamper: FrameStam
     wait_for(lambda: order[-1:] == ["job-1"])
     assert timers.started == [] and side.aborted == ["a scene job is waiting: monitoring comes first"]
     assert (analyzer.counters["side_preempted"], analyzer.counters["side_preempted_after_grace"]) == (1, 0)
+    assert analyzer.counters["side_preempted_for_incident"] == 1
     assert analyzer.stop(2.0)
 
 
@@ -471,6 +473,7 @@ def test_without_a_grace_a_periodic_job_ends_it_at_once(stamper: FrameStamper, c
     analyzer.submit(job_for(held_frame(stamper, clock, images), "job-1"))
     wait_for(lambda: order[-1:] == ["job-1"])
     assert timers.started == [] and len(side.aborted) == 1
+    assert analyzer.counters["side_preempted_for_incident"] == 0
     with pytest.raises(ValueError, match="negative"):
         ThreadedSceneAnalyzer(lambda job, image: None, RecentImages(), revision="1", side_grace_s=-0.1)
     assert analyzer.stop(2.0)

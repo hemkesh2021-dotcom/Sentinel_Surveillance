@@ -48,7 +48,8 @@ def record(**changes) -> ca.ChatQualification:
         evidence_sha256=((ca.REPORT_NAME, "d" * 64), ("SHA256SUMS", "e" * 64)),
         duration_s=1800.0, guard_status="duration_stop", steady_max_bytes=3_900_000_000, peak_bytes=3_950_000_000,
         scene_deadline_missed=0, scene_enrichment_skipped=0, chat_delay_max_ms=1600.0, chat_grace_ms=1500,
-        questions_answered=140, questions_cancelled_for_scene=12, signals_lost=0, detector_failures=0,
+        questions_answered=140, questions_cancelled_for_scene=12, questions_cancelled_for_incident=1,
+        signals_lost=0, detector_failures=0,
         gate_samples=1790, gate_unreadable=0, processed_fps_min=14.6, deliveries_attempted=0,
         decision="SYNTHETIC: no maintainer decided anything; a test fixture")
     values.update(changes)
@@ -85,7 +86,7 @@ def test_the_limits_are_the_ones_already_decided_and_the_new_ones_are_few() -> N
     assert ca.MAX_CHAT_DELAY_MS == alpha_check.MAX_CHAT_DELAY_MS == 2000.0
     assert ca.GRACE_MS == alpha_check.GRACE_MS == round(SIDE_GRACE_S * 1000) == 1500
     assert (ca.MIN_DURATION_S, ca.MIN_ANSWERED, ca.MIN_PROCESSED_FPS, ca.MIN_GATE_SAMPLE_SHARE) == (
-        1800.0, 100, 13.5, 0.9)  # PROPOSED by fix16: the owner's to decide before any qualifying run
+        1800.0, 100, 13.5, 0.9)  # Owner decision, 22 December 2026, before qualification.
 
 
 # ---------------------------------------------------------------- a sound record admits exactly its own run
@@ -171,6 +172,10 @@ def test_any_other_run_is_not_admitted_and_is_told_its_first_difference(change: 
     ({"chat_grace_ms": 2500}, "chat_grace_ms 2500 is not exactly 1500"),
     ({"questions_answered": 99}, "questions_answered 99 is not at least 100"),
     ({"questions_cancelled_for_scene": 0}, "questions_cancelled_for_scene 0 is not at least 1"),  # never exercised
+    ({"questions_cancelled_for_incident": None}, "lacks its recorded questions_cancelled_for_incident"),
+    ({"questions_cancelled_for_incident": 0}, "questions_cancelled_for_incident 0 is not at least 1"),
+    ({"questions_cancelled_for_incident": 13}, "inconsistent interruption counts"),
+    ({"questions_cancelled_for_incident": 1.5}, "inconsistent interruption counts"),
     ({"signals_lost": 1}, "signals_lost 1 is not exactly 0"),
     ({"detector_failures": 2}, "detector_failures 2 is not exactly 0"),
     ({"gate_unreadable": 1}, "gate_unreadable 1 is not exactly 0"),

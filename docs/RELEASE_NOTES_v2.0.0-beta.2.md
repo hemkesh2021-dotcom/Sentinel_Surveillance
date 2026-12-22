@@ -24,10 +24,13 @@ This is a supervised, single-camera beta for one Jetson. It has no production ac
 - **What would change that:** one supervised qualification run on the reference device
   (`start.sh --chat-qualification`, thirty minutes under the strict memory guard with a steady question load), its
   reading by `benchmarks/runner/chat_qualify.py` (memory within 5.0 GB steady and 5.4 GB peak, no scene deadline
-  missed, the chat-induced scene delay within its limit, at least one running question ended for a scene check,
-  real answers bound to their frames, nothing sent off the device), and the maintainer's own commit of the record.
-  Four of that reading's limits are **proposed** and await the maintainer's decision. A record would cover that
-  build, model, device and selection only: not face recognition with chat, and no other hardware.
+  missed, at least 100 answers bound to frames, 13.5 fps or more at each capture, readable pressure samples
+  for at least 90% of the run and no external delivery attempts). A real incident must interrupt a running
+  question during the load. The 1.5-second grace applies to periodic scans. An incident takes priority
+  immediately and a scene check must wait no more than two seconds behind chat.
+- **Decision on 22 December 2026.** The maintainer selected these limits before the live trial. Passing
+  the measurement makes the record eligible for review. Only an approved record in a new package can
+  enable supported chat for that exact runtime, model, device and configuration.
 - **Face recognition and identity retention remain experimental** until beta.3, with every recognition improvement
   of beta.2 kept. Automatic doorway realignment by the scene model is deferred until after beta.2; manual
   positioning and the current zone are unchanged.
@@ -64,7 +67,7 @@ This is a supervised, single-camera beta for one Jetson. It has no production ac
   425 s, a validation run; 25 of 25 accepted model requests answered, 14.74 fps, 3.910 GB peak guard pressure, no
   pause, zero delivery attempts) is a comparison baseline for another build. It exercised neither pressure recovery
   nor cancellation and established no answer accuracy.
-- The qualification run, its reading and the maintainer's decision on the proposed limits.
+- The qualification run, its reading and the maintainer’s decision on the resulting evidence.
 - Chat's pause and recovery under real memory pressure, and cancellation of a real in-flight request by a scene
   job, on the device (both shown with scripted inputs only; the separate preemption check is the device procedure).
 - The measured cost of chat against core monitoring alone on matched runs.

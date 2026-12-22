@@ -18,7 +18,7 @@ only for the first. The items, each with where its limit comes from:
 
 - **Execution.** The guard ended the run at its full duration and the runtime exited 0; nothing was left running;
   the run was the launcher's qualification run (a validation run under the strict swap rule, with the readiness
-  ``core_chat``); it lasted at least ``MIN_DURATION_S`` from readiness (PROPOSED by fix16); the scene server was
+  ``core_chat``); it lasted at least ``MIN_DURATION_S`` from readiness (owner criteria, 22 December 2026); the scene server was
   ready and fully on the GPU; every status capture shows scene analysis available, the video fresh and chat in its
   validation run.
 - **What ran.** The starting line states what the run was (``chat_admission.facts``): core monitoring with scene
@@ -28,15 +28,14 @@ only for the first. The items, each with where its limit comes from:
 - **Memory** (D80's reading, alpha_check: the guard's own samples, decimal bytes): every sample from 120 s after
   readiness at most 5,000,000,000, every sample of the run at most 5,400,000,000.
 - **Monitoring first** (D80, D81): no scene job missed its deadline and no enrichment was skipped; the largest wait
-  of a scene job behind a question at most 2,000 ms with the declared 1,500 ms grace (both PROPOSED there); no
+  of a scene job behind a question at most 2,000 ms with the declared 1,500 ms grace (for periodic scans); no
   incident signal lost and no detector failure; the processed frame rate of every capture at least
-  ``MIN_PROCESSED_FPS`` (step 4's window floor, reused: PROPOSED for this use).
-- **Cancellation verified** (D80): at least one scene job ended a running question, and the load saw a question
-  cancelled for it. A run in which no question outlasted its grace leaves this MISSING: never exercised is never
-  passed, and the separate preemption check (chat_preempt_check.py) does not stand for it.
-- **Real answers** (D80): at least ``MIN_ANSWERED`` questions answered (PROPOSED by fix16), each naming the frame
+  ``MIN_PROCESSED_FPS`` (step 4's window floor).
+- **Incident interruption.** A real incident must interrupt a running question during this load. Periodic
+  cancellations alone and the separate preemption check do not establish this. An unexercised case is MISSING.
+- **Real answers** (D80): at least ``MIN_ANSWERED`` questions answered (owner criteria, 22 December 2026), each naming the frame
   sent and its ages, marked historical exactly when it should be, 1 to 600 characters. No answer's text is read.
-- **Chat's pressure gate**: it sampled through the run (at least ``MIN_GATE_SAMPLE_SHARE`` of its seconds, PROPOSED)
+- **Chat's pressure gate**: it sampled through the run (at least ``MIN_GATE_SAMPLE_SHARE`` of its seconds)
   and every sample was readable. Whether it closes, cancels and re-admits under pressure is NOT shown by a run that
   never came under pressure: that is shown with scripted readings (tests), and the reading says so.
 - **Nothing left the device**: no external notification was attempted in the run.
@@ -55,6 +54,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import re
 import sys
 from pathlib import Path
@@ -112,7 +112,7 @@ def _execution(r: s5.Reading, result: Any, launch: Any, starting: Any, captures:
                "history": "validation", "chat_mode": "validation", "chat_qualification_run": "requested",
                "guard_swap_rule": "strict", "features_launched": "core,chat"})
     duration = s5._get(result, "parameters", "duration_s")
-    r.item(f"the run lasted at least {ca.MIN_DURATION_S:g} s from readiness (PROPOSED, fix16)", duration,
+    r.item(f"the run lasted at least {ca.MIN_DURATION_S:g} s from readiness (owner criteria)", duration,
            isinstance(duration, (int, float)) and not isinstance(duration, bool) and duration >= ca.MIN_DURATION_S)
     server = s5._get(starting, "scene_server")
     layers = s5.expected_layers(result)
@@ -184,8 +184,8 @@ def _gate(r: s5.Reading, last: Any, result: Any, ca: Any) -> dict[str, Any]:
     duration = s5._get(result, "parameters", "duration_s")
     value = {"samples": samples, "unreadable": unreadable, "closed": alpha_check._counter(counters, "closed"),
              "cancel_requests": alpha_check._counter(counters, "cancel_requests")}
-    r.item(f"chat's pressure gate sampled through the run (at least {ca.MIN_GATE_SAMPLE_SHARE:g} of its seconds, "
-           "PROPOSED) and every sample was readable", value,
+    r.item(f"chat's pressure gate sampled through the run (at least {ca.MIN_GATE_SAMPLE_SHARE:g} of its seconds) "
+           "and every sample was readable", value,
            isinstance(samples, int) and isinstance(duration, (int, float)) and not isinstance(duration, bool)
            and samples >= ca.MIN_GATE_SAMPLE_SHARE * duration and unreadable == 0)
     r.describe("the gate's closing, cancelling and re-admission under pressure", SCOPE_NOTE)
@@ -195,8 +195,8 @@ def _gate(r: s5.Reading, last: Any, result: Any, ca: Any) -> dict[str, Any]:
 def _rates(r: s5.Reading, captures: list[tuple[str, Any]], ca: Any) -> Any:
     rates = [[name, s5._get(c, "rates", "processed_fps")] for name, c in captures]
     numbers = [fps for _, fps in rates if isinstance(fps, (int, float)) and not isinstance(fps, bool)]
-    r.item(f"processed frame rate at every capture at least {ca.MIN_PROCESSED_FPS:g} (step 4's window floor, "
-           "reused: PROPOSED)", rates if rates else s5.MISSING,
+    r.item(f"processed frame rate at every capture at least {ca.MIN_PROCESSED_FPS:g} (step 4's window floor)",
+           rates if rates else s5.MISSING,
            bool(rates) and len(numbers) == len(rates) and min(numbers) >= ca.MIN_PROCESSED_FPS)
     return min(numbers) if numbers and len(numbers) == len(rates) else None
 
@@ -209,6 +209,34 @@ def _deliveries(r: s5.Reading, last: Any, starting: Any) -> Any:
            {"totals": totals, "attempted": attempted, "notifier_problems": s5._get(starting, "notifier_problems")},
            attempted == 0)
     return attempted
+
+
+def _incident_interruptions(r: s5.Reading, worker: Any, cancelled: list[dict]) -> int | None:
+    """Lower bound on questions in this load that the worker ended for an incident.
+
+    The load records a generic scene-cancellation reason. Even if every nonincident
+    cancellation belonged to the load, at least one incident must still be represented.
+    """
+    label = "incident interruption of a running question observed by the load"
+    total = alpha_check._counter(worker, "side_preempted")
+    incidents = alpha_check._counter(worker, "side_preempted_for_incident")
+    periodic = alpha_check._counter(worker, "side_preempted_after_grace")
+    times = [row.get("asked_mono_s") for row in cancelled]
+    # With the required positive grace only incident work can cancel immediately.
+    if (any(type(count) is not int or count < 0 for count in (total, incidents, periodic))
+            or incidents + periodic != total):
+        r.item(label, "invalid worker counts", False)
+        return None
+    if (any(not (type(t) is int or type(t) is float and math.isfinite(t)) or t < 0 for t in times)
+            or len(set(times)) != len(times)):
+        r.item(label, "invalid or repeated cancelled question", False)
+        return None
+    if len(times) > total:
+        r.item(label, "more cancellations in the load than the worker recorded", False)
+        return None
+    confirmed = max(0, len(times) - periodic)
+    r.item(label, confirmed if confirmed else s5.MISSING, confirmed > 0)
+    return confirmed
 
 
 def read(run_dir: Path, *, load: Path | None = None, launch: Path | None = None) -> tuple[s5.Reading, dict[str, Any]]:
@@ -229,7 +257,7 @@ def read(run_dir: Path, *, load: Path | None = None, launch: Path | None = None)
     asked = [] if asked_all is s5.MISSING else [x for x in asked_all if "state" in x]
     worker = alpha_check._cancellation(r, last, asked)
     answered = alpha_check._answers(r, asked_all, asked)
-    r.item(f"at least {ca.MIN_ANSWERED} questions answered by the model (PROPOSED, fix16)",
+    r.item(f"at least {ca.MIN_ANSWERED} questions answered by the model (owner criteria)",
            len(answered) if asked_all is not s5.MISSING else s5.MISSING, len(answered) >= ca.MIN_ANSWERED)
     alpha_check._monitoring(r, last)
     fps_min = _rates(r, captures, ca)
@@ -250,6 +278,7 @@ def read(run_dir: Path, *, load: Path | None = None, launch: Path | None = None)
     steady = [p for t, p in pressures if isinstance(ready, float) and t - ready >= alpha_check.STEADY_FROM_S]
     cancelled = [x for x in asked if x.get("state") == "cancelled"
                  and x.get("reason") == alpha_check.CANCELLED_FOR_SCENE]
+    incident_count = _incident_interruptions(r, worker, cancelled)
     lane = s5._get(last, "components", "scene", "lane")
     measured = {
         "duration_s": s5._get(result, "parameters", "duration_s"), "guard_status": s5._get(result, "status"),
@@ -259,6 +288,7 @@ def read(run_dir: Path, *, load: Path | None = None, launch: Path | None = None)
         "scene_enrichment_skipped": lane.get("enrichment_skipped", 0) if isinstance(lane, dict) else None,
         "chat_delay_max_ms": s5._get(waits, "max_ever_ms"), "chat_grace_ms": s5._get(waits, "grace_ms"),
         "questions_answered": len(answered), "questions_cancelled_for_scene": len(cancelled),
+        "questions_cancelled_for_incident": incident_count,
         "signals_lost": s5._get(last, "components", "incidents", "signals_dropped"),
         "detector_failures": s5._get(last, "frames", "failed"),
         "gate_samples": gate["samples"], "gate_unreadable": gate["unreadable"],

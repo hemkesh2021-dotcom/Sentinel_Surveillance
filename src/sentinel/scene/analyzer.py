@@ -264,7 +264,7 @@ class ThreadedSceneAnalyzer:
                 else:
                     abort = self._running_abort
         if abort is not None:
-            self._end_side(abort, "preempted", run)  # outside the lock: it closes a connection
+            self._end_side(abort, "preempted", run, for_incident=job.purpose is JobPurpose.ENRICHMENT)
         if grace is not None:
             cancel = self._schedule(self._side_grace_s, lambda: self._grace_over(grace))
             with self._lock:
@@ -539,7 +539,7 @@ class ThreadedSceneAnalyzer:
         if abort is not None:
             self._end_side(abort, "grace_over", run)
 
-    def _end_side(self, abort: Callable[[str], bool], how: str, run: int) -> None:
+    def _end_side(self, abort: Callable[[str], bool], how: str, run: int, *, for_incident: bool = False) -> None:
         """Abort side request ``run`` for a waiting scene job, if it still runs (the abort outside the lock: it
         closes a connection)."""
         with self._lock:
@@ -549,6 +549,9 @@ class ThreadedSceneAnalyzer:
         if abort(PREEMPTED):
             with self._lock:
                 self.counters["side_preempted"] += 1
+                # Count a successful interruption, never an attempted abort or a periodic scan.
+                if for_incident:
+                    self.counters["side_preempted_for_incident"] += 1
                 if how == "grace_over":
                     self.counters["side_preempted_after_grace"] += 1
 

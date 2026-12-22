@@ -181,7 +181,7 @@ def _follow(runtime: DemoRuntime, status: int, document: dict[str, Any]) -> tupl
 def build_run(mods, root: Path, *, fps: float = 4.0, duration: float = 600.0, pressure: Any = None,
               face: bool = False, live: bool = True, captures_at: tuple = CAPTURES,
               analyze: Any = _matching_face, grounding: dict[str, dict[str, Any]] | None = None,
-              viewer: bool = False) -> Path:
+              viewer: bool = False, interrupt_with_incident: bool = False) -> Path:
     """``face`` (session 103): face recognition in its validation run as well, one person in view, its identity records
     on stdout, and the guard's face_chat readiness recorded; ``live``: the live view and its viewer. ``grounding``
     (session 106): G's questions at alpha_load's slots, by ID: {"answer": synthetic text, "cut": bool} or
@@ -263,6 +263,15 @@ def build_run(mods, root: Path, *, fps: float = 4.0, duration: float = 600.0, pr
                 while not model.holding.is_set() and time.monotonic() < deadline:
                     time.sleep(0.0005)
                 held = (ready + t, document["job"], kind if g_slot else "long", g_slot)  # as recorded before G
+                if interrupt_with_incident and t == HELD_AT_S:
+                    # The test supplies a synthetic case ID. The real scene worker must abort the running request.
+                    assert model.holding.is_set()
+                    runtime._core.request_enrichment(frame, "incident-synthetic", capture.connected)
+                    # Keep the simulated time fixed while the worker handles this immediate abort.
+                    deadline = time.monotonic() + 5
+                    while scene.analyzer.busy() and time.monotonic() < deadline:
+                        time.sleep(0.0005)
+                    assert not scene.analyzer.busy()
             else:
                 status, document = _follow(runtime, status, document)
                 record = mods.load._record(ready + t, mods.load.GROUNDING_KIND if g_slot else kind, document, status)
