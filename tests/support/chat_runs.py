@@ -5,13 +5,23 @@ threaded face worker in its validation run too) over simulated minutes, writing 
 them and the chat load as alpha_load records it. Used by test_alpha_check and test_integration_check. With
 ``grounding`` (session 106) the grounding check's four questions are asked at alpha_load's G slots and recorded with
 alpha_load's own G record function, their synthetic answers (never real ones) in grounding.jsonl.
+
+With ``trial`` (beta.2 fix17) it is a chat qualification run in the launcher's own layout: the incident store is the
+run's own (``<obs>/db/sentinel.db``, where ``start.sh`` puts ``--data-dir``), and the one person walks into a zone, so
+that the real zone rule opens a real case through the real incident service, the case's own frame is given to the
+scene worker, the worker ends the question that was running, and the scene report is stored as that case's
+annotation. Nothing of it is a stand-in but the tracker's boxes and the model's text. A ``Trial`` can also make the
+scene model fail for a case's job, or the store refuse the annotation: what the runtime then leaves is what a reading
+must be able to tell from a sound run.
 """
 
 from __future__ import annotations
 
 import json
+import sqlite3
 import threading
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -25,7 +35,7 @@ from sentinel.identity.legacy_deepface import FaceRun
 from sentinel.identity.matching import EnrolledIdentity, Enrollment
 from sentinel.identity.worker import FaceWorker
 from sentinel.incidents.service import IncidentService
-from sentinel.jobs import WorkerOutcome
+from sentinel.jobs import JobPurpose, WorkerOutcome
 from sentinel.media.capture import CapturedFrame, CaptureState, CaptureStatus, LatestFrame
 from sentinel.media.clock import FakeClock
 from sentinel.media.frames import FrameStamper
@@ -42,6 +52,53 @@ REPORT = json.dumps({"persons_visible": 1, "fire_or_smoke": False, "threat": "lo
 CAPTURES = ((60.0, "e1"), (180.0, "k1"), (300.0, "a"), (420.0, "e2"), (540.0, "k2"), (590.0, "end"))
 HELD_AT_S = 42.0  # this question is held until the next periodic scene job (every 4 s) ends it after its grace
 LOOPBACK = [{"family": "tcp", "port": 18081, "scope": "loopback"}, {"family": "tcp", "port": 18090, "scope": "loopback"}]
+# Beta.2 fix17, a qualification run's two zones (normalized, as a configuration writes them) and where the one person
+# stands (pixels on the 640x480 frame, as the tracker gives them): clear of both, in the doorway, at the desk.
+ZONES = {
+    "door": {"zone_id": "door", "rule": "restricted", "polygon": [[0.5, 0.0], [1.0, 0.0], [1.0, 1.0], [0.5, 1.0]],
+             "min_duration_s": 0.5, "gap_tolerance_s": 1.0, "severity": "warning"},
+    "desk": {"zone_id": "desk", "rule": "dwell", "polygon": [[0.0, 0.5], [0.45, 0.5], [0.45, 1.0], [0.0, 1.0]],
+             "min_duration_s": 2.0, "gap_tolerance_s": 1.0, "severity": "info"},
+}
+CLEAR_PX = (0.3, 0.2, 0.6, 0.9)  # the person every other run of this module has: the picture's top left corner
+STANDS_PX = {"door": (400.0, 100.0, 500.0, 400.0), "desk": (100.0, 300.0, 200.0, 440.0)}
+
+
+@dataclass(frozen=True)
+class Visit:
+    """The person stands in ``zone`` from ``start_s`` until ``end_s`` (seconds from readiness)."""
+
+    start_s: float
+    end_s: float
+    zone: str = "door"
+
+
+@dataclass(frozen=True)
+class Trial:
+    """A chat qualification run's script (beta.2 fix17). ``database``: the run's own incident store, where the
+    launcher puts it. ``boot_id``: the boot the runtime's clock reports (its frames, its cases and its starting line
+    name the same one). ``visits``: when the person stands in a zone; the first, by default, begins half a second
+    after the held question started, so the case it opens ends that question. ``model_fails``: the scene model's
+    request fails for every case's job (the runtime stores the failure as the case's annotation).
+    ``annotations_refused``: the store refuses every annotation, as a volume that takes no more writes does (the
+    runtime counts it, says so in its status and carries on)."""
+
+    database: Path
+    boot_id: str = "fake-boot-1"  # FakeClock's own
+    visits: tuple[Visit, ...] = (Visit(HELD_AT_S + 0.5, HELD_AT_S + 4.5),)
+    model_fails: bool = False
+    annotations_refused: bool = False
+
+
+class ModelFailed(Exception):
+    """The scene model's request failed (a stand-in for llama-server's error): the worker's own error path."""
+
+
+class AnnotationsRefused(IncidentService):
+    """An incident service whose store takes no annotation: every other write is the real one."""
+
+    def annotate(self, evidence: Any, applicability: Any) -> Any:
+        raise sqlite3.OperationalError("database or disk is full")
 
 
 
@@ -65,8 +122,8 @@ class Capture:
 
 
 class Tracker:
-    def __init__(self, box: tuple[float, float, float, float] = (0.3, 0.2, 0.6, 0.9)) -> None:
-        self.box = box
+    def __init__(self, box: tuple[float, float, float, float] = CLEAR_PX) -> None:
+        self.box = box  # a trial moves it: the same person, somewhere else
 
     def load(self) -> None:
         pass
@@ -181,33 +238,42 @@ def _follow(runtime: DemoRuntime, status: int, document: dict[str, Any]) -> tupl
 def build_run(mods, root: Path, *, fps: float = 4.0, duration: float = 600.0, pressure: Any = None,
               face: bool = False, live: bool = True, captures_at: tuple = CAPTURES,
               analyze: Any = _matching_face, grounding: dict[str, dict[str, Any]] | None = None,
-              viewer: bool = False, interrupt_with_incident: bool = False) -> Path:
+              viewer: bool = False, trial: Trial | None = None) -> Path:
     """``face`` (session 103): face recognition in its validation run as well, one person in view, its identity records
     on stdout, and the guard's face_chat readiness recorded; ``live``: the live view and its viewer. ``grounding``
     (session 106): G's questions at alpha_load's slots, by ID: {"answer": synthetic text, "cut": bool} or
     {"hold": True} (held until the next scene job cancels it); grounding.jsonl written as alpha_load writes it, with the
     slots the run never reached as not asked. ``viewer`` (session 109, with ``live``): a viewer pulls the newest picture
     once a simulated second through the live view's own next_frame, as the dashboard's player does, so that the status
-    page's live-view counters count it."""
+    page's live-view counters count it. ``trial`` (beta.2 fix17): a chat qualification run, as ``Trial`` says."""
     run = root / "run"
     run.mkdir()
-    clock = FakeClock(utc=NOW)
-    config = parse_config({"config_version": 1, "camera": {"id": "cam-1"}})
+    clock = FakeClock(utc=NOW) if trial is None else FakeClock(utc=NOW, boot_id=trial.boot_id)
+    config = parse_config({"config_version": 1, "camera": {"id": "cam-1"},
+                           **({"zones": list(ZONES.values())} if trial is not None else {})})
     slot, capture = LatestFrame(), Capture(clock)
     images = RecentImages()
     timers = SimTimers(clock)
-    scene = SceneRuntime(ThreadedSceneAnalyzer(lambda job, image: WorkerOutcome.completed(job.job_id, REPORT), images,
-                                               revision="1+lfm2-vl-1.6b-q4_0", now=clock.monotonic_ns,
-                                               schedule=timers), images)
-    db = Database.open(root / "sentinel.db")
+
+    def run_job(job: Any, image: Any) -> WorkerOutcome:
+        if trial is not None and trial.model_fails and job.purpose is JobPurpose.ENRICHMENT:
+            raise ModelFailed  # the worker's own error path: an error outcome for this job, and it carries on
+        return WorkerOutcome.completed(job.job_id, REPORT)
+
+    scene = SceneRuntime(ThreadedSceneAnalyzer(run_job, images, revision="1+lfm2-vl-1.6b-q4_0",
+                                               now=clock.monotonic_ns, schedule=timers), images)
+    db_path = root / "sentinel.db" if trial is None else trial.database
+    db = Database.open(db_path)
+    service = AnnotationsRefused if trial is not None and trial.annotations_refused else IncidentService
+    stands = Tracker(PERSON_PX) if face else Tracker()
     g_slots = {g: (g, offset, question) for g, offset, question in mods.load.GROUNDING} if grounding is not None else {}
     model = Model({g_slots[g][2]: (spec["answer"], spec.get("cut", False)) for g, spec in (grounding or {}).items()
                    if "answer" in spec})
     worker = FaceWorker(analyze, clock) if face else None
     runtime = DemoRuntime(config, clock, capture=capture, slot=slot,
-                          incidents=IncidentService(db, clock, incidents=config.incidents,
-                                                    notifications=config.notifications),
-                          tracker=PersonTracker(Tracker(PERSON_PX) if face else Tracker()), scene=scene,
+                          incidents=service(db, clock, incidents=config.incidents,
+                                            notifications=config.notifications),
+                          tracker=PersonTracker(stands), scene=scene,
                           status_refresh_s=0.0, live_preview=live,
                           encode=lambda *a, **k: EncodedJpeg(b"\xff\xd8p\xff\xd9", 8, 8), chat=True, chat_run=model,
                           chat_admission=CHAT_ADMISSION, chat_validation=True, pressure=lambda: 3_000_000_000,
@@ -226,15 +292,22 @@ def build_run(mods, root: Path, *, fps: float = 4.0, duration: float = 600.0, pr
     held = None  # (asked at, job, kind, G slot) of the question held until the next scene job ends it
     a0, g_pending, g_lines = None, sorted(g_slots.values(), key=lambda item: item[1]), []
     seen = None  # the newest picture the viewer was sent (stream epoch, frame)
+    ended = 0  # questions the scene worker has ended for a scene job so far
     for n in range(1, int(duration * fps) + 1):
         t = n / fps
         clock.advance(ns=t0 + round(n * 1e9 / fps) - clock.monotonic_ns())
+        if trial is not None:  # where the person stands on this frame
+            zone = next((visit.zone for visit in trial.visits if visit.start_s <= t < visit.end_s), None)
+            stands.box = CLEAR_PX if zone is None else STANDS_PX[zone]
         frame = capture.stamper.stamp(native_width=640, native_height=480, pixel_format=PixelFormat.BGR)
         slot.publish(CapturedFrame(frame, Image()))
         runtime.step(timeout_s=0)
         _settle(worker)  # the face worker's analysis (its own thread) ends before the loop goes on
         deadline = time.monotonic() + 5
-        if timers.fire_due():  # the grace is over: the question ends before the simulated clock moves on
+        # The grace is over, or a case's job arrived (this step recorded the case and gave its frame to the worker):
+        # the question ends before the simulated clock moves on.
+        if timers.fire_due() or scene.analyzer.counters["side_preempted"] != ended:
+            ended = scene.analyzer.counters["side_preempted"]
             while model.holding.is_set() and time.monotonic() < deadline:
                 time.sleep(0.0005)
         while scene.analyzer.busy() and not model.holding.is_set() and time.monotonic() < deadline:
@@ -263,15 +336,6 @@ def build_run(mods, root: Path, *, fps: float = 4.0, duration: float = 600.0, pr
                 while not model.holding.is_set() and time.monotonic() < deadline:
                     time.sleep(0.0005)
                 held = (ready + t, document["job"], kind if g_slot else "long", g_slot)  # as recorded before G
-                if interrupt_with_incident and t == HELD_AT_S:
-                    # The test supplies a synthetic case ID. The real scene worker must abort the running request.
-                    assert model.holding.is_set()
-                    runtime._core.request_enrichment(frame, "incident-synthetic", capture.connected)
-                    # Keep the simulated time fixed while the worker handles this immediate abort.
-                    deadline = time.monotonic() + 5
-                    while scene.analyzer.busy() and time.monotonic() < deadline:
-                        time.sleep(0.0005)
-                    assert not scene.analyzer.busy()
             else:
                 status, document = _follow(runtime, status, document)
                 record = mods.load._record(ready + t, mods.load.GROUNDING_KIND if g_slot else kind, document, status)
@@ -292,7 +356,7 @@ def build_run(mods, root: Path, *, fps: float = 4.0, duration: float = 600.0, pr
             next_status += 30.0
         while pending and t >= pending[0][0]:
             at, name = pending.pop(0)
-            status = build_status(runtime.snapshot(), read_store(root / "sentinel.db"), clock.utc_now(),
+            status = build_status(runtime.snapshot(), read_store(db_path), clock.utc_now(),
                                   runtime.preview.view() if live else None)
             (run / f"status-{name}.json").write_text(json.dumps(status))
             captures.append({"name": name, "at_s": at, "status": "saved", "listeners": LOOPBACK,

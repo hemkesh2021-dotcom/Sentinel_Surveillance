@@ -18,13 +18,15 @@ from __future__ import annotations
 
 import importlib
 import json
+import re
 import shutil
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Any
 
 import pytest
-from chat_runs import build_run
+from chat_runs import Trial, Visit, build_run
 
 from sentinel.scene import chat_admission as ca
 
@@ -79,13 +81,14 @@ def every_status(guard_dir: Path, change) -> None:
         edit_json(path, change)
 
 
-@pytest.fixture(scope="module")
-def made(mods, tmp_path_factory) -> Path:
-    """<records>/obs-20261224T100000Z/{launch.txt, guard/...}: a sound qualification run."""
-    root = tmp_path_factory.mktemp("qualification")
-    built = build_run(mods, root, fps=2.0, duration=1800.0, captures_at=CAPTURES, interrupt_with_incident=True)
+def trial_run(mods, root: Path, **script: Any) -> Path:
+    """<records>/obs-20261224T100000Z/{launch.txt, db/sentinel.db, guard/...}: a qualification run in the launcher's
+    own layout (start.sh: the guard's folder, and the run's --data-dir beside it). The person walks into the
+    restricted zone while a question runs: a real case, its frame to the scene worker, its report in the store."""
     obs = root / "obs-20261224T100000Z"
-    obs.mkdir()
+    (obs / "db").mkdir(parents=True)
+    built = build_run(mods, root, fps=2.0, duration=1800.0, captures_at=CAPTURES,
+                      trial=Trial(obs / "db" / "sentinel.db", boot_id=BOOT, **script))
     guard_dir = obs / "guard"
     built.rename(guard_dir)
     (obs / "launch.txt").write_text(LAUNCH)
@@ -98,11 +101,40 @@ def made(mods, tmp_path_factory) -> Path:
     return obs
 
 
-@pytest.fixture
-def run(made: Path, tmp_path: Path) -> Path:
+@pytest.fixture(scope="module")
+def made(mods, tmp_path_factory) -> Path:
+    """A sound qualification run: one case, opened while a question ran, with its scene report stored."""
+    return trial_run(mods, tmp_path_factory.mktemp("qualification"))
+
+
+@pytest.fixture(scope="module")
+def made_model_failed(mods, tmp_path_factory) -> Path:
+    """The same run, but the scene model's request failed for the case's job."""
+    return trial_run(mods, tmp_path_factory.mktemp("model-failed"), model_fails=True)
+
+
+@pytest.fixture(scope="module")
+def made_annotations_refused(mods, tmp_path_factory) -> Path:
+    """The same run, but the store took no annotation: the report was made and never stored."""
+    return trial_run(mods, tmp_path_factory.mktemp("annotations-refused"), annotations_refused=True)
+
+
+@pytest.fixture(scope="module")
+def made_two_cases(mods, tmp_path_factory) -> Path:
+    """A sound run with two cases: the restricted entry that ended a question, and later a dwell at the desk."""
+    return trial_run(mods, tmp_path_factory.mktemp("two-cases"),
+                     visits=(Visit(42.5, 46.5), Visit(600.5, 606.5, "desk")))
+
+
+def fresh(made: Path, tmp_path: Path) -> Path:
     copy = tmp_path / made.name
     shutil.copytree(made, copy)
     return copy
+
+
+@pytest.fixture
+def run(made: Path, tmp_path: Path) -> Path:
+    return fresh(made, tmp_path)
 
 
 def lines(mods, obs: Path, **options) -> tuple[bool, str]:
@@ -388,3 +420,376 @@ def test_the_comparison_with_a_core_launch_is_described_and_never_judged(mods, r
     assert described.startswith("DESCRIPTIVE ") and '"processed_fps_min": -0.2' in described.replace("-0.19999999999999929", "-0.2")
     every_status(core, lambda status: status["rates"].update(processed_fps=30.0))  # a far better core changes nothing
     assert mods.qualify.main(["read", str(run / "guard"), "--core", str(core)]) == 0
+
+
+# ---------------------------------------------------------------- beta.2 fix17, finding 1: the stored scene reports
+#
+# The review of 23 December 2026: the reading took a SUBMITTED job for a stored report. The lane counts a job when the
+# worker takes it; whether the model then answered, and whether the answer reached the case in SQLite, was never
+# read. Each run below is made by the real runtime, with one thing wrong, and differs from the sound run in nothing a
+# status counter of that reading shows.
+
+
+def store_of(obs: Path) -> Path:
+    return obs / "db" / "sentinel.db"
+
+
+def rows(obs: Path, query: str) -> list[tuple]:
+    connection = sqlite3.connect(store_of(obs).resolve().as_uri() + "?mode=ro&immutable=1", uri=True)
+    try:
+        return connection.execute(query).fetchall()
+    finally:
+        connection.close()
+
+
+def edit_store(obs: Path, *changes: Any) -> None:
+    """A test's stand-in for what a faulty run would have left in its store: changed (a statement, or a function
+    given the connection), then closed, nothing beside it but the lock file the run left."""
+    path = store_of(obs)
+    connection = sqlite3.connect(path, isolation_level=None)
+    try:
+        for change in changes:
+            change(connection) if callable(change) else connection.execute(change)
+    finally:
+        connection.close()
+    assert sorted(item.name for item in path.parent.iterdir()) == ["sentinel.db", "sentinel.db.lock"]
+
+
+def another_frame(connection: sqlite3.Connection) -> None:
+    """The stored report names the frame after the one the case opened on."""
+    (payload,), = connection.execute("SELECT payload FROM incident_annotations").fetchall()
+    document = json.loads(payload)
+    document["source"]["frame_seq"] += 1
+    connection.execute("UPDATE incident_annotations SET payload = ?", (json.dumps(document),))
+
+
+AGAIN = ("INSERT INTO incident_annotations (evidence_id, incident_id, kind, status, producer, producer_revision, "
+         "applicability, observed_utc, recorded_utc, payload) SELECT replace(evidence_id, '.observed', '-2.observed'), "
+         "incident_id, kind, status, producer, producer_revision, applicability, observed_utc, recorded_utc, payload "
+         "FROM incident_annotations")
+SKIPPED_TOO = ("INSERT INTO incident_annotations (evidence_id, incident_id, kind, status, producer, "
+               "producer_revision, applicability, observed_utc, recorded_utc, payload) SELECT "
+               "replace(evidence_id, '.observed', '-0.unavailable.late'), incident_id, 'scene.job_skipped', "
+               "'unavailable', producer, producer_revision, 'expired', observed_utc, recorded_utc, '{}' "
+               "FROM incident_annotations")
+
+
+def verdict(mods, obs: Path, tmp_path: Path, capsys) -> dict[str, Any]:
+    """The reading by read() and by the command, with a report asked for."""
+    ok, text = lines(mods, obs)
+    report = tmp_path / f"report-{len(list(tmp_path.glob('report-*.json')))}.json"
+    capsys.readouterr()
+    code = mods.qualify.main(["read", str(obs / "guard"), "--out", str(report)])
+    out = capsys.readouterr().out
+    return {"ok": ok, "text": text, "exit": code, "out": out, "report": json.loads(report.read_text())}
+
+
+def refused(said: dict[str, Any]) -> None:
+    """Not eligible, by read() and by the command: a nonzero exit, eligible false in the report, and no record."""
+    assert said["ok"] is False, "the reading called this run eligible"
+    assert said["exit"] == 1 and said["report"]["eligible"] is False
+    assert "chat-qualification: not eligible (chat-core-v1); nothing is admitted" in said["out"]
+    assert "ChatQualification(" not in said["out"] and "PENDING" not in said["out"]
+
+
+def manifest(folder: Path) -> list[tuple]:
+    """Every file and folder under ``folder``: its name, kind, size, permissions, time of last change and, for a
+    file, its SHA-256. A file made and removed again changes its folder's time."""
+    import hashlib
+
+    out = []
+    for path in sorted([folder, *folder.rglob("*")]):
+        status = path.lstat()
+        digest = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() and not path.is_symlink() else None
+        out.append((str(path.relative_to(folder)), status.st_mode, None if path.is_dir() else status.st_size,
+                    status.st_mtime_ns, digest))
+    return out
+
+
+def test_the_sound_run_stored_one_case_with_its_opening_and_its_scene_report(made: Path) -> None:
+    """The fixture itself: what the runtime left is a real case, not a stand-in (SYNTHETIC people and text)."""
+    (case, kind, boot), = rows(made, "SELECT incident_id, kind, last_boot_id FROM incidents")
+    assert kind == "zone.restricted_entry" and boot == BOOT
+    assert rows(made, "SELECT outcome, incident_id FROM observations ORDER BY rowid") == [
+        ("created", case), ("ended_noted", case)]
+    (opening,), = rows(made, "SELECT payload FROM incident_evidence WHERE phase = 'entered'")
+    (stored, status, report), = rows(made, "SELECT incident_id, status, payload FROM incident_annotations "
+                                           "WHERE kind = 'scene.report'")
+    assert (stored, status) == (case, "observed")
+    assert json.loads(report)["source"] == json.loads(opening)["last_source"]  # the case's own frame, no other
+    worker = json.loads((made / "guard/status-end.json").read_text())["components"]["scene"]["worker"]
+    assert worker["side_preempted_for_incident"] == 1 and worker["side_preempted"] == 1
+
+
+def test_a_case_whose_scene_model_failed_cannot_qualify(mods, made_model_failed: Path, tmp_path: Path,
+                                                        capsys) -> None:
+    obs = fresh(made_model_failed, tmp_path)
+    # what the run left: the job was submitted and counted, nothing was lost on the way, and the model failed
+    lane = json.loads((obs / "guard/status-end.json").read_text())["components"]["scene"]["lane"]
+    assert lane["submitted_enrichment"] == 1 and lane["enrichment_frame_gone"] == 0
+    assert rows(obs, "SELECT kind, status FROM incident_annotations") == [("scene.report", "error")]
+    said = verdict(mods, obs, tmp_path, capsys)
+    refused(said)
+    assert line_for(said["text"], "scene report in the run's incident store").startswith("FAIL ")
+
+
+def test_a_case_whose_scene_report_never_reached_the_store_cannot_qualify(mods, made_annotations_refused: Path,
+                                                                           tmp_path: Path, capsys) -> None:
+    obs = fresh(made_annotations_refused, tmp_path)
+    lane = json.loads((obs / "guard/status-end.json").read_text())["components"]["scene"]["lane"]
+    assert lane["submitted_enrichment"] == 1 and lane["enrichment_frame_gone"] == 0
+    assert rows(obs, "SELECT count(*) FROM incidents") == [(1,)]
+    assert rows(obs, "SELECT count(*) FROM incident_annotations") == [(0,)]
+    said = verdict(mods, obs, tmp_path, capsys)
+    refused(said)
+    assert line_for(said["text"], "scene report in the run's incident store").startswith("FAIL ")
+
+
+def test_a_run_without_its_incident_store_cannot_qualify(mods, run: Path, tmp_path: Path, capsys) -> None:
+    shutil.rmtree(run / "db")
+    said = verdict(mods, run, tmp_path, capsys)
+    refused(said)
+    assert line_for(said["text"], "scene report in the run's incident store").startswith("MISSING ")
+
+
+def test_totals_cannot_hide_a_missing_report_on_one_case_and_two_on_another(mods, made_two_cases: Path,
+                                                                           tmp_path: Path, capsys) -> None:
+    obs = fresh(made_two_cases, tmp_path)
+    (first,), (second,) = rows(obs, "SELECT incident_id FROM incidents ORDER BY rowid")
+    edit_store(obs, f"UPDATE incident_annotations SET incident_id = '{second}' WHERE incident_id = '{first}'")
+    # two cases, two submitted jobs, two observed reports: every total agrees
+    assert rows(obs, "SELECT count(*) FROM incidents") == [(2,)]
+    assert rows(obs, "SELECT count(*) FROM incident_annotations WHERE kind='scene.report' AND status='observed'") \
+        == [(2,)]
+    said = verdict(mods, obs, tmp_path, capsys)
+    refused(said)
+    assert line_for(said["text"], "scene report in the run's incident store").startswith("FAIL ")
+
+
+@pytest.mark.parametrize(("change", "problem"), [
+    ("DELETE FROM incident_annotations", "no scene report"),
+    (AGAIN, "more than one scene report or skipped job"),
+    (SKIPPED_TOO, "more than one scene report or skipped job"),
+    ("UPDATE incident_annotations SET status = 'timeout', evidence_id = replace(evidence_id, 'observed', 'timeout')",
+     "its scene job failed or timed out"),
+    ("UPDATE incident_annotations SET kind = 'scene.job_skipped', status = 'unavailable'",
+     "its scene job was skipped"),
+    ("UPDATE incident_annotations SET evidence_id = evidence_id || '.late'",
+     "its scene report arrived after the job's deadline"),
+    (another_frame, "its scene report is about another frame than the one the case opened on"),
+    ("UPDATE incident_annotations SET payload = replace(payload, incident_id, 'inc-of-another-case')",
+     "its scene report's record is not that of an observed report for this case"),
+    ("UPDATE incident_annotations SET payload = 'not json'",
+     "its scene report's record is not that of an observed report for this case"),
+    ("UPDATE observations SET outcome = 'joined' WHERE outcome = 'created'", "no opening observation"),
+    ("INSERT INTO observations SELECT observation_id || '.again', incident_id, outcome, recorded_utc "
+     "FROM observations WHERE outcome = 'created'", "more than one opening observation"),
+    ("DELETE FROM incident_evidence WHERE phase = 'entered'",
+     "its opening observation has not exactly one entry of the case's kind as evidence"),
+    ("UPDATE incident_evidence SET payload = '{}' WHERE phase = 'entered'",
+     "its opening evidence does not name the frame it was observed on"),
+    ("UPDATE incidents SET last_boot_id = '00000000-0000-4000-8000-000000000000'", "of another boot than the run's"),
+])
+def test_a_case_without_exactly_one_opening_and_one_observed_report_cannot_qualify(mods, run: Path, tmp_path: Path,
+                                                                                  capsys, change, problem) -> None:
+    edit_store(run, change)
+    said = verdict(mods, run, tmp_path, capsys)
+    refused(said)
+    item = line_for(said["text"], "scene report in the run's incident store")
+    assert item.startswith("FAIL ") and f'"{problem}": 1' in item, item
+    assert said["report"]["numbers"]["measured"]["scene_enrichment_skipped"] != 0
+
+
+def test_the_cases_must_be_the_runs_own_and_as_many_as_the_jobs_the_lane_counted(mods, run: Path) -> None:
+    edit_json(run / "guard/status-end.json",
+              lambda s: s["incidents"]["recent"][0].update(incident_id="inc-20261224T100043Z-0123456789ab"))
+    ok, text = lines(mods, run)
+    assert not ok and "not the cases the run's last status capture listed" in line_for(
+        text, "scene report in the run's incident store")
+
+
+@pytest.mark.parametrize(("where", "change", "problem"), [
+    (("components", "scene", "lane"), {"submitted_enrichment": 2},
+     "as many scene jobs submitted for cases as there are cases: not so"),
+    (("components", "incidents"), {"annotation_problem": "annotate_failed:OperationalError"},
+     "the runtime reported an annotation that was not stored"),
+    (("components", "incidents", "recording", "totals"), {"annotations_lost": 1},
+     "the runtime reported an annotation that was not stored"),
+])
+def test_a_complete_store_does_not_cover_counters_that_say_otherwise(mods, run: Path, where, change,
+                                                                    problem) -> None:
+    def changed(status: dict) -> None:
+        for key in where:
+            status = status[key]
+        status.update(change)
+
+    edit_json(run / "guard/status-end.json", changed)
+    ok, text = lines(mods, run)
+    item = line_for(text, "scene report in the run's incident store")
+    assert not ok and item.startswith("FAIL ") and problem in item
+
+
+def test_a_store_without_a_zone_case_shows_nothing_and_is_missing_never_passed(mods, run: Path, tmp_path: Path,
+                                                                              capsys) -> None:
+    edit_store(run, "DELETE FROM incident_annotations", "DELETE FROM incident_evidence",
+               "DELETE FROM incident_transitions", "DELETE FROM observations", "DELETE FROM incidents")
+    said = verdict(mods, run, tmp_path, capsys)
+    refused(said)
+    assert line_for(said["text"], "scene report in the run's incident store").startswith("MISSING ")
+
+
+def garbage(store: Path) -> None:
+    store.write_bytes(b"this is not a database " * 400)
+
+
+def cut_short(store: Path) -> None:
+    store.write_bytes(store.read_bytes()[:5000])  # the first page whole, the second cut
+
+
+def linked(store: Path) -> None:
+    kept = store.parent.parent / "elsewhere.db"
+    store.rename(kept)
+    store.symlink_to(kept)
+
+
+def folder_linked(store: Path) -> None:
+    kept = store.parent.parent / "elsewhere"
+    store.parent.rename(kept)
+    store.parent.symlink_to(kept, target_is_directory=True)
+
+
+def a_folder(store: Path) -> None:
+    store.unlink()
+    store.mkdir()
+
+
+def older_schema(store: Path) -> None:
+    connection = sqlite3.connect(store, isolation_level=None)
+    connection.execute("PRAGMA user_version = 4")
+    connection.close()
+
+
+def orphaned(store: Path) -> None:
+    connection = sqlite3.connect(store, isolation_level=None)  # foreign keys are not enforced on this connection
+    connection.execute("UPDATE incident_annotations SET incident_id = 'inc-that-is-not-here'")
+    connection.close()
+
+
+@pytest.mark.parametrize(("change", "problem"), [
+    (garbage, "not a readable SQLite database of this build"),
+    (cut_short, "the incident store"),  # SQLite's own check or its refusal to read it, whichever it meets first
+    (linked, "the incident store, or its folder, is a link"),
+    (folder_linked, "the incident store, or its folder, is a link"),
+    (a_folder, "the incident store is not a file"),
+    (older_schema, "the incident store is of another schema than this build's"),
+    (orphaned, "the incident store holds rows of a case that it does not hold"),
+    (lambda store: store.with_name("sentinel.db-wal").write_bytes(b"frames that were never merged"),
+     "not settled: a -wal file beside the store holds what the database file does not"),
+    (lambda store: store.with_name("sentinel.db-journal").write_bytes(b"a transaction that never ended"),
+     "not settled: a -journal file beside the store holds what the database file does not"),
+    (lambda store: store.with_name("sentinel.db-wal").symlink_to(store), "not settled: a -wal file"),
+])
+def test_an_invalid_or_unsettled_store_fails_and_is_left_exactly_as_it_was(mods, run: Path, tmp_path: Path, capsys,
+                                                                         change, problem) -> None:
+    change(store_of(run))
+    before = manifest(run)
+    said = verdict(mods, run, tmp_path, capsys)
+    refused(said)
+    item = line_for(said["text"], "scene report in the run's incident store")
+    assert item.startswith("FAIL ") and problem in item, item
+    assert said["report"]["numbers"]["incident_store"] is None
+    assert said["report"]["numbers"]["measured"]["scene_enrichment_skipped"] is None
+    assert manifest(run) == before  # nothing merged, repaired, created or removed
+
+
+def test_an_empty_log_left_beside_a_closed_store_is_nothing_unmerged(mods, run: Path) -> None:
+    store_of(run).with_name("sentinel.db-wal").write_bytes(b"")
+    before = manifest(run)
+    assert lines(mods, run)[0] and manifest(run) == before
+
+
+def test_a_store_that_changes_while_it_is_read_is_not_a_snapshot(mods, run: Path, tmp_path: Path, capsys,
+                                                               monkeypatch) -> None:
+    store, opened = store_of(run), sqlite3.connect
+
+    def while_a_writer_is_at_work(*args: Any, **kwargs: Any) -> sqlite3.Connection:
+        connection = opened(*args, **kwargs)
+        with store.open("ab") as handle:  # another process appends a page while the reading holds the file open
+            handle.write(b"\0" * 4096)
+        return connection
+
+    monkeypatch.setattr(mods.qualify.sqlite3, "connect", while_a_writer_is_at_work)
+    ok, text = lines(mods, run)
+    monkeypatch.undo()
+    item = line_for(text, "scene report in the run's incident store")
+    assert not ok and item.startswith("FAIL ") and "the incident store changed while it was read" in item
+
+
+def test_a_named_copy_of_the_store_is_read_only_where_the_runs_own_is_not_another_file(mods, run: Path,
+                                                                                    tmp_path: Path, capsys) -> None:
+    copy = tmp_path / "kept" / "sentinel.db"
+    copy.parent.mkdir()
+    shutil.copy2(store_of(run), copy)
+    # the run's own store is there, and the one named is another file: two stores, and none is chosen
+    reading, numbers = mods.qualify.read(run / "guard", database=copy)
+    item = line_for("\n".join(reading.lines), "scene report in the run's incident store")
+    assert not reading.ok and item.startswith("FAIL ") and "two incident stores" in item
+    assert numbers["incident_store"] is None
+    assert mods.qualify.main(["read", str(run / "guard"), "--database", str(copy)]) == 1
+    assert "two incident stores" in capsys.readouterr().out
+    # the run's own store named itself: one store
+    assert mods.qualify.read(run / "guard", database=store_of(run))[0].ok
+    # the run's folder was copied without its store, which is kept elsewhere: that copy is read, and says its name
+    shutil.rmtree(run / "db")
+    reading, numbers = mods.qualify.read(run / "guard", database=copy)
+    assert reading.ok and numbers["incident_store"]["name"] == "sentinel.db"
+    assert numbers["incident_store"]["sha256"] == mods.qualify._sha256(copy)
+    assert mods.qualify.main(["read", str(run / "guard"), "--database", str(copy)]) == 0
+    assert not mods.qualify.read(run / "guard", database=tmp_path / "kept" / "none.db")[0].ok  # named, and not there
+
+
+def test_two_cases_each_with_its_own_report_pass_and_the_report_names_the_store(mods, made_two_cases: Path,
+                                                                              tmp_path: Path, capsys) -> None:
+    obs = fresh(made_two_cases, tmp_path)
+    assert rows(obs, "SELECT kind FROM incidents ORDER BY rowid") == [("zone.restricted_entry",), ("zone.dwell",)]
+    assert rows(obs, "SELECT count(*), count(DISTINCT incident_id) FROM incident_annotations WHERE "
+                     "kind = 'scene.report' AND status = 'observed'") == [(2, 2)]
+    before = manifest(obs)
+    said = verdict(mods, obs, tmp_path, capsys)
+    judged = [line for line in said["text"].splitlines() if not line.startswith("DESCRIPTIVE")]
+    assert said["ok"] and all(line.startswith("PASS ") for line in judged), said["text"]
+    assert said["exit"] == 0 and said["report"]["eligible"] is True
+    store = said["report"]["numbers"]["incident_store"]
+    assert store == {"name": "db/sentinel.db", "sha256": mods.qualify._sha256(store_of(obs)),
+                     "bytes": store_of(obs).stat().st_size, "zone_cases": 2, "stored_reports": 2}
+    measured = said["report"]["numbers"]["measured"]
+    # one of the two cases ended a question; the other came while none ran
+    assert measured["questions_cancelled_for_incident"] == 1 and measured["scene_enrichment_skipped"] == 0
+    assert "status=QualificationStatus.PENDING" in said["out"] and "QualificationStatus.QUALIFIED" not in said["out"]
+    assert manifest(obs) == before
+
+
+def test_the_reading_leaves_the_whole_observation_as_it_was_and_binds_the_store_into_its_report(
+        mods, run: Path, tmp_path: Path, capsys) -> None:
+    before = manifest(run)
+    assert [name for name, *_ in before if name.startswith("db")] == ["db", "db/sentinel.db", "db/sentinel.db.lock"]
+    said = verdict(mods, run, tmp_path, capsys)
+    assert said["ok"] and said["exit"] == 0
+    assert manifest(run) == before  # no log, index or journal made beside the store; no time of change moved
+    document = said["report"]
+    store = document["numbers"]["incident_store"]
+    assert store["sha256"] == mods.qualify._sha256(store_of(run)) and (store["zone_cases"], store["stored_reports"]) \
+        == (1, 1)
+    # what reads the evidence list finds it as before: bare file names of the guard's folder and the launcher's
+    # record, the store not among them (it is in a folder of its own, and the report names it apart)
+    names = [name for name, _ in document["evidence_sha256"]]
+    assert all(Path(name).name == name for name in names) and not any("sentinel.db" in name for name in names)
+    assert set(names) >= {"launch.txt", "result.json", "run.jsonl", "guard.jsonl", "status-end.json",
+                          "chat-load.jsonl"}
+    text = json.dumps(document)
+    # numbers and fixed labels only: no case's ID, no report's words, no frame's identity
+    (case,), = rows(run, "SELECT incident_id FROM incidents")
+    assert "A synthetic report." not in text and case not in text and not re.search(r"run-[0-9a-f]{32}", text)
+    out = said["out"]
+    record = out[out.index("    \"chatqual-"):]
+    assert f'("{ca.REPORT_NAME}", "{mods.qualify._sha256(Path(tmp_path / "report-0.json"))}")' in record

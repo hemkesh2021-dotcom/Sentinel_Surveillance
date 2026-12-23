@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The predeclared reading of a chat qualification run (beta.2 fix16; criteria ``chat-core-v1``).
 
-    chat_qualify.py read RUN_DIR [--load chat-load.jsonl] [--launch launch.txt] [--core CORE_RUN_DIR] [--out REPORT]
+    chat_qualify.py read RUN_DIR [--load chat-load.jsonl] [--launch launch.txt] [--database sentinel.db]
+                                 [--core CORE_RUN_DIR] [--out REPORT]
 
 Operator tooling, not part of the runtime and not in the package: run it from a checkout of the build that the
 candidate package was made from (``PYTHONPATH=src``), on the device or anywhere the run's folder was copied to. It
@@ -9,8 +10,10 @@ reads; it never writes into the run's folder, never touches the registry of reco
 
 RUN_DIR is the guard's folder of ONE launch of ``bash start.sh --chat-qualification`` (``<records>/obs-.../guard``:
 ``result.json``, ``guard.jsonl``, ``run.jsonl`` and the four ``status-*.json`` the guard saved), with the question
-load's record beside it (``alpha_load.py chat``'s ``chat-load.jsonl``; ``--load`` names it elsewhere) and the
-launcher's own ``launch.txt`` one folder up (``--launch``).
+load's record beside it (``alpha_load.py chat``'s ``chat-load.jsonl``; ``--load`` names it elsewhere), the
+launcher's own ``launch.txt`` one folder up (``--launch``) and the run's own incident store beside the guard's folder
+(``<records>/obs-.../db/sentinel.db``, where the launcher puts the run's ``--data-dir``; ``--database`` names a copy
+of it kept elsewhere, and is refused when the run's own is there too and is another file).
 
 Each item prints PASS, FAIL or MISSING; missing evidence never passes; DESCRIPTIVE lines are never judged. The last
 line says ``chat-qualification: eligible for the maintainer's review`` or ``not eligible``, and the exit status is 0
@@ -33,6 +36,18 @@ only for the first. The items, each with where its limit comes from:
   ``MIN_PROCESSED_FPS`` (step 4's window floor).
 - **Incident interruption.** A real incident must interrupt a running question during this load. Periodic
   cancellations alone and the separate preemption check do not establish this. An unexercised case is MISSING.
+- **Stored scene reports** (beta.2 fix17). A job the scene worker took is not a report: the model can fail after
+  that, and the answer can fail to reach the case. So the run's incident store is read, closed and as it is:
+  every zone case in it (a restricted entry or a dwell: the cases whose own frame the runtime gives to the scene
+  worker) must have, under its own ID, one opening observation and exactly one ``scene.report`` that is observed,
+  on time and about that opening's own frame, and nothing else of the scene worker's (no failed, timed-out, skipped,
+  second or late one). The cases must be this run's (its boot, one run, the cases its last status capture listed)
+  and as many as the jobs the lane counted. Totals are never compared in place of that: one case without a report
+  and another with two is two failures. A store that is missing is MISSING; one that is a link, is not SQLite of
+  this build's schema, fails SQLite's own checks, has a write-ahead log or a rollback journal with anything in it
+  (what is there is not in the database file, and reading it would mean writing), or changes while it is read,
+  fails. The store is opened read-only and immutable: nothing is created beside it, migrated, repaired or
+  checkpointed, and no case's text is printed or kept.
 - **Real answers** (D80): at least ``MIN_ANSWERED`` questions answered (owner criteria, 22 December 2026), each naming the frame
   sent and its ages, marked historical exactly when it should be, 1 to 600 characters. No answer's text is read.
 - **Chat's pressure gate**: it sampled through the run (at least ``MIN_GATE_SAMPLE_SHARE`` of its seconds)
@@ -44,7 +59,10 @@ only for the first. The items, each with where its limit comes from:
 measured difference in the processed frame rate and in the guard's memory figures; DESCRIPTIVE only.
 
 With ``--out REPORT`` (a new file, never overwritten) the reading is written as JSON, with the SHA-256 of every
-evidence file, and an eligible run's record is printed in the form ``scene/chat_qualifications.py`` takes. It is
+evidence file and, under ``numbers.incident_store``, the SHA-256 and size of the incident store that was read and
+how many cases and stored reports it held (numbers only; the list of evidence files is as before, so what reads it
+is undisturbed, and the record's checksum of the report now covers the store too), and an eligible run's record is
+printed in the form ``scene/chat_qualifications.py`` takes. It is
 printed as PENDING and without a decision: pasted as it is, it admits nothing. The maintainer's own commit sets
 QUALIFIED and writes the decision; that commit changes the registry file alone among the runtime's files.
 """
@@ -55,8 +73,12 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import re
+import sqlite3
+import stat
 import sys
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -69,6 +91,13 @@ CAPTURES_REQUIRED = 4  # the launcher's qualification run saves four; the last i
 VALIDATION_AVAILABLE = {"state": "available", "reason": alpha_check.VALIDATION_REASON}
 SCOPE_NOTE = ("the pressure gate's closing, cancelling and re-admission are not exercised by a run that never came "
               "under pressure: they are shown with scripted readings only; answer accuracy is not judged")
+# Beta.2 fix17: the run's own incident store, where start.sh puts the run's --data-dir, beside the guard's folder
+STORE = ("db", "sentinel.db")
+CASE_KINDS = ("zone.restricted_entry", "zone.dwell")  # the cases whose own frame the runtime gives the scene worker
+REPORT_KIND, SKIPPED_KIND = "scene.report", "scene.job_skipped"  # scene.lane: all it ever stores for a case's job
+ON_TIME = ".observed"  # how scene.lane ends the evidence ID of a report that met its deadline (late: ".observed.late")
+SIDECARS = ("-wal", "-journal")  # what SQLite keeps beside a database that is open, or was not closed
+SOURCE_KEYS = ("camera_id", "boot_id", "run_id", "stream_epoch", "frame_seq")  # contracts.FrameKey
 
 
 def _admission():
@@ -211,6 +240,204 @@ def _deliveries(r: s5.Reading, last: Any, starting: Any) -> Any:
     return attempted
 
 
+class StoreProblem(Exception):
+    """Why a file is not read as the run's settled incident store. ``label`` is fixed words: never a path, a name
+    or anything a row holds. ``missing``: there is no such file (missing evidence, not contrary evidence)."""
+
+    def __init__(self, label: str, *, missing: bool = False) -> None:
+        super().__init__(label)
+        self.label = label
+        self.missing = missing
+
+
+def _store_path(run_dir: Path, database: Path | None) -> Path:
+    """The run's own store, or the copy named in its place. Two stores for one run are refused, never chosen
+    between: the one named is taken only where the run's own is not there, or is that very file."""
+    own = run_dir.parent.joinpath(*STORE)
+    if database is None:
+        return own
+    try:
+        if os.path.lexists(own) and not os.path.samefile(own, database):
+            raise StoreProblem("two incident stores: the one named is not the run's own db/sentinel.db")
+    except OSError:
+        raise StoreProblem("two incident stores: the one named cannot be compared with the run's own") from None
+    return database
+
+
+def _settled(path: Path) -> tuple[int, int, int, int]:
+    """The store as a closed file, by what identifies it (device, inode, size, time of last change): a regular
+    file that is no link, in a folder that is none, with no write-ahead log or rollback journal holding anything.
+    What such a file holds is not in the database file: it would have to be merged in, which is a write."""
+    try:
+        status = path.lstat()
+        linked = stat.S_ISLNK(status.st_mode) or path.parent.is_symlink()
+    except FileNotFoundError:
+        raise StoreProblem("no incident store", missing=True) from None
+    except OSError:
+        raise StoreProblem("the incident store cannot be examined") from None
+    if linked:
+        raise StoreProblem("the incident store, or its folder, is a link")
+    if not stat.S_ISREG(status.st_mode):
+        raise StoreProblem("the incident store is not a file")
+    for suffix in SIDECARS:
+        try:
+            beside = path.with_name(path.name + suffix).lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            raise StoreProblem("the incident store's folder cannot be examined") from None
+        if not stat.S_ISREG(beside.st_mode) or beside.st_size:
+            raise StoreProblem(f"not settled: a {suffix} file beside the store holds what the database file does not")
+    return status.st_dev, status.st_ino, status.st_size, status.st_mtime_ns
+
+
+def _source(document: Any, key: str) -> tuple | None:
+    """A frame's identity from a stored payload (contracts.FrameKey), or None when it is not there in full."""
+    source = document.get(key) if isinstance(document, dict) else None
+    if not isinstance(source, dict) or any(key not in source for key in SOURCE_KEYS):
+        return None
+    return tuple(source[key] for key in SOURCE_KEYS)
+
+
+def _case(connection: sqlite3.Connection, case: str, kind: str) -> tuple[str | None, tuple | None]:
+    """One zone case, by its own ID: (what is wrong with it, or None; the frame it opened on). A fixed label only."""
+    created = connection.execute(
+        "SELECT observation_id FROM observations WHERE incident_id = ? AND outcome = 'created'", (case,)).fetchall()
+    if len(created) != 1:
+        return ("no opening observation" if not created else "more than one opening observation"), None
+    opening = connection.execute(
+        "SELECT kind, phase, payload FROM incident_evidence WHERE incident_id = ? AND observation_id = ?",
+        (case, created[0][0])).fetchall()
+    if len(opening) != 1 or opening[0][:2] != (kind, "entered"):
+        return "its opening observation has not exactly one entry of the case's kind as evidence", None
+    try:
+        entered = _source(json.loads(opening[0][2]), "last_source")
+    except (TypeError, ValueError):
+        entered = None
+    if entered is None:
+        return "its opening evidence does not name the frame it was observed on", None
+    stored = connection.execute(
+        "SELECT evidence_id, kind, status, payload FROM incident_annotations WHERE incident_id = ? "
+        "AND kind IN (?, ?) ORDER BY annotation_seq", (case, REPORT_KIND, SKIPPED_KIND)).fetchall()
+    if not stored:
+        return "no scene report", entered
+    if len(stored) > 1:
+        return "more than one scene report or skipped job", entered
+    evidence_id, what, status, payload = stored[0]
+    if what == SKIPPED_KIND:
+        return "its scene job was skipped", entered
+    if status != "observed":
+        return "its scene job failed or timed out", entered
+    if not isinstance(evidence_id, str) or not evidence_id.endswith(ON_TIME):
+        return "its scene report arrived after the job's deadline", entered
+    try:
+        report = json.loads(payload)
+    except (TypeError, ValueError):
+        report = None
+    if not isinstance(report, dict) or (report.get("incident_id"), report.get("kind"), report.get("status")) != (
+            case, REPORT_KIND, "observed") or not isinstance(report.get("value"), dict):
+        return "its scene report's record is not that of an observed report for this case", entered
+    if _source(report, "source") != entered:
+        return "its scene report is about another frame than the one the case opened on", entered
+    return None, entered
+
+
+def read_store(path: Path) -> dict[str, Any]:
+    """The zone cases of a closed incident store, read without changing it; StoreProblem when it cannot be.
+
+    The file is hashed, opened read-only and immutable (SQLite then takes no lock, reads no log and creates
+    nothing beside it), checked by SQLite itself, read, closed, and hashed again: the same file with the same
+    content before and after, or nothing is concluded. Returns its SHA-256 and size, and per zone case, in the
+    order they were opened: its ID, its kind, the boot of its latest observation, the frame it opened on and what
+    is wrong with it (None: one opening observation and exactly one observed, on-time report about that frame)."""
+    from sentinel.storage.database import SCHEMA_VERSION
+
+    before = _settled(path)
+    try:
+        digest = _sha256(path)
+        connection = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro&immutable=1", uri=True)
+    except (OSError, sqlite3.Error):
+        raise StoreProblem("the incident store cannot be opened for reading") from None
+    try:
+        connection.execute("PRAGMA query_only = ON")
+        connection.execute("PRAGMA trusted_schema = OFF")
+        if connection.execute("PRAGMA integrity_check").fetchall() != [("ok",)]:
+            raise StoreProblem("the incident store fails SQLite's integrity check")
+        if connection.execute("PRAGMA foreign_key_check").fetchall():
+            raise StoreProblem("the incident store holds rows of a case that it does not hold")
+        if connection.execute("PRAGMA user_version").fetchone() != (SCHEMA_VERSION,):
+            raise StoreProblem("the incident store is of another schema than this build's")
+        cases = []
+        for case, kind, boot in connection.execute(
+                "SELECT incident_id, kind, last_boot_id FROM incidents WHERE kind IN (?, ?) ORDER BY rowid",
+                CASE_KINDS).fetchall():
+            problem, entered = _case(connection, case, kind)
+            cases.append({"id": case, "kind": kind, "boot": boot, "source": entered, "problem": problem})
+    except sqlite3.Error:
+        raise StoreProblem("the incident store is not a readable SQLite database of this build") from None
+    finally:
+        connection.close()
+    try:
+        unchanged = _settled(path) == before and _sha256(path) == digest
+    except OSError:
+        unchanged = False
+    if not unchanged:
+        raise StoreProblem("the incident store changed while it was read")
+    return {"sha256": digest, "bytes": before[2], "cases": cases}
+
+
+def _stored_reports(r: s5.Reading, run_dir: Path, database: Path | None, starting: Any, last: Any,
+                    lane: Any) -> tuple[int | None, dict[str, Any] | None]:
+    """Beta.2 fix17: every zone case of the run with its scene report in the run's own incident store.
+
+    Returns how many cases lack exactly that (None when the store could not be read), and what the report says
+    of the store: its name, SHA-256, size and counts."""
+    from sentinel.status_page import MAX_INCIDENTS
+
+    label = ("each new zone case has its scene report in the run's incident store (one opening observation and "
+             "exactly one observed, on-time scene.report about that frame, by the case's own ID)")
+    named = "/".join(STORE) if database is None else database.name
+    try:
+        store = read_store(_store_path(run_dir, database))
+    except StoreProblem as exc:
+        r.item(label, {"store": s5.MISSING if exc.missing else named, "problem": exc.label}, False)
+        return None, None
+    cases = store["cases"]
+    wrong = Counter(case["problem"] for case in cases if case["problem"] is not None)
+    unmatched = sum(wrong.values())
+    boot = s5._get(starting, "chat_admission", "boot_id")
+    if any(case["boot"] != boot or (case["source"] is not None and case["source"][1] != boot) for case in cases):
+        wrong["of another boot than the run's"] += 1
+    if len({case["source"][:3] for case in cases if case["source"] is not None}) > 1:
+        wrong["cases of more than one camera, boot or run in one store"] += 1
+    # the run's own last look at this store: the cases its final status capture listed (the newest MAX_INCIDENTS)
+    recent = s5._get(last, "incidents", "recent")
+    listed = ({(x.get("incident_id"), x.get("kind")) for x in recent if isinstance(x, dict)
+               and x.get("kind") in CASE_KINDS} if isinstance(recent, list) else s5.MISSING)
+    stored = {(case["id"], case["kind"]) for case in cases}
+    if listed is not s5.MISSING and not (listed <= stored if len(recent) >= MAX_INCIDENTS else listed == stored):
+        wrong["not the cases the run's last status capture listed"] += 1
+    submitted = lane.get("submitted_enrichment", 0) if isinstance(lane, dict) else s5.MISSING  # sparse: absent is 0
+    if submitted is not s5.MISSING and (type(submitted) is not int or submitted != len(cases)):
+        wrong["as many scene jobs submitted for cases as there are cases: not so"] += 1
+    failing = s5._get(last, "components", "incidents", "annotation_problem")
+    lost = s5._get(last, "components", "incidents", "recording", "totals", "annotations_lost")
+    if failing is not s5.MISSING and lost is not s5.MISSING and (failing is not None or lost != 0):
+        wrong["the runtime reported an annotation that was not stored"] += 1
+    value = {"store": named, "sha256": store["sha256"], "zone_cases": len(cases) if cases else s5.MISSING,
+             "with_their_report": len(cases) - unmatched, "submitted_enrichment": submitted,
+             "listed_at_the_last_capture": len(listed) if listed is not s5.MISSING else s5.MISSING,
+             "boot": boot if isinstance(boot, str) else s5.MISSING,
+             "annotation_problem": failing, "annotations_lost": lost, "problems": dict(sorted(wrong.items()))}
+    passed = bool(cases) and not wrong and not s5._has_missing(value)
+    r.item(label, value, passed)
+    # 0 only in a pass. Cases that each have their report in a store that is not shown to be this run's (another
+    # boot, other cases than the run listed, another count than the lane's) are not counted as stored: unknown.
+    return (unmatched if passed or unmatched else None), {
+        "name": named, "sha256": store["sha256"], "bytes": store["bytes"], "zone_cases": len(cases),
+        "stored_reports": len(cases) - unmatched}
+
+
 def _enrichment_losses(r: s5.Reading, lane: object, worker: object) -> int | None:
     """The lane can lose a request before, during or after submission.
 
@@ -262,8 +489,10 @@ def _incident_interruptions(r: s5.Reading, worker: Any, cancelled: list[dict]) -
     return confirmed
 
 
-def read(run_dir: Path, *, load: Path | None = None, launch: Path | None = None) -> tuple[s5.Reading, dict[str, Any]]:
-    """The reading of one qualification run, and the numbers a record would carry (complete only when it passed)."""
+def read(run_dir: Path, *, load: Path | None = None, launch: Path | None = None,
+         database: Path | None = None) -> tuple[s5.Reading, dict[str, Any]]:
+    """The reading of one qualification run, and the numbers a record would carry (complete only when it passed).
+    ``database``: a copy of the run's incident store kept elsewhere; without it, the run's own (STORE)."""
     ca = _admission()
     r = s5.Reading()
     result = s5._load(run_dir / "result.json")
@@ -303,12 +532,15 @@ def read(run_dir: Path, *, load: Path | None = None, launch: Path | None = None)
                  and x.get("reason") == alpha_check.CANCELLED_FOR_SCENE]
     incident_count = _incident_interruptions(r, worker, cancelled)
     lane = s5._get(last, "components", "scene", "lane")
+    lost = _enrichment_losses(r, lane, worker)
+    unmatched, store = _stored_reports(r, run_dir, database, starting, last, lane)
     measured = {
         "duration_s": s5._get(result, "parameters", "duration_s"), "guard_status": s5._get(result, "status"),
         "steady_max_bytes": max(steady) if steady else None,
         "peak_bytes": max(p for _, p in pressures) if pressures else None,
         "scene_deadline_missed": lane.get("deadline_missed", 0) if isinstance(lane, dict) else None,
-        "scene_enrichment_skipped": _enrichment_losses(r, lane, worker),
+        # work lost on the way to the scene worker, and cases whose report is not in the store: 0 in a pass
+        "scene_enrichment_skipped": None if lost is None or unmatched is None else lost + unmatched,
         "chat_delay_max_ms": s5._get(waits, "max_ever_ms"), "chat_grace_ms": s5._get(waits, "grace_ms"),
         "questions_answered": len(answered), "questions_cancelled_for_scene": len(cancelled),
         "questions_cancelled_for_incident": incident_count,
@@ -320,7 +552,8 @@ def read(run_dir: Path, *, load: Path | None = None, launch: Path | None = None)
     measured = {key: (None if value is s5.MISSING else value) for key, value in measured.items()}
     boot = s5._get(starting, "chat_admission", "boot_id")  # the runtime's own statement of its boot
     return r, {"facts": facts, "measured": measured, "boot_id": boot if isinstance(boot, str) else None,
-               "run_dir": run_dir.parent.name if run_dir.name == "guard" else run_dir.name}
+               "run_dir": run_dir.parent.name if run_dir.name == "guard" else run_dir.name,
+               "incident_store": store}  # None when it could not be read: such a reading is never eligible
 
 
 def describe_against_core(r: s5.Reading, run_dir: Path, core_dir: Path) -> None:
@@ -392,13 +625,15 @@ def main(argv: list[str] | None = None) -> int:
     reader.add_argument("run_dir", type=Path, help="the guard's folder of the launch (<records>/obs-.../guard)")
     reader.add_argument("--load", type=Path, help="alpha_load's chat-load.jsonl, when it is not in RUN_DIR")
     reader.add_argument("--launch", type=Path, help="the launcher's launch.txt, when it is not one folder up")
+    reader.add_argument("--database", type=Path, help="a copy of the run's incident store, when the run's own "
+                                                      "(db/sentinel.db beside RUN_DIR) is not there")
     reader.add_argument("--core", type=Path, help="a core-monitoring launch's guard folder, for the difference")
     reader.add_argument("--out", type=Path, help="write the report here (a new file; never overwritten)")
     args = parser.parse_args(argv)
     if args.out is not None and (args.out.exists() or args.out.is_symlink()):
         print(f"chat-qualification: refused: {args.out} exists (a report is never overwritten)", file=sys.stderr)
         return 2
-    reading, numbers = read(args.run_dir, load=args.load, launch=args.launch)
+    reading, numbers = read(args.run_dir, load=args.load, launch=args.launch, database=args.database)
     if args.core is not None:
         describe_against_core(reading, args.run_dir, args.core)
     print("\n".join(reading.lines))
