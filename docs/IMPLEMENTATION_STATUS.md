@@ -1,5 +1,16 @@
 # Sentinel v2 — implementation status
 
+## 23 December 2026 · Visual chat qualification
+
+The maintainer approved `chatqual-obs-20261223t153101z` for the exact core, scene and chat
+reference profile without face recognition. The tested package was `558ccc5`. The Fix17 recorder
+and reader at `36d3a45` matched each stored report to its opening frame and checked cancellation
+timing against guard captures. The Fix18 helpers outside the checkout provided the spoken cues
+and verified the closed database digest against two identical readings. All 32 automated items passed.
+The uncued return interrupted a short question. The maintainer accepted that real interruption
+and the early merged entry without a repeat. None of the three cued long questions was interrupted.
+See the beta.2 release notes for limits. The hardware run lasted 30 minutes under the strict guard.
+
 ## Beta.2 fix handoff — 2026-11-22 to 2026-12-21 (Claude Code)
 
 Branch `codex/beta2-core`, base `2f99eec44b887b554a4cb4442c654d8e9c77bddf` (public `master`; its `src/` and

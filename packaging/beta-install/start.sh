@@ -28,8 +28,7 @@
 # recognition). Only then does this launcher start chat without the validation flag, as a monitoring run whose cases
 # the next core monitoring launch lists; it says so before START with the record's id. In every other case chat is
 # what it was: an experimental validation run, said as such, kept apart. Nothing typed here, no option and no file
-# of the installation can make a launch "supported": this build carries no such record, so every launch of chat
-# from it is a validation run.
+# of the installation can force support. Use the runtime's decision for the current record.
 #   bash start.sh --chat-qualification   the guarded run a record is made from: core monitoring with visual chat as a
 #                           VALIDATION RUN (also on a build that carries a record), 30 minutes from readiness under
 #                           the strict swap rule, with the guard saving the runtime's status at four moments. It

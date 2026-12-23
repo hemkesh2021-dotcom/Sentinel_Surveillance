@@ -1,10 +1,8 @@
 """Beta.2 fix16: what the guides, the package's version text and the command's help say of visual chat is what the
 build's registry of chat qualification records says, and nothing more.
 
-The registry (``sentinel.scene.chat_qualifications``) is the one source. This build's is empty, so every document
-must say that chat from this build is an experimental validation run, and none may name a record or call chat
-supported on this build. The day a record is added, this test asks every one of them to name it: a document cannot
-be left behind, in either direction.
+The registry (``sentinel.scene.chat_qualifications``) is the one source. Every guide must name each active record and describe its scope.
+A build without records must say that chat is available for validation only.
 """
 
 from __future__ import annotations
@@ -44,7 +42,7 @@ def test_every_document_says_of_chat_what_the_registry_says() -> None:
     line = build.chat_support_line((REPO / build.CHAT_REGISTRY).read_bytes())
     written = guide + " " + readme + " " + launcher + " " + notes
     records = sound_records()
-    if not records:  # this build
+    if not records:
         assert ("This package's build carries no chat qualification record: every launch of chat from it is an "
                 "experimental validation run**") in guide
         assert "**this package's build carries no chat qualification record**" in readme

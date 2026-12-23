@@ -2,13 +2,13 @@
 
 ``scene.chat_admission.decide`` compares a run (its features, stream, scene profile and model set, the device as it
 reports itself, and the SHA-256 of this build's own runtime files) with the chat qualification records the build
-carries (``scene.chat_qualifications``). These tests pin: this build carries none, and its decision is the one every
-build before it had; a sound record admits exactly the run it measured and nothing else, each difference by its own
+carries (``scene.chat_qualifications``). The owner-approved record and the empty-registry fallback are tested
+separately. A sound record admits exactly the run it measured and nothing else, each difference by its own
 name; a record that is incomplete, not approved or outside the predeclared limits admits nothing, whatever its
 status says; no environment value or flag takes part; the build identity changes with any file of the runtime and
 does not change with the registry file, so that the commit that adds a record does not change what it names.
 
-Every record here is SYNTHETIC: made in the test, passed explicitly, never in the registry.
+Synthetic records are supplied explicitly. Only the check 23 test depends on the packaged registry.
 """
 
 from __future__ import annotations
@@ -66,16 +66,34 @@ def facts(**changes) -> ca.RunFacts:
 # ---------------------------------------------------------------- this build
 
 
-def test_this_build_carries_no_record_and_its_decision_is_the_one_every_build_before_it_had() -> None:
-    assert dict(CHAT_QUALIFICATIONS) == {} and dict(ca.registry()) == {}
-    decision = ca.decide(facts(code_identity=ca.code_identity()))
+def test_check23_admits_exactly_the_measured_monitoring_profile() -> None:
+    name = "chatqual-obs-20261223t153101z"
+    assert list(ca.registry()) == [name]
+    approved = CHAT_QUALIFICATIONS[name]
+    assert ca.record_problem(approved) is None
+    assert approved.tested_commit == "558ccc5f1c75a3de6da3c10295a7d3c6d2528184"
+    assert dict(approved.evidence_sha256)[ca.REPORT_NAME] == (
+        "1b1dfcde99bac2765f6df916e2dfbe7893f0c9a02a342f62a5a0ad5494e7438e")
+    assert (approved.questions_answered, approved.questions_cancelled_for_incident) == (233, 1)
+    actual = facts(code_identity=ca.code_identity())
+    decision = ca.decide(actual)
+    assert decision.supported and decision.qualification_id == name
+    assert name in ca.support_statement()
+    for change in [dict(features=(*actual.features, "face")), dict(stream_profile="main"),
+                   dict(device_artifacts=True), dict(code_identity="0" * 64), dict(model_set="other"),
+                   dict(platform=dataclasses.replace(PLATFORM, kernel="other"))]:
+        assert not ca.decide(dataclasses.replace(actual, **change)).supported
+
+
+def test_empty_registry_still_requires_validation() -> None:
+    decision = ca.decide(facts(code_identity=ca.code_identity()), {})
     assert decision.admission is CHAT_ADMISSION and not decision.supported
     assert (decision.state, decision.qualification_id, decision.difference) == (
         ca.VALIDATION_ONLY, None, "no_qualification_record")
     assert decision.summary() == {"state": "validation_only", "criteria": "chat-core-v1",
                                   "difference": "no_qualification_record"}
-    assert "carries no chat qualification record" in ca.support_statement()
-    assert "only a guarded --chat-validation run may ask the model" in ca.support_statement()
+    assert "carries no chat qualification record" in ca.support_statement({})
+    assert "only a guarded --chat-validation run may ask the model" in ca.support_statement({})
 
 
 def test_the_limits_are_the_ones_already_decided_and_the_new_ones_are_few() -> None:
@@ -218,7 +236,8 @@ def test_a_record_filed_under_another_name_or_beside_a_sound_one_changes_nothing
 def test_nothing_of_the_environment_takes_part_in_the_decision(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in ("SENTINEL_CHAT_ADMITTED", "SENTINEL_CHAT_QUALIFIED", "SENTINEL_CHAT", "CHAT_ADMISSION"):
         monkeypatch.setenv(name, "1")
-    assert ca.decide(facts(code_identity=ca.code_identity())).admission is CHAT_ADMISSION
+    assert ca.decide(facts(code_identity=ca.code_identity()), {}).admission is CHAT_ADMISSION
+    assert not ca.decide(facts(code_identity="00" * 32)).supported
     assert not ca.decide(facts(code_identity="00" * 32), {RID: record()}).supported
     fields = {f.name for f in dataclasses.fields(ca.RunFacts)}
     assert fields == {"features", "stream_profile", "profile_id", "model_set", "device_artifacts", "platform",

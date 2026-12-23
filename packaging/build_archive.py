@@ -1367,7 +1367,7 @@ for _path, _part in (
     CHANGED_SINCE_ACCEPTED[_path] = (_old_reason + ". Also " + _CAPABILITY + ". In this file: " + _part,
                                     _old_tests + ". Beta.2 fix16: " + _CAPABILITY_RUN_WITH)
 # Beta.2 fix16: whether visual chat runs as supported or as a validation run is ONE decision, made by the runtime from
-# a chat qualification record carried in the build (none is carried: every launch of chat is a validation run)
+# a chat qualification record carried in the build
 _CHAT_DECISION = (
     "visual chat, supported or a validation run (beta.2 fix16): whether chat may run without the validation label "
     "is one decision, made by the runtime for each launch from a chat qualification record carried in the build. A "
@@ -1378,19 +1378,15 @@ _CHAT_DECISION = (
     "predeclared limits whatever its status says. A launch that a sound record covers exactly starts chat without "
     "the validation flag, as a monitoring run; every other launch is what it was: chat unavailable with the reason, "
     "or the guarded validation run, said as experimental and kept apart. No option, file or environment value "
-    "stands for a record. THIS BUILD CARRIES NO RECORD: no run of it has been measured, and every launch of chat "
-    "from it is a validation run")
+    "stands for a record. Check 23 supports the exact reference configuration")
 _CHAT_DECISION_RUN_WITH = (
-    "synthetic tests on the reference device only: the decision over synthetic records (every difference and every "
-    "limit, one by one); the runtime assembled on recording devices as a supported run, an unqualified run, a "
-    "validation run and core monitoring alone; the launcher with stand-ins for each; the reading of a qualification "
-    "run made by the real runtime over thirty simulated minutes. No qualification run has been made on any device, "
-    "and no record exists. No run with a camera or a model has used it")
+    "Check 23 on the reference device with package 558ccc5 and tools 36d3a45. The maintainer accepted "
+    "one uncued incident interruption. Other configurations remain outside the measured scope.")
 for _path, _part in (
         ("src/sentinel/scene/chat_admission.py", "the record's form, the build's identity, the device's own "
          "statement of what it is, the limits (the existing memory, scene-delay and grace values; the required duration, answer count, "
          "frame rate, share of gate samples and a question interrupted by an incident), and the decision"),
-        ("src/sentinel/scene/chat_qualifications.py", "the registry of records: empty"),
+        ("src/sentinel/scene/chat_qualifications.py", "the registry of records with the approved check 23 entry"),
         ("src/sentinel/scene/chat_gate.py", "the pressure gate counts the samples it could not read, so that a run "
          "can show that every sample was readable")):
     CHANGED_SINCE_ACCEPTED[_path] = (_CHAT_DECISION + ". In this file: " + _part, _CHAT_DECISION_RUN_WITH)
@@ -1426,8 +1422,7 @@ PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (
     ". Also beta.2 fix16: visual chat as supported or as a validation run, how a record comes to exist, and that "
     "chat performs no action and says so from fixed text")
 PACKAGE_FILES_CHANGED["README.md"] += (
-    ". Also beta.2 fix16: when visual chat runs without the validation label, and that this build carries no "
-    "chat qualification record")
+    ". Also check 23: when the reference-device record supports chat without the validation label")
 # Beta.2 fix16: a launch with visual chat that is short of memory (the reference device, 21 December 2026: NOT READY
 # right after the page cache had been released, because the launcher's own verification had read the two model files
 # back into it, with a virtual desktop running that no display manager owns)

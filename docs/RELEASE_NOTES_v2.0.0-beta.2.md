@@ -14,23 +14,18 @@ This is a supervised, single-camera beta for one Jetson. It has no production ac
   Super; one substream). It answers questions about one identified frame, recorded facts from the system's own
   records, same-frame follow-ups, a refreshed frame, a digitally zoomed region of a held picture and a scan of the
   visible room in four parts. It performs no action, names nobody, and no model-only claim leaves the device.
-- **This build carries no chat qualification record.** Whether chat runs as *supported* or as an *experimental
-  validation run* is one decision, made by the runtime for each launch from a qualification record carried in the
-  build: a record names the exact build, scene model and llama.cpp build, device and system software, and selection
-  (core monitoring with visual chat, no face recognition) that one measured run passed a predeclared reading with.
-  The registry of records is empty, so **every launch of chat from this build is an experimental validation run**,
-  said as such on every surface (the run, the help, the status, Features, the launcher, `check.sh`, the package's
-  `VERSION`, the guides). No option, file or environment value stands for a record.
-- **What would change that:** one supervised qualification run on the reference device
-  (`start.sh --chat-qualification`, thirty minutes under the strict memory guard with a steady question load), its
-  reading by `benchmarks/runner/chat_qualify.py` (memory within 5.0 GB steady and 5.4 GB peak, no scene deadline
-  missed, at least 100 answers bound to frames, 13.5 fps or more at each capture, readable pressure samples
-  for at least 90% of the run and no external delivery attempts). A real incident must interrupt a running
-  question during the load. The 1.5-second grace applies to periodic scans. An incident takes priority
-  immediately and a scene check must wait no more than two seconds behind chat.
-- **Decision on 22 December 2026.** The maintainer selected these limits before the live trial. Passing
-  the measurement makes the record eligible for review. Only an approved record in a new package can
-  enable supported chat for that exact runtime, model, device and configuration.
+- **Supported on the reference setup.** Record `chatqual-obs-20261223t153101z` covers the measured
+  runtime on Jetson Orin Nano Super, L4T 36.4.7, kernel 5.15.148-tegra and pinned reference files.
+  Monitoring uses one 640 × 480 substream with scene analysis and chat, without face recognition.
+  Other configurations keep their validation requirements. The package checks this on each launch.
+- **Check 23, 23 December 2026.** Package `558ccc5`, recorder and reader `36d3a45`. In 30 minutes
+  the model answered 233 requests. Every capture reached 14.94 fps or more. Peak pressure was
+  4.018 GB, with no swap activity. All five cases got an on-time report. The longest scene wait was
+  1,035.3 ms against a 2,000 ms limit. Both readings agreed and the independent audit passed.
+- **Maintainer decision.** The maintainer accepted the uncued return that interrupted one short
+  question and the merged early entry. The three cued long questions finished before their entries.
+  No repeat was required. The result does not demonstrate reproducible cue timing, memory recovery
+  under pressure, answer accuracy or unattended reliability.
 - **Face recognition and identity retention remain experimental** until beta.3, with every recognition improvement
   of beta.2 kept. Automatic doorway realignment by the scene model is deferred until after beta.2; manual
   positioning and the current zone are unchanged.
@@ -63,12 +58,7 @@ This is a supervised, single-camera beta for one Jetson. It has no production ac
 
 ## Still missing (nothing here is claimed)
 
-- No run of this build with a camera or a model on any device. The run of 21 December 2026 (build `a27c544`,
-  425 s, a validation run; 25 of 25 accepted model requests answered, 14.74 fps, 3.910 GB peak guard pressure, no
-  pause, zero delivery attempts) is a comparison baseline for another build. It exercised neither pressure recovery
-  nor cancellation and established no answer accuracy.
-- The qualification run, its reading and the maintainer’s decision on the resulting evidence.
-- Chat's pause and recovery under real memory pressure, and cancellation of a real in-flight request by a scene
-  job, on the device (both shown with scripted inputs only; the separate preemption check is the device procedure).
+- Real recovery from chat memory pressure and a repeatable interruption of a cued long question.
+  The earlier swap stop remains unexplained. This run began with empty swap.
 - The measured cost of chat against core monitoring alone on matched runs.
 - Answer accuracy: no claim is made, and no record would make one.

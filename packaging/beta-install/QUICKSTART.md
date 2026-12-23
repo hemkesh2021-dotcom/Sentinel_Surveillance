@@ -10,18 +10,15 @@
 > works around admission, and you must not either (no copied private files, no changed file times, no edited record).
 
 An experimental tester pre-release (Sentinel v2.0.0-beta.2, application version `2.0.0b2`), under the MIT License
-(`LICENSE`; section 15). **The beta name is a release designation, not a validation result.** It validates and
-admits nothing: face recognition, identity retention and chat run as experimental validation-run features, exactly
-as in the build it was made from (code `949da67`). Snapshots and external notifications are off. Testing with more
+(`LICENSE`; section 15). **The beta name is a release designation, not a validation result.** Face recognition and
+identity retention remain experimental. Visual chat requires a matching record, and nothing you set can stand for one. Snapshots and external notifications are off. Testing with more
 than one person is deferred.
 
-**Visual chat: supported, or a validation run (revision 10, beta.2 fix16).** Whether chat is supported in a launch
-is one decision that the runtime makes itself, from a *chat qualification record* carried in the build: a record
-names the exact build, scene model and llama.cpp build, device and system software, and selection (core monitoring
-with visual chat, no face recognition) that one measured run passed a predeclared reading with. Only a launch that
-such a record covers exactly starts chat without the validation label, as a monitoring run. **This package's build
-carries no chat qualification record: every launch of chat from it is an experimental validation run**, said as
-such, and no option, file or setting of yours can change that (section 9 says how a record comes to exist).
+**Supported visual chat in beta.2.** The maintainer approved `chatqual-obs-20261223t153101z`
+for the reference Jetson Orin Nano Super on L4T 36.4.7 with kernel 5.15.148-tegra. The record covers
+the measured runtime, LFM3-VL-2B model, llama.cpp build and reference assets with one 640 × 480
+substream, core monitoring, scene analysis and chat, without face recognition. Section 9 explains how
+to confirm the decision for your launch. Other configurations still require validation.
 
 **A new installation starts core monitoring:** person detection and tracking, optional zones drawn in the
 dashboard or set in the configuration, incidents kept on this device, and the live view. **Nobody is enrolled for it:**
@@ -304,8 +301,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-modc64e275-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-modc64e275-r10.tar.gz && cd sentinel-personal-beta-949da67-modc64e275-r10
+sha256sum -c sentinel-personal-beta-949da67-modbc458dd-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-modbc458dd-r10.tar.gz && cd sentinel-personal-beta-949da67-modbc458dd-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -608,8 +605,8 @@ changes its rule revision. The edit takes effect at the next launch, and every l
 keeps its own incidents: the latest earlier ones are listed under **Earlier runs** on the dashboard, and each one's
 page names the rule revision it was seen under.
 
-**The two optional features**, each an experimental validation-run feature, each added by itself by uncommenting
-its lines in `live.yaml` exactly as they are:
+**The two optional features** are configured separately. Uncomment the selected feature's lines
+in `live.yaml` exactly as shown. See section 9 for chat eligibility.
 
 | Feature | Its lines in `live.yaml` | What it needs besides | Camera stream |
 |---|---|---|---|
@@ -847,10 +844,9 @@ memory guard's existing ones, and they are limits, not evidence.
 **Visual chat: supported, or a validation run (beta.2 fix16).** `bash check.sh` says which a launch would be, in
 its `chat_support=` line, and the launcher says it again in the box before START and in `launch.txt`:
 
-- `chat_support=validation_run`: chat is started as it always was from this package, as an **experimental
-  validation run** (`--chat --chat-validation`); the dashboard's Ask panel carries the Experimental flag, the run's
-  cases are kept apart from monitoring history, and nothing is qualified. This is what **every** launch of chat from
-  this package's build is, because the build carries no chat qualification record.
+- `chat_support=validation_run` means an **experimental validation run** with `--chat --chat-validation`.
+  This applies to unmatched profiles and to explicit qualification runs. The Ask panel shows Experimental
+  and monitoring history excludes these cases.
 - `chat_support=supported (qualification <id> ...)`: only from a build that carries a record which covers the
   launch exactly. Chat is then started without the validation flag, the Ask panel carries no Experimental flag,
   Settings → Features says "Supported" with the reason, the run is a **monitoring run** (its cases are listed by
@@ -867,8 +863,11 @@ difference. Nothing you type, set or place in the installation stands for a reco
 *How a record comes to exist (the maintainer's steps, not a tester's).* `bash start.sh --chat-qualification` runs
 core monitoring with visual chat as a **validation run** for 30 minutes from readiness, under the strict swap rule,
 with the guard saving the runtime's own status at four moments; a steady load of questions is started from another
-shell first. It qualifies nothing by itself. Afterwards `benchmarks/runner/chat_qualify.py read <run>/guard`, from
-a checkout of the build this package was made from, says PASS, FAIL or MISSING for each predeclared item: memory
+shell first. It qualifies nothing by itself. For check 23 the tested package commit was `558ccc5`. Use the
+Fix17 tools (`36d3a45`) for both the load and the reading. Keep the closed `db/sentinel.db` beside
+`guard/`. Keep the load and report together outside the guard directory. Run
+`PYTHONPATH=src python3 benchmarks/runner/chat_qualify.py read <run>/guard --load <trial>/chat-load.jsonl`.
+It says PASS, FAIL or MISSING for each predeclared item: memory
 within the existing 5,000,000,000 B steady and 5,400,000,000 B peak limits, no scene deadline missed, the largest
 wait of a scene check behind a question at most 2,000 ms and **at least one question interrupted by an incident**.
 Periodic checks allow a question 1,500 ms to finish. They cannot supply the required incident evidence.
@@ -936,9 +935,9 @@ nothing else on the Jetson until `OBS_exit`.
   launch, the earlier runs' incidents are listed under **Earlier runs** (the latest 20 from the latest 20 runs),
   read only, and each incident's page names the run, by that folder, that recorded it; a case of an older run still
   opens from its address. **Validation runs are kept apart:** a launch with face recognition, or with visual chat
-  as a validation run (every launch of chat from this package's build is one, and every beta.1 launch was one), lists
+  as a validation run, lists
   and opens only earlier validation runs' cases, and a core monitoring launch only monitoring runs'. A launch whose
-  chat a qualification record covers (beta.2 fix16; none exists for this build) is a monitoring run. Each run's
+  chat a qualification record covers (including the reference profile) is a monitoring run. Each run's
   `launch.txt` says which it was (`history=`). The copies
   of a database made before an upgrade (`db/upgrade-backups/`) are never listed and never opened as a run. Lost video shows as Degraded (`video stale`, then `video offline`) and OFFLINE in the
   live view, until frames arrive again.
@@ -1163,8 +1162,7 @@ to the queue file, or on a volume that refuses writes.
 - **Scope.** One camera: its sub stream for core monitoring and visual chat, its main stream with face
   recognition. With face recognition: one enrolled person, one person in view; recognition is context only.
 - **Chat.** Advisory answers about one frame; one question at a time, at most 300 characters. Monitoring comes first.
-  It performs no action: a request to act is answered by Sentinel's own fixed text (section 9). From this package's
-  build it runs only as an experimental validation run (no chat qualification record).
+  It performs no action: a request to act is answered by Sentinel's own fixed text (section 9). Check `chat_support=` for your profile.
 - **Other programs.** When a run ends, the memory guard stops a `llama-server` only if that run started it (it
   descends from the guard; checked by process number and start time). Another `llama-server` of your user is counted
   (`llama_server_unresolved` in `guard/result.json`), named in a NOTE by the launcher, left running and never
