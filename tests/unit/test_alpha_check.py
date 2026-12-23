@@ -309,6 +309,71 @@ def test_the_load_tools_for_s_window_counts_from_the_first_accepted_question(mod
     assert lines[-1] == {"event": "stopped_asking", "mono_s": 2.0}
 
 
+def test_the_load_tool_records_each_questions_own_request_and_when_it_was_accepted_and_ended(mods, tmp_path,
+                                                                                         monkeypatch) -> None:
+    """Beta.2 fix17: what only the tool knows of a question, on its own clock: the status of the request that asked
+    it (the last response's status no longer shows an acceptance once the question was followed), when the page's
+    acceptance returned and when the final state was received. On a fake clock with a scripted page; and the
+    requests it makes, and when, are exactly what they were."""
+    now = [100.0]
+    monkeypatch.setattr(mods.load, "time", SimpleNamespace(monotonic=lambda: now[0],
+                                                           sleep=lambda s: now.__setitem__(0, now[0] + s)))
+    requests: list[tuple[float, str, str]] = []
+    # per question: the POST's answer, then what each poll of its job says
+    script = [((503, {"state": "unavailable", "reason": "the runtime is starting"}), []),
+              ((202, {"job": "j1", "state": "waiting"}), [{"state": "answering"}, {"state": "answering"},
+                                                          {"state": "answered", "answer": "An answer."}]),
+              ((429, {"state": "busy", "reason": "one question every 4 s"}), []),
+              ((202, {"job": "j2", "state": "waiting"}), [{"state": "cancelled",
+                                                          "reason": mods.check.CANCELLED_FOR_SCENE}]),
+              ((202, {"job": "j3", "state": "waiting"}), [{"state": "waiting"}, {"state": "busy", "reason":
+                                                          "the scene model stayed busy; monitoring comes first"}])]
+
+    class ScriptedPage:
+        def __init__(self, port: int) -> None:
+            self.polls: list[dict] = []
+
+        def refresh_token(self) -> bool:
+            return True
+
+        def json(self, method: str, path: str, document: dict | None = None) -> tuple[int, dict]:
+            requests.append((now[0], method, path))
+            if method == "GET":
+                return 200, self.polls.pop(0)
+            if not script:
+                raise OSError("the page has gone")
+            answer, self.polls = script.pop(0)
+            now[0] += 0.25  # the page takes a quarter of a second to answer a question's request
+            return answer
+
+    monkeypatch.setattr(mods.load, "Page", ScriptedPage)
+    monkeypatch.setattr(mods.load, "_wait_for", lambda page, wait_s: True)
+    monkeypatch.setattr(mods.load, "GONE_S", 1.0)
+    out = tmp_path / "chat-load.jsonl"
+    assert mods.load.chat(out, 18090, every_s=6.0, wait_s=5.0) == 0
+    lines = [json.loads(line) for line in out.read_text().splitlines()]
+    rows = [x for x in lines if "state" in x]
+    assert [(x["asked_mono_s"], x["state"], x["post_status"], x["http_status"], x["accepted_mono_s"],
+             x["ended_mono_s"]) for x in rows] == [
+        (100.0, "unavailable", 503, 503, None, 100.25),  # refused when asked: never accepted
+        (106.0, "answered", 202, 200, 106.25, 107.75),  # accepted, followed through three polls half a second apart
+        (112.0, "busy", 429, 429, None, 112.25),  # refused at once
+        (118.0, "cancelled", 202, 200, 118.25, 118.75),
+        (124.0, "busy", 202, 200, 124.25, 125.25)]  # accepted, and ended busy when followed: an acceptance all the same
+    # the cadence and the wire are what they were: one POST every 6 s, each accepted one polled every half second
+    assert [(at, method) for at, method, _ in requests if method == "POST"][:5] == [
+        (100.0, "POST"), (106.0, "POST"), (112.0, "POST"), (118.0, "POST"), (124.0, "POST")]
+    assert [(at, path) for at, method, path in requests if method == "GET"] == [
+        (106.75, "/chat/j1"), (107.25, "/chat/j1"), (107.75, "/chat/j1"), (118.75, "/chat/j2"), (124.75, "/chat/j3"),
+        (125.25, "/chat/j3")]
+    assert all(path == "/chat" for _, method, path in requests if method == "POST")
+    assert mods.evidence.read(out, "f2").nonconforming == []  # the three fields are declared in the load's profile
+    # and a record made without them says so with nulls, which the profile takes too (other tools' fixtures)
+    assert {key: mods.load._record(1.0, "short", {"state": "answered"}, 200)[key]
+            for key in ("post_status", "accepted_mono_s", "ended_mono_s")} == {
+        "post_status": None, "accepted_mono_s": None, "ended_mono_s": None}
+
+
 def test_the_combined_reading_needs_an_incident_with_its_snapshot_and_reads_f2_with_its_gate(mods, made,
                                                                                              tmp_path) -> None:
     run = fresh_copy(made, tmp_path)

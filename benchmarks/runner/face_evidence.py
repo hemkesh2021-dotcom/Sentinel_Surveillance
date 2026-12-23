@@ -1249,6 +1249,9 @@ CHAT_LOAD = JsonProfile({
     # (scene.chat, session 114), the frame sent's age when sent, and the frame asked about kept apart; numbers only
     "frame_replaced": BOOL, "age_ms_when_sent": COUNT, "asked_frame": NULL, "asked_frame.stream_epoch": COUNT,
     "asked_frame.frame_seq": COUNT, "asked_frame.ingest_utc": maybe(ISO), "asked_frame.age_ms_when_asked": COUNT,
+    # beta.2 fix17: the status of the request that asked the question, when its acceptance returned and when its
+    # final state was received (alpha_load's own clock readings; null where a record was made without them)
+    "post_status": COUNT, "accepted_mono_s": SECONDS, "ended_mono_s": SECONDS,
 }, lines=True)
 VIEWER = JsonProfile({
     **LOAD_EVENT, "second_mono_s": NUM, "pictures": INT, "bytes": INT, "max_age_ms_when_sent": COUNT,

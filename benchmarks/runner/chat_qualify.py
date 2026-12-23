@@ -36,6 +36,33 @@ only for the first. The items, each with where its limit comes from:
   ``MIN_PROCESSED_FPS`` (step 4's window floor).
 - **Incident interruption.** A real incident must interrupt a running question during this load. Periodic
   cancellations alone and the separate preemption check do not establish this. An unexercised case is MISSING.
+  Since beta.2 fix17 the count is a lower bound that the evidence proves, or nothing. The worker's counts are
+  those of the final status capture, so only what had ended by then is set against them:
+
+  - *The four captures* are the launcher's (120 s ``steady``, 600 s ``c10``, 1,200 s ``c20``, 1,790 s ``end``),
+    each saved, and each started at its offset from readiness. Three times are kept apart: the offset is
+    scheduled from readiness; the guard records the start from the launch (``taken_after_launch_s``); and on the
+    clock the load uses it is ``ready_mono_s - ready_after_s + taken_after_launch_s``. The counters in the
+    document are older than that by the age it states itself (``runtime.status_age_s``), and the guard may take
+    up to its fetch limit to have it. The final snapshot therefore lies in a window, with a margin for every
+    stamp's rounding and for the wall clock the stated age rests on.
+  - *The load is this run's own and alone.* Its record (``alpha_load.py`` since fix17) says, for each question,
+    the status of the request that asked it, when the page's acceptance returned and when its final state was
+    received, on the guard's clock. A record without these is MISSING: nothing is inferred from when a question
+    was asked, or from how long an answer may take. The questions are one client's, in order, one at a time, none
+    twice, on a page that first answered after this run's launch. A question refused when asked (while the
+    runtime was starting, or busy) was never accepted; one accepted that later ended busy was. Chat's own count
+    of accepted questions at the final capture must be exactly the questions the load had accepted and seen end
+    before that window: one more is somebody else's question (which an incident may have ended instead), one
+    fewer is not this run's load. A question accepted or still running in the window is refused, not guessed at.
+    Questions asked after the window are left out of every count, and the reading says how many.
+  - *The bound.* Each of the load's questions that ended, before the window, cancelled for a scene job is one of
+    the questions the worker counted. With the declared grace only an incident's job ends a question at once, so
+    at most ``side_preempted_after_grace`` of them were ended by a periodic check: at least their number less
+    that count were ended for an incident. Only a bound of at least one passes. The counts of every capture must
+    be counts, add up (incident plus periodic is the total) and never fall.
+  The supervised walk that causes the incident is a separate, physical check and stays required: this reading
+  shows that an incident's job ended one of the load's questions, never who or what caused the incident.
 - **Stored scene reports** (beta.2 fix17). A job the scene worker took is not a report: the model can fail after
   that, and the answer can fail to reach the case. So the run's incident store is read, closed and as it is:
   every zone case in it (a restricted entry or a dwell: the cases whose own frame the runtime gives to the scene
@@ -98,6 +125,18 @@ REPORT_KIND, SKIPPED_KIND = "scene.report", "scene.job_skipped"  # scene.lane: a
 ON_TIME = ".observed"  # how scene.lane ends the evidence ID of a report that met its deadline (late: ".observed.late")
 SIDECARS = ("-wal", "-journal")  # what SQLite keeps beside a database that is open, or was not closed
 SOURCE_KEYS = ("camera_id", "boot_id", "run_id", "stream_epoch", "frame_seq")  # contracts.FrameKey
+# Beta.2 fix17, the load's interruption. The launcher's captures (start.sh: QUALIFY_CAPTURES), from readiness:
+QUALIFY_CAPTURES = ((120.0, "steady"), (600.0, "c10"), (1200.0, "c20"), (1790.0, "end"))
+# The guard starts a capture at its first pass at or after the offset, and stops the run if two passes are more than
+# 0.5 s apart (limits.max_sample_gap_s): a start later than this after its offset is not that schedule.
+CAPTURE_LATE_S = 1.0
+CAPTURE_FETCH_S = 2.0  # step5_guard.STATUS_TIMEOUT_S: how long the guard lets a status fetch take (kept equal by a test)
+# Beyond the age a status document states for itself: every stamp's rounding (a millisecond each), the wall clock
+# that stated age rests on, and the worker counting a question it ended just after ending it.
+CAPTURE_MARGIN_S = 1.0
+STAMP_S = 0.002  # two stamps rounded to a millisecond each, compared: equal within this
+ACCEPTED = 202  # the page's answer to a question chat accepted (scene.chat.ask); every other status refused it
+LOAD_EVENTS_AFTER = ("stopped_asking", "page_gone")  # how alpha_load's record of a load that asked may end
 
 
 def _admission():
@@ -461,32 +500,179 @@ def _enrichment_losses(r: s5.Reading, lane: object, worker: object) -> int | Non
     return total
 
 
-def _incident_interruptions(r: s5.Reading, worker: Any, cancelled: list[dict]) -> int | None:
-    """Lower bound on questions in this load that the worker ended for an incident.
+class LoadProblem(Exception):
+    """Why the load's record is not read as this run's own questions, or a counter not as a count. ``label`` is
+    fixed words; ``facts`` numbers that go with it; ``missing``: the evidence is not there (not contrary)."""
 
-    The load records a generic scene-cancellation reason. Even if every nonincident
-    cancellation belonged to the load, at least one incident must still be represented.
+    def __init__(self, label: str, *, missing: bool = False, **facts: Any) -> None:
+        super().__init__(label)
+        self.label = label
+        self.missing = missing
+        self.facts = facts
+
+
+def _real(value: Any) -> bool:
+    """A time or an age as the tools write it: a finite number, never a JSON true or false."""
+    return type(value) in (int, float) and math.isfinite(value)
+
+
+def _counts(group: Any, *names: str) -> list[int]:
+    """Counters of a status document, which lists only those that have counted (absent is 0)."""
+    if not isinstance(group, dict):
+        raise LoadProblem("a status capture has no such counters", missing=True)
+    values = [group.get(name, 0) for name in names]
+    if any(type(value) is not int or value < 0 for value in values):
+        raise LoadProblem("a counter of a status capture is not a count")
+    return values
+
+
+def final_window(result: Any, captures: list[tuple[str, Any]]) -> tuple[float, float, float]:
+    """The launch, and the window in which the final capture's snapshot of the runtime's counters was taken, on the
+    guard's clock (CLOCK_MONOTONIC, the load's too): (launch, earliest, latest). LoadProblem when the captures are
+    not the qualification run's four, each saved and started at its offset from readiness."""
+    ready, after = s5._get(result, "child", "ready_mono_s"), s5._get(result, "child", "ready_after_s")
+    if not (_real(ready) and _real(after)):
+        raise LoadProblem("the guard's result does not say when the run was ready on its clock", missing=True)
+    taken = [entry for entry in s5._list(s5._get(result, "captures")) if isinstance(entry, dict)]
+    if [(entry.get("at_s"), entry.get("name")) for entry in taken] != list(QUALIFY_CAPTURES) or [
+            name for name, _ in captures] != [name for _, name in QUALIFY_CAPTURES]:
+        raise LoadProblem("the status captures are not the qualification run's four (120 s steady, 600 s c10, "
+                          "1200 s c20, 1790 s end)", missing=len(taken) < len(QUALIFY_CAPTURES))
+    for entry in taken:
+        started = entry.get("taken_after_launch_s")
+        if entry.get("status") != "saved" or not _real(started):
+            raise LoadProblem("a status capture was not saved, or its start was not recorded", missing=True)
+        if not -STAMP_S <= started - after - entry["at_s"] <= CAPTURE_LATE_S:
+            raise LoadProblem("a status capture was not started at its offset from readiness",
+                              capture=entry["name"], after_readiness_s=round(started - after, 3))
+    age = s5._get(captures[-1][1], "runtime", "status_age_s")
+    if not _real(age) or age < 0:
+        raise LoadProblem("the final status capture does not say how old the runtime's counters were",
+                          missing=age is s5.MISSING or age is None)
+    start = ready - after + taken[-1]["taken_after_launch_s"]
+    return ready - after, start - age - CAPTURE_MARGIN_S, start + CAPTURE_FETCH_S + CAPTURE_MARGIN_S
+
+
+def load_questions(lines: Any, launch: float) -> list[dict[str, Any]]:
+    """The questions of the load's record, as one client asked them: validated, in order. LoadProblem when the
+    record is not there, does not say when each question was accepted and ended, or is not one client's own on a
+    page that first answered after ``launch``."""
+    if lines is s5.MISSING or not lines:
+        raise LoadProblem("no record of the question load", missing=True)
+    first = lines[0]
+    if first.get("event") != "started" or not _real(first.get("mono_s")):
+        raise LoadProblem("the load's record does not begin with when its page first answered")
+    if first["mono_s"] < launch - STAMP_S:
+        raise LoadProblem("the load's page first answered before this run was launched: not this run's load")
+    questions, events = [x for x in lines[1:] if "event" not in x], [x for x in lines[1:] if "event" in x]
+    if any("state" not in x for x in questions):
+        raise LoadProblem("a line of the load's record is neither an event nor a question")
+    if len(events) > 1 or (events and (events[0] is not lines[-1] or events[0]["event"] not in LOAD_EVENTS_AFTER
+                                      or not _real(events[0].get("mono_s")))):
+        raise LoadProblem("the load's record has events other than its start and, last, its end")
+    timed = [[x.get(key) for key in ("post_status", "accepted_mono_s", "ended_mono_s")] for x in questions]
+    if any(post is None and ended is None for post, _, ended in timed):
+        raise LoadProblem("the load's record does not say when each question was accepted and when it ended (it is "
+                          "an earlier alpha_load's): nothing is inferred from when a question was asked", missing=True)
+    asked_before, ended_before = None, first["mono_s"]
+    for x, (post, accepted, ended) in zip(questions, timed):
+        asked = x.get("asked_mono_s")
+        if not (_real(asked) and type(post) is int and _real(ended) and (accepted is None or _real(accepted))):
+            raise LoadProblem("a question's times or status in the load's record are not numbers")
+        if (post == ACCEPTED) != (accepted is not None):
+            raise LoadProblem("a question's acceptance and the time of it disagree in the load's record")
+        if ended < asked - STAMP_S or (accepted is not None and not asked - STAMP_S <= accepted <= ended + STAMP_S):
+            raise LoadProblem("a question was accepted or ended before it was asked, by the load's record")
+        if (asked_before is not None and asked <= asked_before) or asked < ended_before - STAMP_S:
+            raise LoadProblem("the load's questions are repeated, out of order or overlap: not one client's record")
+        asked_before, ended_before = asked, ended
+    if events and events[0]["mono_s"] < ended_before - STAMP_S:
+        raise LoadProblem("the load's record ends before its last question did")
+    return questions
+
+
+def load_interruptions(result: Any, captures: list[tuple[str, Any]], lines: Any) -> dict[str, Any]:
+    """Beta.2 fix17: what the load's record and the final status capture prove together. Returns the numbers: chat's
+    accepted questions and the load's before the final capture's window; the load's questions that ended cancelled
+    for a scene job before it; the worker's counts; how many questions were asked after it. LoadProblem when the
+    load cannot be bound to the run and to that capture."""
+    launch, earliest, latest = final_window(result, captures)
+    questions = load_questions(lines, launch)
+    accepted = [x for x in questions if x["post_status"] == ACCEPTED]
+    before = [x for x in accepted if x["ended_mono_s"] < earliest]
+    after = [x for x in questions if x["asked_mono_s"] > latest]
+    if len(before) + sum(x["asked_mono_s"] > latest for x in accepted) != len(accepted):
+        raise LoadProblem("a question of the load's was being accepted, or was still running, while the final status "
+                          "capture was taken: on which side of it chat and the scene worker counted it is not known")
+    chat = [_counts(s5._get(capture, "components", "chat", "counters"), "accepted", "cancelled")
+            for _, capture in captures]
+    if any(later < earlier for one, other in zip(chat, chat[1:]) for earlier, later in zip(one, other)):
+        raise LoadProblem("one of chat's counters fell from one status capture to the next")
+    counted, ended = chat[-1]
+    facts = {"accepted": {"chat": counted, "load": len(before)}, "asked_after_the_final_capture": len(after)}
+    if counted > len(before):
+        raise LoadProblem("chat accepted questions that the load did not ask (somebody else's, or another "
+                          "client's): whose question an incident ended is then not known", **facts)
+    if counted < len(before):
+        raise LoadProblem("the load records more accepted questions before the final capture than chat had "
+                          "counted: not this run's load", **facts)
+    cancelled = [x for x in before if x.get("state") == "cancelled"]
+    if ended < len(cancelled):
+        raise LoadProblem("the load records more cancelled questions before the final capture than chat had counted",
+                          **facts)
+    ready = result["child"]["ready_mono_s"]
+    return {**facts, "cancelled_for_a_scene_job": sum(x.get("reason") == alpha_check.CANCELLED_FOR_SCENE
+                                                      for x in cancelled),
+            "final_capture_window_after_readiness_s": [round(earliest - ready, 3), round(latest - ready, 3)]}
+
+
+def _incident_interruptions(r: s5.Reading, result: Any, captures: list[tuple[str, Any]],
+                            lines: Any) -> tuple[int | None, int | None]:
+    """The load bound to the run, and a lower bound on its questions that the worker ended for an incident.
+
+    Returns (the load's questions cancelled for a scene job before the final capture, that bound); each None
+    unless established. The bound is never a count of what might have been: of the load's questions that ended
+    cancelled for a scene job before the final capture, at most the worker's periodic count were not an incident's.
     """
+    bound_label = ("the question load is this run's own and alone: each question's acceptance and end on the guard's "
+                   "clock, the four status captures on schedule, and chat's accepted questions exactly the load's "
+                   "before the final capture")
     label = "incident interruption of a running question observed by the load"
-    total = alpha_check._counter(worker, "side_preempted")
-    incidents = alpha_check._counter(worker, "side_preempted_for_incident")
-    periodic = alpha_check._counter(worker, "side_preempted_after_grace")
-    times = [row.get("asked_mono_s") for row in cancelled]
-    # With the required positive grace only incident work can cancel immediately.
-    if (any(type(count) is not int or count < 0 for count in (total, incidents, periodic))
-            or incidents + periodic != total):
-        r.item(label, "invalid worker counts", False)
-        return None
-    if (any(not (type(t) is int or type(t) is float and math.isfinite(t)) or t < 0 for t in times)
-            or len(set(times)) != len(times)):
-        r.item(label, "invalid or repeated cancelled question", False)
-        return None
-    if len(times) > total:
+    try:
+        facts = load_interruptions(result, captures, lines)
+    except LoadProblem as exc:
+        facts = None
+        r.item(bound_label, {"problem": exc.label, **exc.facts, **({"load": s5.MISSING} if exc.missing else {})},
+               False)
+    else:
+        r.item(bound_label, facts, True)
+    try:  # with the required positive grace only incident work can end a question at once
+        worker = [_counts(s5._get(capture, "components", "scene", "worker"), "side_preempted",
+                          "side_preempted_for_incident", "side_preempted_after_grace") for _, capture in captures]
+    except LoadProblem as exc:
+        r.item(label, {"problem": exc.label, **({"worker": s5.MISSING} if exc.missing else {})}, False)
+        return None, None
+    if not worker or any(incident + periodic != total for total, incident, periodic in worker):
+        r.item(label, "the worker's counts do not add up: incident and periodic are not the total"
+               if worker else s5.MISSING, False)
+        return None, None
+    if any(later < earlier for one, other in zip(worker, worker[1:]) for earlier, later in zip(one, other)):
+        r.item(label, "one of the worker's counts fell from one status capture to the next", False)
+        return None, None
+    total, incident, periodic = worker[-1]
+    if facts is None:  # nothing ties the load's cancellations to these counts
+        r.item(label, s5.MISSING, False)
+        return None, None
+    cancelled = facts["cancelled_for_a_scene_job"]
+    if cancelled > total:
         r.item(label, "more cancellations in the load than the worker recorded", False)
-        return None
-    confirmed = max(0, len(times) - periodic)
-    r.item(label, confirmed if confirmed else s5.MISSING, confirmed > 0)
-    return confirmed
+        return None, None
+    confirmed = cancelled - periodic
+    r.item(label, {"at_least": confirmed if confirmed > 0 else s5.MISSING,
+                   "the_loads_questions_ended_for_a_scene_job": cancelled,
+                   "worker": {"ended": total, "for_an_incident": incident, "after_a_periodic_checks_grace": periodic}},
+           confirmed > 0)
+    return cancelled, confirmed if confirmed > 0 else None
 
 
 def read(run_dir: Path, *, load: Path | None = None, launch: Path | None = None,
@@ -528,9 +714,7 @@ def read(run_dir: Path, *, load: Path | None = None, launch: Path | None = None,
         (s.get("t_mono"), s.get("pressure_bytes")) for s in samples
         if isinstance(s.get("t_mono"), (int, float)) and isinstance(s.get("pressure_bytes"), int)]
     steady = [p for t, p in pressures if isinstance(ready, float) and t - ready >= alpha_check.STEADY_FROM_S]
-    cancelled = [x for x in asked if x.get("state") == "cancelled"
-                 and x.get("reason") == alpha_check.CANCELLED_FOR_SCENE]
-    incident_count = _incident_interruptions(r, worker, cancelled)
+    scene_count, incident_count = _incident_interruptions(r, result, captures, asked_all)
     lane = s5._get(last, "components", "scene", "lane")
     lost = _enrichment_losses(r, lane, worker)
     unmatched, store = _stored_reports(r, run_dir, database, starting, last, lane)
@@ -542,7 +726,9 @@ def read(run_dir: Path, *, load: Path | None = None, launch: Path | None = None,
         # work lost on the way to the scene worker, and cases whose report is not in the store: 0 in a pass
         "scene_enrichment_skipped": None if lost is None or unmatched is None else lost + unmatched,
         "chat_delay_max_ms": s5._get(waits, "max_ever_ms"), "chat_grace_ms": s5._get(waits, "grace_ms"),
-        "questions_answered": len(answered), "questions_cancelled_for_scene": len(cancelled),
+        # of the load's questions that ended before the final capture (None: the load is not bound to the run):
+        # ended for a scene job, and of those at least this many for an incident (None: not shown)
+        "questions_answered": len(answered), "questions_cancelled_for_scene": scene_count,
         "questions_cancelled_for_incident": incident_count,
         "signals_lost": s5._get(last, "components", "incidents", "signals_dropped"),
         "detector_failures": s5._get(last, "frames", "failed"),

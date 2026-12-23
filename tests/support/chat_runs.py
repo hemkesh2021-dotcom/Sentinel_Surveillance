@@ -42,7 +42,7 @@ from sentinel.media.frames import FrameStamper
 from sentinel.media.jpeg import EncodedJpeg
 from sentinel.scene.analyzer import RecentImages, ThreadedSceneAnalyzer
 from sentinel.scene.chat import CHAT_ADMISSION, ChatCancelled, ChatQuestion
-from sentinel.status_page import build_status, read_store
+from sentinel.status_page import CHAT_STARTING, build_status, read_store
 from sentinel.storage.database import Database
 from sentinel.tracking.tracker import PersonTracker, RawTrack
 
@@ -88,6 +88,18 @@ class Trial:
     visits: tuple[Visit, ...] = (Visit(HELD_AT_S + 0.5, HELD_AT_S + 4.5),)
     model_fails: bool = False
     annotations_refused: bool = False
+    # The question load, as the supervised trial runs it: one alpha_load client, started before the guard, a question
+    # every 6 s, for ``load_for_s`` from its first accepted question (--for-s; None: until the run ends).
+    load_for_s: float | None = 1500.0
+    # Load slots (seconds from readiness) whose question runs until a scene job ends it: a case's job at once, a
+    # periodic check's after its grace.
+    held_at: tuple[float, ...] = (HELD_AT_S,)
+    # Moments at which somebody else asks a question through the same chat, which then runs like a held one. The
+    # load knows nothing of it and records nothing of it.
+    manual_at: tuple[float, ...] = ()
+    # Questions the load asked while the runtime was still starting (the page answers 503 until chat exists).
+    startup_refusals: int = 0
+    up_s: float = 5000.0  # the device's monotonic clock at readiness (the load's and the guard's clock)
 
 
 class ModelFailed(Exception):
@@ -248,7 +260,8 @@ def build_run(mods, root: Path, *, fps: float = 4.0, duration: float = 600.0, pr
     page's live-view counters count it. ``trial`` (beta.2 fix17): a chat qualification run, as ``Trial`` says."""
     run = root / "run"
     run.mkdir()
-    clock = FakeClock(utc=NOW) if trial is None else FakeClock(utc=NOW, boot_id=trial.boot_id)
+    clock = FakeClock(utc=NOW) if trial is None else FakeClock(utc=NOW, boot_id=trial.boot_id,
+                                                               mono_ns=round(trial.up_s * 1e9))
     config = parse_config({"config_version": 1, "camera": {"id": "cam-1"},
                            **({"zones": list(ZONES.values())} if trial is not None else {})})
     slot, capture = LatestFrame(), Capture(clock)
@@ -279,17 +292,27 @@ def build_run(mods, root: Path, *, fps: float = 4.0, duration: float = 600.0, pr
                           chat_admission=CHAT_ADMISSION, chat_validation=True, pressure=lambda: 3_000_000_000,
                           **({"face": FaceRuntime(worker, 1, True), "enrollment": ENROLLMENT} if face else {}))
     runtime.start()
-    ready = 1.0  # FakeClock's start, the runtime's readiness on the guard's clock
     t0 = clock.monotonic_ns()
+    ready = t0 / 1e9  # the clock's start (FakeClock's own: 1.0), the runtime's readiness on the guard's clock
     startup = {**STARTUP, "chat": runtime.chat.availability(),
                **({"live_preview": runtime.preview.bounds()} if live else {}),
                **({"face": {"validation_run": True, "identities_enrolled": 1}, "face_problem": None,
                    "releases": {**STARTUP["releases"], "face": FACE_RELEASES}} if face else {})}
     lines = [json.dumps({"run": "starting", "startup": startup})]
-    chat_lines = [json.dumps({"event": "started", "mono_s": ready, "questions": mods.load.QUESTIONS,
-                              "every_s": 6.0})]
+    refused_first = 0 if trial is None else trial.startup_refusals
+    # the page's first answer to the load: at readiness, or, for a load started before the guard, while it started
+    chat_lines = [json.dumps({"event": "started", "mono_s": ready - (6.0 * refused_first + 1.0 if refused_first else 0),
+                              "questions": mods.load.QUESTIONS, "every_s": 6.0})]
+    for k in range(refused_first, 0, -1):  # asked every 6 s; the page refuses each: the runtime is starting
+        asked = ready - 6.0 * k
+        chat_lines.append(json.dumps(mods.load._record(
+            asked, "short" if k % 2 else "long", dict(CHAT_STARTING), 503, post_status=503, accepted_mono=None,
+            ended_mono=asked + 0.004)))
     viewer_lines, pending, captures, next_status = [], list(captures_at), [], 0.0
     held = None  # (asked at, job, kind, G slot) of the question held until the next scene job ends it
+    held_at = (HELD_AT_S,) if trial is None else trial.held_at
+    for_s = None if trial is None else trial.load_for_s
+    first, stopped = None, False  # the load's first accepted question, and whether it has stopped asking
     a0, g_pending, g_lines = None, sorted(g_slots.values(), key=lambda item: item[1]), []
     seen = None  # the newest picture the viewer was sent (stream epoch, frame)
     ended = 0  # questions the scene worker has ended for a scene job so far
@@ -316,29 +339,52 @@ def build_run(mods, root: Path, *, fps: float = 4.0, duration: float = 600.0, pr
         lines.extend(json.dumps(record) for record in runtime.drain_identity_records())
         if held is not None and not model.holding.is_set():
             status, document = _follow(runtime, *runtime.chat.poll(held[1]))
-            record = mods.load._record(held[0], mods.load.GROUNDING_KIND if held[3] else held[2], document, status)
-            if held[3]:
-                record["g"] = held[3][0]
-                g_lines.append(json.dumps(mods.load._grounding_record(held[3], a0, held[0], held[2], document, status)))
-            chat_lines.append(json.dumps(record))
+            if held[2] is not None:  # the load's own question: it was accepted when asked, and ended now
+                record = mods.load._record(held[0], mods.load.GROUNDING_KIND if held[3] else held[2], document,
+                                           status, post_status=202, accepted_mono=held[0], ended_mono=ready + t)
+                if held[3]:
+                    record["g"] = held[3][0]
+                    g_lines.append(json.dumps(mods.load._grounding_record(held[3], a0, held[0], held[2], document,
+                                                                          status)))
+                chat_lines.append(json.dumps(record))
             held = None
-        if t % 6 == 0 and not scene.analyzer.busy():  # alpha_load's cadence: a question every 6 s, alternating
+        if trial is not None and t in trial.manual_at:  # somebody else's question: asked, never recorded by the load
+            model.hold_next = True
+            status, document = runtime.chat.ask(ChatQuestion("Is anybody at the door?"))
+            assert status == 202 and held is None, (status, document.get("reason"), held)
+            deadline = time.monotonic() + 5
+            while not model.holding.is_set() and time.monotonic() < deadline:
+                time.sleep(0.0005)
+            held = (ready + t, document["job"], None, None)
+        asking = t % 6 == 0 and not stopped  # alpha_load's cadence: a question every 6 s, alternating
+        if asking and for_s is not None and first is not None and ready + t - first >= for_s:
+            chat_lines.append(json.dumps({"event": "stopped_asking", "mono_s": ready + t}))  # as --for-s ends it
+            asking, stopped = False, True
+        # every other run asks only while the scene worker is idle; a trial's load asks at every slot, as the tool does
+        if asking and (trial is not None or not scene.analyzer.busy()):
             kind = "short" if (t // 6) % 2 else "long"
             g_slot = (g_pending.pop(0) if g_pending and a0 is not None and ready + t >= a0 + g_pending[0][1]
                       else None)
-            hold = t == HELD_AT_S or bool(g_slot and grounding[g_slot[0]].get("hold"))
-            model.hold_next = hold
+            hold = t in held_at or bool(g_slot and grounding[g_slot[0]].get("hold"))
+            model.hold_next = hold and held is None
             status, document = runtime.chat.ask(ChatQuestion(g_slot[2] if g_slot else mods.load.QUESTIONS[kind]))
+            if status != 202:
+                model.hold_next = False  # a refused question never reaches the model: the next one is not held for it
+            posted = status  # the status of the request that asked: the tool's post_status
+            if status == 202 and first is None:
+                first = ready + t  # --for-s counts from the first accepted question
             if status == 202 and a0 is None:
                 a0 = ready + t  # A0: the first acceptance (the simulated clock does not move during the request)
-            if hold:
+            if hold and status == 202 and held is None:
                 deadline = time.monotonic() + 5
                 while not model.holding.is_set() and time.monotonic() < deadline:
                     time.sleep(0.0005)
                 held = (ready + t, document["job"], kind if g_slot else "long", g_slot)  # as recorded before G
             else:
                 status, document = _follow(runtime, status, document)
-                record = mods.load._record(ready + t, mods.load.GROUNDING_KIND if g_slot else kind, document, status)
+                record = mods.load._record(ready + t, mods.load.GROUNDING_KIND if g_slot else kind, document, status,
+                                           post_status=posted, accepted_mono=ready + t if posted == 202 else None,
+                                           ended_mono=ready + t)
                 if g_slot:
                     record["g"] = g_slot[0]
                     g_lines.append(json.dumps(mods.load._grounding_record(g_slot, a0, ready + t, kind, document,
@@ -359,8 +405,10 @@ def build_run(mods, root: Path, *, fps: float = 4.0, duration: float = 600.0, pr
             status = build_status(runtime.snapshot(), read_store(db_path), clock.utc_now(),
                                   runtime.preview.view() if live else None)
             (run / f"status-{name}.json").write_text(json.dumps(status))
+            # a trial's guard started this capture at its first pass after the offset (60 s to readiness, as
+            # ``child`` says below); every other run keeps the figure its readings were made with
             captures.append({"name": name, "at_s": at, "status": "saved", "listeners": LOOPBACK,
-                             "taken_after_launch_s": 70.0 + at})
+                             "taken_after_launch_s": 70.0 + at if trial is None else round(60.0 + at + 0.104, 3)})
     shutdown = runtime.shutdown()
     lines.extend(json.dumps(record) for record in runtime.drain_identity_records())
     lines.append(json.dumps({"run": "stopped", "shutdown": shutdown, "database_closed": True,

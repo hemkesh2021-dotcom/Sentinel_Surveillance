@@ -12,6 +12,17 @@ decision) and admits exactly that run once a maintainer's status, commit and dec
 is MISSING when its evidence says so; a run shaped like the one of 21 December 2026 (425 s, 25 answers, no question
 ended for a scene job) is not eligible, with the cancellation MISSING, never passed; nothing is written into the
 run's folder and a report is never overwritten.
+
+Beta.2 fix17 (the review of 23 December 2026; both findings were first shown failing against the reading as it was).
+The run is now in the launcher's own layout, with its incident store beside the guard's folder, and its case is a
+real one: the person walks into a restricted zone while a question runs, and the rule, the incident service, the
+scene worker and the store do the rest. Finding 1: a case whose scene model failed, or whose report never reached
+the store, cannot qualify, and neither can a missing, linked, corrupt, unsettled, changing or other run's store; one
+case without a report and another with two is not two cases with reports; the whole observation is left exactly as it
+was. Finding 2: the run of the review (somebody's own question ended by the incident; one of the load's ended by a
+periodic check before the final status capture and another after it) is not eligible and is credited nothing; a
+question at the final capture is refused, one after it left out; chat's accepted questions must be exactly the
+load's; and a genuine incident with the load's normal startup refusals passes. Eligible runs print PENDING only.
 """
 
 from __future__ import annotations
@@ -126,6 +137,31 @@ def made_two_cases(mods, tmp_path_factory) -> Path:
                      visits=(Visit(42.5, 46.5), Visit(600.5, 606.5, "desk")))
 
 
+@pytest.fixture(scope="module")
+def made_mixed(mods, tmp_path_factory) -> Path:
+    """The run of the review's finding 2, made by the real runtime. Somebody asks a question of their own at 46 s
+    and walks into the doorway: the case ends THAT question. The load's question of 60 s is ended by a periodic
+    scene check after its grace, and so is its question of 1,794 s, after the final status capture (1,790 s). The
+    load was left asking until the run's end. What the 1,790 s capture then holds: two questions ended for a scene
+    job, one for an incident, one for a periodic check."""
+    return trial_run(mods, tmp_path_factory.mktemp("mixed"), manual_at=(46.0,), visits=(Visit(46.5, 50.5),),
+                     held_at=(60.0, 1794.0), load_for_s=None)
+
+
+@pytest.fixture(scope="module")
+def made_periodic_only(mods, tmp_path_factory) -> Path:
+    """A case opens while no question runs (its report is stored), and the load's question of 60 s is ended by a
+    periodic scene check: no incident ever interrupted a question."""
+    return trial_run(mods, tmp_path_factory.mktemp("periodic-only"), visits=(Visit(100.5, 104.5),), held_at=(60.0,))
+
+
+@pytest.fixture(scope="module")
+def made_started_early(mods, tmp_path_factory) -> Path:
+    """The sound run as the supervised trial is run: the load was started before the guard, and its first five
+    questions were refused by a page whose runtime was still starting."""
+    return trial_run(mods, tmp_path_factory.mktemp("started-early"), startup_refusals=5)
+
+
 def fresh(made: Path, tmp_path: Path) -> Path:
     copy = tmp_path / made.name
     shutil.copytree(made, copy)
@@ -207,11 +243,13 @@ def test_a_cancellation_outside_the_load_cannot_cover_a_periodic_scan(mods, run:
 
 def test_a_duplicate_cancelled_question_is_not_a_second_interruption(mods, run: Path) -> None:
     load = run / "guard/chat-load.jsonl"
-    cancel = next(row for row in load.read_text().splitlines() if json.loads(row).get("state") == "cancelled")
-    with load.open("a") as sink:
-        print(cancel, file=sink)
+    records = load.read_text().splitlines()
+    cancel = next(index for index, row in enumerate(records) if json.loads(row).get("state") == "cancelled")
+    load.write_text("\n".join([*records[:cancel + 1], records[cancel], *records[cancel + 1:]]) + "\n")
     ok, text = lines(mods, run)
-    assert not ok and line_for(text, "incident interruption").startswith("FAIL ")
+    item = line_for(text, "the question load is this run's own")
+    assert not ok and item.startswith("FAIL ") and "repeated, out of order or overlap" in item
+    assert line_for(text, "incident interruption").startswith("MISSING ")  # and no count is made from it
 
 
 def test_one_event_cannot_count_as_both_periodic_and_incident(mods, run: Path) -> None:
@@ -222,10 +260,12 @@ def test_one_event_cannot_count_as_both_periodic_and_incident(mods, run: Path) -
 
 
 def test_mixed_cancellations_count_only_the_guaranteed_incident(mods) -> None:
+    """Three questions ended for a scene job, one of them after a periodic check's grace; the load saw two of the
+    three cancelled: at least one of its two was an incident's, and no more than that is claimed."""
     reading = mods.qualify.s5.Reading()
-    worker = {"side_preempted": 3, "side_preempted_after_grace": 1, "side_preempted_for_incident": 2}
-    seen = [{"asked_mono_s": 10.0}, {"asked_mono_s": 16.0}]
-    assert mods.qualify._incident_interruptions(reading, worker, seen) == 1
+    result, captures, load = evidence(mods, [asked(10.0, "cancelled"), asked(16.0, "cancelled"), asked(22.0)],
+                                      worker=(3, 2, 1), accepted=3, cancelled=3)
+    assert mods.qualify._incident_interruptions(reading, result, captures, load) == (2, 1)
     assert reading.ok
 
 
@@ -793,3 +833,461 @@ def test_the_reading_leaves_the_whole_observation_as_it_was_and_binds_the_store_
     out = said["out"]
     record = out[out.index("    \"chatqual-"):]
     assert f'("{ca.REPORT_NAME}", "{mods.qualify._sha256(Path(tmp_path / "report-0.json"))}")' in record
+
+
+# ---------------------------------------------------------------- beta.2 fix17, finding 2: the load's interruption
+#
+# The review of 23 December 2026: the reading subtracted the worker's periodic count at the final status capture
+# (1,790 s) from every cancelled question in the load's record, whenever it was asked. A question ended by a periodic
+# check AFTER that capture is in the load and not in the count it was set against, so it was credited as an
+# incident's; and nothing showed that the question an incident did end was the load's and not somebody's own.
+
+
+READY = 7000.0  # the synthetic evidence below: the guard's clock at readiness, 60 s after the launch
+SCENE = "a scene job is waiting: monitoring comes first"
+
+
+def asked(t: float, state: str = "answered", *, post: int = 202, took: float = 1.5, reason: str | None = None,
+          **changes: Any) -> dict[str, Any]:
+    """A question of the load's record, asked ``t`` s after readiness: the times and labels alpha_load writes."""
+    at = READY + t
+    return {"asked_mono_s": at, "kind": "long", "http_status": 200 if post == 202 else post, "state": state,
+            "reason": SCENE if state == "cancelled" and reason is None else reason, "post_status": post,
+            "accepted_mono_s": round(at + 0.012, 3) if post == 202 else None,
+            "ended_mono_s": round(at + (took if post == 202 else 0.012), 3), **changes}
+
+
+def evidence(mods, questions: list[dict[str, Any]], *, worker: tuple[int, int, int] = (1, 1, 0),
+             accepted: Any = ..., cancelled: Any = ..., late_s: float = 0.104, age_s: float = 0.0,
+             started: float = -30.0, end: dict[str, Any] | None = None) -> tuple[dict, list, list]:
+    """SYNTHETIC evidence for the reading's own arithmetic, in the forms the guard, the status page and alpha_load
+    write: the guard's result with the launcher's four captures, the four status documents (all with the same
+    counts: the worker's total, incident and periodic; chat's accepted and cancelled), and the load's record.
+    ``accepted`` and ``cancelled`` default to the load's own before the final capture."""
+    edge = READY + 1790.0 + late_s - age_s - 1.0  # where the final capture's window begins
+    before = [x for x in questions if x.get("post_status") == 202 and isinstance(x.get("ended_mono_s"), float)
+              and x["ended_mono_s"] < edge]
+    counters = {"accepted": len(before) if accepted is ... else accepted,
+                "cancelled": sum(x.get("state") == "cancelled" for x in before) if cancelled is ... else cancelled}
+    status = {"runtime": {"status_age_s": age_s}, "components": {
+        "scene": {"worker": {"side_preempted": worker[0], "side_preempted_for_incident": worker[1],
+                             "side_preempted_after_grace": worker[2]}},
+        "chat": {"counters": counters}}}
+    result = {"child": {"ready_mono_s": READY, "ready_after_s": 60.0},
+              "captures": [{"name": name, "at_s": at, "status": "saved", "taken_after_launch_s": 60.0 + at + late_s}
+                           for at, name in CAPTURES]}
+    captures = [(name, json.loads(json.dumps(status))) for _, name in CAPTURES]
+    record = [{"event": "started", "mono_s": READY + started, "every_s": 6.0}, *questions]
+    return result, captures, record if end is None else [*record, end]
+
+
+def said_of(mods, result: dict, captures: list, record: list) -> tuple[str, dict[str, Any]]:
+    """("ok", numbers) or (the problem's words, its numbers), from the reading's own arithmetic."""
+    try:
+        return "ok", mods.qualify.load_interruptions(result, captures, record)
+    except mods.qualify.LoadProblem as problem:
+        return problem.label, {**problem.facts, "missing": problem.missing}
+
+
+def load_lines(obs: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in (obs / "guard/chat-load.jsonl").read_text().splitlines()]
+
+
+def write_load(obs: Path, records: list[dict[str, Any]]) -> None:
+    (obs / "guard/chat-load.jsonl").write_text("".join(json.dumps(record) + "\n" for record in records))
+
+
+def counted(obs: Path, capture: str = "end") -> dict[str, Any]:
+    status = json.loads((obs / f"guard/status-{capture}.json").read_text())
+    worker, chat = status["components"]["scene"]["worker"], status["components"]["chat"]["counters"]
+    return {"ended": worker.get("side_preempted", 0), "for_an_incident": worker.get("side_preempted_for_incident", 0),
+            "after_grace": worker.get("side_preempted_after_grace", 0), "accepted": chat.get("accepted", 0)}
+
+
+def ready_of(obs: Path) -> float:
+    return json.loads((obs / "guard/result.json").read_text())["child"]["ready_mono_s"]
+
+
+def test_the_reviews_mixed_case_is_not_eligible_and_no_interruption_is_credited(mods, made_mixed: Path,
+                                                                             tmp_path: Path, capsys) -> None:
+    obs = fresh(made_mixed, tmp_path)
+    ready = ready_of(obs)
+    # What the run left. The final capture: two questions ended for a scene job, one of them for an incident.
+    assert counted(obs) == {"ended": 2, "for_an_incident": 1, "after_grace": 1, "accepted": 298}
+    # The load: two cancelled questions, asked 60 s and 1,794 s after readiness; the second after that capture.
+    cancelled = [(x["asked_mono_s"] - ready, x["ended_mono_s"] - ready) for x in load_lines(obs)
+                 if x.get("state") == "cancelled"]
+    assert cancelled == [(60.0, 62.0), (1794.0, 1798.0)]
+    # It asked 297 of the 298 questions chat had accepted by then: the other one was somebody's own, and it is
+    # the one the incident ended (the case's own time lies in no question of the load's).
+    assert sum(x.get("post_status") == 202 and x["asked_mono_s"] - ready < 1790 for x in load_lines(obs)) == 297
+    said = verdict(mods, obs, tmp_path, capsys)
+    refused(said)
+    measured = said["report"]["numbers"]["measured"]
+    assert measured["questions_cancelled_for_incident"] is None  # not 1, and not 0: nothing is established
+    assert line_for(said["text"], "incident interruption").startswith("MISSING ")
+    item = line_for(said["text"], "the question load is this run's own")
+    assert item.startswith("FAIL ") and "chat accepted questions that the load did not ask" in item
+    assert '"chat": 298' in item and '"load": 297' in item
+
+
+def test_a_question_ended_by_a_periodic_check_is_never_an_incidents(mods, made_periodic_only: Path, tmp_path: Path,
+                                                                    capsys) -> None:
+    obs = fresh(made_periodic_only, tmp_path)
+    assert counted(obs) == {"ended": 1, "for_an_incident": 0, "after_grace": 1, "accepted": 250}
+    said = verdict(mods, obs, tmp_path, capsys)
+    refused(said)
+    assert line_for(said["text"], "cancellation verified").startswith("PASS ")  # a scene job did end a question
+    assert line_for(said["text"], "scene report in the run's incident store").startswith("PASS ")
+    assert line_for(said["text"], "the question load is this run's own").startswith("PASS ")
+    assert line_for(said["text"], "incident interruption").startswith("MISSING ")
+    assert said["report"]["numbers"]["measured"]["questions_cancelled_for_incident"] is None
+
+
+def test_a_genuine_incident_with_the_loads_normal_startup_refusals_is_eligible(mods, made_started_early: Path,
+                                                                             tmp_path: Path, capsys) -> None:
+    obs = fresh(made_started_early, tmp_path)
+    ready, records = ready_of(obs), load_lines(obs)
+    early = [x for x in records if "state" in x and x["asked_mono_s"] < ready]
+    assert len(early) == 5 and all((x["post_status"], x["state"], x["accepted_mono_s"]) == (503, "unavailable", None)
+                                   for x in early)
+    assert records[0]["event"] == "started" and records[0]["mono_s"] < ready - 30  # the page answered while starting
+    assert records[-1] == {"event": "stopped_asking", "mono_s": ready + 1506.0}  # --for-s 1500 from the first accepted
+    said = verdict(mods, obs, tmp_path, capsys)
+    judged = [line for line in said["text"].splitlines() if not line.startswith("DESCRIPTIVE")]
+    assert said["ok"] and all(line.startswith("PASS ") for line in judged), said["text"]
+    assert said["exit"] == 0 and said["report"]["eligible"] is True
+    measured = said["report"]["numbers"]["measured"]
+    assert (measured["questions_cancelled_for_incident"], measured["questions_cancelled_for_scene"]) == (1, 1)
+    assert "status=QualificationStatus.PENDING" in said["out"] and "QualificationStatus.QUALIFIED" not in said["out"]
+
+
+def test_somebody_elses_question_in_the_run_cannot_be_told_from_the_loads(mods, run: Path, tmp_path: Path,
+                                                                        capsys) -> None:
+    """The sound run, but chat had accepted one question more than the load asked: whose question the incident
+    ended is then not known, whatever the counts say."""
+    every_status(run / "guard", lambda s: s["components"]["chat"]["counters"].update(
+        accepted=s["components"]["chat"]["counters"]["accepted"] + 1))
+    said = verdict(mods, run, tmp_path, capsys)
+    refused(said)
+    item = line_for(said["text"], "the question load is this run's own")
+    assert item.startswith("FAIL ") and "chat accepted questions that the load did not ask" in item
+    assert line_for(said["text"], "incident interruption").startswith("MISSING ")
+    assert said["report"]["numbers"]["measured"]["questions_cancelled_for_incident"] is None
+
+
+# ---- the reading's own arithmetic, on synthetic evidence in the tools' forms (no runtime: every number is chosen)
+
+
+def test_the_fetch_limit_the_window_allows_is_the_guards_own(mods) -> None:
+    assert mods.qualify.CAPTURE_FETCH_S == mods.guard.STATUS_TIMEOUT_S
+    assert mods.qualify.QUALIFY_CAPTURES == CAPTURES and mods.qualify.ACCEPTED == 202
+    start = (RUNNERS.parents[1] / "packaging/beta-install/start.sh").read_text()
+    assert "QUALIFY_CAPTURES=(--status-at 120:steady --status-at 600:c10 --status-at 1200:c20 --status-at 1790:end)" \
+        in start
+
+
+def test_the_reviews_numbers_credit_nothing_even_with_no_question_of_somebody_elses(mods) -> None:
+    """The subtraction by itself, apart from whose question the incident ended: one of the load's questions ended
+    by a periodic check before the final capture, a second by one at 1,795 s, and a 1,790 s snapshot of one
+    incident, one periodic, two in all. Only the first is set against that snapshot: one less one."""
+    questions = [asked(6.0), asked(60.0, "cancelled", took=2.0), asked(66.0),
+                 asked(1793.5, "cancelled", took=1.5), asked(1799.5)]  # the second ended at 1,795.0 s
+    result, captures, record = evidence(mods, questions, worker=(2, 1, 1))
+    label, numbers = said_of(mods, result, captures, record)
+    assert label == "ok" and numbers["cancelled_for_a_scene_job"] == 1 and numbers["asked_after_the_final_capture"] == 2
+    assert numbers["accepted"] == {"chat": 3, "load": 3}
+    assert numbers["final_capture_window_after_readiness_s"] == [1789.104, 1793.104]
+    reading = mods.qualify.s5.Reading()
+    assert mods.qualify._incident_interruptions(reading, result, captures, record) == (1, None)
+    assert not reading.ok and line_for("\n".join(reading.lines), "incident interruption").startswith("MISSING ")
+    # what the reading did until fix17: both cancelled questions against the one periodic check of the snapshot
+    assert sum(x["state"] == "cancelled" for x in questions) - 1 == 1
+
+
+def test_a_real_interruption_among_periodic_ones_is_a_lower_bound_and_passes(mods) -> None:
+    questions = [asked(6.0 * n, "cancelled" if n in (4, 9, 15) else "answered") for n in range(1, 251)]
+    result, captures, record = evidence(mods, questions, worker=(3, 1, 2),
+                                        end={"event": "stopped_asking", "mono_s": READY + 1506.0})
+    reading = mods.qualify.s5.Reading()
+    assert mods.qualify._incident_interruptions(reading, result, captures, record) == (3, 1)
+    assert reading.ok and all(line.startswith("PASS ") for line in reading.lines)
+
+
+@pytest.mark.parametrize(("questions", "problem"), [
+    # ended inside the window: was it cancelled before the snapshot, or after?
+    ([asked(1786.0, "cancelled", took=3.5)], "was being accepted, or was still running"),
+    # accepted before the window and ended after it
+    ([asked(1786.0, "cancelled", took=9.0)], "was being accepted, or was still running"),
+    ([asked(1786.0, took=9.0)], "was being accepted, or was still running"),  # whatever it ended as
+    # asked inside the window: was its acceptance counted?
+    ([asked(1791.0)], "was being accepted, or was still running"),
+    # ended exactly where the window begins (1,790.104 s less the margin): not provably before
+    ([asked(1787.604, took=1.5)], "was being accepted, or was still running"),
+    # asked exactly where the window ends (the fetch limit and the margin after the capture's start)
+    ([asked(1793.104)], "was being accepted, or was still running"),
+])
+def test_a_question_at_the_final_capture_is_refused_not_guessed_at(mods, questions, problem) -> None:
+    result, captures, record = evidence(mods, [asked(6.0, "cancelled"), *questions], accepted=1, cancelled=1)
+    label, _ = said_of(mods, result, captures, record)
+    assert problem in label
+    reading = mods.qualify.s5.Reading()
+    assert mods.qualify._incident_interruptions(reading, result, captures, record) == (None, None)
+    assert not reading.ok
+
+
+def test_questions_clear_of_the_final_capture_on_either_side_are_counted_or_left_out(mods) -> None:
+    questions = [asked(6.0, "cancelled"),
+                 asked(1787.6, took=1.5),  # ended a millisecond before the window: counted
+                 asked(1790.0, "busy", post=429),  # refused in the window: never accepted, changes no count
+                 asked(1793.106),  # asked a rounding step after the window: left out
+                 asked(1799.2, "cancelled")]  # cancelled after the capture: never set against its counts
+    result, captures, record = evidence(mods, questions)
+    label, numbers = said_of(mods, result, captures, record)
+    assert label == "ok" and numbers["accepted"] == {"chat": 2, "load": 2}
+    assert numbers["cancelled_for_a_scene_job"] == 1 and numbers["asked_after_the_final_capture"] == 2
+    # a status that says it is older moves the window's beginning back by as much: the same question is then at it
+    result, captures, record = evidence(mods, questions, age_s=0.4)
+    assert "was being accepted, or was still running" in said_of(mods, result, captures, record)[0]
+
+
+def test_refusals_are_not_acceptances_and_an_accepted_question_that_ended_busy_is_one(mods) -> None:
+    """Before readiness the page refuses (503: the runtime is starting); a question asked too soon is refused at
+    once (429); a question that was accepted and could not start ends busy when followed (202, then busy)."""
+    questions = [asked(-18.0, "unavailable", post=503, reason="the runtime is starting"),
+                 asked(-12.0, "unavailable", post=503, reason="the runtime is starting"),
+                 asked(-6.0, "unavailable", post=503, reason="the runtime is starting"),
+                 asked(6.0), asked(12.0, "busy", post=429, reason="one question every 4 s"),
+                 asked(18.0, "busy", took=5.5, reason="the scene model stayed busy; monitoring comes first"),
+                 asked(24.0, "cancelled"), asked(30.0, "no_fresh_frame", post=409), asked(36.0, "unreadable", post=403)]
+    result, captures, record = evidence(mods, questions)
+    label, numbers = said_of(mods, result, captures, record)
+    assert label == "ok" and numbers["accepted"] == {"chat": 3, "load": 3}  # 6 s, 18 s and 24 s
+    assert numbers["cancelled_for_a_scene_job"] == 1
+    reading = mods.qualify.s5.Reading()
+    assert mods.qualify._incident_interruptions(reading, result, captures, record) == (1, 1) and reading.ok
+    # the same record read as if the refusal at once had been an acceptance: one more than chat counted
+    record[5] = {**record[5], "post_status": 202, "accepted_mono_s": record[5]["asked_mono_s"]}
+    label, numbers = said_of(mods, result, captures, record)
+    assert "more accepted questions before the final capture than chat had counted" in label
+    assert (numbers["accepted"], numbers["missing"]) == ({"chat": 3, "load": 4}, False)
+
+
+@pytest.mark.parametrize(("accepted", "problem"), [
+    (3, "chat accepted questions that the load did not ask"),
+    (1, "the load records more accepted questions before the final capture than chat had counted"),
+    (True, "a counter of a status capture is not a count"),
+    (-1, "a counter of a status capture is not a count"),
+    (2.0, "a counter of a status capture is not a count"),
+    ("2", "a counter of a status capture is not a count"),
+    (None, "a counter of a status capture is not a count"),
+])
+def test_chats_accepted_count_must_be_exactly_the_loads(mods, accepted, problem) -> None:
+    result, captures, record = evidence(mods, [asked(6.0, "cancelled"), asked(12.0)], accepted=accepted)
+    assert problem in said_of(mods, result, captures, record)[0]
+    reading = mods.qualify.s5.Reading()
+    assert mods.qualify._incident_interruptions(reading, result, captures, record) == (None, None)
+    text = "\n".join(reading.lines)
+    assert line_for(text, "the question load is this run's own").startswith("FAIL ")
+    assert line_for(text, "incident interruption").startswith("MISSING ")
+
+
+def old_form(question: dict[str, Any]) -> dict[str, Any]:
+    return {key: value for key, value in question.items() if key not in ("post_status", "accepted_mono_s",
+                                                                        "ended_mono_s")}
+
+
+@pytest.mark.parametrize(("change", "problem", "missing"), [
+    (old_form, "does not say when each question was accepted and when it ended", True),  # an earlier alpha_load's
+    (lambda q: {**q, "post_status": None, "accepted_mono_s": None, "ended_mono_s": None},
+     "does not say when each question was accepted and when it ended", True),  # made without them: nulls
+    (lambda q: {**q, "ended_mono_s": None}, "are not numbers", False),
+    (lambda q: {**q, "post_status": True}, "are not numbers", False),
+    (lambda q: {**q, "post_status": "202"}, "are not numbers", False),
+    (lambda q: {**q, "ended_mono_s": float("nan")}, "are not numbers", False),
+    (lambda q: {**q, "accepted_mono_s": float("inf")}, "are not numbers", False),
+    (lambda q: {**q, "asked_mono_s": None}, "are not numbers", False),
+    (lambda q: {**q, "accepted_mono_s": None}, "acceptance and the time of it disagree", False),
+    (lambda q: {**q, "post_status": 429}, "acceptance and the time of it disagree", False),
+    (lambda q: {**q, "ended_mono_s": q["asked_mono_s"] - 0.5}, "accepted or ended before it was asked", False),
+    (lambda q: {**q, "accepted_mono_s": q["asked_mono_s"] - 0.5}, "accepted or ended before it was asked", False),
+    (lambda q: {**q, "accepted_mono_s": q["ended_mono_s"] + 0.5}, "accepted or ended before it was asked", False),
+    (lambda q: {key: value for key, value in q.items() if key != "state"}, "neither an event nor a question", False),
+])
+def test_a_question_without_its_times_or_with_impossible_ones_proves_nothing(mods, change, problem, missing) -> None:
+    questions = [asked(6.0), change(asked(12.0, "cancelled")), asked(18.0)]
+    result, captures, record = evidence(mods, questions, accepted=3, cancelled=1)
+    label, numbers = said_of(mods, result, captures, record)
+    assert problem in label and numbers["missing"] is missing
+    reading = mods.qualify.s5.Reading()
+    assert mods.qualify._incident_interruptions(reading, result, captures, record) == (None, None)
+    text = "\n".join(reading.lines)
+    assert line_for(text, "the question load is this run's own").startswith("MISSING " if missing else "FAIL ")
+    assert line_for(text, "incident interruption").startswith("MISSING ")
+
+
+@pytest.mark.parametrize(("questions", "problem"), [
+    ([asked(6.0, "cancelled"), asked(6.0, "cancelled")], "repeated, out of order or overlap"),  # the same one twice
+    ([asked(12.0, "cancelled"), asked(6.0)], "repeated, out of order or overlap"),
+    ([asked(6.0, "cancelled", took=8.0), asked(12.0)], "repeated, out of order or overlap"),  # asked while one ran
+])
+def test_the_record_must_be_one_clients_questions_in_order_and_one_at_a_time(mods, questions, problem) -> None:
+    result, captures, record = evidence(mods, questions, accepted=2, cancelled=1)
+    assert problem in said_of(mods, result, captures, record)[0]
+
+
+@pytest.mark.parametrize(("record", "problem", "missing"), [
+    (lambda r: r[1:], "does not begin with when its page first answered", False),
+    (lambda r: [], "no record of the question load", True),
+    (lambda r: [{"event": "page_never_answered"}], "does not begin with when its page first answered", False),
+    (lambda r: [{**r[0], "mono_s": READY - 60.5}, *r[1:]], "first answered before this run was launched", False),
+    (lambda r: [{**r[0], "mono_s": None}, *r[1:]], "does not begin with when its page first answered", False),
+    (lambda r: [*r, {"event": "started", "mono_s": READY + 40.0}], "events other than its start and, last, its end",
+     False),
+    (lambda r: [r[0], {"event": "stopped_asking", "mono_s": READY + 3.0}, *r[1:]],
+     "events other than its start and, last, its end", False),
+    (lambda r: [*r, {"event": "stopped_asking", "mono_s": READY + 30.0}, {"event": "page_gone", "mono_s": READY + 50.0}],
+     "events other than its start and, last, its end", False),
+    (lambda r: [*r, {"event": "stopped_asking"}], "events other than its start and, last, its end", False),
+    (lambda r: [*r, {"event": "stopped_asking", "mono_s": READY + 7.0}], "ends before its last question did", False),
+])
+def test_a_record_that_is_not_one_load_of_this_run_binds_nothing(mods, record, problem, missing) -> None:
+    result, captures, sound = evidence(mods, [asked(6.0, "cancelled"), asked(12.0)])
+    assert said_of(mods, result, captures, sound)[0] == "ok"
+    label, numbers = said_of(mods, result, captures, record(sound))
+    assert problem in label and numbers["missing"] is missing
+    assert said_of(mods, result, captures, s5_missing(mods))[1]["missing"] is True  # no file at all
+
+
+def s5_missing(mods) -> Any:
+    return mods.qualify.s5.MISSING
+
+
+@pytest.mark.parametrize(("change", "problem", "missing"), [
+    (lambda r, c: r["captures"].pop(1), "are not the qualification run's four", True),
+    (lambda r, c: r["captures"][0].update(name="start"), "are not the qualification run's four", False),
+    (lambda r, c: r["captures"][3].update(at_s=1795.0), "are not the qualification run's four", False),
+    (lambda r, c: r["captures"].reverse(), "are not the qualification run's four", False),
+    (lambda r, c: c.pop(), "are not the qualification run's four", False),
+    (lambda r, c: r["captures"][2].update(status="unavailable:URLError"), "was not saved", True),
+    (lambda r, c: r["captures"][3].pop("taken_after_launch_s"), "was not saved, or its start was not recorded", True),
+    # ten seconds after its offset (what the synthetic run said until fix17): not the schedule's capture
+    (lambda r, c: r["captures"][3].update(taken_after_launch_s=70.0 + 1790.0), "not started at its offset", False),
+    (lambda r, c: r["captures"][3].update(taken_after_launch_s=60.0 + 1790.0 + 1.01), "not started at its offset",
+     False),
+    # before its offset: the offset counted from the launch, say, and not from readiness
+    (lambda r, c: r["captures"][0].update(taken_after_launch_s=120.0), "not started at its offset", False),
+    (lambda r, c: r["child"].pop("ready_after_s"), "does not say when the run was ready on its clock", True),
+    (lambda r, c: r["child"].update(ready_mono_s=None), "does not say when the run was ready on its clock", True),
+    (lambda r, c: c[3][1]["runtime"].pop("status_age_s"), "does not say how old the runtime's counters were", True),
+    (lambda r, c: c[3][1]["runtime"].update(status_age_s=None), "does not say how old the runtime's counters were",
+     True),
+    (lambda r, c: c[3][1]["runtime"].update(status_age_s=-0.3), "does not say how old the runtime's counters were",
+     False),
+    (lambda r, c: c[1][1]["components"]["chat"]["counters"].update(accepted=5),
+     "one of chat's counters fell from one status capture to the next", False),
+    (lambda r, c: c[3][1]["components"].pop("chat"), "a status capture has no such counters", True),
+])
+def test_the_four_captures_must_be_the_launchers_and_on_schedule(mods, change, problem, missing) -> None:
+    result, captures, record = evidence(mods, [asked(6.0, "cancelled"), asked(12.0)])
+    change(result, captures)
+    label, numbers = said_of(mods, result, captures, record)
+    assert problem in label and numbers["missing"] is missing, label
+
+
+def test_a_capture_started_within_the_guards_own_step_after_its_offset_is_on_schedule(mods) -> None:
+    for late in (0.0, 0.2, 0.999):
+        result, captures, record = evidence(mods, [asked(6.0, "cancelled"), asked(12.0)], late_s=late)
+        label, numbers = said_of(mods, result, captures, record)
+        assert label == "ok" and numbers["final_capture_window_after_readiness_s"] == [
+            round(1790.0 + late - 1.0, 3), round(1790.0 + late + 3.0, 3)]
+
+
+@pytest.mark.parametrize(("worker", "cancelled", "said"), [
+    ((1, 1, 1), 1, "FAIL "),  # one question ended cannot have been ended both ways
+    ((2, 0, 1), 1, "FAIL "),
+    ((1, True, 0), 1, "FAIL "),
+    ((1, -1, 2), 1, "FAIL "),
+    ((1.0, 1.0, 0), 1, "FAIL "),
+    ((0, 0, 0), 1, "FAIL "),  # the load saw a question cancelled for a scene job that the worker never ended
+    ((1, 0, 1), 1, "MISSING "),  # periodic only
+    ((2, 1, 1), 1, "MISSING "),  # the incident's question is not shown to be the load's
+    ((2, 1, 1), 2, "PASS "),
+])
+def test_the_workers_counts_must_be_counts_that_add_up(mods, worker, cancelled, said) -> None:
+    questions = [asked(6.0 * n, "cancelled" if n <= cancelled else "answered") for n in range(1, 6)]
+    result, captures, record = evidence(mods, questions, worker=worker)
+    reading = mods.qualify.s5.Reading()
+    scene, incident = mods.qualify._incident_interruptions(reading, result, captures, record)
+    assert line_for("\n".join(reading.lines), "incident interruption").startswith(said)
+    assert (incident is not None) == (said == "PASS ") and (incident is None or incident == cancelled - worker[2])
+
+
+def test_a_workers_count_that_falls_between_captures_is_not_one_runs(mods) -> None:
+    result, captures, record = evidence(mods, [asked(6.0, "cancelled"), asked(12.0)])
+    captures[1][1]["components"]["scene"]["worker"].update(side_preempted=2, side_preempted_for_incident=2)
+    reading = mods.qualify.s5.Reading()
+    assert mods.qualify._incident_interruptions(reading, result, captures, record) == (None, None)
+    assert "fell from one status capture to the next" in line_for("\n".join(reading.lines), "incident interruption")
+
+
+def test_counters_that_have_not_counted_are_absent_and_read_as_zero(mods) -> None:
+    result, captures, record = evidence(mods, [asked(6.0, "cancelled"), asked(12.0)])
+    for _, capture in captures:  # as the runtime writes them: only those that counted
+        del capture["components"]["scene"]["worker"]["side_preempted_after_grace"]
+    reading = mods.qualify.s5.Reading()
+    assert mods.qualify._incident_interruptions(reading, result, captures, record) == (1, 1) and reading.ok
+    # chat's cancelled count is likewise absent until a question is cancelled: then the load's one is one too many
+    for _, capture in captures:
+        del capture["components"]["chat"]["counters"]["cancelled"]
+    assert "more cancelled questions before the final capture than chat had counted" in said_of(
+        mods, result, captures, record)[0]
+
+
+# ---- and on the runs the real runtime made
+
+
+def test_a_load_left_asking_after_the_final_capture_adds_nothing_and_breaks_nothing(mods, run: Path, tmp_path: Path,
+                                                                                  capsys) -> None:
+    """The sound run, with the load left asking to the end of the run: a question cancelled after the final
+    capture is no interruption of this reading's, and the one before it is still the one."""
+    ready, records = ready_of(run), load_lines(run)
+    assert records[-1]["event"] == "stopped_asking"
+    late = [{**records[2], "asked_mono_s": ready + t, "accepted_mono_s": ready + t, "ended_mono_s": ready + t + 1.0}
+            for t in (1794.0, 1800.0)]
+    late[0].update(state="cancelled", reason=SCENE)
+    write_load(run, [*records[:-1], *late])
+    said = verdict(mods, run, tmp_path, capsys)
+    assert said["ok"] and said["exit"] == 0
+    assert '"asked_after_the_final_capture": 2' in line_for(said["text"], "the question load is this run's own")
+    measured = said["report"]["numbers"]["measured"]
+    assert (measured["questions_cancelled_for_scene"], measured["questions_cancelled_for_incident"]) == (1, 1)
+
+
+def test_a_load_recorded_by_an_earlier_alpha_load_is_missing_evidence_by_the_command_too(mods, run: Path,
+                                                                                       tmp_path: Path, capsys) -> None:
+    write_load(run, [old_form(record) for record in load_lines(run)])
+    said = verdict(mods, run, tmp_path, capsys)
+    refused(said)
+    assert line_for(said["text"], "the question load is this run's own").startswith("MISSING ")
+    assert line_for(said["text"], "incident interruption").startswith("MISSING ")
+    measured = said["report"]["numbers"]["measured"]
+    assert measured["questions_cancelled_for_scene"] is None and measured["questions_cancelled_for_incident"] is None
+
+
+def test_a_capture_that_was_not_taken_on_schedule_binds_nothing(mods, run: Path, tmp_path: Path, capsys) -> None:
+    edit_json(run / "guard/result.json", lambda r: r["captures"][3].update(taken_after_launch_s=1860.0))
+    said = verdict(mods, run, tmp_path, capsys)
+    refused(said)
+    item = line_for(said["text"], "the question load is this run's own")
+    assert item.startswith("FAIL ") and "not started at its offset from readiness" in item
+
+
+def test_the_sound_runs_load_is_bound_to_the_run_and_its_one_interruption_is_the_incidents(mods, run: Path) -> None:
+    ok, text = lines(mods, run)
+    bound = line_for(text, "the question load is this run's own")
+    assert ok and bound.startswith("PASS ") and '"accepted": {"chat": 250, "load": 250}' in bound
+    assert '"asked_after_the_final_capture": 0' in bound
+    assert '"final_capture_window_after_readiness_s": [1789.104, 1793.104]' in bound
+    item = line_for(text, "incident interruption")
+    assert item.startswith("PASS ") and '"at_least": 1' in item and '"for_an_incident": 1' in item
