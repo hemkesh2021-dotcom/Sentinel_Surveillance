@@ -30,6 +30,12 @@ This is a supervised, single-camera beta for one Jetson. It has no production ac
   of beta.2 kept. Automatic doorway realignment by the scene model is deferred until after beta.2; manual
   positioning and the current zone are unchanged.
 
+## Live monitoring
+
+Use `bash start.sh --until-stopped` for a single monitoring run without a scheduled stop.
+The strict memory guard remains active. Ctrl-C in the launcher or `bash stop.sh` ends the run.
+This option does not extend qualification or validation sessions.
+
 ## What changed for chat in beta.2 fix16
 
 - **A message that asks chat to do something is answered by Sentinel itself, from fixed text**, before any keyword

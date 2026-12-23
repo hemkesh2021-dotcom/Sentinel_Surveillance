@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checklist step 5 (D59): run ``sentinel run`` for a bounded time under the existing memory guard, keeping evidence.
+"""Run Sentinel under the memory guard for a fixed interval or until monitoring is stopped.
 
 Operator tooling, not part of the runtime. The command after ``--`` starts in its own session, with stdout written to
 ``run.jsonl`` and stderr to ``run.err`` in ``--out``: a new directory, normally under ~/sentinel-runs so that a
@@ -136,6 +136,7 @@ STATUS_URL = "http://127.0.0.1:18090/status.json"
 MAX_STATUS_BYTES = 1_048_576
 STATUS_TIMEOUT_S = 2.0
 MAX_DURATION_S = 3600.0  # session 109: the one-hour dashboard trial (900 s before it); offsets bounded alike
+MONITOR_LOG_SAMPLES = 18_000  # about one hour per file, retaining this file and the preceding one
 MAX_READY_TIMEOUT_S = 900.0  # the readiness wait keeps its earlier bound
 # sentinel run's shutdown is bounded at about 66 s with scene analysis (capture 16 s, scene server 10 s plus 5 s to
 # kill, scene worker 21 s, outbox 12 s, status page 2 s); the grace leaves room above that.
@@ -716,15 +717,21 @@ def _stream_problem(stream: Any) -> str | None:
     return None
 
 
+def _log_lines(path: Path):
+    """Stream long monitoring logs at shutdown without retaining the whole run in RAM."""
+    try:
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                yield line.rstrip("\r\n")
+    except OSError:
+        return
+
+
 def read_run_output(path: Path) -> dict[str, Any]:
     """Line counts (D48: every stdout line is JSON), the starting summary and the stopped line."""
     lines = json_lines = 0
     starting = stopped = None
-    try:
-        text = path.read_text(errors="replace")
-    except OSError:
-        text = ""
-    for line in text.splitlines():
+    for line in _log_lines(path):
         if not line.strip():
             continue
         lines += 1
@@ -746,11 +753,11 @@ def read_run_output(path: Path) -> dict[str, Any]:
 
 def last_error_label(path: Path) -> str | None:
     """The runtime's last ``run: <label>`` line on stderr (a refusal names its reason there), else None."""
-    try:
-        lines = [line for line in path.read_text(errors="replace").splitlines() if line.startswith("run: ")]
-    except OSError:
-        return None
-    return lines[-1][len("run: "):][:400] if lines else None
+    label = None
+    for line in _log_lines(path):
+        if line.startswith("run: "):
+            label = line[len("run: "):][:400]
+    return label
 
 
 # ---------------------------------------------------------------- the swap rule: strict, or the supervised trial
@@ -1433,7 +1440,7 @@ def supervise(argv: list[str], out: Path, *, backend=None, **options) -> dict:
         backend.disown()
 
 
-def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bool = False,
+def _supervise(argv: list[str], out: Path, *, duration_s: float | None, from_launch: bool = False,
                ready_timeout_s: float = READY_TIMEOUT_S, stop_grace_s: float = STOP_GRACE_S,
                status_at: tuple[tuple[float, str], ...] = (), step4_headroom: bool = False, backend=None,
                interrupted=lambda: False, cues: tuple[tuple[float, str, str], ...] = (),
@@ -1442,6 +1449,9 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bo
                shadow_digest: str | None = None, swap_policy: str | None = None,
                operator_notice: Path | None = None, delivery_inline: bool = False,
                mono=time.monotonic, operator_input: Path | None = None, terminal=None) -> dict:
+    if duration_s is None and (require_ready not in ("core", "core_chat_supported") or not step4_headroom
+                               or swap_policy not in (None, SWAP_STRICT) or from_launch or status_at or cues):
+        raise ValueError("Untimed monitoring requires strict guarded core or supported chat without trial options")
     swap_selected, swap_fallback = resolve_swap_policy(swap_policy, require_ready)
     result: dict[str, Any] = {"schema_version": 1, "mode": "step5_guard", "status": None,
                               "parameters": {"duration_s": duration_s, "from_launch": from_launch,
@@ -1493,7 +1503,17 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bo
     baseline = backend.sample()
     result["baseline"] = oc.safe_sample(baseline)
     guard_file = open(out / "guard.jsonl", "w")
-    emit = lambda reading: guard_file.write(json.dumps(reading) + "\n")  # noqa: E731
+    written = 0
+
+    def emit(reading):
+        nonlocal guard_file, written
+        if duration_s is None and written and written % MONITOR_LOG_SAMPLES == 0:
+            guard_file.close()
+            (out / "guard.jsonl").replace(out / "guard.previous.jsonl")
+            guard_file = open(out / "guard.jsonl", "x")
+        guard_file.write(json.dumps(reading) + "\n")
+        written += 1
+
     workers: list[threading.Thread] = []
     launch = backend.clock()
     stop = {"requested_by": None, "requested_at_s": None, "exited_after_stop_s": None, "forced": False}
@@ -1540,7 +1560,7 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bo
     printed: list[dict[str, Any]] = []
     captures: list[dict[str, Any]] = []
     returncode = None
-    gaps, previous, min_available = [], None, None
+    largest_gap = previous = min_available = None
 
     def capture(at: float, name: str, taken: float) -> None:  # off the sampling loop: a slow page never stalls it
         label, body = backend.fetch()
@@ -1569,7 +1589,8 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bo
             stamp = sample.get("t_mono")
             if isinstance(stamp, (int, float)):
                 if previous is not None:
-                    gaps.append(stamp - previous)
+                    gap = stamp - previous
+                    largest_gap = gap if largest_gap is None else max(largest_gap, gap)
                 previous = stamp
             if ready_at is None:
                 try:
@@ -1613,7 +1634,7 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bo
                     reason = "readiness_refused"
                 elif ready_at is None and not from_launch and now - launch >= ready_timeout_s:
                     reason = "ready_timeout"
-                elif base is not None and now - base >= duration_s:
+                elif duration_s is not None and base is not None and now - base >= duration_s:
                     reason = "duration_elapsed"
                 if reason:
                     child.signal(signal.SIGINT)  # sentinel run's Ctrl-C path: a bounded, clean shutdown
@@ -1672,7 +1693,8 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bo
     after = backend.listeners()
     result.update(
         stop=stop,
-        guard={"samples": guard.samples, "largest_gap_s": round(max(gaps), 3) if gaps else None,
+        guard={"samples": guard.samples, "largest_gap_s": round(largest_gap, 3) if largest_gap is not None else None,
+               **({"samples_per_log": MONITOR_LOG_SAMPLES} if duration_s is None else {}),
                "peak_pressure_bytes": guard.peak, "min_mem_free_bytes": guard.minimum_free,
                "min_mem_available_bytes": min_available, "trigger": guard.trigger,
                "trigger_after_stop_request": bool(guard.trigger and stop["requested_by"] not in (None, "guard_stop")),
@@ -1759,7 +1781,10 @@ def _seconds(limit: float):
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--out", type=Path, required=True, help="a new directory for this part's evidence")
-    parser.add_argument("--duration-s", type=_seconds(MAX_DURATION_S), required=True)
+    timing = parser.add_mutually_exclusive_group(required=True)
+    timing.add_argument("--duration-s", type=_seconds(MAX_DURATION_S))
+    timing.add_argument("--until-stopped", action="store_true",
+                        help="monitor without a clock limit, retaining both startup and memory guard checks")
     parser.add_argument("--from-launch", action="store_true",
                         help="count the duration and the status offsets from launch instead of from readiness")
     parser.add_argument("--ready-timeout-s", type=_seconds(MAX_READY_TIMEOUT_S), default=READY_TIMEOUT_S)
@@ -1798,6 +1823,10 @@ def main(argv: list[str] | None = None) -> int:
                              "a pipe and another terminal show the warning to nobody); otherwise the strict rule")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="-- then the sentinel run command")
     args = parser.parse_args(argv)
+    if args.until_stopped and (args.require_ready not in ("core", "core_chat_supported")
+                               or not args.step4_headroom or args.swap_policy not in (None, SWAP_STRICT)
+                               or args.from_launch or args.status_at or args.cue_at):
+        parser.error("--until-stopped requires strict guarded monitoring without trial options")
     if (args.require_ready == "face_windows_shadow") != (args.shadow_digest is not None):
         parser.error("--shadow-digest goes with --require-ready face_windows_shadow, and only with it")
     if args.shadow_digest is not None and not SHADOW_DIGEST.fullmatch(args.shadow_digest):

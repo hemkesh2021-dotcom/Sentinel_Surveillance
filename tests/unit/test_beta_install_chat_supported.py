@@ -171,6 +171,25 @@ def test_no_option_and_no_environment_value_of_the_launch_grants_it(blank: Blank
     assert "--chat-validation" in json.loads((blank.tmp / "runtime-check.json").read_text())["argv"]
 
 
+def test_supported_dashboard_stays_open_on_request_only(blank: Blank) -> None:
+    chat_ready(blank, SUPPORTED)
+    for flag in ("--chat-qualification", "--swap-in-trial"):
+        refused = blank.check("--until-stopped", flag)
+        assert refused.returncode != 0 and not blank.observations()
+    run = launched(blank, "--until-stopped")
+    assert "--until-stopped" in run["guard"] and "--duration-s" not in run["guard"]
+    assert "core_chat_supported" in run["guard"] and "--chat-validation" not in run["argv"]
+    assert "history=monitoring" in run["record"] and "duration=until_stopped" in run["record"]
+    assert "guard_swap_rule=strict" in run["record"]
+    assert "no time limit" in run["before_start"]
+
+
+def test_unqualified_chat_cannot_request_an_untimed_launch(blank: Blank) -> None:
+    chat_ready(blank, UNQUALIFIED)
+    assert blank.check("--until-stopped").returncode != 0
+    assert not blank.observations()
+
+
 def test_the_qualification_run_is_a_validation_run_with_its_captures_also_where_chat_is_supported(blank: Blank) -> None:
     chat_ready(blank, SUPPORTED)
     check = blank.check("--chat-qualification")

@@ -2068,6 +2068,10 @@ def test_a_launch_with_a_record_keeps_every_gate_and_says_that_nothing_was_valid
     assert script.count('CAPTURE_ARGS=(); [ "$QUALIFY" != 1 ] || CAPTURE_ARGS=("${QUALIFY_CAPTURES[@]}")\n') == 1
     assert script.count("CAPTURE_ARGS=") == 2 and script.count("QUALIFY=0") == 1  # set there only; off unless asked for
     assert script.count('--ready-timeout-s 300 -- \\') == 1  # the guard is started in one place only
+    # Only explicit open-ended monitoring may choose the other timer argument.
+    assert script.count('TIME_ARGS=(--duration-s "$DURATION_S")') == 1
+    assert script.count('TIME_ARGS=(--until-stopped)') == 1
+    command = command.replace('--duration-s "$DURATION_S"', '"${TIME_ARGS[@]}"')
     for line in ("DURATION_S=3600  # the guard's own maximum", "FLOOR=$((5647138816 + HELD_PICTURES_BYTES))",
                  "IN_USE_LIMIT=$((1327566848 - HELD_PICTURES_BYTES))", '[ "$A" = START ] || stop_now "you did not type START"',
                  "11) READY=(--require-ready face_chat_windows --scene-layers 25/25) ;;", command):

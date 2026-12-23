@@ -725,6 +725,44 @@ CORE_STARTING = {"run": "starting", "startup": {
     "notifier_problems": {}, "live_preview": {"max_width": 640}, "feature_controls": {"live_view": True}}}
 
 
+def test_until_stopped_outlives_one_hour_and_keeps_monitoring(mod, tmp_path, monkeypatch) -> None:
+    monkeypatch.setitem(HEALTHY, "MemAvailable", 6500000000)
+    backend = FakeBackend(ready_s=1, stop_s=1, starting=CORE_STARTING)
+    result, out = run(mod, tmp_path, backend, duration_s=None, require_ready="core",
+                      step4_headroom=True, interrupted=lambda: backend.now > 3710)
+    assert result["parameters"]["duration_s"] is None
+    assert result["stop"]["requested_at_s"] > 3600
+    assert result["status"] == "operator_interrupt" and result["cleanup_clear"]
+    assert result["guard"]["samples"] > 18000
+    assert (out / "guard.previous.jsonl").stat().st_size > 0
+    assert 0 < len((out / "guard.jsonl").read_text().splitlines()) < 18000
+
+
+def test_until_stopped_keeps_the_swap_stop_and_readiness_timeout(mod, tmp_path, monkeypatch) -> None:
+    monkeypatch.setitem(HEALTHY, "MemAvailable", 6500000000)
+    backend = FakeBackend(ready_s=1, stop_s=1, starting=CORE_STARTING, memory=[(105, {"pswpin": 9})])
+    result, _ = run(mod, tmp_path, backend, duration_s=None, require_ready="core",
+                    step4_headroom=True, interrupted=lambda: backend.now > 250)
+    assert result["status"] == "guard_stop" and result["cleanup_clear"]
+    assert result["guard"]["trigger"]["stop"] == "swap_counter_change"
+    waiting = mod.supervise(["sentinel", "run"], tmp_path / "wait", backend=FakeBackend(stop_s=1),
+                            duration_s=None, require_ready="core", step4_headroom=True, ready_timeout_s=3)
+    assert waiting["status"] == "ready_timeout"
+
+
+@pytest.mark.parametrize("options", [
+    ["--require-ready", "core_chat"], ["--require-ready", "face_chat"], [],
+    ["--require-ready", "core", "--duration-s", "3600"],
+    ["--require-ready", "core", "--from-launch"],
+    ["--require-ready", "core_chat_supported", "--status-at", "120:steady"],
+])
+def test_until_stopped_is_only_for_monitoring(mod, tmp_path, options) -> None:
+    with pytest.raises(SystemExit) as error:
+        mod.main(["--out", str(tmp_path / "not-started"), "--step4-headroom", "--until-stopped",
+                  *options, "--", "true"])
+    assert error.value.code == 2 and not (tmp_path / "not-started").exists()
+
+
 def test_core_readiness_is_a_loaded_detector_on_the_substream_with_nothing_else_started(mod, tmp_path) -> None:
     startup = CORE_STARTING["startup"]
     assert mod.readiness_problem("core", startup) is None

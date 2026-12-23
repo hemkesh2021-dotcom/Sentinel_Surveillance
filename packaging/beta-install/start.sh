@@ -1,6 +1,7 @@
 #!/bin/bash
 # Sentinel personal beta: the manual launch (local only; see QUICKSTART.md). Run as yourself, from a plain SSH shell.
 #   bash start.sh           checks, asks for the camera URL (hidden), and opens the camera ONLY after you type START
+#   bash start.sh --until-stopped   open-ended core or supported chat monitoring under the strict guard
 #   bash start.sh --check   checks only: no credentials, no sudo, no camera, no model; keeps no record outside a temporary directory
 #   either, with --device-artifacts FILE   opt-in, experimental: this device's own files, identified by your record FILE
 #   either, with --zone-overlay   a diagnostic for that launch only: the live view's pictures show what the zone rule
@@ -136,13 +137,15 @@ trap on_exit EXIT
 trap 'stop_now "interrupted before the camera was opened; nothing was started"' INT TERM
 trap 'stop_now "the terminal was lost before the camera was opened; nothing was started"' HUP
 
+UNTIL_STOPPED=0
 MODE=launch; DEVICE_RECORD=""; ZONE_OVERLAY=0; SWAP_TRIAL_ASKED=0
 QUALIFY=0  # beta.2 fix16: 1 only by the exact option --chat-qualification, never from the environment
-USAGE="usage: bash start.sh [--check] [--device-artifacts FILE] [--zone-overlay] [--swap-in-trial] [--chat-qualification] or bash start.sh --position"
+USAGE="usage: bash start.sh [--check] [--device-artifacts FILE] [--zone-overlay] [--swap-in-trial] [--chat-qualification | --until-stopped] or bash start.sh --position"
 if [ "$#" = 1 ] && [ "$1" = --position ]; then MODE=position; shift; fi
 while [ $# -gt 0 ]; do
   case "$1" in
     --check) MODE=check; shift ;;
+    --until-stopped) UNTIL_STOPPED=1; shift ;;
     --chat-qualification) QUALIFY=1; shift ;;  # beta.2 fix16: the guarded validation run a chat record is made from
     --device-artifacts) [ $# -ge 2 ] && [ -n "$2" ] || { echo "$USAGE"; exit 2; }
                         DEVICE_RECORD="$2"; shift 2 ;;
@@ -151,6 +154,10 @@ while [ $# -gt 0 ]; do
     *) echo "$USAGE"; exit 2 ;;
   esac
 done
+if [ "$UNTIL_STOPPED" = 1 ] && [ "$QUALIFY$SWAP_TRIAL_ASKED$ZONE_OVERLAY" != 000 ]; then
+  echo "--until-stopped is only for ordinary monitoring under the strict guard." >&2
+  exit 2
+fi
 # a relative record path is this shell's: made absolute here, before anything changes the directory
 case "$DEVICE_RECORD" in ""|/*) ;; *) DEVICE_RECORD="$PWD/$DEVICE_RECORD" ;; esac
 
@@ -376,6 +383,9 @@ set_launch() {
   esac
 }
 set_launch
+if [ "$UNTIL_STOPPED" = 1 ] && { [ "$RUN_FACE" = 1 ] || [ "$CHAT_MODE" = validation ]; }; then
+  stop_now "--until-stopped requires core monitoring or supported visual chat without face recognition"
+fi
 
 # A fresh memory reading against what a launch needs: gate 1 with visual chat, gate 0 without. Sets FREE, AVAIL, IN_USE
 # and SHORT (empty when it fits; else what is short, with the reading). It reads; it changes nothing.
@@ -827,9 +837,15 @@ cat <<BOX
 BOX
 [ -z "$NOT_SELECTED" ] || echo "  Not selected          : $NOT_SELECTED (nothing of it is needed)"
 if [ "$QUALIFY" = 1 ]; then DURATION_S="$QUALIFY_S"; fi  # the qualification run's own length (beta.2 fix16)
-cat <<BOX
+if [ "$UNTIL_STOPPED" = 1 ]; then
+  echo "  How long              : no time limit. Stop with Ctrl-C or stop.sh. The strict guard stays active."
+else
+  cat <<BOX
   How long              : at most $((DURATION_S / 60)) minutes after the models are ready
                           (1-2 min to load); it then stops by itself.
+BOX
+fi
+cat <<BOX
   Where to be           : anywhere; ordinary use, nothing is cued.
   To stop early         : Ctrl-C ONCE in this window, then wait for OBS_exit.
   Dashboard             : start the SSH tunnel first (QUICKSTART.md).
@@ -1140,6 +1156,11 @@ fi
 [ -z "$MODEL_RELEASE" ] || echo "model_cache_release=$MODEL_RELEASE" >> "$OBS/launch.txt"  # beta.2 fix16: only when RELEASE was typed
 [ "$ZONE_OVERLAY" != 1 ] || echo "diagnostic=zone_overlay" >> "$OBS/launch.txt"
 echo "guard_swap_rule=$SWAP_RULE" >> "$OBS/launch.txt"
+TIME_ARGS=(--duration-s "$DURATION_S")
+if [ "$UNTIL_STOPPED" = 1 ]; then
+  TIME_ARGS=(--until-stopped)
+  echo "duration=until_stopped" >> "$OBS/launch.txt"
+fi
 SWAP_ARGS=(); NOTICE_ARGS=()
 if [ "$SWAP_RULE" != strict ]; then  # the guard is told the rule by name, and the runtime where the guard's notice is
   # (beta.2 fix14) and where the operator reads: this launcher's own stderr, by its place in /proc. The guard's
@@ -1177,7 +1198,7 @@ echo "Feature controls key, once the run is ready (it is deleted at the stop); f
 # just before its stop: the reading's counters are the runtime's own at those moments, never an operator's copy
 CAPTURE_ARGS=(); [ "$QUALIFY" != 1 ] || CAPTURE_ARGS=("${QUALIFY_CAPTURES[@]}")
 bash -c 'printf %s "$$" > "$1"; shift; exec "$@"' observe-guard "$OBS/guard.pid" \
-  "${G[@]}" --out "$OBS/guard" "${READY[@]}" "${SWAP_ARGS[@]}" "${CAPTURE_ARGS[@]}" --duration-s "$DURATION_S" --ready-timeout-s 300 -- \
+  "${G[@]}" --out "$OBS/guard" "${READY[@]}" "${SWAP_ARGS[@]}" "${CAPTURE_ARGS[@]}" "${TIME_ARGS[@]}" --ready-timeout-s 300 -- \
   "${RT[@]}" run "$CONFIG" --data-dir "$OBS/db" --earlier-runs "$OBS_ROOT" "${FLAGS[@]}" "${RUN_ROUTE[@]}" "${NOTICE_ARGS[@]}" \
   > "$OBS/guard-console.log" 2>&1
 GX=$?
@@ -1283,7 +1304,9 @@ def why_not(label):
         return ("nobody was shown to be supervising when the page was swapped in ("
                 + UNSEEN.get(label.partition(":")[2], "why is not recorded") + "), so no page was let pass")
     return WHY_NOT.get(label, "for a reason this launcher does not know")
-WHO = {"operator_interrupt": "you (Ctrl-C or stop.sh)", "duration_elapsed": "the 60-minute limit",
+params = r.get("parameters") if isinstance(r.get("parameters"), dict) else {}
+limit = "the 30-minute limit" if params.get("duration_s") == 1800 else "the 60-minute limit"
+WHO = {"operator_interrupt": "you (Ctrl-C or stop.sh)", "duration_elapsed": limit,
        "ready_timeout": "the guard, because the run did not become ready in time",
        "readiness_refused": "the guard, because the run did not become ready"}
 number = lambda value: isinstance(value, (int, float)) and not isinstance(value, bool)
@@ -1421,7 +1444,7 @@ case "$RESULT" in *clean=yes) CODE=0 ;; *) CODE=1 ;; esac
 case "$RESULT" in
   status=guard_stop*) ENDED_BY="the guard (a memory or sampling limit; see memory_stop above)" ;;
   status=operator_interrupt*) ENDED_BY="you (Ctrl-C or stop.sh)" ;;
-  status=duration_stop*) ENDED_BY="the 60-minute limit" ;;
+  status=duration_stop*) ENDED_BY="the $((DURATION_S / 60))-minute limit" ;;
   status=readiness_refused*) ENDED_BY="the guard: the run did not become ready (see ready_reason above); it was stopped at once" ;;
   *) ENDED_BY="see status above" ;;
 esac
@@ -1548,7 +1571,7 @@ if [ "$RUN_FACE" = 1 ]; then
 elif [ "$HISTORY" = validation ]; then
   echo "records: $OBS (the incidents of this run are in db/sentinel.db; a validation run: they are listed only by a later launch with face recognition or visual chat, never in core monitoring's history; no pictures; delete the folder when you no longer need it)"
   if [ "$QUALIFY" = 1 ]; then
-    echo "CHAT QUALIFICATION RUN: nothing is qualified by this launch. Its records are read, from a checkout of the build this package was made from, by: python3 benchmarks/runner/chat_qualify.py read $OBS/guard (with the question load's chat-load.jsonl in that folder). It says PASS, FAIL or MISSING for each predeclared item and prints the record the maintainer may commit; missing evidence never passes."
+    echo "CHAT QUALIFICATION RUN: nothing is qualified by this launch. Use the matching Fix17 tooling checkout with the closed incident store: PYTHONPATH=src python3 benchmarks/runner/chat_qualify.py read $OBS/guard --load <trial>/chat-load.jsonl (outside guard, QUICKSTART.md section 9). It says PASS, FAIL or MISSING for each predeclared item and prints the record the maintainer may commit; missing evidence never passes."
   fi
 elif [ "$CHAT_MODE" = supported ]; then
   echo "records: $OBS (the incidents of this run are in db/sentinel.db, and the next core monitoring launch's dashboard lists them under Earlier runs: chat ran as supported under qualification $CHAT_QUALIFICATION, so this was a monitoring run; no pictures; delete the folder when you no longer need it)"

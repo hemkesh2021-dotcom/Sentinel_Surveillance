@@ -261,7 +261,7 @@ CHANGED_SINCE_ACCEPTED = {
     "benchmarks/runner/step5_guard.py": (
         "process ownership in the memory guard (session 116, part 40): after a run it signals only processes that "
         "descend from it, by number and start time through a process handle; another llama-server of the same user "
-        "is reported and never signalled; memory limits and deadlines are unchanged. Revision 10 adds two readiness "
+        "is reported and never signalled; memory limits and shutdown deadlines are unchanged. Explicit --until-stopped keeps strict monitoring active without a clock stop. Revision 10 adds two readiness "
         "requirements beside the accepted ones, which are unchanged: core (the detector loaded and the tracker was "
         "built, on the substream, with no face recognition, scene server or chat started) and core_chat (the same "
         "with the scene server ready and chat available as a validation run)",
@@ -1417,7 +1417,7 @@ PACKAGE_FILES_CHANGED["start.sh"] += (
     "supported, by which record, and nothing in its answer contradicts that; check.sh's chat_support line, the box "
     "before START and launch.txt say which a launch is; and --chat-qualification, the guarded validation run a "
     "record is made from (core monitoring with visual chat alone, thirty minutes, the strict swap rule, four "
-    "status captures), which qualifies nothing by itself")
+    "status captures), which qualifies nothing by itself. The optional --until-stopped mode is only for strict monitoring.")
 PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (
     ". Also beta.2 fix16: visual chat as supported or as a validation run, how a record comes to exist, and that "
     "chat performs no action and says so from fixed text")
