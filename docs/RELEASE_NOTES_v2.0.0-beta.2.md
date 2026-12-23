@@ -34,7 +34,8 @@ This is a supervised, single-camera beta for one Jetson. It has no production ac
 
 Use `bash start.sh --until-stopped` for a single monitoring run without a scheduled stop.
 The strict memory guard remains active. Ctrl-C in the launcher or `bash stop.sh` ends the run.
-This option does not extend qualification or validation sessions.
+The owner build also allows the experimental main-stream face and chat combination.
+This uses validation history. Qualification and all other validation sessions stay timed.
 
 ## What changed for chat in beta.2 fix16
 

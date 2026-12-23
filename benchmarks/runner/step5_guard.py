@@ -1440,6 +1440,11 @@ def supervise(argv: list[str], out: Path, *, backend=None, **options) -> dict:
         backend.disown()
 
 
+def _untimed_profile(required: str | None, layers: str | None) -> bool:
+    """Only the normal core modes and the owner's full main-stream combination."""
+    return required in ("core", "core_chat_supported") or (required == "face_chat_windows" and layers == "25/25")
+
+
 def _supervise(argv: list[str], out: Path, *, duration_s: float | None, from_launch: bool = False,
                ready_timeout_s: float = READY_TIMEOUT_S, stop_grace_s: float = STOP_GRACE_S,
                status_at: tuple[tuple[float, str], ...] = (), step4_headroom: bool = False, backend=None,
@@ -1449,9 +1454,9 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float | None, from_lau
                shadow_digest: str | None = None, swap_policy: str | None = None,
                operator_notice: Path | None = None, delivery_inline: bool = False,
                mono=time.monotonic, operator_input: Path | None = None, terminal=None) -> dict:
-    if duration_s is None and (require_ready not in ("core", "core_chat_supported") or not step4_headroom
+    if duration_s is None and (not _untimed_profile(require_ready, scene_layers) or not step4_headroom
                                or swap_policy not in (None, SWAP_STRICT) or from_launch or status_at or cues):
-        raise ValueError("Untimed monitoring requires strict guarded core or supported chat without trial options")
+        raise ValueError("Untimed monitoring requires a permitted profile, strict guard and no trial options")
     swap_selected, swap_fallback = resolve_swap_policy(swap_policy, require_ready)
     result: dict[str, Any] = {"schema_version": 1, "mode": "step5_guard", "status": None,
                               "parameters": {"duration_s": duration_s, "from_launch": from_launch,
@@ -1823,7 +1828,7 @@ def main(argv: list[str] | None = None) -> int:
                              "a pipe and another terminal show the warning to nobody); otherwise the strict rule")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="-- then the sentinel run command")
     args = parser.parse_args(argv)
-    if args.until_stopped and (args.require_ready not in ("core", "core_chat_supported")
+    if args.until_stopped and (not _untimed_profile(args.require_ready, args.scene_layers)
                                or not args.step4_headroom or args.swap_policy not in (None, SWAP_STRICT)
                                or args.from_launch or args.status_at or args.cue_at):
         parser.error("--until-stopped requires strict guarded monitoring without trial options")

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Sentinel personal beta: the manual launch (local only; see QUICKSTART.md). Run as yourself, from a plain SSH shell.
 #   bash start.sh           checks, asks for the camera URL (hidden), and opens the camera ONLY after you type START
-#   bash start.sh --until-stopped   open-ended core or supported chat monitoring under the strict guard
+#   bash start.sh --until-stopped   open-ended strict monitoring, including the experimental face + chat pair
 #   bash start.sh --check   checks only: no credentials, no sudo, no camera, no model; keeps no record outside a temporary directory
 #   either, with --device-artifacts FILE   opt-in, experimental: this device's own files, identified by your record FILE
 #   either, with --zone-overlay   a diagnostic for that launch only: the live view's pictures show what the zone rule
@@ -155,7 +155,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 if [ "$UNTIL_STOPPED" = 1 ] && [ "$QUALIFY$SWAP_TRIAL_ASKED$ZONE_OVERLAY" != 000 ]; then
-  echo "--until-stopped is only for ordinary monitoring under the strict guard." >&2
+  echo "--until-stopped requires the strict guard without a timed trial or diagnostic." >&2
   exit 2
 fi
 # a relative record path is this shell's: made absolute here, before anything changes the directory
@@ -383,8 +383,14 @@ set_launch() {
   esac
 }
 set_launch
-if [ "$UNTIL_STOPPED" = 1 ] && { [ "$RUN_FACE" = 1 ] || [ "$CHAT_MODE" = validation ]; }; then
-  stop_now "--until-stopped requires core monitoring or supported visual chat without face recognition"
+# The private combined profile is a validation run even without a clock limit.
+# Require both models, the reference files and the unmodified admission decision.
+if [ "$UNTIL_STOPPED" = 1 ]; then
+  case "$RUN_FACE:$CHAT_MODE" in
+    0:none|0:supported) ;;
+    1:validation) [ -z "$DEVICE_RECORD" ] || stop_now "the open-ended combined profile requires reference files" ;;
+    *) stop_now "--until-stopped requires core, supported chat or the experimental face and chat pair" ;;
+  esac
 fi
 
 # A fresh memory reading against what a launch needs: gate 1 with visual chat, gate 0 without. Sets FREE, AVAIL, IN_USE
@@ -1019,6 +1025,8 @@ if [ -n "$SHORT" ]; then
   LIGHTER_ID=""; LIGHTER_WHY_NOT=""
   if [ "$HAS_CHAT" = 1 ] && [ "$QUALIFY" = 1 ]; then
     echo "No lighter profile is offered: the chat qualification run is the selection with visual chat, or nothing."
+  elif [ "$UNTIL_STOPPED$RUN_FACE" = 11 ]; then
+    echo "The open-ended combined session needs both models. No lighter profile is offered."
   elif [ "$HAS_CHAT" = 1 ]; then
     lighter_gate
     if [ -n "$LIGHTER_ID" ]; then

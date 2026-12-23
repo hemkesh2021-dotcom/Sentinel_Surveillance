@@ -933,10 +933,11 @@ def test_with_visual_chat_the_guards_stop_limits_are_read_once_however_often_rea
     assert not (launch.tmp / "runtime.json").exists() and not (launch.tmp / "guard.json").exists()  # nothing started
 
 
-def test_start_launches_once_and_the_secrets_reach_only_the_runtimes_environment(launch: Launch) -> None:
+@pytest.mark.parametrize("arguments", [(), ("--until-stopped",)])
+def test_start_launches_once_and_the_secrets_reach_only_the_runtimes_environment(launch: Launch, arguments) -> None:
     # a headless device (no desktop runs), as visual chat needs: the launch reads that, and prepares nothing
     before = hashlib.sha256((launch.data / "identity/gallery.sealed").read_bytes()).hexdigest()
-    terminal = Terminal(launch)
+    terminal = Terminal(launch, *arguments)
     to_the_start_prompt(terminal)
     assert not (launch.tmp / "runtime.json").exists()  # still nothing started: START has not been typed
     terminal.type("START")
@@ -953,7 +954,14 @@ def test_start_launches_once_and_the_secrets_reach_only_the_runtimes_environment
     assert not any(URL in argument or PASSPHRASE in argument for argument in seen["argv"])
     assert seen["hup_ignored"] and not seen["telegram"]
     guard = json.loads((launch.tmp / "guard.json").read_text())["guard_args"]
-    assert guard[guard.index("--duration-s") + 1] == "3600" and guard[guard.index("--require-ready") + 1] == "face_chat_windows"
+    assert guard[guard.index("--require-ready") + 1] == "face_chat_windows"
+    if arguments:
+        assert "--until-stopped" in guard and "--duration-s" not in guard
+        assert "no time limit" in text and "experimental" in text
+        for option in ("--chat-validation", "--face-validation", "--identity-retention"):
+            assert option in seen["argv"]
+    else:
+        assert guard[guard.index("--duration-s") + 1] == "3600" and "--until-stopped" not in guard
     assert "--step4-headroom" in guard and guard[guard.index("--scene-layers") + 1] == "25/25"
     # Nowhere else: not on the terminal (the prompts are hidden), not in any file the run left.
     assert URL not in text and PASSPHRASE not in text and "s3cret-pw" not in text
@@ -961,6 +969,8 @@ def test_start_launches_once_and_the_secrets_reach_only_the_runtimes_environment
     (observation,) = launch.observations()
     assert observation.stat().st_mode & 0o777 == 0o700
     record = (observation / "launch.txt").read_text()
+    if arguments:
+        assert "duration=until_stopped" in record and "guard_swap_rule=strict" in record
     assert "kind=live_observation_validates_nothing" in record and "package=sentinel-personal-beta-949da67" in record
     assert "ended_by=you" in record and "enrollment=unchanged" in record
     assert hashlib.sha256((launch.data / "identity/gallery.sealed").read_bytes()).hexdigest() == before

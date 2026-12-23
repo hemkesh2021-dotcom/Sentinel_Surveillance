@@ -301,8 +301,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-modccad1c9-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-modccad1c9-r10.tar.gz && cd sentinel-personal-beta-949da67-modccad1c9-r10
+sha256sum -c sentinel-personal-beta-949da67-mod3406212-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod3406212-r10.tar.gz && cd sentinel-personal-beta-949da67-mod3406212-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -924,12 +924,14 @@ when the desktop is still stopped by this step.
 
 The models load first (1-2 minutes). By default, the launcher stops 60 minutes after readiness.
 For one open-ended monitoring session use `bash start.sh --until-stopped`. This option works for core
-monitoring and supported visual chat. It retains the strict memory and swap checks, startup timeout
+monitoring, supported visual chat and the owner's experimental combination of face recognition
+and visual chat using the reference files. The combined option requires both models and keeps
+validation history separate. It retains the strict memory and swap checks, startup timeout
 and normal shutdown. Stop with Ctrl-C once or `bash stop.sh`. Closing a browser tab does not stop
 monitoring. Keep the launcher terminal open or use tmux. The camera stops when the process exits.
 This option does not restart after a fault or reboot. For this mode only, guard samples roll over
 every 18,000 samples and retain the previous file. Check free disk space as incident history grows.
-Qualification and validation runs remain timed. The run counts
+Qualification and all other validation runs remain timed. The run counts
 as ready when the detector has loaded your recorded engine on the GPU and run its warm-up frames through detection
 and tracking, and nothing you did not select was started; a run that does not become ready is stopped at once.
 That shows a working detector and tracker, not yet the camera: the dashboard shows whether frames arrive. Start

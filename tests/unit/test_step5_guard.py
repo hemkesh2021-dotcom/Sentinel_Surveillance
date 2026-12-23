@@ -738,6 +738,25 @@ def test_until_stopped_outlives_one_hour_and_keeps_monitoring(mod, tmp_path, mon
     assert 0 < len((out / "guard.jsonl").read_text().splitlines()) < 18000
 
 
+def test_untimed_face_and_chat_require_both_models_and_preserve_swap_stop(mod, tmp_path, monkeypatch) -> None:
+    monkeypatch.setitem(HEALTHY, "MemAvailable", 6500000000)
+    stream = {"profile": "main_single", "decode_threads": 2, "working": mod.WORKING_SIZE, "resize": "area",
+              "tracker_frame_counted": {"frames": {"bytetrack_lost_track": mod.BYTETRACK_LOST_TRACK_FRAMES}}}
+    startup = {**CORE_STARTING["startup"], "face": dict(mod.WINDOWS_FACE), "stream": stream,
+               "scene_server": {"state": "ready", "problem": None, "layers": "25/25", "vision_on_gpu": True},
+               "chat": dict(mod.CHAT_VALIDATION_AVAILABLE)}
+    assert mod.readiness_problem("face_chat_windows", startup, "25/25") is None
+    for key in ("face", "chat", "scene_server", "stream"):
+        assert mod.readiness_problem("face_chat_windows", {**startup, key: None}, "25/25")
+    backend = FakeBackend(ready_s=1, stop_s=1, starting={"run": "starting", "startup": startup},
+                          memory=[(3610, {"pswpout": 23})])
+    result, _ = run(mod, tmp_path, backend, duration_s=None, require_ready="face_chat_windows",
+                    scene_layers="25/25", step4_headroom=True, interrupted=lambda: backend.now > 3800)
+    assert result["readiness"]["met"] and result["stop"]["requested_at_s"] > 3600
+    assert result["status"] == "guard_stop" and result["cleanup_clear"]
+    assert result["guard"]["trigger"]["stop"] == "swap_counter_change"
+
+
 def test_until_stopped_keeps_the_swap_stop_and_readiness_timeout(mod, tmp_path, monkeypatch) -> None:
     monkeypatch.setitem(HEALTHY, "MemAvailable", 6500000000)
     backend = FakeBackend(ready_s=1, stop_s=1, starting=CORE_STARTING, memory=[(105, {"pswpin": 9})])
@@ -752,6 +771,8 @@ def test_until_stopped_keeps_the_swap_stop_and_readiness_timeout(mod, tmp_path, 
 
 @pytest.mark.parametrize("options", [
     ["--require-ready", "core_chat"], ["--require-ready", "face_chat"], [],
+    ["--require-ready", "face_windows"], ["--require-ready", "face_chat_windows"],
+    ["--require-ready", "face_chat_windows", "--scene-layers", "25/25", "--from-launch"],
     ["--require-ready", "core", "--duration-s", "3600"],
     ["--require-ready", "core", "--from-launch"],
     ["--require-ready", "core_chat_supported", "--status-at", "120:steady"],
