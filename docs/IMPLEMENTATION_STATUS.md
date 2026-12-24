@@ -1,5 +1,336 @@
 # Sentinel v2 — implementation status
 
+## 24 December 2026 · Beta.2 fix19: two chat setups, each approved by a record of its own (both pending)
+
+Branch `codex/beta2-fix19`, base `05b7702a0b97952d3b28086c88b3b584520c40c0`. Selected package: the owner's
+decision of 23 December 2026 to prepare ONE candidate that can qualify opt-in local visual chat in two exactly
+defined setups. Everything here is offline: synthetic records, simulated runs, stand-ins and a headless browser on
+the reference device. **No camera, model load, enrollment, credential, saved run, sudo, installed software or
+network service beyond synthetic loopback was used; nothing is pushed, tagged or published; no hardware run of
+this candidate exists; neither setup is approved.**
+
+**The two setups** (`scene.chat_admission.CHAT_PROFILES`):
+
+| | Setup A · `sub_core_chat` | Setup B · `main_face_chat` |
+|---|---|---|
+| Stream | one 640 × 480 substream | one `main_single` stream (640 × 480 working copy) |
+| Features | core, scene analysis, chat; face recognition off | core, face recognition, scene analysis, chat |
+| Face workload | none | the standard head-window pipeline, the existing ByteTrack track-once retention, one consented enrollment |
+| What a record approves | chat | chat only; face recognition and identity retention stay Experimental |
+| Criteria | `chat-core-v2` | `chat-face-v1` |
+| Guard readiness, qualification / ordinary approved launch | `core_chat_qualification` / `core_chat_supported` | `face_chat_windows_qualification` / `face_chat_windows_supported` |
+| History of an ordinary approved launch | monitoring | validation |
+
+**The defect, traced end to end and reproduced before the fix** (`tests/unit/test_fix19_defect_proofs.py` fails
+on 05b7702 and passes here; the runs are named in the private state file). The one record form covered setup A's
+configuration only: with face recognition selected `chat_admission.difference` returned `features_face` first and
+`record_problem` refused any record that was not setup A's; `start.sh` added `--chat-validation` whenever face
+recognition was selected, whatever the admission check said; the runtime hid its decision in face runs; the guard
+had no requirement for an admitted main-stream run; and the dashboard said what that run was: experimental. The
+approved record of Check 23 therefore could never cover the owner's combined launch, and no record could.
+
+**False-pass risks found by the same trace, each closed with a regression test.** An admission answer for
+another setup, or for none, was taken by the launcher as support. `support_statement` and the package's
+`chat_support=` line presented every sound record as the carrying build's own, whichever build the record named,
+a withdrawn or pending one included in the package text (the stale assumption "an entry in the registry means this
+build is supported"). The guard's `core_chat_supported` was met by a statement of support that named no setup.
+The reader credited an interruption from totals alone, did not look for a feature switched off and on between two
+captures, read an open-ended launch as a qualification run, copied whatever the starting line carried into the
+report, and printed a record from one reading alone.
+
+**A read-only review of the finished change, before any commit (24 December 2026; five reviewers, each finding
+checked by a second reader; no test and no file was touched by them).** 40 findings, 39 confirmed. None fires in
+the build as it stands (no setup is approved); each would have mattered after an approval, or to an edited
+registry or report. What it found and what was done:
+
+- *A regression of this very change:* every row of the Features panel was titled with its validation word
+  (`None`, `qualified`) in place of the feature's name. Fixed; tested on the page's markup and in a browser.
+- *A setup did not bind the configuration.* A scene deadline of two minutes (`scene.job_timeout_s`) made "no
+  missed scene deadline" empty, and two identity ages were outside setup B's face facts. A run now states the
+  names of every bound configuration value that is not the measured one (`chat_settings`: the defaults of
+  capture, freshness, scene, scene_server, hazard and incidents, and of identity with face recognition), and with
+  any it is not the setup.
+- *"In effect" was said of less than the setup.* Before any picture had been read, with the detector failing or
+  the scene server gone, the page still said Supported; and with a part switched off an admitted chat went on in
+  a run that was, for the moment, neither setup. The approved setup is now in effect only when a picture of the
+  measured size has been read and the detector, the scene model and (setup B) face recognition run; otherwise the
+  status says which, nothing says Supported, and chat waits. The live check starts when the runtime starts, so
+  the starting line the guard reads states the decision. (That chat waits for every such state, and does not go
+  on with what is left, is a decision of this change; it is listed below for the owner.)
+- *The page's other two places* (the information card, the Features flag and the setup B notice) said Supported
+  when chat was off, busy or not in effect, and not as a claim of now. They follow the Ask row's rule.
+- *A record's figures:* NaN passed two comparisons; a steady value above its peak passed; the llama.cpp commit
+  was compared by a nine-character prefix. Each is refused.
+- *The launcher* said "chat ran as supported" from the decision made before loading (then: only when the guard
+  records the run as ready; the second review, below, found that this was still too little); said "pending"
+  where an approval exists and the launch differs (now "not covered",
+  with the first difference); let a qualification run of a launch that is not exactly its setup go on to the
+  camera (now refused before it, by the check's own `chat_launch_setup` line); took a duplicated contradictory
+  line as support; and, since before this change, took a typed line holding ` LIGHTER:LIGHTER` as the LIGHTER
+  choice where none was offered, a qualification run among them (the typed word is now compared whole).
+- *The package builder* counted an entry as an approval on four of its facts and read every mapping in the
+  registry file. It now counts only a fully stated approval, reads the one mapping the runtime reads, and stops
+  the build where its reading of the text and the runtime's could differ.
+- *The guard and the reader:* setup A's qualification run was judged by a requirement that any validation run
+  meets (`core_chat_qualification` is new); the three middle status captures were tied to their run by nothing
+  (the guard now records the SHA-256 of each capture it saves, and the reader requires that file); a load that
+  fell silent for minutes passed; the run's length was bounded only below; gaps in the guard's samples at the
+  run's two ends were not measured.
+- *Documents:* the README's tagline and one line of the release notes still described one setup.
+
+**A second read-only review, of what the first review's fixes had themselves changed (24 December 2026; three
+reviewers, each finding checked by a second reader; they ran nothing and touched nothing).** 19 findings: 17
+confirmed, 1 uncertain (fixed all the same), 1 refuted by its checker (the load's 30 s gap bound stands: a stuck
+question is ended by the scene server's own request limit first). As before, none fires in the build as it
+stands. What it found and what was done:
+
+- *A false pass that the first round had left open.* "Chat ran as supported" rested on the guard recording the
+  run as ready, and the guard judges readiness from the starting line, which is written before any picture is
+  read. A camera whose substream delivers another picture than the measured one (640 × 360, say) is admitted,
+  loaded and ready, and then waits for the whole run; the launcher closed with "chat ran as supported" and wrote
+  `chat_supported_confirmed=yes`. The runtime's last line now states, for a run whose chat a record admitted and
+  for no other, whether the approved setup was in effect at any time of the run and what was not at its end
+  (`chat_supported`); the launcher says "ran as supported" only with the guard's readiness AND that statement,
+  and otherwise says which of four other outcomes it was, in words and in `launch.txt` (`not_in_effect`, `no`,
+  `not_started`, `unknown`). A launch the guard refused had been said as "STARTED as supported … did not become
+  ready", and one whose guard left no record as "Nothing ran as supported".
+- *A wait closed the door only.* A question accepted before the wait that had not started went on to start during
+  it; its own frame's stream had ended by then (a picture of another size needs a new connection), so the newest
+  frame was sent in its place: the very picture that made chat wait, answered and held. A wait now ends a
+  question that has not started (withdrawn from the scene worker; one the worker is just taking stops before its
+  picture is prepared; one whose frame is gone when it is sent ends there, never sent another frame), and an
+  answer that arrives during a wait is shown without "the same picture".
+- *A changed enrollment was described as a wait that ends.* The gallery follower's count of changes only grows,
+  so on a device that wait could not end within the run, while the texts said "until it is in effect again" and
+  a test set the enrollment back by hand and asserted recovery. The run now keeps the change itself, the reason
+  reads "chat is closed until Sentinel is started again", and the next start decides anew.
+- *No test started an approved run.* Each wrote the picture's size and the live check's mark by hand, so the code
+  that should write them could have been deleted with the suite green. Two tests now assemble a run, start it,
+  and let the real capture worker read a camera whose picture the test sets.
+- *Texts that contradicted the wait.* The Features panel's "The model stays loaded, so chat can still use it" and
+  "either can be off while the other runs" (in an approved run it now says that chat waits for that part); "chat
+  is paused by the runtime (monitoring comes first)" for every pause (it now points to the Ask panel's reason).
+- *A regression of this change.* The pair's line above the page (the Features panel lives in a dialog) was
+  dropped for the approved pair, so a page that was no longer current said nothing of the pair there. It is a
+  claim now: setup B's notice of what stays experimental while current, the pair's caution behind it.
+- *The launcher's "pending" and "not covered".* A setup whose only record is not an approval (the reader's
+  proposal pasted as printed, a withdrawn record) was said as "not covered by an approval", though none exists;
+  a launch that is not its setup, on an empty registry, as "pending". Each is now said as VERSION and the
+  runtime say it, the second by the check's own `chat_launch_not_a_setup` line.
+- *Smaller.* The reader took the run's folder name from the path as typed (`guard`, from inside the folder, read
+  MISSING and a sound run was not eligible); its description named `core_chat` for setup A's qualification run;
+  "prints exactly what it printed" was no longer true of the check's output; a decision of blanks counted as one
+  at the runtime and not at the builder; an integer beyond a float's range raised out of the decision; the
+  guard's capture checksum had no test (the real guard's output is now read by the reader's own item); the
+  wait's reason was read twice without a lock.
+
+**A third read-only review, of the second round's fixes (24 December 2026; three reviewers, each finding checked
+by a second reader; they ran nothing and touched nothing).** 24 findings, all confirmed. What it found and what
+was done:
+
+- *A false pass left in the new statement itself.* "The approved setup was in effect at some time of the run" was
+  marked at the first frame of the measured size, before the detector had processed any frame. A detector that
+  loads and then fails on every frame gave a ready run, a chat that opened for an instant, and "ran as supported"
+  at the end. The detector now has to have answered for the latest frame of the picture being read, and the wait
+  for that answer ends with the answer, not at a later status refresh.
+- *The last line's "what was not in effect at the end"* was read after the runtime had stopped its own scene
+  server and face worker, so a healthy approved run ended with "the scene model is not running". The live check
+  ends when the stop begins.
+- *The hand-over did not look at the wait.* A question that had passed `ask()` could be handed to the scene
+  worker after the wait had begun; in one interleaving the wait's own step then withdrew that question's place
+  without ending it, and it stayed "waiting" for the rest of the run, so every later question was "another
+  question is being answered". The hand-over now refuses under the lock the wait is set under, and the wait a
+  question meets as the worker takes it is decided once.
+- *A regression the second round had made.* A required browser journey still set the enrollment back by hand and
+  waited for Supported, which the runtime no longer does. Rewritten: what cannot end within a run is shown as
+  closed, and the next start decides anew.
+- *Two more waits cannot end within a run* (nothing restarts a scene model or a face worker that stopped) and
+  were worded as waits. Three states are now said as "closed until Sentinel is started again", the others as
+  "picture questions wait". That it is the questions about the picture that wait, while answers from the run's
+  own records and about what chat can do are given as in any pause, is now what the texts say.
+- *"Pending" and "not covered", once more.* The launcher said "not covered by an approval" of a record that names
+  another build (history: the approval for this build is pending), and the dashboard said "pending" of an
+  approval of this very build that does not cover the device. One rule now for the runtime, the page and the
+  launcher: recorded; pending (no record of the setup, one that is not an approval, or one of another build); or
+  recorded for this build and not covering this run.
+- *Texts.* The not-current layer of the approved pair's notice said "checked separately only; together they are
+  not validated" of a run that a record of that very pair had admitted (now: what was last reported). The
+  launcher's line at the start said Supported with no word that it is the decision before any picture (added). A
+  refused launch was told that "whatever this run recorded" is in its store. A waiting chat was published as
+  paused by the memory gate (`setup_not_in_effect` is its own label now). Five documents said that every
+  unapproved launch names a pending setup. The release notes cited the preview figure the owner reported, with
+  no build or evidence behind it (removed there; here it is said as reported, and of the earlier build).
+- *Tests that could not fail, or failed for another reason.* The two started tests read the test host's own
+  memory through chat's pressure gate (a fixed reading now). No test left the runtime without a last line
+  (added). The refused-launch test did not assert the second statement it named, and setup B's sentence had no
+  test. A guard test asserted an order of captures the guard does not promise. The enrollment tests wrote a
+  follower state the follower cannot produce: the runtime's own follower now runs on a store whose fingerprint
+  the test changes.
+- *The reader's command* still used the path as typed for the report's checksum list: a reading from inside the
+  guard's folder left the launcher's record out of it, and two readings of one run differed. The folder is
+  resolved once in the command, and the whole report is compared across four ways of typing it.
+
+**A fourth, narrow read-only review, of the third round's code changes (defects and false passes only; two
+reviewers, each finding checked by a second reader; they ran nothing and touched nothing).** 6 findings, all
+confirmed; no path to a false "supported" among them. What was done:
+
+- *The label "pending" or "an approval of this build exists and does not cover this run" did not rest on what
+  the registry holds.* The model was compared before the build, so a record of another build read as an approval
+  of this one as soon as the run's scene profile also differed; and of two sound records the one whose id sorts
+  first was reported, so an earlier build's record hid an approval of this very build that does not cover the
+  device. The build is compared first now, and a sound record of this build is reported before any other.
+- *A frame the detector failed on* began chat's wait only at the next status refresh, up to half a second later,
+  while the detector's next answer ended the wait at once. Both are immediate now.
+- *A validation run that is no setup* recorded "approval: pending" in its starting line and every status. It
+  states nothing of an approval now: none could cover it.
+- *The reader:* two more places multiplied or divided an integer of any size as a float (a traceback in place of
+  "not eligible"); and a report could be written into the run's own folder when the reader was called from
+  inside it, which its own description rules out. Guarded, and refused.
+
+**Mutation checks of the tests of the second, third and fourth rounds** (a scratch clone of the working tree outside
+Git; one fix taken back at a time and committed there; the test written for it must then FAIL at its own
+assertion, and a collection or fixture error counts as no check). Thirty-two mutants, thirty-two caught. Of the
+second round: the immediate check in `_on_frame` removed; the live check never begun in `start()`; a wait that
+ends no waiting question; no check as the worker takes a question; no check as the frame is sent; a picture held
+during a wait; the enrollment's change not kept; the launcher taking the guard's readiness alone; an unsound
+record said as "not covered"; the guard sealing other bytes than it wrote; the reader taking the folder's name
+as typed; the pair's line dropped; a decision of blanks counted. Of the third: no check of the wait at the
+hand-over; the wait decided twice for one question; "in effect" without the detector's answer; no re-check after
+that answer; the effect updated after the stop began; a waiting chat labelled as paused by the gate; two approval
+states in place of three; only the enrollment said as closed until a restart; the pair's caution as the stale
+layer; the report's checksums from the path as typed; another build's record said as "not covered"; no last
+line counted as "in effect"; a refused launch told of its run's records. Of the fourth: the model compared
+before the build; the first sound record reported whatever build it names; "approval" stated by a run that is no
+setup; no wait begun on a failed frame; a report written into the run's folder; a duration no float can hold
+multiplied. Results that were not valid checks, and were repeated: one mutant that did not parse and two launcher tests that errored in a copy without the
+repository's history (first set); one test id that had been renamed; and a run that was cut short because its
+runner script was edited while it ran.
+
+**What changed.**
+
+- *Admission* (`scene/chat_admission.py`): two setups with every part named; a record is of one setup and states
+  its run options, stream and picture size, detector engine, for setup B the face admission and both weights, the
+  guard's 4,800,000,000 B stop and strict swap rule, the load's cadence and span, the four captures with their
+  rates, that every part ran at each capture, that nothing was switched and, for setup B, one enrollment. Its
+  evidence is the report, an identical second reading, the checksum list and the independent audit's result; its
+  id is its run's; two records never share a run or an evidence file. `decide` looks only at records of the run's
+  own setup; `confirm` takes the admission back when what loaded is not the setup (detector, scene server with
+  25/25 layers and the vision encoder on the GPU, the face stage, exactly one enrollment); `effect_problem` says
+  while the run goes on whether the approved setup is in effect (a picture of the measured size read; detector,
+  scene model and face recognition running; the one enrollment), and chat waits while it is not (a changed
+  enrollment: closed until the next start). A run's facts
+  include the names of bound configuration values that were changed. The identity algorithm and its one exclusion
+  (the registry file) are unchanged. `scene/chat_qualifications.py`: the entry of Check 23 is byte for byte what
+  it was; only the file's description changed. It names the earlier build (`3cfc98a4…`) and the earlier criteria
+  (`chat-core-v1`), so in this build it is history: listed as that, admitting nothing.
+- *Runtime and dashboard* (`demo_runtime.py`, `scene/chat.py`, `cli.py`, `status_page.py`): a run with face
+  recognition states chat's decision like any other; the status carries whether the approved setup is in effect
+  and the picture size; chat waits while the setup is not in effect, a wait ends a question that has not started
+  and none holds a picture meanwhile; the run's last line says whether the approved setup was ever in effect; the page says
+  **Visual chat · Supported** only on the runtime's own statement, while the setup is in effect and chat is
+  available; setup B keeps the separate experimental notice for recognition and retention; a validation run
+  names the setup whose approval is pending; a launch record that names face recognition is a validation run's
+  whatever its history line says.
+- *Guard and evidence vocabulary* (`step5_guard.py`, `guard_verdict.py`, `face_evidence.py`): a qualification
+  requirement for each setup and setup B's requirement with chat approved; each requirement bound to its setup by
+  name; the untimed profile also for approved setup B, never for a qualification run; the result keeps the
+  runtime's statement of chat's decision and the retention marker, and the SHA-256 of each status capture saved.
+- *Reader* (`benchmarks/runner/chat_qualify.py`, report schema `/2`): `read RUN_DIR --setup SETUP` judges one
+  setup; evidence of the other setup, or put together from two runs, fails. New items: the launcher's own record
+  of a timed strict qualification run of that setup, the guard's stop and rule, the load's schedule (one client,
+  6 s, 1,500 s from its first acceptance), every part on at each capture, no applied feature change, the picture
+  size, for setup B the loaded face stage, the retention marker, one enrollment at every capture and the face
+  worker at work between captures, pressure samples in every stretch, and an incident's own interruption in its
+  window (a case of the run's store opened while that question ran). A report keeps a fixed list of facts and
+  holds no personal detail. `record REPORT --second-reading R2 --audit AUDIT_JSON` prints an entry, as PENDING,
+  only when both readings are byte-identical and the independent audit's result agrees. Fix17's checks stay.
+- *Package* (`start.sh`, `lib/admission_check.py`, `lib/features.py`, `build_archive.py`): chat starts without
+  the validation flag only when the check's answer is for the setup the configuration selects, by one record, with
+  no difference beside it; with face recognition `--face-validation` and `--identity-retention` are still passed
+  and the run stays in validation history; `--chat-qualification` takes either setup and is always the timed
+  strict validation run; `launch.txt` names the setup, the readiness required, the package's commit and, after
+  an approved launch, what the run then was (`chat_supported_confirmed=`); `VERSION` states the packaged runtime identity and counts a record only when it is approved, of a setup and names that
+  identity.
+
+**Kept as they were:** the default face-free, model-free core launch; the strict guard; manual START; the timed
+default and `--until-stopped` for ordinary sessions; local chat with recorded facts, same-frame follow-ups,
+refresh, region zoom, room scan, automatic scene analysis and advisory-only local warnings; no model-only
+actuation, no identity assertion by the model, no external alert. No recognition threshold, no retention value
+and no PTZ behaviour was changed.
+
+**Verification before the commits (working tree on the reference device, offline; logs outside Git).** Every run
+goes through `~/sentinel-validation/beta2-core-claude/fix16/run-tests.sh LABEL PYTHON CHECKOUT [tests...]` (one
+pytest at a time, the suite lock, temp folders on the second drive, the root volume's reserve guarded); the browser
+is the pinned Chromium (`EXTRA_ENV=SENTINEL_TEST_BROWSER=…/fix10/browser/chromium-in-namespace.sh`). Python
+3.10.14 and 3.12.3 (`~/sentinel-validation/ci-fix-7a10718/venv310`, `venv312`). Results, failures included:
+
+| Label | What ran | Result |
+|---|---|---|
+| `f19-wt-full-py310-a` | the whole suite, 3.10, browser NOT pinned (a discovery run, before the review) | 9 failed, 6655 passed, 248 skipped (every browser test skipped: the unpinned browser did not start; the rest numpy, cv2 and torch imports). The nine: three old document tests (rewritten since), two pins this change moved, one that needs a committed tree, and three that fail on 05b7702 itself (below) |
+| `f19-proofs-BEFORE2-py310` | `tests/unit/test_fix19_defect_proofs.py` on a clone of 05b7702 | 18 failed, 1 passed: every proof fails at its assertion on the base build; the one pass is the control (the simulated run is sound by the base's own reading) |
+| `f19-rv-batch5-py310` | 15 modules after the review's fixes, 3.10, pinned browser | 7 failed: three expectations of new tests, two browser cases that found a real gap (a page without feature controls did not say "not in effect" of a waiting chat; fixed), two the guide's package name (it follows the packaged files) |
+| `f19-rv-batch6-py310` | the corrected modules, 3.10, pinned browser | 225 passed, 0 skipped |
+| `f19-pre-affected-py312` | 34 modules this change affects (admission, runtime, dashboard and its browser journeys, guard, reader, launcher, package, documents, the proofs), 3.12, pinned browser. **Before the second and third reviews' fixes: not a result of the tree as it stands** | 1937 passed, 0 skipped, 0 failed |
+| `f19-r2-batch1-py310`, `-batch1b-`, `-batch2-`, `-batch2b-` | after the second review's fixes, 3.10: chat service, admission, approved runs, guard, command output; then launcher, reader, documents, exclusions, proofs | first pass: 1 failed (a vocabulary check of my own new test, of a document that check does not describe; removed) and one collection error (a string literal my edit broke); then 71 passed and 342 passed |
+| `f19-mutant-*` (first set) | 13 mutants of the second round's fixes | 13 caught; three of the first results were not valid checks and were repeated (see above) |
+| `f19-r3-batch1-py310` | after the third review's fixes, 3.10: chat service, admission, approved runs (the started ones among them), guard, command output, capability answers, Features page, history | 829 passed, 0 skipped |
+| `f19-r3-batch2-py310` | after the third review's fixes, 3.10: launcher with chat, reader, documents, release exclusions, the proofs, guarded install, runtime, integration check | 470 passed, 0 skipped |
+| `f19-r3-browser-py310` | after the third review's fixes, 3.10, pinned browser: the chat-support journeys (the rewritten one among them), chat refresh, Features | 27 passed, 0 skipped |
+| `f19-r4-batch1-py310` | after the fourth review's fixes, 3.10: admission, approved runs, chat service, guard, history, Features page | 570 passed, 0 skipped |
+| `f19-r4-batch2-py310` | after the fourth review's fixes, 3.10: reader, admission, documents, release exclusions, the proofs, runtime, command output, integration check | 684 passed, 0 skipped |
+| `f19-r4-affected-py312` | 38 modules this change affects (the 34 above and the chat service, command output, capability answers and chat refresh journeys), 3.12, pinned browser, **the tree after all four reviews** | 1 failed, 2311 passed, 0 skipped. The failure: the package review allows the word "admitted" nowhere in VERSION, and one reason text of this change used it; reworded |
+| `f19-r4-review-py312` | the package review and the documents module again, 3.12 | 103 passed, 0 skipped |
+
+Not run before the commits: the whole suite on either interpreter with the tree as it stands (the last whole-suite
+run, `f19-wt-full-py310-a`, predates all three reviews); the two CI-style package checks; a build from a commit
+(the builder reads Git, so `tests/unit/test_candidate_record.py::test_the_builder_writes_a_candidate…` cannot pass
+in an uncommitted tree). A commit cannot contain the results of checks run on it: those runs, on a clean clone of
+the final commit, with the two builds and the candidate's verification, are recorded in the private state file
+and in the handover, and are not repeated here.
+
+**Private operator tools (outside Git; `../operator`, with Fix18's copies preserved in `../reference`).** The cued
+load client and the independent audit are adapted to the two setups and pinned to the final commit by a script;
+their own regression harness makes synthetic runs of each setup with this checkout's runtime and reader, and
+requires the audit to hold every forged or mixed case. Before a commit existed it could only run unpinned (which
+verifies nothing about a candidate): 17 checks passed, 3 that need the pinned checkout were skipped.
+
+**Failures that predate this work (each reproduced on 05b7702).**
+`test_demo_runtime.py::test_sentinel_run_offers_chat_only_with_its_flag_and_says_it_is_not_admitted` expected the
+empty-registry reason (the registry has held Check 23's record since `82f18a5`): corrected to the reason this
+build gives. `test_beta_install_guarded.py::test_the_guide_describes_this_package…` expected "(in development, not
+released)" where the guide has said "(beta.2)" since `2162954`: corrected. `test_beta_install_review.py::
+test_the_version_names_every_file_of_the_route…` required a run-with text that `82f18a5` had ended otherwise:
+this change touches that file again and its text ends as required. **Not corrected:**
+`test_zone_editor_webkit.py::test_the_zones_and_the_editor_s_drawing_in_webkit[changing]` fails here and on
+05b7702 alike (three of three runs). No zone or page file has changed since the last whole-suite pass on
+22 December; the system's WebKitGTK packages were updated on 23 December (`/var/log/dpkg.log`). It is outside this
+change and is expected to fail in the final runs on this device; it is reported, not hidden.
+
+**Unresolved decisions (the maintainer's).** Whether the two approvals are decided together or one at a time;
+whether an uncued interruption is again acceptable (Check 23's acceptance was for that build only). Decided in
+this change, and the maintainer's to keep or reverse: an admitted chat waits whenever the approved setup is not in
+effect (in setup B also while face recognition is switched off in Features), in place of going on with what is
+left; what waits is every question about the picture, while answers from the run's own records are given as in
+any pause; after a changed enrollment, or when the scene model or face recognition has stopped, they stay closed
+until the next start; and a setup binds the configuration's timing and rule values to the package's defaults, so an installation
+that changes one runs chat as a validation run and cannot be qualified as it is.
+
+**Hardware checks pending (nothing below has run).** One supervised qualification run of setup A and one of
+setup B on the frozen candidate, each on a fresh isolated installation, one at a time: 1,800 s from readiness,
+at least 100 answered questions, at least 13.5 processed fps at each capture, pressure samples for at least 90 %
+of the run with none unreadable, one real incident interrupting a running question, the 4.8 GB strict stop and
+strict swap rule, a clean stop; then two identical readings and the independent audit per setup. Chat's recovery
+from real memory pressure remains unmeasured. The owner reported one short combined run on the earlier build
+(about four and a half minutes, stopped by hand, a peak of 4.468 GB as reported; no evidence file of it is in
+this tree, and it was not this candidate): context only, and evidence for neither setup.
+
+**Recorded for beta.3 (not claimed, not started):** face recognition accuracy, false matches, two people
+crossing, occlusion, lost or reused tracks, and revocation.
+
+**Next concrete task.** The two supervised hardware trials (setup A, then setup B). Then the owner's sign-off, a
+data-only registration commit to `scene/chat_qualifications.py`, the full release validation, hosted CI and a
+separate publication decision.
+
 ## 23 December 2026 · Visual chat qualification
 
 The maintainer approved `chatqual-obs-20261223t153101z` for the exact core, scene and chat
