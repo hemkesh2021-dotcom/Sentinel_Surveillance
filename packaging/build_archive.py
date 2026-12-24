@@ -1427,7 +1427,9 @@ PACKAGE_FILES_CHANGED["README.md"] += (
 # Beta.2 fix19: two chat setups, each approved by a record of its own (A: the 640 x 480 substream, core monitoring
 # with visual chat, face recognition off; B: the main stream, with face recognition too, whose record covers chat
 # alone). The files of the runtime changed, so the build is another than the one Check 23 measured: its record is
-# kept as history, and both setups are pending for this build.
+# kept as history. Release B (24 December 2026): the registry also holds the record of the owner's trial of setup
+# B, which approves chat there; setup A is pending. Until then these lines said that both setups were pending
+# for this build and that neither had been measured, and the archive that registered the approval still did.
 _SETUPS = (
     "two chat setups, each approved only by a record of its own that names this very build (beta.2 fix19; the "
     "owner's decision of 23 December 2026). Setup A: one 640 x 480 substream, core monitoring with visual chat, "
@@ -1441,12 +1443,16 @@ _SETUPS = (
     "load, the four captures and that every part stayed on; what a run loaded is confirmed after loading, and "
     "while it runs the page says Supported only while the approved setup is in effect. The record of Check 23 "
     "names an earlier build and the earlier criteria: it is kept as it was, as history, and covers nothing in "
-    "this build, for which both setups are pending")
+    "this build. Setup B's chat is approved by the record chatqual-obs-20261224t151503z of 24 December 2026; "
+    "setup A is pending")
 _SETUPS_RUN_WITH = (
     "Beta.2 fix19: synthetic records, synthetic devices and simulated runs only (the two setups assembled by the "
     "runtime's own start on recording devices, the launcher with stand-ins, the reading over simulated thirty-minute "
-    "runs of each setup); no camera, no model, no enrollment and no device run. Neither setup has been measured "
-    "with this build, and for this file as it is packaged now no run with a camera or a model has used it")
+    "runs of each setup); no camera, no model, no enrollment and no device run. Setup B was then measured once, "
+    "on 24 December 2026, with the package of commit 7c0fa5c, whose runtime identity is this build's (record "
+    "chatqual-obs-20261224t151503z: chat alone); setup A has not been measured. The archive that carries that "
+    "record has had no live launch: for this file as this archive packages it, no run with a camera or a model "
+    "has used it")
 for _path, _part in (
         ("src/sentinel/scene/chat_admission.py", "the two setups, a record's form for them, which setup a run is, "
          "the decision by a record of that setup alone, the confirmation of what loaded, what is in effect while "
@@ -1515,11 +1521,13 @@ PACKAGE_FILES_CHANGED["start.sh"] += (
     "or not known, each said as that); a typed word is taken only when it was offered; and the launch's "
     "record names the setup, the readiness required and the commit the package was built from")
 PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (
-    ". Also beta.2 fix19: the two chat setups, that both are pending for this build, what stays experimental in "
-    "setup B, and the qualification run of each")
+    ". Also beta.2 fix19: the two chat setups, that setup B's chat is approved by the record "
+    "chatqual-obs-20261224t151503z and setup A is pending, what stays experimental in setup B, and the "
+    "qualification run of each")
 PACKAGE_FILES_CHANGED["README.md"] += (
-    ". Also beta.2 fix19: the two chat setups, both pending for this build; the record of Check 23 is an earlier "
-    "build's, kept as history")
+    ". Also beta.2 fix19: the two chat setups, setup B's chat approved by the record "
+    "chatqual-obs-20261224t151503z and setup A pending; the record of Check 23 is an earlier build's, kept as "
+    "history")
 # Beta.2 fix16: a launch with visual chat that is short of memory (the reference device, 21 December 2026: NOT READY
 # right after the page cache had been released, because the launcher's own verification had read the two model files
 # back into it, with a virtual desktop running that no display manager owns)

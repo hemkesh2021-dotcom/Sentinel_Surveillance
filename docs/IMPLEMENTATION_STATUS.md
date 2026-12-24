@@ -1,5 +1,54 @@
 # Sentinel v2 — implementation status
 
+## 24 December 2026 · Release B: the package's version text agrees with the registry
+
+Branch `codex/beta2-chat-b`, base `27e42d1d47a048a0da37108755d1c9361d702957`. Selected package: the local
+verification of the beta.2 candidate that carries Setup B's chat approval, before any publication.
+
+**The defect.** The archive built from `27e42d1` still carried, in its `VERSION` file, the wording of the build
+before the owner trial. Ten reason lines (eight application files, the launcher's check and `start.sh`) said that
+both setups are pending for this build, the reasons of `QUICKSTART.md` and `README.md` said that they describe
+both as pending, and nine `changed_file_run_with` lines said that neither setup has been measured with this
+build. The same file's `chat_support` line, the registry and both guides name Setup B's record. A read-only
+review of the candidate found it; no test read those lines.
+
+**The change. No file of the runtime and no registry entry is touched.** `packaging/build_archive.py`: those
+lines now say that Setup B's chat is approved by `chatqual-obs-20261224t151503z`, that Setup A is pending, that
+Setup B was measured once with the package of `7c0fa5c` (whose runtime identity is this build's), and that the
+archive carrying the record has had no live launch. `docs/BETA_QUICKSTART.md`: its status table said that no
+record exists for the candidate. New regression:
+`tests/unit/test_chat_support_documents.py::test_no_line_of_the_built_version_says_of_a_setup_what_its_chat_support_line_does_not`.
+The package name (`sentinel-personal-beta-949da67-mod0708842-r10`) and the runtime identity
+`10617c81c9298817d5c843b6b4c9e27d15eeb2eedbc1d5a104f851986360fe8e` are unchanged. An archive's SHA-256 changes
+with its commit, so the archive `4230397c…` built from `27e42d1` is superseded by this commit's.
+
+**Checks on the reference Jetson** (Python 3.12.3, the serial disk-monitored runner, synthetic and offline; the
+logs are kept outside the repository under the labels given):
+
+- On `27e42d1`, before the correction: 335 passed in 50.22 s (`relb-focus-py312-27e42d1`): the twenty tests that
+  had failed on a Mac for want of `/proc` and GNU Bash, the launcher's real check, and the whole of
+  `test_chat_admission.py` and `test_chat_support_documents.py`. No defect on Linux among them.
+- The new test before the correction: 1 failed, on `both setups are pending`
+  (`relb-stale-version-fails-first-py312-27e42d1`).
+- After it, on the working files: 122 passed in 70.77 s (`relb-stale-version-fixed-py312-worktree`):
+  `test_chat_support_documents.py`, `test_release_exclusions.py`, `test_beta_install_release.py`,
+  `test_beta_install_review.py` and `test_manual_ptz.py`.
+- On `27e42d1`, read directly: the runtime identity above in the source at `7c0fa5c` and at `27e42d1` and in the
+  unpacked archive; exactly Setup B supported by the real registry, every single difference from it and Setup A
+  validation-only; two builds byte for byte the Mac's; the tested parent's package rebuilt as the archive the
+  trial installed (`dde9f1d1…`).
+
+**Not run when this commit was made:** the two full suites, the two CI-style package checks, the required browser
+journeys, the labelled replays and the seven-check verifier. They run on a clean clone of this commit after it,
+and their results are recorded outside the repository. No camera, model, enrollment or device run was used, and
+no hosted check has run.
+
+**Left as they are, for the maintainer.** `VERSION`'s `core_monitoring` line and the earlier per-file statements
+that no run with a camera or a model has used a file speak of this archive, which has had no live launch; they
+do not mention the 24 December trial of the same runtime. Setup A, recognition and retention and everything
+under "Still missing" in the release notes are unchanged. Next: the full serial verification of this commit and
+two independent builds of it, then the maintainer's publication decision.
+
 ## 24 December 2026 · Maintainer decision for Setup B visual chat
 
 The maintainer approved visual chat in Setup B alone. Record `chatqual-obs-20261224t151503z` names the

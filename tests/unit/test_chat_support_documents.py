@@ -282,6 +282,45 @@ def test_the_built_package_carries_that_line_its_registry_and_its_own_runtime_id
         ca.IDENTITY_SUFFIXES, "src/sentinel/" + ca.REGISTRY_FILE)
 
 
+def test_no_line_of_the_built_version_says_of_a_setup_what_its_chat_support_line_does_not() -> None:
+    """Release B (24 December 2026). The archive that registered setup B's approval still carried the wording of the
+    build before the trial: the reasons of ten files said "both setups are pending" for this build, the reasons of
+    the two guides said they describe both as pending, and nine files were said to belong to a build with which
+    "neither setup has been measured", beside the same VERSION's chat_support line that names setup B's record.
+    Whatever VERSION says of the two setups, anywhere, is what the registry holds for this build: a setup with an
+    approval is never said to be pending or unmeasured, and each line that tells of the two setups names the record
+    of an approved one and says of the other that it is pending."""
+    build = builder()
+    _, members = build.package_members(0, worktree=True)
+    version = members["VERSION"].decode().splitlines()
+    (support,) = [line for line in version if line.startswith("chat_support=")]
+    others = [line for line in version if line != support]
+    approved = current_records()
+    if any(approved.values()):
+        for stale in ("both setups are pending", "both pending for this build", "both are pending for this build",
+                      "Neither setup has been measured"):
+            assert not [line[:80] for line in others if stale in line], stale
+    told = [line for line in others if "two chat setups" in line]
+    assert len(told) >= 12  # the eight application files, the guard, the launcher's check and start, the two guides
+    for line in told:
+        for key, letter, _, _ in build.CHAT_SETUPS:
+            pending = re.search(rf"setup {letter}(?:'s chat)?(?: is)? pending", line)
+            if approved[key]:
+                assert all(rid in line for rid in approved[key]) and not pending, (letter, line[:80])
+            else:
+                assert pending and not any(rid in line for rid in sum(approved.values(), [])
+                                           if re.search(rf"setup {letter}[^.;]*{rid}", line)), (letter, line[:80])
+    # what the files were run with: the one measured run is named with its record, and nothing is said to be unmeasured
+    ran = [line for line in others if line.startswith("changed_file_run_with=") and "Beta.2 fix19: synthetic records" in line]
+    assert len(ran) >= 9
+    for line in ran:
+        for key, letter, _, _ in build.CHAT_SETUPS:
+            if approved[key]:
+                assert all(rid in line for rid in approved[key]), (letter, line[:80])
+            else:
+                assert f"setup {letter} has not been measured" in line, (letter, line[:80])
+
+
 def test_the_real_registry_is_read_as_its_text_states_it() -> None:
     build = builder()
     read = build.chat_records((REPO / build.CHAT_REGISTRY).read_bytes())
