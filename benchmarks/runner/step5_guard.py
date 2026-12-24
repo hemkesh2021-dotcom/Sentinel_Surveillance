@@ -66,6 +66,20 @@ with the scene server ready and chat available as a validation run, and still no
 stating that a chat qualification record covers the run (``chat_admission``: state ``supported`` and the record's
 id); a validation run does not meet it, and neither requirement stands for the other.
 
+Beta.2 fix19: an admission is for one of the build's two setups, and each requirement names its own. A
+(``sub_core_chat``, criteria ``chat-core-v2``): ``core_chat`` is an ordinary validation run of core monitoring with
+chat (whatever the runtime states of a setup, or nothing), ``core_chat_qualification`` its QUALIFICATION run (the
+same, and the runtime's own statement that this is a validation run of exactly setup A under its criteria, with no
+difference) and ``core_chat_supported`` its admitted run, whose statement must name that setup and its criteria.
+B (``main_face_chat``, criteria
+``chat-face-v1``; the main stream with the head-window face stage): ``face_chat_windows_qualification`` is its
+qualification run (everything ``face_chat_windows`` requires, the track-retention marker exactly as pinned with the
+track-once flag, and the runtime's own statement that this is a validation run of setup B) and
+``face_chat_windows_supported`` its admitted run (the same face, stream and marker; chat available with its plain
+reason; and the statement ``supported`` with the record's id, setup B and its criteria). A statement of the other
+setup, of no setup, or one that contradicts the chat entry beside it (the validation words with ``supported``, or
+the reverse) is not readiness: no requirement can be met by the other setup's run.
+
 At each ``--status-at SECONDS:NAME`` offset it saves ``status-NAME.json`` from the loopback status page, and it
 classifies the listeners on 18090 and 18081 as loopback, any or other. ``result.json`` holds numbers and fixed labels
 only. No stream URL, token, chat ID, address or environment value is read or written; the command's own output goes
@@ -112,6 +126,7 @@ exit alone also covers a runtime that exited on its own before the duration).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -147,9 +162,24 @@ READINESS = ("tracking_diagnostic", "landmark_diagnostic", "face_chat",  # --req
              "face_windows", "face_chat_windows",  # route B (session 116, part 17): main_single validation runs
              "face_windows_capture_raw", "face_windows_shadow",  # the multi-pose comparison's B and E runs
              "core", "core_chat",  # beta.2: the detector and tracker alone, or with visual chat; never a face
-             "core_chat_supported")  # beta.2 fix16: the same with chat admitted by a qualification record
-ROUTE_B_READINESS = ("face_windows", "face_chat_windows", "face_windows_capture_raw", "face_windows_shadow")
-CORE_READINESS = ("core", "core_chat", "core_chat_supported")
+             "core_chat_supported",  # beta.2 fix16: the same with chat admitted by a qualification record (setup A)
+             "core_chat_qualification",  # beta.2 fix19: setup A's qualification run, stated as exactly that setup
+             # beta.2 fix19, setup B (main_single, face recognition with scene analysis and chat): its
+             # qualification run, and its run with chat admitted by a record of that setup
+             "face_chat_windows_qualification", "face_chat_windows_supported")
+ROUTE_B_READINESS = ("face_windows", "face_chat_windows", "face_windows_capture_raw", "face_windows_shadow",
+                     "face_chat_windows_qualification", "face_chat_windows_supported")
+SETUP_B_READINESS = ("face_chat_windows_qualification", "face_chat_windows_supported")
+CORE_READINESS = ("core", "core_chat", "core_chat_supported", "core_chat_qualification")
+# Beta.2 fix19: the two setups an admission can be for, as the runtime's starting line names them (profile, criteria;
+# scene.chat_admission.SETUP_A and SETUP_B, kept equal by a test: this script imports nothing from the runtime)
+CHAT_SETUP_A = ("sub_core_chat", "chat-core-v2")
+CHAT_SETUP_B = ("main_face_chat", "chat-face-v1")
+# and setup B's track-retention marker, the starting line's identity_retention (identity.retention.reported_numbers
+# over the configuration's defaults; likewise kept equal by a test), which goes with identity_track_once on that stream
+RETENTION_MARKER = {"max_since_match_s": 300.0, "contradiction_votes": 10, "contradiction_span_s": 10.0,
+                    "min_face_width_fraction": 0.03, "conflict_votes": 2, "conflict_window_s": 30.0,
+                    "max_gap_s": 0.5, "overlap_iou": 0.3, "min_step_iou": 0.4}
 # What the landmark diagnostic's startup marker must be before T0 (sentinel.identity.landmarks.marker(); kept equal by a
 # test; this script imports nothing from the runtime).
 LANDMARK_MARKER = {"version": 1, "score": 0.9, "min_eye_spacing_px": 4.0, "persons_max": 4}
@@ -549,6 +579,19 @@ class SystemBackend:
 # ---------------------------------------------------------------- the runtime's own output
 
 
+CHAT_STATEMENT_KEYS = ("state", "criteria", "profile", "qualification", "difference", "approval", "boot_id")
+
+
+def _chat_statement(decided: Any) -> dict[str, Any] | None:
+    """The starting line's chat_admission as this record keeps it: its fixed labels, the boot, and of its facts the
+    build's identity alone (a checksum); None when it is not a mapping."""
+    if not isinstance(decided, dict):
+        return None
+    facts = decided.get("facts")
+    return {**{key: decided[key] for key in CHAT_STATEMENT_KEYS if key in decided},
+            "code_identity": facts.get("code_identity") if isinstance(facts, dict) else None}
+
+
 def _starting_summary(startup: dict) -> dict[str, Any]:
     """The policy and component evidence from the runtime's ``starting`` line: numbers and fixed labels."""
     releases = {}
@@ -569,6 +612,12 @@ def _starting_summary(startup: dict) -> dict[str, Any]:
         "detector_problem": startup.get("detector_problem"),
         "face": startup.get("face"),  # sentinel run --face: validation_run and identities_enrolled (a count)
         **({"stream": startup.get("stream")} if "stream" in startup else {}),  # route B: only main_single runs have it
+        # Beta.2 fix19, only where the starting line has them: the track-retention marker with its track-once flag,
+        # and the runtime's own statement of chat's decision (fixed labels, its boot and its build's identity), so
+        # that a reading can set this record beside the run's output: one replaced without the other disagrees
+        **({"identity_retention": startup.get("identity_retention")} if "identity_retention" in startup else {}),
+        **({"identity_track_once": startup.get("identity_track_once")} if "identity_track_once" in startup else {}),
+        **({"chat_admission": _chat_statement(startup.get("chat_admission"))} if "chat_admission" in startup else {}),
         "face_problem": startup.get("face_problem"),
         "face_memory_before": startup.get("face_memory_before"),
         "notifier_problems": startup.get("notifier_problems"),
@@ -590,6 +639,7 @@ def readiness_problem(required: str | None, startup: Any, scene_layers: str = SC
         return "unknown_requirement"
     if not isinstance(startup, dict):
         return "startup_missing"
+    asked = required  # beta.2 fix19: the requirement as named (route B's chat modes go on as face_chat below)
     problem = startup.get("detector_problem")
     if problem is not None:
         return f"detector_problem:{problem}"
@@ -618,6 +668,9 @@ def readiness_problem(required: str | None, startup: Any, scene_layers: str = SC
             return problem
         if required in ("face_windows", "face_windows_capture_raw", "face_windows_shadow"):
             return None
+        if required in SETUP_B_READINESS and (startup.get("identity_retention") != RETENTION_MARKER
+                                              or startup.get("identity_track_once") is not True):
+            return "identity_retention_not_the_measured_rule"  # setup B: track-once retention, as pinned
         face = FACE_CHAT_FACE  # the rest exactly as face_chat
         required = "face_chat"
     if required == "face_chat":  # session 103: face, the scene server and chat as a validation run, all ready together
@@ -633,9 +686,12 @@ def readiness_problem(required: str | None, startup: Any, scene_layers: str = SC
         chat = startup.get("chat")
         if not isinstance(chat, dict):
             return "chat_missing"
+        if asked == "face_chat_windows_supported":  # beta.2 fix19: setup B with chat admitted by its own record
+            return _admitted_problem(chat, startup.get("chat_admission"), CHAT_SETUP_B)
         if chat != CHAT_VALIDATION_AVAILABLE:
             return f"chat_not_available_as_validation_run:{chat.get('state')}"
-        return None
+        return _validation_problem(startup.get("chat_admission"),
+                                   CHAT_SETUP_B if asked == "face_chat_windows_qualification" else None)
     if required in CORE_READINESS:  # beta.2: the detector loaded and the tracker was built (no detector problem,
         # above), on the substream (above), and no face recognition was started: no enrollment is read by such a run
         if face is not None or "face_problem" in startup:
@@ -653,18 +709,14 @@ def readiness_problem(required: str | None, startup: Any, scene_layers: str = SC
         if required == "core_chat_supported":
             # beta.2 fix16: the admitted run. Chat available with its plain reason, and the runtime's own statement
             # that a qualification record of the build covers this run; a validation run is not this run, and a run
-            # that merely lacks the validation words is not it either
-            decided = startup.get("chat_admission")
-            if chat != CHAT_SUPPORTED_AVAILABLE:
-                return f"chat_not_available_as_admitted:{chat.get('state')}"
-            if not (isinstance(decided, dict) and decided.get("state") == "supported"
-                    and isinstance(decided.get("qualification"), str)
-                    and QUALIFICATION_ID.fullmatch(decided["qualification"])):
-                return "chat_not_qualified"
-            return None
+            # that merely lacks the validation words is not it either. Beta.2 fix19: a record of setup A, by name
+            return _admitted_problem(chat, startup.get("chat_admission"), CHAT_SETUP_A)
         if chat != CHAT_VALIDATION_AVAILABLE:
             return f"chat_not_available_as_validation_run:{chat.get('state')}"
-        return None
+        # beta.2 fix19: the qualification run must be stated as exactly setup A (a run that is not that setup, or
+        # states nothing, is not what a record of setup A may be made from); the ordinary validation run need not
+        return _validation_problem(startup.get("chat_admission"),
+                                   CHAT_SETUP_A if required == "core_chat_qualification" else None)
     if required == "landmark_diagnostic":  # session 90: the face loaded, and the marker exactly as pinned
         if startup.get("face_problem") is not None:
             return f"face_problem:{startup.get('face_problem')}"
@@ -685,6 +737,35 @@ def readiness_problem(required: str | None, startup: Any, scene_layers: str = SC
                 return f"tracker_settings_incomplete:{key}"
         elif isinstance(value, bool) or not isinstance(value, (int, float)):
             return f"tracker_settings_incomplete:{key}"
+    return None
+
+
+def _admitted_problem(chat: dict, decided: Any, setup: tuple[str, str]) -> str | None:
+    """None when the starting line shows chat ADMITTED for ``setup`` (its profile and criteria): available with its
+    plain reason, and the runtime's own statement ``supported`` with a record's id, that setup and its criteria.
+    A statement for the other setup is not this run, whatever the chat entry says (beta.2 fix19)."""
+    if chat != CHAT_SUPPORTED_AVAILABLE:
+        return f"chat_not_available_as_admitted:{chat.get('state')}"
+    if not (isinstance(decided, dict) and decided.get("state") == "supported"
+            and isinstance(decided.get("qualification"), str)
+            and QUALIFICATION_ID.fullmatch(decided["qualification"])):
+        return "chat_not_qualified"
+    if (decided.get("profile"), decided.get("criteria")) != setup:
+        return "chat_qualified_for_another_setup"
+    return None
+
+
+def _validation_problem(decided: Any, setup: tuple[str, str] | None) -> str | None:
+    """None when the runtime's own statement beside a validation run's chat entry is a validation run's. Without
+    ``setup`` a starting line that states nothing is as before (None), but one that states anything else (an
+    admission beside the validation words) is refused; with ``setup`` (a qualification run) the statement must be
+    there and must name that setup and its criteria (beta.2 fix19)."""
+    if decided is None and setup is None:
+        return None
+    if not isinstance(decided, dict) or decided.get("state") != "validation_run":
+        return "chat_admission_not_a_validation_run"
+    if setup is not None and ((decided.get("profile"), decided.get("criteria")) != setup or "difference" in decided):
+        return "chat_validation_run_of_another_setup"
     return None
 
 
@@ -1441,8 +1522,10 @@ def supervise(argv: list[str], out: Path, *, backend=None, **options) -> dict:
 
 
 def _untimed_profile(required: str | None, layers: str | None) -> bool:
-    """Only the normal core modes and the owner's full main-stream combination."""
-    return required in ("core", "core_chat_supported") or (required == "face_chat_windows" and layers == "25/25")
+    """Only the normal core modes and the owner's full main-stream combination (as the experimental pair, or with
+    chat admitted by a record of setup B). Never a qualification run: that is timed, with its status captures."""
+    return required in ("core", "core_chat_supported") or (
+        required in ("face_chat_windows", "face_chat_windows_supported") and layers == "25/25")
 
 
 def _supervise(argv: list[str], out: Path, *, duration_s: float | None, from_launch: bool = False,
@@ -1571,8 +1654,11 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float | None, from_lau
         label, body = backend.fetch()
         if label == "saved":
             (out / f"status-{name}.json").write_bytes(body)
+        # beta.2 fix19: with the SHA-256 of exactly what was saved, so that a reading can require each status
+        # file to be the one this guard saved at that moment (a capture put there afterwards is another file)
         captures.append({"name": name, "at_s": at, "taken_after_launch_s": taken, "status": label,
-                         "bytes": len(body), "listeners": backend.listeners()})
+                         "bytes": len(body), "sha256": hashlib.sha256(body).hexdigest() if label == "saved" else None,
+                         "listeners": backend.listeners()})
     try:
         while True:
             now = backend.clock()

@@ -252,7 +252,10 @@ STOP_BY = maybe(vocab("duration_elapsed", "guard_stop", "ready_timeout", "operat
 READINESS = vocab("tracking_diagnostic", "landmark_diagnostic", "face_chat", "face_windows", "face_chat_windows",
                   "face_windows_capture_raw", "face_windows_shadow",  # step5_guard.READINESS (80, 90, 103)
                   "core", "core_chat",  # beta.2: a launch without face recognition (and so without enrollment)
-                  "core_chat_supported")  # beta.2 fix16: the same with chat admitted by a qualification record
+                  "core_chat_supported",  # beta.2 fix16: the same with chat admitted by a qualification record
+                  "core_chat_qualification",  # beta.2 fix19: setup A's qualification run
+                  # beta.2 fix19: setup B's qualification run, and its run with chat admitted by its own record
+                  "face_chat_windows_qualification", "face_chat_windows_supported")
 CAPTURE_RESULT = Either((vocab("saved", "too_large", "not_json", "not_reached"), template(r"unavailable:(.+)")))
 LISTENER = {"port": INT, "family": vocab("tcp", "tcp6"), "scope": vocab("loopback", "any", "other")}
 
@@ -444,24 +447,74 @@ CHAT_REASON = Either((template(
     # beta.2 fix16: the scene worker's thread has ended (scene.chat.WORKER_STOPPED)
     fixed("the scene worker has stopped, so chat cannot answer in this run; monitoring continues, and restarting "
           "Sentinel starts the worker again"),
-    # beta.2 fix16: a build that carries a chat qualification record, and a run it does not cover (with face
-    # recognition, among others): the record's id and the first difference, in fixed words
-    r"not admitted: chat qualification (chatqual-[a-z0-9][a-z0-9-]{2,60}) does not cover this run \(([A-Za-z .,'-]{1,90})\), "
-    r"so chat stays unavailable"), GATE_REASON))
-# Beta.2 fix16: what decided chat in a run with chat and WITHOUT face recognition (scene.chat_admission.ChatDecision
-# and demo_runtime.chat_facts_record): fixed labels, checksums and the device's own names. A run with face
-# recognition never writes any of it.
+    # beta.2 fix16, fix19: a build that carries chat qualification records, and a run none admits
+    # (scene.chat_admission.decide and confirm): the setup's letter, a record's id and the reason, in fixed words
+    r"not admitted: chat qualification (chatqual-[a-z0-9][a-z0-9-]{2,60}) of setup ([AB]) does not cover this run "
+    r"\(([A-Za-z .,'-]{1,90})\), so chat stays unavailable",
+    r"not admitted: no approval of setup ([AB]) is recorded in this build \(its qualification is pending\), so chat "
+    r"stays unavailable",
+    r"not admitted: this run is neither of the two setups an approval can cover \(([A-Za-z .,'-]{1,90})\), so chat "
+    r"stays unavailable",
+    r"not admitted: this run is not exactly setup ([AB]) \(([A-Za-z .,'-]{1,90})\), so chat stays unavailable",
+    r"not admitted: chat qualification (chatqual-[a-z0-9][a-z0-9-]{2,60}) of setup ([AB]) covers that setup as loaded, "
+    r"and here ([A-Za-z .,'-]{1,90}), so chat stays unavailable",
+    # beta.2 fix19: admitted, and waiting because the run is for now another setup than the approved one (HOLD_REASON)
+    # (scene.chat_admission.HOLD_REASON, each word for word; a test keeps them equal)
+    fixed("picture questions wait: no picture of the camera has been read yet, so the approved setup is not shown "
+          "to be in effect"),
+    fixed("picture questions wait: the camera's picture is not the size this setup was approved with"),
+    fixed("picture questions wait: the detector is not running, so this is not the whole approved setup"),
+    fixed("picture questions are closed until Sentinel is started again: the gallery changed or could not be read "
+          "during this run, or its enrollment is not the single one this setup was approved with"),
+    fixed("picture questions wait: face recognition is turned off, so this is not the whole approved setup"),
+    fixed("picture questions are closed until Sentinel is started again: face recognition is not running, so this "
+          "is not the whole approved setup"),
+    fixed("picture questions wait: scene analysis is turned off, so this is not the whole approved setup"),
+    fixed("picture questions are closed until Sentinel is started again: the scene model is not running, so this "
+          "is not the whole approved setup")), GATE_REASON))
+# Beta.2 fix16, fix19: what decided chat in a run with chat (scene.chat_admission.ChatDecision.summary, the
+# validation run's statement and demo_runtime.chat_facts_record): fixed labels, numbers, checksums and the device's
+# own names. Since fix19 a run with face recognition states it too, with its face workload among the facts (the
+# stage, the identity rules and the retention rule as numbers: no identity, label or directory).
+CHAT_SETUPS = ("sub_core_chat", "main_face_chat")  # scene.chat_admission.CHAT_PROFILES
+CHAT_CRITERIA = ("chat-core-v2", "chat-face-v1")  # each setup's own reading
+CHAT_DIFFERENCES = (  # scene.chat_admission.DIFFERENCES and NO_RECORD
+    "no_qualification_record", "device_artifacts", "features", "stream_profile", "options", "notification_channels",
+    "face_validation", "face_retention", "face_pipeline", "settings", "no_record_for_setup", "model", "build",
+    "build_unreadable",
+    "platform", "record_invalid", "detector_not_loaded", "scene_not_loaded", "face_not_loaded",
+    "face_pipeline_not_loaded", "enrollment_count")
+CHAT_NOT_IN_EFFECT = ("no_picture", "frame_size", "detector_unavailable", "enrollment_changed", "face_off",
+                      "face_unavailable", "scene_off", "scene_unavailable")  # scene.chat_admission.NOT_IN_EFFECT
 CHAT_DECISION = {
-    "state": vocab("supported", "validation_only"), "criteria": vocab("chat-core-v1"),
-    "qualification": form(r"chatqual-[a-z0-9][a-z0-9-]{2,60}"),
-    "difference": vocab("no_qualification_record", "device_artifacts", "features_face", "features", "stream_profile",
-                        "model", "build", "build_unreadable", "platform", "record_invalid")}
+    "state": vocab("supported", "validation_only"), "criteria": maybe(vocab(*CHAT_CRITERIA)),
+    "profile": maybe(vocab(*CHAT_SETUPS)),
+    "qualification": form(r"chatqual-[a-z0-9][a-z0-9-]{2,60}"), "difference": vocab(*CHAT_DIFFERENCES),
+    # a validation run only: whether an approval of its setup is recorded in the build (it admits nothing there)
+    "approval": vocab("recorded", "pending", "not_covering")}  # scene.chat_admission.approval_of
+CHAT_IN_EFFECT = {  # the status only, for an admitted run: whether the approved setup is in effect now
+    "in_effect": BOOL, "not_in_effect": vocab(*CHAT_NOT_IN_EFFECT), "picture": NULL, "picture[]": INT}
+CHAT_FACE_EXTRAS = ("comparison", "full_scale", "continuity", "tracking_diagnostic", "landmark_diagnostic", "shadow",
+                    "capture", "capture_raw")  # demo_runtime.chat_face_facts
 CHAT_FACTS = {
     "features[]": vocab("core", "face", "scene", "chat"), "stream_profile": vocab("sub", "main_single"),
     "profile_id": maybe(form(r"[A-Za-z0-9._-]{1,80}")), "model_set": maybe(form(r"[a-z0-9._-]{1,40}")),
     "device_artifacts": BOOL, "code_identity": maybe(HEX64),
     "platform.device_model": maybe(form(r"[A-Za-z0-9 ._()/+-]{1,120}")),
-    "platform.l4t": maybe(form(r"[0-9.]{1,20}")), "platform.kernel": maybe(form(r"[A-Za-z0-9._+-]{1,80}"))}
+    "platform.l4t": maybe(form(r"[0-9.]{1,20}")), "platform.kernel": maybe(form(r"[A-Za-z0-9._+-]{1,80}")),
+    "options[]": vocab("feature_controls", "live_preview", "snapshots", "zone_overlay"), "notification_channels": INT,
+    "face": NULL, "face.validation_run": BOOL, "face.admission_id": maybe(form(r"[A-Za-z0-9._-]{1,80}")),
+    "face.detection": vocab("deepface", "full_scale", "head_windows"), "face.stage.kind": vocab("head_windows"),
+    **{f"face.stage.{k}": NUM for k in ("side", "margin", "max_windows", "head_fraction", "duplicate_iou", "context",
+                                        "explained_share")},
+    **{f"face.thresholds.{k}": NUM for k in ("match_threshold", "margin", "min_quality", "confirmations", "vote_ttl_s",
+                                             "face_interval_s", "min_face_inside")},
+    "face.retention": NULL, **{f"face.retention.{k}": NUM for k in (
+        "max_since_match_s", "contradiction_votes", "contradiction_span_s", "min_face_width_fraction", "conflict_votes",
+        "conflict_window_s", "max_gap_s", "overlap_iou", "min_step_iou")},
+    "face.track_once": BOOL, "face.extras[]": vocab(*CHAT_FACE_EXTRAS), "face.display_labels": INT,
+    # the names ("section.key") of bound configuration values that were changed: [] in a setup (names, no values)
+    "settings[]": form(r"[a-z_]{1,40}\.[a-z_]{1,60}")}
 CHAT_ADVISORY = template(fixed(
     "Answers come from the on-device scene model and describe one frame: they are advisory. Chat cannot acknowledge "
     "incidents, change rules, control the camera, run commands or identify anyone."))
@@ -469,6 +522,7 @@ CHAT_COUNTERS = vocab(  # ChatService counters
     "refused_unavailable", "refused_paused", "busy_pending", "busy_interval", "no_frame", "no_fresh_frame",
     "busy_scene", "accepted", "gave_up_waiting", "timeouts", "answered", "errors", "cancelled",
     "cancelled_operator_off",  # D99
+    "cancelled_hold",  # beta.2 fix19: a question that had not started when an admitted chat began to wait
     # session 114: answers sized to their window (chat_budget), and the frame checked again when it is sent
     "waits_for_gap", "limit_measured", "limit_fallback", "limit_unbounded", "gave_up_no_time",
     "no_fresh_frame_at_start", "frame_replaced", "shortened", "incomplete", "overran", "pace_reset", "timing_sampled",
@@ -495,9 +549,11 @@ FEATURE_STATES = ("on", "off")
 FEATURE_ACTUAL = ("running", "starting", "stopping", "off", "busy", "unavailable", "error")
 FEATURE_WHY = ("running", "pending", "finishing", "turned_off", "not_started", "failed_at_start", "not_admitted",
                "paused_by_gate", "worker_stopped", "server_not_ready", "writer_problem",
-               "scene_worker_stopped")  # beta.2 fix16: the scene worker's thread ended (scene analysis and chat)
+               "scene_worker_stopped",  # beta.2 fix16: the scene worker's thread ended (scene analysis and chat)
+               "setup_not_in_effect")  # beta.2 fix19: an admitted chat waits for its approved setup
 FEATURE_VALIDATION = ("pending_validation", "validation_run", "not_admitted",
-                      "qualified")  # beta.2 fix16: chat admitted by a qualification record (never with face)
+                      "qualified",  # beta.2 fix16: chat admitted by a qualification record of the run's setup
+                      "not_in_effect")  # beta.2 fix19: admitted, and a part of the approved setup is off or changed
 FEATURE_RESULTS = ("accepted", "replaced", "applied", "unchanged", "refused")  # features.OUTCOMES
 FEATURE_COUNTERS = vocab("accepted", "replaced", "applied", "unchanged", "refused", "records_dropped",
                          "refused_invalid", "refused_not_switchable", "refused_busy", "refused_not_this_page",
@@ -542,7 +598,7 @@ OPTIONAL_STARTUP = {  # assemble's startup fields for the live view, snapshots a
     **{f"snapshots.{k}": INT for k in ("removed_temporary", "removed_unrecorded", "unexpected_files", "pruned")},
     **{f"snapshots.policy.{k}": v for k, v in SNAPSHOT_POLICY.items()},
     "chat.state": CHAT_STATE, "chat.reason": CHAT_REASON,
-    # beta.2 fix16 (a run with chat and without face recognition only): a validation run says that it is one
+    # beta.2 fix16, fix19 (every run with chat): a validation run says that it is one, and of which setup
     **{f"chat_admission.{k}": v for k, v in CHAT_DECISION.items() if k != "state"},
     "chat_admission.state": vocab("supported", "validation_only", "validation_run"),
     "chat_admission.boot_id": form(r"[A-Za-z0-9._:-]{1,64}"),
@@ -607,7 +663,9 @@ OPTIONAL_STATUS = {  # build_status's preview, and DemoRuntime's preview, snapsh
     "components.snapshots.pinned_frames": INT, "components.snapshots.not_queued": INT,
     "components.chat.state": CHAT_STATE, "components.chat.reason": CHAT_REASON, "components.chat.counters.*": INT,
     "components.chat.advisory": CHAT_ADVISORY, "components.chat.validation_run": BOOL,
-    **{f"components.chat.admission.{k}": v for k, v in CHAT_DECISION.items()},  # beta.2 fix16: where it was decided
+    **{f"components.chat.admission.{k}": v for k, v in CHAT_DECISION.items() if k != "state"},  # beta.2 fix16
+    "components.chat.admission.state": vocab("supported", "validation_only", "validation_run"),
+    **{f"components.chat.admission.{k}": v for k, v in CHAT_IN_EFFECT.items()},  # beta.2 fix19
     "components.chat.gate.open": BOOL, "components.chat.gate.reason": maybe(GATE_REASON),
     "components.chat.gate.pressure_bytes": COUNT, "components.chat.gate.peak_pressure_bytes": COUNT,
     "components.chat.gate.misses_in_window": INT, **{f"components.chat.gate.limits.{k}": v
@@ -896,6 +954,9 @@ RUN = JsonProfile({
     # beta.2 S9, durable replay (a run with the queue): what stays committed for the next start, and what is kept
     "shutdown.signals_queued_at_stop": INT, "shutdown.signals_kept_not_replayed": INT,
     "database_closed": BOOL, **nest("status", STATUS_LINE),
+    # beta.2 fix19, the stop line of a run whose chat a record admitted: whether the approved setup was in effect
+    # at any time of the run, and what was not at its end
+    "chat_supported.in_effect_seen": BOOL, "chat_supported.last": maybe(vocab(*CHAT_NOT_IN_EFFECT)),
 }, keys={**{f"startup.{k}": v for k, v in STARTUP_KEYS.items()}, "shutdown.stopped": STOPPED_PARTS,
          **TRACKING_KEYS}, lines=True)
 
@@ -920,6 +981,12 @@ STARTING_SUMMARY = {  # step5_guard._starting_summary
     **{f"face.continuity.{k}": NUM for k in CONTINUITY_POLICY},  # D97: the guard keeps the startup's face entry
     **TRACKING_STARTUP,  # session 79: likewise
     **LANDMARK_STARTUP,  # session 90: likewise
+    # beta.2 fix19: the guard also keeps the retention marker and the runtime's own statement of chat's decision
+    "identity_retention": NULL, **{f"identity_retention.{k}": NUM for k in RETENTION_REPORTED},
+    "identity_track_once": maybe(BOOL),
+    "chat_admission": NULL, **{f"chat_admission.{k}": v for k, v in CHAT_DECISION.items() if k != "state"},
+    "chat_admission.state": vocab("supported", "validation_only", "validation_run"),
+    "chat_admission.boot_id": maybe(form(r"[A-Za-z0-9._:-]{1,64}")), "chat_admission.code_identity": maybe(HEX64),
 }
 STARTING_SUMMARY_KEYS = {"releases": RELEASE_COMPONENTS, "releases.*": RELEASE_ROLES, "notifier_problems": CHANNELS,
                          "scene_memory_before": MEMFREE_KEYS, "detector_memory_before": MEMFREE_KEYS,
@@ -970,6 +1037,7 @@ RESULT = JsonProfile({  # step5_guard.supervise
     "guard.trigger_after_stop_request": BOOL,
     "guard.trigger_after_launch_s": SECONDS,  # beta.2 fix14: when that condition was first read (only with a trigger)
     "captures[].name": vocab(*STATUS_NAMES), "captures[].at_s": NUM, "captures[].taken_after_launch_s": SECONDS,
+    "captures[].sha256": maybe(HEX64),  # beta.2 fix19: of the status file as the guard saved it (None: not saved)
     "captures[].status": CAPTURE_RESULT, "captures[].bytes": INT, "captures[].listeners": NULL,
     **{f"captures[].listeners[].{k}": v for k, v in LISTENER.items()},
     "cues[].name": vocab(*CUE_NAMES), "cues[].at_s": NUM, "cues[].printed_after_launch_s": SECONDS,
