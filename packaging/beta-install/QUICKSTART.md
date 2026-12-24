@@ -14,16 +14,15 @@ An experimental tester pre-release (Sentinel v2.0.0-beta.2, application version 
 identity retention remain experimental. Visual chat requires a matching record, and nothing you set can stand for one. Snapshots and external notifications are off. Testing with more
 than one person is deferred.
 
-**Visual chat is supported in Setup B on the measured configuration.** Run `bash check.sh` before launch.
-Look for `chat_support=supported` and record `chatqual-obs-20261224t151503z`. The reference setup uses one
-2304 × 1296 main stream, core monitoring, scene analysis, local LFM3-VL-2B chat, and face recognition with one
-enrollment and track-once retention. The runtime, weights, detector, llama.cpp build and reference Jetson Orin
-Nano Super on L4T 36.4.7 with kernel 5.15.148-tegra must match. **Only chat is approved.** Face recognition
-and identity retention remain experimental. Cases from this combination stay in validation history.
+**Visual chat has two setups. Both are pending for this build.** Run `bash check.sh` before launch.
+The expected result is `chat_support=validation_run`. Core monitoring remains available without enrollment.
+Setup A uses a 640 × 480 substream with faces off. Setup B uses a single main stream, face recognition,
+one enrollment, track-once retention, scene analysis and visual chat. Recognition and retention are experimental.
 
-Setup A uses one 640 × 480 substream with face recognition off. Its approval is pending on this runtime.
-Check 23 (`chatqual-obs-20261223t153101z`) is kept as history for the earlier build `558ccc5`.
-Uncovered configurations remain experimental. Section 9 explains how to read the decision for your launch.
+The registry keeps two earlier records as history. Check 23 (`chatqual-obs-20261223t153101z`) measured
+the substream on `558ccc5`. The 24 December trial (`chatqual-obs-20261224t151503z`) measured Setup B
+on `7c0fa5c`. This candidate changes the zone editor stylesheet, which changes the runtime identity.
+Neither approval applies to this package. See section 9 for the decision on each launch.
 
 **A new installation starts core monitoring:** person detection and tracking, optional zones drawn in the
 dashboard or set in the configuration, incidents kept on this device, and the live view. **Nobody is enrolled for it:**
@@ -175,10 +174,9 @@ stand-ins for the camera, detector, notifier and memory guard. Earlier
 builds of this revision have been installed and launched on the reference device: a rehearsal on 23 November 2026,
 and the build `mod56f7042`, installed and tested there on 17 December 2026 (two of its core-monitoring runs were
 stopped by the memory guard on one page swapped in each, and two launches were refused by the guard's own later
-reading: section 9). The 24 December trial used the same runtime as this package, from commit `7c0fa5c`.
-The archive that adds the approval record has been checked offline only. The live trial qualifies visual chat in
-Setup B only. (Until beta.2 fix14 the text said that core monitoring had never been launched on any
-device.)
+reading: section 9). The 24 December trial used an earlier dashboard at `7c0fa5c`. This candidate has
+been checked offline only. Its zone editor reserves space for a longer draft preview and keeps the return
+button in view on shorter phone screens.
 
 The steps for core monitoring, in order: prerequisites (2) → install (3) → environment and the detector weights
 (4) → the engine build (5) → your configuration and zones (7) → record and check (8) → launch (9). Your enrollment
@@ -305,8 +303,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod0708842-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod0708842-r10.tar.gz && cd sentinel-personal-beta-949da67-mod0708842-r10
+sha256sum -c sentinel-personal-beta-949da67-modb1c9059-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-modb1c9059-r10.tar.gz && cd sentinel-personal-beta-949da67-modb1c9059-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -856,7 +854,7 @@ be, in its `chat_support=` line, and the launcher says it again in the box befor
   run option such as the zone diagnostic, a changed timing or rule, the device-artifacts route), or that an
   approval of this build does not cover (another device, system software or model), names that first difference
   instead, whether or not any record exists. The Ask panel shows Experimental and monitoring history excludes
-  these cases. **Setup A is pending on this build.**
+  these cases. **Both setups are pending on this build.**
 - `chat_support=supported (Visual chat · Supported: qualification <id> ...)`: only from a build that carries a
   record of the launch's own setup which covers it exactly. Chat is then started without the validation flag,
   the Ask panel and the launcher say **Visual chat · Supported**, Settings → Features says so with the reason,
@@ -1373,12 +1371,12 @@ disk. The two chat setups and the one decision between them (beta.2 fix19), chec
 records, simulated qualification runs of each setup read by the reader, stand-ins for the launcher's devices and a
 test browser on the real dashboard. Those checks used no camera, model or enrollment.
 
-**Live evidence covers visual chat in Setup B only.** The measured runtime at `7c0fa5c` ran for 30 minutes
+**Earlier live evidence covers visual chat in Setup B only.** The measured runtime at `7c0fa5c` ran for 30 minutes
 on the reference Jetson with one enrollment. It answered 201 questions and reported five cases on time.
 The three questions selected for the walking cues finished normally. Two other questions were interrupted by
 cases, one after a delayed step and one during an uncued crossing. The maintainer accepted the timing deviations.
 This trial establishes neither repeatable timing on cue nor the accuracy of answers or recognition.
-Setup A has no approval on this runtime. The post-approval archive has had no live launch.
+Neither setup has approval on this runtime. This candidate has had no live launch.
 
 Earlier builds of revision 10
 were launched on the reference device (a rehearsal on 23 November 2026; the build `mod56f7042`, installed and

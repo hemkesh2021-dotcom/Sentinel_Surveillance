@@ -15,16 +15,12 @@ only the summary.
   optional zones you draw in the dashboard or specify in the configuration, incidents kept on the device and the live view.
   It needs the detector engine you build on your device, and no photos, gallery, passphrase or optional model.
   Face recognition and visual chat are optional, each by itself (`QUICKSTART.md`, section 7).
-- **Setup B supports local visual chat** under record `chatqual-obs-20261224t151503z`. Its measured configuration
-  uses a 2304 × 1296 main stream, one enrollment, face recognition with track-once retention, core monitoring,
-  scene analysis and LFM3-VL-2B chat on the reference Jetson Orin Nano Super with L4T 36.4.7. Run `bash check.sh`
-  to check the exact runtime, device and files. Look for `chat_support=supported`. Only chat is approved.
-  Recognition and retention stay experimental and the run stays in validation history. Answers are advisory.
-  Chat cannot move the camera or send notifications. The runtime checks its own records, and nothing you set
-  can stand for one.
-- **Setup A is pending.** It uses a 640 × 480 substream with faces off. Check 23
-  (`chatqual-obs-20261223t153101z`) remains as history for an earlier build. Uncovered launches show
-  `chat_support=validation_run`. See section 9 in `QUICKSTART.md`.
+- **Visual chat has two setups, both pending for this build.** Setup A uses the substream with faces off.
+  Setup B uses the main stream with recognition, track-once retention and one enrollment. The updated zone
+  editor changes the runtime. The earlier approvals from Check 23 (`chatqual-obs-20261223t153101z`) and
+  24 December (`chatqual-obs-20261224t151503z`) are kept as history. Both configurations use validation history.
+  Run `bash check.sh` before launch and expect `chat_support=validation_run`. Sentinel checks its own records
+  and nothing you set can stand for one. Chat answers are advisory. Chat cannot control the camera or send alerts.
 - **Experimental, and it validates nothing.** This limitation still applies to face recognition and
   identity retention. No feature has production acceptance.
 - **The default check and launch refuse on your device.** The default admission accepts only the exact files of
@@ -40,7 +36,7 @@ only the summary.
     documents name the licence file), revision 9's change (one file of the application, the dashboard's
     script: how the Ask panel's conversation is followed while a window is resized) and this revision's were
     checked offline with tests, temporary directories, stand-ins and a browser. A separate 30-minute trial
-    covered Setup B chat on the same runtime at `7c0fa5c`. The three cued questions finished normally.
+    covered Setup B chat on the earlier runtime at `7c0fa5c`. The three cued questions finished normally.
     Two other questions were interrupted by real cases. The maintainer accepted those timing deviations.
   - This is revision 10. In this build, 52 application files differ from revision 9. The launcher has also changed. The scene model's own unconfirmed fire/smoke warning stays
     on the device and is no longer queued for a notification channel (synthetic tests only; the launcher keeps
@@ -60,7 +56,7 @@ only the summary.
     with no enrollment: the launcher changes nothing on the device before START, says when memory is short and
     offers a bounded wait. Earlier revision 10 builds ran core monitoring on the reference Jetson. Those
     observations do not establish a memory requirement for this build.
-  - This archive includes the subsequent approval record. It has had no live launch since registration.
+  - This archive includes the corrected zone editor. It has had no live launch.
     A trial on another Jetson remains outstanding.
 - **Stock JetPack is unverified.** The reference device runs L4T R36.4.7 with an Ubuntu 24.04 userland. On stock
   JetPack 6 (Ubuntu 22.04) `preflight.sh` says NOT VERIFIED and `install.sh` goes on only if you pass

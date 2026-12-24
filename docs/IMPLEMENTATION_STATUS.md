@@ -1,6 +1,30 @@
 # Sentinel v2 — implementation status
 
-## 24 December 2026 · Release B: the package's version text agrees with the registry
+## 24 December 2026 · Zone editor layout candidate
+
+Both hosted browser jobs at `3348b9c` failed six zone editor cases, including three required journeys.
+The 1024 × 700 desktop case moved the page by 21 px after a second letter. At 390 × 415 the return
+button stayed visible but lost about four pixels of its required lower margin. A synthetic Chrome fixture
+on macOS reproduced both effects with DejaVu Sans and a 15 px desktop scrollbar. The font in the
+hosted job was not logged.
+
+The draft reserves six lines of text. On narrow displays the field and preview have smaller row gaps.
+The existing fitting logic can still reduce the reserve and let a longer answer scroll. Regression
+coverage adds a desktop width of 1101 px and phone heights of 410 and 411 px. The original viewports,
+required journeys and assertions remain in place.
+
+**Local results before packaging.** With these font metrics all 64 zone editor tests passed on Chrome
+159 on macOS. The focused admission, packaging, guide and related tests had 423 passes and 265 skips
+for Linux-specific dependencies. At the longest names tested the zone list can still wrap above the
+field. The page scroll position can change as a result. The original two-letter test passes.
+Hosted Linux checks and full Jetson checks are separate.
+
+The style change gives this runtime a new identity. Earlier approvals stay in the registry as history.
+Setup A and Setup B are both pending for this candidate. The package now derives the status in every
+per-file reason and test note from the same registry comparison that supplies its chat support line.
+This candidate has had no live trial. The earlier results below belong to the builds named there.
+
+## 24 December 2026 · Release B before the dashboard change
 
 Branch `codex/beta2-chat-b`, base `27e42d1d47a048a0da37108755d1c9361d702957`. Selected package: the local
 verification of the beta.2 candidate that carries Setup B's chat approval, before any publication.

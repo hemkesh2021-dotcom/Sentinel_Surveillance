@@ -137,6 +137,22 @@ def test_check_23_s_record_is_history_in_this_build_and_is_said_with_its_exact_s
             assert claim not in lowered, claim
 
 
+def test_package_file_status_tracks_each_setup_across_a_dashboard_change() -> None:
+    build = builder()
+    identity = "a" * 64
+    changed = "b" * 64
+    a, b = record_a(code_identity=identity), record_b(code_identity=identity)
+    for held in ((), (a,), (b,), (a, b)):
+        for fingerprint in (identity, changed):
+            current, history = build.chat_approvals(registry_text(*held), fingerprint)
+            status = build.chat_file_status(current)
+            for record, letter in ((a, "A"), (b, "B")):
+                approved = record in held and fingerprint == identity
+                assert (record.qualification_id in status) == approved
+                assert (f"setup {letter} is pending" in status) != approved
+                assert (record.qualification_id in history) == (record in held and not approved)
+
+
 def test_the_packages_version_line_counts_a_record_only_for_the_build_it_names() -> None:
     build = builder()
     mine, other = "a" * 64, "b" * 64

@@ -1819,7 +1819,8 @@ def drawn_with_the_mouse(browser: Browser, site: dict[str, Any], width: int, hei
     return page
 
 
-WINDOWS = [(1280, 900), (1280, 650), (853, 600), (1024, 700)]  # the review's; "about 650 px high"; 1,280 x 900 at 150 % zoom
+# Wider system fonts and a scrollbar can wrap a verdict by one more line as the name grows.
+WINDOWS = [(1280, 900), (1280, 650), (853, 600), (1024, 700), (1101, 700)]  # the review's; "about 650 px high"; 1,280 x 900 at 150 % zoom
 
 
 @pytest.mark.parametrize("width, height", WINDOWS)
@@ -2069,7 +2070,8 @@ VERDICT = """(() => {
           enabled: document.getElementById('zone-enabled').getBoundingClientRect().top};
 })()"""
 
-KEYBOARD_UP = [415, 450, 500]  # the visible window's height with the keyboard up; the first is the one that failed
+# Keep the original 415 px regression and exercise the lower edge with the keyboard visible.
+KEYBOARD_UP = [410, 411, 415, 450, 500]
 
 
 def phone_page(browser: Browser, site: dict[str, Any], theme: str) -> Page:

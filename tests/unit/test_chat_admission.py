@@ -775,10 +775,11 @@ def test_check_23_is_kept_exactly_as_it_was_approved_and_is_history_in_this_buil
     assert ca.support_statement({CHECK23: approved}, identity=OLD_IDENTITY) == statement  # nor would naming its build make it current
 
 
-def test_24_december_approves_only_chat_with_the_single_main_stream_and_one_enrollment() -> None:
+def test_24_december_approves_only_chat_on_the_earlier_measured_dashboard() -> None:
     record = ca.registry()[CHECK24]
     here = ca.code_identity()
-    assert record.code_identity == here == "10617c81c9298817d5c843b6b4c9e27d15eeb2eedbc1d5a104f851986360fe8e"
+    assert record.code_identity != here
+    assert record.code_identity == "10617c81c9298817d5c843b6b4c9e27d15eeb2eedbc1d5a104f851986360fe8e"
     assert record.tested_commit == "7c0fa5cc75020b6b2f54d5214bd04d8d9ae3dbcc"
     assert record.status is ca.QualificationStatus.QUALIFIED and ca.record_problem(record) is None
     assert record.profile == ca.SETUP_B.key and record.criteria_id == "chat-face-v1"
@@ -797,8 +798,15 @@ def test_24_december_approves_only_chat_with_the_single_main_stream_and_one_enro
     a = ca.decide(facts_a(code_identity=here, platform=record.platform))
     b = ca.decide(facts_b(code_identity=here, platform=record.platform))
     assert not a.supported and a.difference == "no_record_for_setup" and a.qualification_id is None
-    assert b.supported and b.qualification_id == CHECK24
+    assert not b.supported and b.difference == "build" and b.qualification_id == CHECK24
     current, history = ca.support_statement().split("Kept as history")
+    assert CHECK23 in history and CHECK24 in history
+    assert CHECK23 not in current and CHECK24 not in current
+    assert current.count("is pending:") == 2
+    # The exact measured runtime still qualifies. Its approval cannot transfer to a new dashboard.
+    measured = ca.decide(facts_b(code_identity=record.code_identity, platform=record.platform))
+    assert measured.supported and measured.qualification_id == CHECK24
+    current, history = ca.support_statement(identity=record.code_identity).split("Kept as history")
     assert f"is approved for chat by {CHECK24}" in current and CHECK23 not in current
     assert CHECK23 in history and CHECK24 not in history
 

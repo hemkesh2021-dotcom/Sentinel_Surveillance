@@ -141,10 +141,8 @@ flowchart TB
 ```
 
 Solid arrows show the core data flow. The preview reuses captured frames.
-**Setup B supports visual chat** on the exact reference setup in the
-[beta.2 candidate notes](docs/RELEASE_NOTES_v2.0.0-beta.2.md). It uses one main stream with one enrollment.
-Face recognition and track-once retention stay experimental. Setup A, which uses the substream with faces off,
-is pending on this runtime.
+The [beta.2 candidate](docs/RELEASE_NOTES_v2.0.0-beta.2.md) fixes the zone editor layout. Visual chat
+is pending for both setups on this runtime. Face recognition and track-once retention remain experimental.
 
 - **Two Ask paths:** visual questions use the shared local scene model, with scene monitoring taking priority and
   chat bounded and cancellable. Questions about recorded activity use current track state, bounded RAM history and
@@ -181,7 +179,7 @@ acceptance are different claims.
 | Dashboard, live preview and incident details | Browser tests and reference-device observations; light/dark appearance and Settings | Preview is opt-in; snapshots and notifications are off in the tester profile |
 | Face recognition | YuNet / Facenet512, track association and single-person observations; satisfactory behavior reported by the maintainer on 11 November | Validation runs only; F2 has never passed, false-acceptance data and multiple-person testing are pending |
 | Identity retention | Separate established-identity ledger, bounded by track life, evidence and time; regression tests and operator feedback | Opt-in `--identity-retention`; proposed values, not validated wrong-identity retention rates |
-| Visual Ask, follow-ups, refresh, zoom and scan | Local LFM3 model path with scene priority, bounded held frames and cancellation; offline/browser checks and operator feedback | Supported only by a record of the exact build for one of two setups (A: 640 × 480 substream, no face recognition; B: main stream with face recognition, chat alone). The 24 December approval covers B chat only. A is pending. Check 23 covered an earlier build. Answer accuracy is unverified. |
+| Visual Ask, follow-ups, refresh, zoom and scan | Local LFM3 model path with scene priority, bounded held frames and cancellation; offline/browser checks and operator feedback | Supported only by a record of the exact build for one of two setups (A: 640 × 480 substream, no face recognition; B: main stream with face recognition, chat alone). Both setups are pending. Prior approvals apply to earlier builds only. Answer accuracy is unverified. |
 | Ask from records | Supported questions use track state, bounded RAM history and read-only incident/delivery queries; coverage and gaps are stated | Shares chat availability; no model inference on this path and no arbitrary database queries |
 | Scene analysis | Capped LFM3 profile and guarded integration observations on the reference device | Requires the configured admitted profile or validation route; no general device/resource guarantee |
 | Runtime feature controls | Same-origin/page-token protections and operator key; pause/resume the run's existing lanes | Opt-in; controls do not load or admit new features |
@@ -191,7 +189,7 @@ The default face-vote rule is unchanged. With retention enabled, **Known · curr
 are distinct: a numeric track ID alone never establishes continuity. The model cannot establish a person's identity;
 supported “who” questions report the system's recognition records.
 
-During the 24 December Setup B trial, 201 questions were answered and two real cases interrupted different
+During the 24 December Setup B trial on the earlier dashboard, 201 questions were answered and two real cases interrupted different
 requests from the three completed cue questions. The maintainer accepted these timing deviations. In an earlier capped LFM3 integration
 check, execution, recognition-execution and memory passed, but the overall reading did not pass because cancellation
 was not exercised. A separate cancellation check is separate evidence. The

@@ -327,8 +327,14 @@ html[data-focus=live] .live .frame img, html[data-focus=live] .live .frame canva
    window whole while the name is typed (dashboard.js: keepNamingInView) */
 .zone-naming { display: grid; gap: 8px; }
 .zone-draft-check { align-items: center; }
-.zone-draft-verdict { margin: 0; min-height: 3em; flex: 1 1 16rem; overflow-wrap: anywhere; }
-@media (max-width: 640px) { .zone-draft-verdict { min-height: 7.5em; } }  /* its longest sentence, on a phone */
+/* The draft includes the zone name, frame age and visibility notices. Reserve six lines so
+   a wrapping answer does not move the field. fitVerdict reduces this reserve in a short window. */
+.zone-draft-verdict { margin: 0; min-height: 9em; flex: 1 1 16rem; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  /* Keep the two readable lines and edge padding when the keyboard leaves little room. */
+  .zone-naming { row-gap: 4px; }
+  .zone-draft-check { row-gap: 8px; }
+}
 /* beta.2 doorway batch: fine adjustment in the camera's own pixels (a magnified corner of a fixed size, the arrow
    buttons) and the recent measured foot points (dots on the picture, their counts in a box of a fixed height, so
    that nothing under it moves while samples arrive). The dots and the magnifier's marks lie over the picture and keep

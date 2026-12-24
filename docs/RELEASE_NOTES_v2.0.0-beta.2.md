@@ -14,11 +14,13 @@ This is a supervised, single-camera beta for one Jetson. It has no production ac
   Super; one camera stream). It answers questions about one identified frame, recorded facts from the system's own
   records, same-frame follow-ups, a refreshed frame, a digitally zoomed region of a held picture and a scan of the
   visible room in four parts. It performs no action, names nobody, and no model-only claim leaves the device.
-- **Setup B supports visual chat** under `chatqual-obs-20261224t151503z`. The reference Jetson Orin Nano Super
-  ran L4T 36.4.7 with kernel 5.15.148-tegra, the pinned detector and LFM3-VL-2B files, one 2304 × 1296 main
-  stream, core monitoring, scene analysis, chat and the head-window face pipeline with track-once retention
-  and one enrollment. Check the exact match with `bash check.sh`. Face recognition and retention remain
-  experimental. Setup B cases stay in validation history. Setup A (640 × 480 substream, faces off) is pending.
+- **Chat approval is specific to a runtime and a setup. Both are pending for this candidate.** Setup A uses
+  a 640 × 480 substream with face recognition off. Setup B uses the main stream with one enrollment, face
+  recognition and track-once retention. Both remain validation runs. Recognition and retention are experimental.
+- **Zone editor.** The draft preview reserves room for wrapped text and reduces space between controls on
+  narrow displays. This changes the runtime identity. The earlier Setup B approval
+  `chatqual-obs-20261224t151503z` is kept as history. It covered the reference Jetson Orin Nano Super
+  with L4T 36.4.7, kernel 5.15.148-tegra, the pinned detector and LFM3-VL-2B files and one 2304 × 1296 main stream.
 - **24 December trial and decision.** The owner ran the runtime from `7c0fa5c` for 30 minutes on one Jetson.
   Both readings agreed on all 47 checks and the independent audit passed. Chat answered 201 requests.
   All five cases received reports on time. The slowest checkpoint was 19.61 fps. System memory pressure
@@ -52,8 +54,8 @@ This is a supervised, single-camera beta for one Jetson. It has no production ac
 
 Use `bash start.sh --until-stopped` for a single monitoring run without a scheduled stop.
 The strict memory guard remains active. Ctrl-C in the launcher or `bash stop.sh` ends the run.
-A covered Setup B launch can also run until stopped. Face recognition and identity retention remain
-experimental and the run uses validation history. Qualification runs stay timed.
+Chat in this build requires validation. Qualification runs stay timed. Face recognition and identity
+retention remain experimental and the run uses validation history.
 
 ## What changed for chat in beta.2 fix19
 
@@ -93,8 +95,7 @@ experimental and the run uses validation history. Qualification runs stay timed.
   question was running. A report holds no personal detail. The reader proposes PENDING only, and only from two
   identical readings and an independent audit that recounts every figure from the evidence.
 - **Evidence boundary.** Synthetic tests exercise both setups. The live trial covered Setup B chat at
-  `7c0fa5c`. The later registration changes the approval data without changing the measured runtime identity.
-  The archive carrying the approval has had no live launch.
+  `7c0fa5c`. This archive includes a newer dashboard and has had no live launch.
 
 ## What changed for chat in beta.2 fix16
 
@@ -126,7 +127,7 @@ experimental and the run uses validation history. Qualification runs stay timed.
 
 ## Still missing (nothing here is claimed)
 
-- **Setup A on this runtime.** The trial with faces on covers Setup B chat only.
+- **Chat on this runtime.** Both setups await qualification with the corrected dashboard.
 - Face recognition in setup B: accuracy, false matches, two people crossing, occlusion, lost or reused tracks and
   revocation (beta.3).
 - Real recovery from chat memory pressure and a repeatable interruption of a cued long question.

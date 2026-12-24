@@ -464,7 +464,7 @@ def test_the_real_check_decides_each_setup_by_its_own_record_of_this_build_and_b
             "chat_settings=scene.evidence_ttl_s,scene.job_timeout_s,scene_server.request_timeout_s"]
         assert check.chat_launch_lines(launched_as(check, path, face=face, zone_overlay=True)) == [
             "chat_launch_not_a_setup=options"]
-    # Check 23 remains historical. Only the main-stream setup has a current chat approval.
+    # The earlier main-stream record stays in the registry, but its dashboard differs.
     monkeypatch.undo()
     from sentinel.scene.chat_qualifications import CHAT_QUALIFICATIONS as real
 
@@ -474,7 +474,7 @@ def test_the_real_check_decides_each_setup_by_its_own_record_of_this_build_and_b
     assert not a.supported and a.profile == A and a.qualification_id is None
     assert a.difference == "no_record_for_setup"
     _, b = decided(B, dict(real))
-    assert b.supported and b.profile == B and b.qualification_id == rid
+    assert not b.supported and b.profile == B and b.qualification_id == rid and b.difference == "build"
 
 
 def chat_ready(launch: Blank, admission: str) -> None:

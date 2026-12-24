@@ -19,8 +19,8 @@ never said to qualify this build.
 Check 23 (``chatqual-obs-20261223t153101z``) is such an entry in this build. It measured what is now setup A, on
 the build before the two setups existed (identity ``3cfc98a4...``, package 558ccc5) and under the earlier criteria
 (``chat-core-v1``). Its recorded approval accepts a real, unscripted doorway interruption, for that build only; it
-does not claim that a cued long question was interrupted. The 24 December trial approves visual chat in setup B only.
-Setup A is pending on this runtime. Recognition and retention remain experimental.
+does not claim that a cued long question was interrupted. The 24 December trial covered setup B chat on the earlier runtime at 7c0fa5c.
+The dashboard has since changed. Both records are historical here. Recognition and retention remain experimental.
 
 An entry is added by a commit that changes this file alone among the runtime's files (with its test and the
 documents): this file is the one file of the package that ``chat_admission.code_identity`` leaves out, so the commit

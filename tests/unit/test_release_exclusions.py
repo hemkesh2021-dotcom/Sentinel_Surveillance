@@ -64,14 +64,19 @@ def test_the_packaged_registry_is_the_source_s_and_no_synthetic_approval_is_pack
     assert ") is pending:" not in said and all(rid in said for rid in synthetic)
     # ... and saying so of them changes nothing the build says of itself: its own registry is read each time
     assert set(ca.registry()) == {CHECK_23, CHECK_24} and not set(synthetic) & set(ca.registry())
-    statement = ca.support_statement().split("Kept as history")[0]
-    assert "setup A (" in statement and ") is pending:" in statement.split("setup B (")[0]
-    assert f"is approved for chat by {CHECK_24}" in statement and CHECK_23 not in statement
+    statement, old = ca.support_statement().split("Kept as history")
+    assert "setup A (" in statement and "setup B (" in statement and statement.count(") is pending:") == 2
+    assert CHECK_23 in old and CHECK_24 in old
+    assert CHECK_23 not in statement and CHECK_24 not in statement
     (line,) = [entry for entry in members["VERSION"].decode().splitlines() if entry.startswith("chat_support=")]
-    assert line.startswith("chat_support=chat approval record(s) of this build")
+    assert line.startswith("chat_support=experimental validation run only: this build has no approved chat setup")
     current, history = line.split("Kept as history")
-    a, b = current.split("setup B (")
-    assert "setup A (" in a and "): pending" in a and CHECK_24 not in a
-    assert f"): {CHECK_24}" in b and "identity retention stay experimental" in b
-    assert CHECK_23 in history and CHECK_23 not in current and CHECK_24 not in history
+    assert "setup A (" in current and "setup B (" in current and current.count("): pending") == 2
+    assert CHECK_23 in history and CHECK_24 in history
+    assert CHECK_23 not in current and CHECK_24 not in current
+    # Render this same registry against the earlier, matching identity as a positive control.
+    then = build.chat_support_line(packaged.encode(), ca.registry()[CHECK_24].code_identity)
+    prior, historical = then.split("Kept as history")
+    assert f"): {CHECK_24}" in prior and "identity retention stay experimental" in prior
+    assert CHECK_23 in historical and CHECK_23 not in prior and CHECK_24 not in historical
     assert not SYNTHETIC_ID.search(line)

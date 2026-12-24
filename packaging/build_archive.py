@@ -1426,10 +1426,8 @@ PACKAGE_FILES_CHANGED["README.md"] += (
     ". Also check 23: when the reference-device record supports chat without the validation label")
 # Beta.2 fix19: two chat setups, each approved by a record of its own (A: the 640 x 480 substream, core monitoring
 # with visual chat, face recognition off; B: the main stream, with face recognition too, whose record covers chat
-# alone). The files of the runtime changed, so the build is another than the one Check 23 measured: its record is
-# kept as history. Release B (24 December 2026): the registry also holds the record of the owner's trial of setup
-# B, which approves chat there; setup A is pending. Until then these lines said that both setups were pending
-# for this build and that neither had been measured, and the archive that registered the approval still did.
+# alone). The per-file descriptions and the overall chat_support line use the same packaged registry.
+_CHAT_STATUS = "{chat_status}"
 _SETUPS = (
     "two chat setups, each approved only by a record of its own that names this very build (beta.2 fix19; the "
     "owner's decision of 23 December 2026). Setup A: one 640 x 480 substream, core monitoring with visual chat, "
@@ -1443,15 +1441,12 @@ _SETUPS = (
     "load, the four captures and that every part stayed on; what a run loaded is confirmed after loading, and "
     "while it runs the page says Supported only while the approved setup is in effect. The record of Check 23 "
     "names an earlier build and the earlier criteria: it is kept as it was, as history, and covers nothing in "
-    "this build. Setup B's chat is approved by the record chatqual-obs-20261224t151503z of 24 December 2026; "
-    "setup A is pending")
+    "this build. " + _CHAT_STATUS)
 _SETUPS_RUN_WITH = (
     "Beta.2 fix19: synthetic records, synthetic devices and simulated runs only (the two setups assembled by the "
     "runtime's own start on recording devices, the launcher with stand-ins, the reading over simulated thirty-minute "
-    "runs of each setup); no camera, no model, no enrollment and no device run. Setup B was then measured once, "
-    "on 24 December 2026, with the package of commit 7c0fa5c, whose runtime identity is this build's (record "
-    "chatqual-obs-20261224t151503z: chat alone); setup A has not been measured. The archive that carries that "
-    "record has had no live launch: for this file as this archive packages it, no run with a camera or a model "
+    "runs of each setup). The 24 December measurement covered an earlier dashboard from 7c0fa5c. "
+    + _CHAT_STATUS + ". For this file as this archive packages it, no run with a camera or a model "
     "has used it")
 for _path, _part in (
         ("src/sentinel/scene/chat_admission.py", "the two setups, a record's form for them, which setup a run is, "
@@ -1521,13 +1516,15 @@ PACKAGE_FILES_CHANGED["start.sh"] += (
     "or not known, each said as that); a typed word is taken only when it was offered; and the launch's "
     "record names the setup, the readiness required and the commit the package was built from")
 PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (
-    ". Also beta.2 fix19: the two chat setups, that setup B's chat is approved by the record "
-    "chatqual-obs-20261224t151503z and setup A is pending, what stays experimental in setup B, and the "
-    "qualification run of each")
+    ". Also beta.2 fix19: the two chat setups, their scope, and the qualification run of each. " + _CHAT_STATUS)
 PACKAGE_FILES_CHANGED["README.md"] += (
-    ". Also beta.2 fix19: the two chat setups, setup B's chat approved by the record "
-    "chatqual-obs-20261224t151503z and setup A pending; the record of Check 23 is an earlier build's, kept as "
-    "history")
+    ". Also beta.2 fix19: the two chat setups and the distinction between earlier evidence and this build. "
+    + _CHAT_STATUS)
+_css = "src/sentinel/web/dashboard.css"
+_reason, _tests = CHANGED_SINCE_ACCEPTED[_css]
+CHANGED_SINCE_ACCEPTED[_css] = (
+    _reason + ". Reserve space for long draft verdicts and preserve room below the return button on phones",
+    _tests + ". Synthetic browser checks with wider font metrics and a desktop scrollbar")
 # Beta.2 fix16: a launch with visual chat that is short of memory (the reference device, 21 December 2026: NOT READY
 # right after the page cache had been released, because the launcher's own verification had read the two model files
 # back into it, with a virtual desktop running that no display manager owns)
@@ -1812,14 +1809,8 @@ def chat_records(registry: bytes) -> list[dict[str, object]]:
     return records
 
 
-def chat_support_line(registry: bytes, identity: str) -> str:
-    """The VERSION line about visual chat, from the packaged registry's own entries and the identity of the build
-    as packaged: for each setup the records that the registry STATES as approvals of THIS build, or that it is
-    pending; then every other entry, as what it is. An entry counts for a setup only when it states all of: the
-    status QUALIFIED, that setup with that setup's own criteria and a pass against them, this build's identity, its
-    own id as its key, a decision, and its four evidence files. The runtime checks the whole record again at each
-    launch (and a test holds this line to the runtime's own verdict on the registry as committed), so the line says
-    what the registry states and that the runtime decides."""
+def chat_approvals(registry: bytes, identity: str) -> tuple[dict[str, list[str]], list[str]]:
+    """Split packaged entries into current ids per setup and history. The runtime rechecks each full record."""
     records = chat_records(registry)
     current = {setup: sorted(str(record["key"]) for record in records
                              if record["status"] == "QUALIFIED" and record["setup"] == setup
@@ -1829,12 +1820,29 @@ def chat_support_line(registry: bytes, identity: str) -> str:
                for setup, _, _, criteria in CHAT_SETUPS}
     named = {rid for ids in current.values() for rid in ids}
     history = sorted({str(record["key"]) for record in records} - named)
+    return current, history
+
+
+def chat_file_status(current: dict[str, list[str]]) -> str:
+    """Keep VERSION's per-file notes in sync with the applicability of the approval records."""
+    parts = []
+    for setup, letter, _, _ in CHAT_SETUPS:
+        if current[setup]:
+            parts.append(f"setup {letter} chat approved by {', '.join(current[setup])}")
+        else:
+            parts.append(f"setup {letter} is pending (setup {letter} has not been measured on this build)")
+    return "On this build, " + " and ".join(parts)
+
+
+def chat_support_line(registry: bytes, identity: str) -> str:
+    """Describe the qualifying entries for this package, and identify older records separately."""
+    current, history = chat_approvals(registry, identity)
     kept = (f". Kept as history, covering nothing in this build: {', '.join(history)} (each a record of another build "
             "or of the earlier criteria, or one that is not an approval: pending, withdrawn or incomplete)"
             if history else "")
     said = "; ".join(f"setup {letter} ({what}): " + (", ".join(current[setup]) if current[setup] else "pending")
                      for setup, letter, what, _ in CHAT_SETUPS)
-    if not named:
+    if not any(current.values()):
         return ("chat_support=experimental validation run only: this build has no approved chat setup (" + said
                 + "), so every launch of visual chat from this package is a validation run, said as such "
                 "(QUICKSTART.md, section 9). No option, file, setting or earlier record stands for an approval"
@@ -1892,6 +1900,10 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
 
     sums = {path: (before(ACCEPTED, path, accepted), hashlib.sha256(application_files[path]).hexdigest())
             for path in changed}
+    identity = packaged_identity(application_files)
+    registry = application_files.get(CHAT_REGISTRY, b"")
+    current, _ = chat_approvals(registry, identity)
+    status = chat_file_status(current)
     mark = modification_mark({path: packaged for path, (_, packaged) in sums.items()})
     name = (f"sentinel-personal-beta-{ACCEPTED[:7]}" + (f"-mod{mark[:7]}" if changed else "") + f"-r{revision}"
             + ("-worktree" if worktree else ""))
@@ -1902,8 +1914,8 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
         for path in changed:
             reason, run_with = CHANGED_SINCE_ACCEPTED[path]
             application += (f"changed_file=app/{path} accepted_sha256={sums[path][0]} packaged_sha256={sums[path][1]}\n"
-                            f"changed_file_reason=app/{path}: {reason}\n"
-                            f"changed_file_run_with=app/{path}: {run_with}\n")
+                            f"changed_file_reason=app/{path}: {reason.replace(_CHAT_STATUS, status)}\n"
+                            f"changed_file_run_with=app/{path}: {run_with.replace(_CHAT_STATUS, status)}\n")
         application += (f"unchanged_from_accepted={len(app_files) - len(changed)} application files: every other "
                         f"file under app/{APP_TREE} and app/{GUARD_FILES[0].rsplit('/', 1)[0]}\n")
     else:
@@ -1917,7 +1929,7 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
         packaged = (hashlib.sha256(own_files[path]).hexdigest() if path in own_files
                     else "absent (removed from the package)")
         own += (f"package_file_changed={path} previous_sha256={was} packaged_sha256={packaged}\n"
-                f"package_file_changed_reason={path}: {PACKAGE_FILES_CHANGED[path]}\n")
+                f"package_file_changed_reason={path}: {PACKAGE_FILES_CHANGED[path].replace(_CHAT_STATUS, status)}\n")
     # computed, never declared: every file of the package that the revision with recorded real-device evidence did
     # not have in this form. (Beta.2 fix14: this said "the only revision that ran for real"; builds of revision 10
     # have been launched on the reference device since, which is said under core_monitoring and is evidence for no
@@ -1962,9 +1974,9 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
                "and they establish no memory need: none is measured as a requirement, and the launcher uses the "
                "memory guard's existing start conditions for it (on-device admission evidence pending). (Beta.2 "
                "fix14: until then this line read 'NEVER LAUNCHED on any device' beside that account.)\n"
-               f"runtime_identity={packaged_identity(application_files)} (the SHA-256 over the packaged runtime's "
+               f"runtime_identity={identity} (the SHA-256 over the packaged runtime's "
                "own files, which a chat approval record names: scene.chat_admission.code_identity)\n"
-               f"{chat_support_line(application_files.get(CHAT_REGISTRY, b''), packaged_identity(application_files))}"
+               f"{chat_support_line(registry, identity)}"
                "route_verified=with revision 5, once, on the reference device's own real builds: the record, its "
                "verification and the route's decisions for that record (2026-11-15; no camera, no model loaded). "
                "check.sh stopped there at the missing enrollment, as it must: the complete check and a launch through "
@@ -1993,7 +2005,7 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
                "runtime loop; incident recording health, with real read-only and full volumes in a namespace; "
                "notification timeout validation with local YAML files) alike: "
                "the archive carrying the new record has had no live launch on any device. "
-               "The 24 December trial of the runtime at 7c0fa5c covered visual chat in setup B only. "
+               "The 24 December trial covered setup B chat on the earlier runtime at 7c0fa5c. "
                "The chat_support line gives the registry decision for these files. "
                "Recognition and retention remain experimental.\n")
     members["VERSION"] = version.encode()
