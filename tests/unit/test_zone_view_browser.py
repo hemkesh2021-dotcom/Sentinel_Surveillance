@@ -179,6 +179,17 @@ def resize(page: Page, width: int, height: int) -> None:
     assert wait_until(lambda: state(page)["window"] == [width, height], 3.0)
 
 
+def into_view(page: Page, selector: str, *, whole: bool = True) -> None:
+    """Scrolls the page until the element is in the middle of the window. Where the page lies under the window
+    changes nothing of the picture's size, of its bars or of the marks on it. ``whole``: the element is then inside
+    the window from its top to its bottom, so that a screenshot of the window shows every row of it."""
+    top, bottom, high = page.evaluate(
+        f"(() => {{ const e = document.querySelector({selector!r});"
+        " e.scrollIntoView({block: 'center', inline: 'nearest', behavior: 'instant'});"
+        " const r = e.getBoundingClientRect(); return [r.top, r.bottom, innerHeight]; })()")
+    assert not whole or (top >= 0 and bottom <= high), (selector, top, bottom, high)
+
+
 def box_from_element(shown: dict[str, Any]) -> tuple[float, float, float, float]:
     """The picture's own box, from its element's box and its proportions (object-fit: contain, centred). The same
     arithmetic as the page's: what checks it is the screenshot (Shot)."""
@@ -406,8 +417,15 @@ def test_the_drawn_polygon_and_tested_point_line_up_with_the_rule_at_every_size_
         focused = check_alignment(page, zoned, "16x9-1024-focus", bars=80)
         assert focused["bar"] > barred["bar"] and focused["painted"]
         resize(page, 800, 450)  # each bar wider than half the picture
+        # (25 December 2026) Where the default sans-serif font is a wide one (DejaVu Sans on the hosted runner), the
+        # text above the picture wraps into more lines, and in this small window the picture then begins at 383 px
+        # of 450: the rows read in the screenshot lay below the window, the pixel checks were skipped, and
+        # "painted" said so. The picture is brought into the window for this check, and the page is put back.
+        home = page.evaluate("window.scrollY")
+        into_view(page, "#frame canvas.pic")
         narrow = check_alignment(page, zoned, "16x9-800-focus", bars=150)
         assert narrow["bar"] > narrow["pic"][2] / 4 and narrow["painted"]
+        page.evaluate(f"window.scrollTo({{top: {home}, behavior: 'instant'}})")
         # a large 16:9 window with the sidebar collapsed to its rail: whatever bars there are, the marks are in place
         resize(page, 1920, 1080)
         press(page, "#rail-toggle")
@@ -427,6 +445,9 @@ def test_the_drawn_polygon_and_tested_point_line_up_with_the_rule_at_every_size_
         assert near(actual["pic"][2], 640, 0.01) and near(actual["pic"][3], 480, 0.01)
         # ... and in a window smaller than the picture, scrolled inside its frame
         resize(page, 520, 420)
+        # (with the wide font the whole player lies below this window, and a player out of the window pauses: the
+        # frame is brought into it, which leaves the frame's own sideways scroll alone; it is taller than the window)
+        into_view(page, "#frame figure.frame", whole=False)
         page.evaluate("document.querySelector('#frame figure.frame').scrollTo({left: 70, top: 0, behavior: 'instant'})")
         assert page.evaluate("document.querySelector('#frame figure.frame').scrollLeft") > 30
         scrolled = check_alignment(page, zoned, "small-520-actual-scrolled", pixels=False)
@@ -434,6 +455,7 @@ def test_the_drawn_polygon_and_tested_point_line_up_with_the_rule_at_every_size_
         # the person in the doorway steps out of it: the next picture's point is the rule's new one, drawn outside
         press(page, "button[data-view=fit]")
         page.viewport(1600, 900)
+        page.evaluate(f"window.scrollTo({{top: {home}, behavior: 'instant'}})")
         tracked.place({**PEOPLE, 1: (box_at(0.52, 0.60), TrackStatus.CONFIRMED)})
         assert wait_until(lambda: "OUT of Doorway, IN All" in state(page)["said"].split(";")[0], 8.0), state(page)
         stepped = check_alignment(page, zoned, "16x9-1600-stepped-out", bars=0)
