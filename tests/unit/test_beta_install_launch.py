@@ -87,7 +87,10 @@ with open(os.path.join(out, "run.jsonl"), "wb") as stdout, open(os.path.join(out
     signal.signal(signal.SIGINT, stop)
     code = child.wait()
 status = "operator_interrupt" if interrupted["yes"] else "duration_stop"
-json.dump({"status": status, "child": {"returncode": code}, "readiness": {"met": True, "reason": None},
+# (beta.2 fix19) a test may say that the run did not become ready, with the guard's own label for why
+not_ready = os.path.join(os.environ["FIXTURE"], "guard.not-ready")
+reason = open(not_ready).read().strip() if os.path.exists(not_ready) else None
+json.dump({"status": status, "child": {"returncode": code}, "readiness": {"met": reason is None, "reason": reason},
            "guard": {"trigger": None, "peak_pressure_bytes": 1}, "cleanup_clear": True, "run_error_label": None},
           open(os.path.join(out, "result.json"), "w"))
 sys.exit(1 if interrupted["yes"] else 0)
@@ -124,12 +127,19 @@ if os.path.exists(queue):
 print(json.dumps({"run": "starting", "startup": startup}), flush=True)
 while not stop["now"]:
     time.sleep(0.05)
+if os.path.exists(os.path.join(os.environ["FIXTURE"], "runtime.no-stop-line")):
+    sys.exit(1)  # beta.2 fix19: a runtime that ends without its last line (killed, or crashed while it stopped)
 summary = os.path.join(os.environ["FIXTURE"], "shutdown.json")  # beta.2 S9: a stop summary given by the test
+stopped = {"run": "stopped"}
 if os.path.exists(summary):
     with open(summary) as given:
-        print(json.dumps({"run": "stopped", "shutdown": json.load(given), "database_closed": True}), flush=True)
-else:
-    print(json.dumps({"run": "stopped"}), flush=True)
+        stopped = {"run": "stopped", "shutdown": json.load(given), "database_closed": True}
+# beta.2 fix19: what the runtime says at its stop of a run whose chat a record admitted, if the test gives it
+effect = os.path.join(os.environ["FIXTURE"], "chat-supported.json")
+if os.path.exists(effect):
+    with open(effect) as given:
+        stopped["chat_supported"] = json.load(given)
+print(json.dumps(stopped), flush=True)
 '''
 GIT = r'''#!/bin/bash
 # Stand-in for git in build-llama.sh: no network, no clone; it answers what the script and its note ask.
@@ -2084,7 +2094,11 @@ def test_a_launch_with_a_record_keeps_every_gate_and_says_that_nothing_was_valid
     command = command.replace('--duration-s "$DURATION_S"', '"${TIME_ARGS[@]}"')
     for line in ("DURATION_S=3600  # the guard's own maximum", "FLOOR=$((5647138816 + HELD_PICTURES_BYTES))",
                  "IN_USE_LIMIT=$((1327566848 - HELD_PICTURES_BYTES))", '[ "$A" = START ] || stop_now "you did not type START"',
-                 "11) READY=(--require-ready face_chat_windows --scene-layers 25/25) ;;", command):
+                 # beta.2 fix19: face and chat ask the guard for the setup's own requirement: admitted by a record,
+                 # as the qualification run, or (as before) the experimental validation run
+                 "11) if [ \"$CHAT_MODE\" = supported ]; then READY=(--require-ready face_chat_windows_supported --scene-layers 25/25)",
+                 "elif [ \"$QUALIFY\" = 1 ]; then READY=(--require-ready face_chat_windows_qualification --scene-layers 25/25)",
+                 "else READY=(--require-ready face_chat_windows --scene-layers 25/25); fi ;;", command):
         assert line in script, line
     assert script.count('"${G[@]}" --out "$OBS/guard"') == 1 and accepted not in script
     # the strict rule is the default in the script itself: the rule and its arguments are set once each,

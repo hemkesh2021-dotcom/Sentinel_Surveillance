@@ -16,6 +16,12 @@ import time
 from pathlib import Path
 
 WAIT_S = 420.0
+# Beta.2 fix19: the two setups an approval of chat can be for, by (face recognition launched, the runtime's own
+# name of the setup): scene.chat_admission.CHAT_PROFILES, kept equal by a test (this script imports nothing)
+SETUPS = {(False, "sub_core_chat"): "setup A", (True, "main_face_chat"): "setup B"}
+PENDING = {(False, "sub_core_chat"): "setup A (one 640 x 480 substream: core monitoring with visual chat, face "
+                                     "recognition off)",
+           (True, "main_face_chat"): "setup B (one main stream: core monitoring with face recognition and visual chat)"}
 
 
 def starting_line(run: Path) -> dict | None:
@@ -66,9 +72,13 @@ def main() -> int:
     server, problem = startup.get("scene_server"), startup.get("scene_problem")
     chat = startup.get("chat")
     # Beta.2 fix16: chat is "supported" only by the runtime's own starting line (chat_admission: the decision made
-    # from a qualification record of the build), never by what this launch was asked to start
+    # from a qualification record of the build), never by what this launch was asked to start. Beta.2 fix19: and
+    # only for the setup this launch is (A without face recognition, B with it): the other setup's statement, or
+    # one that names no setup, is not this launch's
     decided = startup.get("chat_admission") if isinstance(startup.get("chat_admission"), dict) else {}
+    setup = SETUPS.get((with_face, decided.get("profile")))
     supported = (decided.get("state") == "supported" and isinstance(decided.get("qualification"), str)
+                 and setup is not None and with_chat
                  and isinstance(chat, dict) and chat.get("reason") == "ask about the picture the camera is showing now")
     if not with_chat:
         say("visual chat (scene analysis and chat): not selected for this launch")
@@ -79,10 +89,24 @@ def main() -> int:
             say(f"scene analysis: on (capped LFM3-VL, layers {server.get('layers')}, vision on GPU: {server.get('vision_on_gpu')})")
         if isinstance(chat, dict) and chat.get("state") == "available" and supported:
             # beta.2 fix16: the runtime's own statement that a chat qualification record of this build covers the run
-            say(f"chat: on, supported for this build, model and device by qualification {decided.get('qualification')}"
-                " (answers are advisory: one frame, described by the on-device scene model, and can be wrong)")
+            say(f"chat: on. Visual chat · Supported for this build, model and device by qualification "
+                f"{decided.get('qualification')} ({setup}; answers are advisory: one frame, described by the "
+                "on-device scene model, and can be wrong)")
+            # the starting line is the decision made before any picture is read: what the run then is, the
+            # dashboard says while it runs and the closing lines say after it
+            say("decided at the start: picture questions are answered only while that approved setup is in effect "
+                "(a picture of the measured size read, every part of the setup running); the dashboard says when "
+                "it is not, and the closing lines say what this run was")
+            if with_face:
+                say("the approval is of chat alone: face recognition and identity retention stay EXPERIMENTAL, and "
+                    "this run's cases stay in validation history")
         elif isinstance(chat, dict) and chat.get("state") == "available":
-            say(f"chat: on, EXPERIMENTAL ({chat.get('reason')})")
+            pending = PENDING.get((with_face, decided.get("profile")))
+            say(f"chat: on, EXPERIMENTAL ({chat.get('reason')})"
+                + (f"; pending: the approval of {pending} for this build" if pending
+                   and decided.get("approval") == "pending" else
+                   f"; an approval of {pending} exists for this build and does not cover this run (another device, "
+                   "system software or model)" if pending and decided.get("approval") == "not_covering" else ""))
         else:
             say("chat: UNAVAILABLE (" + str((chat or {}).get("reason") if isinstance(chat, dict) else "not started") + ")")
     say("person detection: " + (f"UNAVAILABLE ({detector})" if detector else "on"))

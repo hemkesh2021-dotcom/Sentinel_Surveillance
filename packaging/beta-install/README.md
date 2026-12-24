@@ -15,10 +15,15 @@ only the summary.
   optional zones you draw in the dashboard or specify in the configuration, incidents kept on the device and the live view.
   It needs the detector engine you build on your device, and no photos, gallery, passphrase or optional model.
   Face recognition and visual chat are optional, each by itself (`QUICKSTART.md`, section 7).
-- **Supported visual chat.** Record `chatqual-obs-20261223t153101z` covers the reference Jetson Orin Nano
-  Super, L4T 36.4.7, the measured LFM3-VL-2B files and one 640 × 480 substream without face recognition.
-  Confirm `chat_support=supported` in the offline check. Other combinations remain validation-only.
-  The runtime checks its own records, and nothing you set can stand for one.
+- **Visual chat: two setups, both pending for this build.** Setup A is one 640 × 480 substream with core
+  monitoring and chat, face recognition off. Setup B is one main stream with face recognition and chat; its
+  approval would cover chat alone, with face recognition and identity retention still experimental. Each needs
+  a record of its own for exactly this build, the measured LFM3-VL-2B files and the reference Jetson Orin Nano
+  Super on L4T 36.4.7. This build has none yet, so every launch of chat is an experimental validation run:
+  the offline check prints `chat_support=validation_run` and names the pending setup (or, for a launch that is
+  not exactly its setup, what differs). Record
+  `chatqual-obs-20261223t153101z` (Check 23) approved setup A's configuration for an earlier build; it is kept
+  as history and covers nothing here. The runtime checks its own records, and nothing you set can stand for one.
   Chat answers are advisory. It cannot move the camera or send notifications.
 - **Experimental, and it validates nothing.** This limitation still applies to face recognition and
   identity retention. No feature has production acceptance.

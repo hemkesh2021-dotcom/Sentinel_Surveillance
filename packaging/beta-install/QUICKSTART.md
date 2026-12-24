@@ -14,11 +14,16 @@ An experimental tester pre-release (Sentinel v2.0.0-beta.2, application version 
 identity retention remain experimental. Visual chat requires a matching record, and nothing you set can stand for one. Snapshots and external notifications are off. Testing with more
 than one person is deferred.
 
-**Supported visual chat in beta.2.** The maintainer approved `chatqual-obs-20261223t153101z`
-for the reference Jetson Orin Nano Super on L4T 36.4.7 with kernel 5.15.148-tegra. The record covers
-the measured runtime, LFM3-VL-2B model, llama.cpp build and reference assets with one 640 × 480
-substream, core monitoring, scene analysis and chat, without face recognition. Section 9 explains how
-to confirm the decision for your launch. Other configurations still require validation.
+**Visual chat in beta.2: two setups, each approved by a record of its own. Both are pending for this build.**
+Setup A is one 640 × 480 substream with core monitoring, scene analysis and chat, face recognition off. Setup B
+is one main stream with core monitoring, face recognition, scene analysis and chat; its approval would cover chat
+alone, and face recognition and identity retention stay experimental in it. A record covers one build exactly:
+this build's runtime files, the LFM3-VL-2B model, its llama.cpp build, the reference files and the reference
+Jetson Orin Nano Super on L4T 36.4.7 with kernel 5.15.148-tegra. This build has no such record for either setup
+yet, so every launch of chat from it is an experimental validation run, and `check.sh` says which setup's approval
+is pending. The record of Check 23, `chatqual-obs-20261223t153101z`, approved what is now setup A for the
+earlier build it measured (package `558ccc5`). The runtime's files have changed since, so it is kept as history
+and covers nothing here. Section 9 explains how to confirm the decision for your launch.
 
 **A new installation starts core monitoring:** person detection and tracking, optional zones drawn in the
 dashboard or set in the configuration, incidents kept on this device, and the live view. **Nobody is enrolled for it:**
@@ -301,8 +306,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod3406212-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod3406212-r10.tar.gz && cd sentinel-personal-beta-949da67-mod3406212-r10
+sha256sum -c sentinel-personal-beta-949da67-mod8b84d89-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod8b84d89-r10.tar.gz && cd sentinel-personal-beta-949da67-mod8b84d89-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -841,33 +846,78 @@ memory guard's existing ones, and they are limits, not evidence.
   run on a compatible Jetson), so none is offered: to launch without visual chat, remove the scene adapter's line from
   your configuration.
 
-**Visual chat: supported, or a validation run (beta.2 fix16).** `bash check.sh` says which a launch would be, in
-its `chat_support=` line, and the launcher says it again in the box before START and in `launch.txt`:
+**Visual chat: supported, or a validation run (beta.2 fix16, fix19).** `bash check.sh` says which a launch would
+be, in its `chat_support=` line, and the launcher says it again in the box before START and in `launch.txt`:
 
 - `chat_support=validation_run` means an **experimental validation run** with `--chat --chat-validation`.
-  This applies to unmatched profiles and to explicit qualification runs. The Ask panel shows Experimental
-  and monitoring history excludes these cases.
-- `chat_support=supported (qualification <id> ...)`: only from a build that carries a record which covers the
-  launch exactly. Chat is then started without the validation flag, the Ask panel carries no Experimental flag,
-  Settings → Features says "Supported" with the reason, the run is a **monitoring run** (its cases are listed by
-  the next core monitoring launch under Earlier runs), and `launch.txt` names the record
-  (`chat_mode=supported`, `chat_qualification=<id>`). Answers stay advisory either way: one frame, described by
-  the on-device scene model, which can be wrong.
+  This applies to every launch that no record of this build covers, and to explicit qualification runs. A
+  launch that is exactly its setup names the setup whose approval is pending for this build (also where the
+  registry holds an earlier build's record of it: that is history). A launch that is not exactly its setup (a
+  run option such as the zone diagnostic, a changed timing or rule, the device-artifacts route), or that an
+  approval of this build does not cover (another device, system software or model), names that first difference
+  instead, whether or not any record exists. The Ask panel shows Experimental and monitoring history excludes
+  these cases. **This is what this build says for both setups: neither has a record yet.**
+- `chat_support=supported (Visual chat · Supported: qualification <id> ...)`: only from a build that carries a
+  record of the launch's own setup which covers it exactly. Chat is then started without the validation flag,
+  the Ask panel and the launcher say **Visual chat · Supported**, Settings → Features says so with the reason,
+  and `launch.txt` names the setup and the record (`chat_mode=supported`, `chat_setup=<setup>`,
+  `chat_qualification=<id>`). Answers stay advisory either way: one frame, described by the on-device scene
+  model, which can be wrong.
 
-A record covers one build of Sentinel (the SHA-256 of its runtime files), one scene model and llama.cpp build, one
-device model with its L4T release and kernel, and core monitoring with visual chat **without** face recognition on
-the substream. Anything else (face recognition selected, the device-artifacts route, another device or system
-software, a changed runtime file) is not covered: chat is then a validation run, and `check.sh` names the first
-difference. Nothing you type, set or place in the installation stands for a record.
+**The two setups.** A record is for exactly one of them, and a record of one never covers the other:
+
+- **Setup A** (`sub_core_chat`): one 640 × 480 substream, core monitoring with scene analysis and chat, face
+  recognition off. A supported launch is a **monitoring run**: its cases are listed by the next core monitoring
+  launch under Earlier runs.
+- **Setup B** (`main_face_chat`): one main stream, core monitoring with face recognition, scene analysis and
+  chat, on the standard head-window face pipeline with track-once identity retention and one enrollment. The
+  record covers **chat alone**. Face recognition and identity retention stay **experimental**: the launcher still
+  passes `--face-validation` and `--identity-retention`, the box before START and the dashboard carry the
+  separate experimental notice for them, and the run stays a **validation run** whose cases are kept out of core
+  monitoring's history. Nothing in such a record says anything about recognition accuracy.
+
+A record covers one build of Sentinel (the SHA-256 of its runtime files, the page's files among them), one scene
+model with its projector and llama.cpp build, the reference detector engine, one device model with its L4T release
+and kernel, one stream and the setup's features exactly; for setup B also the face pipeline, the retention rule
+and the face weights. Anything else (the other setup, the zone diagnostic, the device-artifacts route, a
+notification channel, another device or system software, a changed runtime file) is not covered: chat is then a
+validation run, and `check.sh` names the first difference. What loaded is confirmed after the models have loaded,
+and the dashboard says Supported only while the approved setup is in effect, as a claim of now (a page that is no
+longer current says "last reported as supported"). An approval is of the setup exactly, so while it is not in
+effect questions about the picture wait and the page says why: before a picture of the measured size has been
+read and the detector has answered for it; with another picture size; while scene analysis or, in setup B, face
+recognition is switched off. Three states last until Sentinel is started again, and the page says so: the scene
+model has stopped, face recognition has stopped, or the gallery changed or could not be read during the run
+(the next start decides anew). A question that was accepted and had not started when the wait began is ended,
+and none holds a picture meanwhile; answers from the run's own records and about what chat can do are given as
+in any pause. **A setup also binds your
+configuration:** every timing, limit and rule that the measured behaviour rests on must be at the value this
+package sets (the defaults of `capture`, `freshness`, `scene`,
+`scene_server`, `hazard` and `incidents`, and with face recognition of `identity`; your camera's id, your zones
+and your adapters are yours). A launch that changes one is a validation run, and `check.sh` names what was
+changed (`chat_settings=`); a qualification run of such a launch is refused before the camera is opened.
+Before START "Supported" is the decision made before anything is loaded; the launcher's closing lines say that
+chat ran as supported only when the run became ready as the approved setup and the runtime's own last line says
+that setup was in effect at some time of the run (`chat_supported_confirmed=yes` in `launch.txt`; otherwise
+`not_in_effect`, `no`, `not_started` or `unknown`, each said in words). Nothing you type, set or place in the
+installation stands for a record,
+and a record of an earlier build is history: it is listed as that and approves nothing.
 
 *How a record comes to exist (the maintainer's steps, not a tester's).* `bash start.sh --chat-qualification` runs
-core monitoring with visual chat as a **validation run** for 30 minutes from readiness, under the strict swap rule,
-with the guard saving the runtime's own status at four moments; a steady load of questions is started from another
-shell first. It qualifies nothing by itself. For check 23 the tested package commit was `558ccc5`. Use the
-Fix17 tools (`36d3a45`) for both the load and the reading. Keep the closed `db/sentinel.db` beside
-`guard/`. Keep the load and report together outside the guard directory. Run
-`PYTHONPATH=src python3 benchmarks/runner/chat_qualify.py read <run>/guard --load <trial>/chat-load.jsonl`.
-It says PASS, FAIL or MISSING for each predeclared item: memory
+the setup your configuration selects as a **validation run** for 30 minutes from readiness, under the strict swap
+rule, with the guard saving the runtime's own status at four moments; a steady load of questions is started from
+another shell first. It is always timed: never `--until-stopped`, never the trial swap rule, never with the zone
+diagnostic, and always a validation run, also on a build where that setup is already approved. It qualifies
+nothing by itself. Each setup is run and read separately. Use the tested package's own commit (`VERSION`,
+`package_commit=` in `launch.txt`) for the load and the reading. Keep the closed `db/sentinel.db` beside
+`guard/`. Keep the load and the reports together outside the guard directory. Run
+`PYTHONPATH=src python3 benchmarks/runner/chat_qualify.py read <run>/guard --setup <setup> --load <trial>/chat-load.jsonl --out <report>`
+twice, into two files: the two readings must be byte-identical. An independent audit of the same run must agree,
+and only then does `chat_qualify.py record <report> --second-reading <report2> --audit <audit.json>` print an
+entry, as PENDING: only the maintainer's own commit of the registry approves it. For setup B the reading also
+requires that face recognition was loaded with one enrollment, stayed on and at work at every capture, and that
+the report holds no personal detail. (Check 23 was read with the earlier tools: package `558ccc5`, tools
+`36d3a45`.) The reading says PASS, FAIL or MISSING for each predeclared item: memory
 within the existing 5,000,000,000 B steady and 5,400,000,000 B peak limits, no scene deadline missed, the largest
 wait of a scene check behind a question at most 2,000 ms and **at least one question interrupted by an incident**.
 Periodic checks allow a question 1,500 ms to finish. They cannot supply the required incident evidence.
@@ -924,9 +974,9 @@ when the desktop is still stopped by this step.
 
 The models load first (1-2 minutes). By default, the launcher stops 60 minutes after readiness.
 For one open-ended monitoring session use `bash start.sh --until-stopped`. This option works for core
-monitoring, supported visual chat and the owner's experimental combination of face recognition
-and visual chat using the reference files. The combined option requires both models and keeps
-validation history separate. It retains the strict memory and swap checks, startup timeout
+monitoring, visual chat that a record of this build covers (either setup) and the owner's experimental
+combination of face recognition and visual chat using the reference files. The combined option requires both
+models and keeps validation history separate. It retains the strict memory and swap checks, startup timeout
 and normal shutdown. Stop with Ctrl-C once or `bash stop.sh`. Closing a browser tab does not stop
 monitoring. Keep the launcher terminal open or use tmux. The camera stops when the process exits.
 This option does not restart after a fault or reboot. For this mode only, guard samples roll over
@@ -946,7 +996,8 @@ nothing else on the Jetson until `OBS_exit`.
   opens from its address. **Validation runs are kept apart:** a launch with face recognition, or with visual chat
   as a validation run, lists
   and opens only earlier validation runs' cases, and a core monitoring launch only monitoring runs'. A launch whose
-  chat a qualification record covers (including the reference profile) is a monitoring run. Each run's
+  chat a qualification record covers is a monitoring run when it has no face recognition (setup A); with face
+  recognition (setup B) it stays a validation run, because recognition is experimental. Each run's
   `launch.txt` says which it was (`history=`). The copies
   of a database made before an upgrade (`db/upgrade-backups/`) are never listed and never opened as a run. Lost video shows as Degraded (`video stale`, then `video offline`) and OFFLINE in the
   live view, until frames arrive again.
@@ -1318,7 +1369,10 @@ stalls, the stop while it fails, and the entry after recovery; no real detector 
 Incident recording health, checked with real read-only and full volumes (a small tmpfs in an unprivileged
 namespace) and SQLite's real read-only and full errors: what the dashboard shows while idle and after a failed
 write, the resumption with its measured interval, and the next entry recorded exactly once; not on a real failing
-disk.
+disk. The two chat setups and the one decision between them (beta.2 fix19), checked with synthetic approval
+records, simulated qualification runs of each setup read by the reader, stand-ins for the launcher's devices and a
+test browser on the real dashboard; no camera, model or enrollment was used, and neither setup has run on a
+device with this build.
 **Nothing that
 revisions 6, 7, 8, 9 or 10 changed is covered by recorded real-device evidence.** Earlier builds of revision 10
 were launched on the reference device (a rehearsal on 23 November 2026; the build `mod56f7042`, installed and

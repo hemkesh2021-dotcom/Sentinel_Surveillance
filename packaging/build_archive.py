@@ -31,6 +31,7 @@ commit and revision always give the same archive and the same SHA-256.
 from __future__ import annotations
 
 import argparse
+import ast
 import gzip
 import hashlib
 import io
@@ -1378,7 +1379,7 @@ _CHAT_DECISION = (
     "predeclared limits whatever its status says. A launch that a sound record covers exactly starts chat without "
     "the validation flag, as a monitoring run; every other launch is what it was: chat unavailable with the reason, "
     "or the guarded validation run, said as experimental and kept apart. No option, file or environment value "
-    "stands for a record. Check 23 supports the exact reference configuration")
+    "stands for a record. Check 23 approved the exact reference configuration for the build it measured")
 _CHAT_DECISION_RUN_WITH = (
     "Check 23 on the reference device with package 558ccc5 and tools 36d3a45. The maintainer accepted "
     "one uncued incident interruption. Other configurations remain outside the measured scope.")
@@ -1406,8 +1407,8 @@ for _path, _part in (
                                     _old_tests + ". Beta.2 fix16: " + _CHAT_DECISION_RUN_WITH)
 PACKAGE_FILES_CHANGED["lib/admission_check.py"] += (
     ". Also " + _CHAT_DECISION + ". In this file: chat's three lines are the decision's own for the launch that is "
-    "checked (a build without a record prints exactly what it printed), and a build that carries a record also "
-    "prints which decision it is, by which record, or the first difference")
+    "checked (for a build without a record those three lines are what they were), and a build that carries a "
+    "record also prints which decision it is, by which record, or the first difference")
 PACKAGE_FILES_CHANGED["lib/features.py"] += (
     ". Also beta.2 fix16: chat is said to be supported only from the runtime's own starting line (the decision "
     "made from a record), otherwise experimental as before")
@@ -1423,6 +1424,102 @@ PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (
     "chat performs no action and says so from fixed text")
 PACKAGE_FILES_CHANGED["README.md"] += (
     ". Also check 23: when the reference-device record supports chat without the validation label")
+# Beta.2 fix19: two chat setups, each approved by a record of its own (A: the 640 x 480 substream, core monitoring
+# with visual chat, face recognition off; B: the main stream, with face recognition too, whose record covers chat
+# alone). The files of the runtime changed, so the build is another than the one Check 23 measured: its record is
+# kept as history, and both setups are pending for this build.
+_SETUPS = (
+    "two chat setups, each approved only by a record of its own that names this very build (beta.2 fix19; the "
+    "owner's decision of 23 December 2026). Setup A: one 640 x 480 substream, core monitoring with visual chat, "
+    "face recognition off. Setup B: one main stream, core monitoring with face recognition and visual chat, on the "
+    "head-window face pipeline with track-once identity retention and one enrollment; its record covers chat "
+    "alone, and face recognition and identity retention stay experimental. Before, a launch with face recognition "
+    "was told the first difference to the other setup's record and could never be covered, the launcher forced "
+    "the validation flag for it, and every sound record was said to qualify the build that carried it, whichever "
+    "build it named. A run is now told which setup it is and whether a record of THAT setup covers it; a record "
+    "is of one setup with every part of it, is read twice and audited, and states the guard's stop and rule, the "
+    "load, the four captures and that every part stayed on; what a run loaded is confirmed after loading, and "
+    "while it runs the page says Supported only while the approved setup is in effect. The record of Check 23 "
+    "names an earlier build and the earlier criteria: it is kept as it was, as history, and covers nothing in "
+    "this build, for which both setups are pending")
+_SETUPS_RUN_WITH = (
+    "Beta.2 fix19: synthetic records, synthetic devices and simulated runs only (the two setups assembled by the "
+    "runtime's own start on recording devices, the launcher with stand-ins, the reading over simulated thirty-minute "
+    "runs of each setup); no camera, no model, no enrollment and no device run. Neither setup has been measured "
+    "with this build, and for this file as it is packaged now no run with a camera or a model has used it")
+for _path, _part in (
+        ("src/sentinel/scene/chat_admission.py", "the two setups, a record's form for them, which setup a run is, "
+         "the decision by a record of that setup alone, the confirmation of what loaded, what is in effect while "
+         "the run goes on, and what the build says of itself (an earlier or another build's record is history)"),
+        ("src/sentinel/demo_runtime.py", "what a run is now includes its run options, its notification channels "
+         "and its face workload, and the names of configuration values that are not the measured ones; a run "
+         "with face recognition states chat's decision like any other; the decision is confirmed against what "
+         "loaded; once the run has started the status says whether the approved setup is in effect and the size "
+         "of the picture being read, and chat waits while it is not (no picture read yet, another picture, the "
+         "detector, the scene model or face recognition off or not running, a changed enrollment, which the run "
+         "keeps until its stop); and the run can say at its stop whether the approved setup was ever in effect"),
+        ("src/sentinel/scene/chat.py", "chat can be made to wait, with a fixed reason, while the run is another "
+         "setup than the approved one: no new question is accepted, a question that had not started is ended, one "
+         "that starts or is sent during the wait is never sent another frame, and no picture is held meanwhile"),
+        ("src/sentinel/scene/chat_capability.py", "what chat says of itself while it is paused points to the Ask "
+         "panel's own reason, which is no longer memory pressure alone"),
+        ("src/sentinel/web/dashboard.js", "the reason auto-refresh gives for a paused chat points to the Ask "
+         "panel's own reason, which is no longer memory pressure alone"),
+        ("src/sentinel/cli.py", "the help of --chat names the two setups and no longer says what the build "
+         "carries: that is decided at the start of each run; and the run's last line says, for a run whose chat a "
+         "record covers and for no other, whether the approved setup was in effect at any time of the run and "
+         "what was not at its end"),
+        ("src/sentinel/status_page.py", "the label Visual chat · Supported, shown only on the runtime's own "
+         "statement, while the approved setup is in effect and chat is available; what is said when a part of the "
+         "setup is off or changed, in a validation run and of a pending setup; the notice for face recognition "
+         "beside an approved chat, in the Features panel and in the line above the page; what the Features "
+         "panel says of a part of an approved setup that is turned off (chat waits for it); and a record that "
+         "names face recognition is a validation run's whatever its history line says"),
+        ("benchmarks/runner/step5_guard.py", "a qualification requirement for each setup (met only by the "
+         "runtime's own statement of a validation run of exactly that setup) and setup B's requirement with chat "
+         "approved (which may also run until stopped), each setup's approved requirement bound to that setup by "
+         "name, no requirement met by a statement that contradicts the chat entry beside it, the result keeps the "
+         "runtime's statement of chat's decision and the retention marker, and each status capture the guard "
+         "saves is recorded with its SHA-256")):
+    _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_path]
+    CHANGED_SINCE_ACCEPTED[_path] = (_old_reason + ". Also " + _SETUPS + ". In this file: " + _part,
+                                    _old_tests + ". " + _SETUPS_RUN_WITH)
+_old_reason, _old_tests = CHANGED_SINCE_ACCEPTED["src/sentinel/scene/chat_qualifications.py"]
+CHANGED_SINCE_ACCEPTED["src/sentinel/scene/chat_qualifications.py"] = (
+    _old_reason + ". Beta.2 fix19: its one entry, the record of Check 23, is unchanged and is history in this "
+    "build (it names an earlier build and the earlier criteria); the file's own description says so",
+    _old_tests + ". " + _SETUPS_RUN_WITH)
+PACKAGE_FILES_CHANGED["lib/admission_check.py"] += (
+    ". Also " + _SETUPS + ". In this file: the decision is asked for the launch exactly as the launcher starts it "
+    "(the live view and the feature controls on, the zone diagnostic only when the launch has it, face recognition "
+    "as the validation run with identity retention), and its lines say which setup the launch is, whether it is "
+    "that setup exactly, and the names of configuration values that are not the measured ones, so that the "
+    "launcher takes a record only for the setup its own configuration selects")
+PACKAGE_FILES_CHANGED["lib/features.py"] += (
+    ". Also beta.2 fix19: chat is said as Visual chat · Supported only for the setup the launch is, as the "
+    "decision made at the start (picture questions are answered only while that setup is in effect), with face "
+    "recognition and identity retention still said as experimental beside it; otherwise with the setup whose "
+    "approval is pending for this build, or that an approval of this build does not cover the run")
+PACKAGE_FILES_CHANGED["start.sh"] += (
+    ". Also " + _SETUPS + ". In this file: chat is started without the validation flag only when the check's "
+    "answer is for the setup the configuration selects, by one record, with no difference beside it; with face "
+    "recognition the validation flag for recognition and identity retention are passed as before, the "
+    "experimental notice for them is said beside the approved chat, and the run stays in validation history; "
+    "--chat-qualification takes either setup, each with its own readiness requirement, always timed and never "
+    "open-ended or under the trial swap rule, and is refused before the camera when the check says the launch is "
+    "not exactly its setup; a launch that is not approved says which setup is pending for this build (also "
+    "beside an earlier build's record, which is history), or the first difference when an approval of this build "
+    "does not cover it or the launch is not its setup; the closing lines say that "
+    "chat ran as supported only when the run became ready as the approved setup and the runtime's own stop line "
+    "says that setup was in effect at some time of the run (otherwise: never in effect, not ready, not started, "
+    "or not known, each said as that); a typed word is taken only when it was offered; and the launch's "
+    "record names the setup, the readiness required and the commit the package was built from")
+PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (
+    ". Also beta.2 fix19: the two chat setups, that both are pending for this build, what stays experimental in "
+    "setup B, and the qualification run of each")
+PACKAGE_FILES_CHANGED["README.md"] += (
+    ". Also beta.2 fix19: the two chat setups, both pending for this build; the record of Check 23 is an earlier "
+    "build's, kept as history")
 # Beta.2 fix16: a launch with visual chat that is short of memory (the reference device, 21 December 2026: NOT READY
 # right after the page cache had been released, because the launcher's own verification had read the two model files
 # back into it, with a virtual desktop running that no display manager owns)
@@ -1602,21 +1699,144 @@ def declared_exactly(differs: list[str], declared: dict, what: str) -> None:
 # PACKAGED (scene/chat_qualifications.py; the runtime decides for each launch whether a record covers it). A build
 # without a record says that every launch of chat from it is an experimental validation run.
 CHAT_REGISTRY = "src/sentinel/scene/chat_qualifications.py"
-CHAT_RECORD = re.compile(rb'"(chatqual-[a-z0-9][a-z0-9-]{2,60})":\s*ChatQualification\(')
+CHAT_RECORD_ID = re.compile(r"chatqual-[a-z0-9][a-z0-9-]{2,60}")
+# Beta.2 fix19. The two setups a record can be for (scene.chat_admission.CHAT_PROFILES), and the identity of the
+# build as packaged (scene.chat_admission.code_identity): both kept equal by a test, since this builder imports
+# nothing of the runtime. A record is THIS build's only when it is approved, names one of the two setups and names
+# this build's own identity; every other entry of the registry is history, and is said as that.
+CHAT_SETUPS = (("sub_core_chat", "A", "the 640 x 480 substream: core monitoring with visual chat, face recognition off",
+                "chat-core-v2"),
+               ("main_face_chat", "B", "the main stream: core monitoring with face recognition and visual chat",
+                "chat-face-v1"))
+IDENTITY_ROOT, IDENTITY_SUFFIXES = "src/sentinel/", (".py", ".js", ".css", ".gbnf")
+CHAT_REGISTRY_NAME = "CHAT_QUALIFICATIONS"  # the one mapping the runtime reads (scene.chat_admission.registry)
+# what a record's evidence is, by name (scene.chat_admission.EVIDENCE_NAMES, kept equal by a test)
+CHAT_EVIDENCE = ("SHA256SUMS", "chat-qualification-audit.json", "chat-qualification-second-reading.json",
+                 "chat-qualification.json")
 
 
-def chat_support_line(registry: bytes) -> str:
-    """The VERSION line about visual chat, from the packaged registry's own entries."""
-    records = sorted({found.decode("ascii") for found in CHAT_RECORD.findall(registry)})
-    if not records:
-        return ("chat_support=experimental validation run only: this build carries no chat qualification record, so "
-                "every launch of visual chat from this package is a validation run, said as such (QUICKSTART.md, "
-                "section 9). No option, file or setting stands for a record\n")
-    return (f"chat_support=chat qualification record(s) in this build: {', '.join(records)}. Visual chat starts without "
-            "the validation label only in a launch that one of them covers exactly (this build, its scene model and "
-            "llama.cpp build, the device and its system software, core monitoring with visual chat and no face "
-            "recognition), as the runtime decides at each launch and check.sh says beforehand; every other launch of "
-            "chat is an experimental validation run. Answers are advisory in both\n")
+def packaged_identity(files: dict[str, bytes]) -> str:
+    """The SHA-256 over the runtime's own files as packaged: each file's path in the package and its own SHA-256,
+    in the order of the paths; every .py, .js, .css and .gbnf file of the package but the registry of records."""
+    digest = hashlib.sha256()
+    for path in sorted(path for path in files if path.startswith(IDENTITY_ROOT) and path.endswith(IDENTITY_SUFFIXES)):
+        if path != CHAT_REGISTRY:
+            digest.update(path[len(IDENTITY_ROOT):].encode("utf-8") + b"\0"
+                          + hashlib.sha256(files[path]).hexdigest().encode() + b"\n")
+    return digest.hexdigest()
+
+
+def chat_records(registry: bytes) -> list[dict[str, object]]:
+    """Each entry of the packaged registry as its text states it, read from the text (nothing of it is imported or
+    run): its key, its own id, its status, its setup, the build it names, its criteria and whether it states a
+    pass, a decision and its four evidence files. What an entry does not state is empty.
+
+    Read strictly, because VERSION must never say more than the runtime decides. Only the ONE dict literal bound to
+    CHAT_QUALIFICATIONS is read, and the build STOPS on anything that could make this text and the runtime's own
+    reading differ: a registry that does not parse, no such mapping or two, a key that is not a record's id, an
+    entry that is not a plain ``ChatQualification(...)`` call, a key written twice (Python keeps the last), a
+    record's id anywhere else in a mapping of the file, or one of the fields read here given as anything but a
+    literal (a variable, a positional argument, a ``**`` mapping)."""
+    if not registry.strip():
+        return []  # no registry file in the package: no record
+    try:
+        tree = ast.parse(registry.decode("utf-8"))
+    except (SyntaxError, UnicodeDecodeError, ValueError):
+        raise SystemExit(f"STOP: {CHAT_REGISTRY} does not parse: the package would carry a registry the runtime "
+                         "cannot read") from None
+
+    def bound(node: ast.AST) -> ast.AST | None:
+        targets = (node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign)
+                   else [])
+        named = any(isinstance(target, ast.Name) and target.id == CHAT_REGISTRY_NAME for target in targets)
+        return node.value if named else None  # type: ignore[union-attr]
+
+    values = [value for value in map(bound, tree.body) if value is not None]
+    if len(values) != 1:
+        raise SystemExit(f"STOP: {CHAT_REGISTRY} binds {CHAT_REGISTRY_NAME} {len(values)} times, not once")
+    mapping = values[0]
+    if isinstance(mapping, ast.Call) and len(mapping.args) == 1 and not mapping.keywords:
+        mapping = mapping.args[0]  # MappingProxyType({...})
+    if not isinstance(mapping, ast.Dict):
+        raise SystemExit(f"STOP: {CHAT_REGISTRY_NAME} in {CHAT_REGISTRY} is not one mapping written out in full")
+    elsewhere = [key.value for node in ast.walk(tree) if isinstance(node, ast.Dict) and node is not mapping
+                 for key in node.keys if isinstance(key, ast.Constant) and isinstance(key.value, str)
+                 and CHAT_RECORD_ID.fullmatch(key.value)]
+    if elsewhere:
+        raise SystemExit(f"STOP: {CHAT_REGISTRY} holds a record's id outside {CHAT_REGISTRY_NAME}: {elsewhere[0]}")
+    records: list[dict[str, object]] = []
+    for key, value in zip(mapping.keys, mapping.values):
+        if not (isinstance(key, ast.Constant) and isinstance(key.value, str) and CHAT_RECORD_ID.fullmatch(key.value)):
+            raise SystemExit(f"STOP: a key of {CHAT_REGISTRY_NAME} in {CHAT_REGISTRY} is not a record's id")
+        rid = key.value
+        if any(record["key"] == rid for record in records):
+            raise SystemExit(f"STOP: {CHAT_REGISTRY} writes the record {rid} twice")
+        if not (isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id == "ChatQualification"
+                and not value.args and all(keyword.arg is not None for keyword in value.keywords)):
+            raise SystemExit(f"STOP: the entry {rid} of {CHAT_REGISTRY} is not a plain ChatQualification(...) with "
+                             "every field given by name")
+        said = {keyword.arg: keyword.value for keyword in value.keywords}
+
+        def text(name: str) -> str:
+            node = said.get(name)
+            if node is None:
+                return ""
+            if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+                raise SystemExit(f"STOP: the entry {rid} of {CHAT_REGISTRY} gives {name} as something else than "
+                                 "a text written out")
+            return node.value
+
+        status, passed, evidence = said.get("status"), said.get("criteria_passed"), said.get("evidence_sha256")
+        if status is not None and not (isinstance(status, ast.Attribute) and isinstance(status.value, ast.Name)
+                                       and status.value.id == "QualificationStatus"):
+            raise SystemExit(f"STOP: the entry {rid} of {CHAT_REGISTRY} gives its status as something else than "
+                             "QualificationStatus.<NAME>")
+        try:
+            names = sorted(name for name, _ in ast.literal_eval(evidence)) if evidence is not None else []
+        except (ValueError, TypeError, SyntaxError):
+            raise SystemExit(f"STOP: the entry {rid} of {CHAT_REGISTRY} gives its evidence as something else than "
+                             "pairs written out") from None
+        records.append({"key": rid, "id": text("qualification_id"), "setup": text("profile"),
+                        "status": status.attr if status is not None else "", "identity": text("code_identity"),
+                        "criteria": text("criteria_id"),
+                        "passed": isinstance(passed, ast.Constant) and passed.value is True,
+                        "decided": bool(text("decision").strip()), "evidence": names})
+    return records
+
+
+def chat_support_line(registry: bytes, identity: str) -> str:
+    """The VERSION line about visual chat, from the packaged registry's own entries and the identity of the build
+    as packaged: for each setup the records that the registry STATES as approvals of THIS build, or that it is
+    pending; then every other entry, as what it is. An entry counts for a setup only when it states all of: the
+    status QUALIFIED, that setup with that setup's own criteria and a pass against them, this build's identity, its
+    own id as its key, a decision, and its four evidence files. The runtime checks the whole record again at each
+    launch (and a test holds this line to the runtime's own verdict on the registry as committed), so the line says
+    what the registry states and that the runtime decides."""
+    records = chat_records(registry)
+    current = {setup: sorted(str(record["key"]) for record in records
+                             if record["status"] == "QUALIFIED" and record["setup"] == setup
+                             and record["criteria"] == criteria and record["passed"] is True
+                             and record["identity"] == identity and record["id"] == record["key"]
+                             and record["decided"] is True and record["evidence"] == sorted(CHAT_EVIDENCE))
+               for setup, _, _, criteria in CHAT_SETUPS}
+    named = {rid for ids in current.values() for rid in ids}
+    history = sorted({str(record["key"]) for record in records} - named)
+    kept = (f". Kept as history, covering nothing in this build: {', '.join(history)} (each a record of another build "
+            "or of the earlier criteria, or one that is not an approval: pending, withdrawn or incomplete)"
+            if history else "")
+    said = "; ".join(f"setup {letter} ({what}): " + (", ".join(current[setup]) if current[setup] else "pending")
+                     for setup, letter, what, _ in CHAT_SETUPS)
+    if not named:
+        return ("chat_support=experimental validation run only: this build has no approved chat setup (" + said
+                + "), so every launch of visual chat from this package is a validation run, said as such "
+                "(QUICKSTART.md, section 9). No option, file, setting or earlier record stands for an approval"
+                + kept + "\n")
+    return ("chat_support=chat approval record(s) of this build as its registry states them, each for exactly one "
+            "setup: " + said + ". Visual chat starts without the validation label only in a launch of an approved "
+            "setup that its record covers exactly (this build, its scene model and llama.cpp build, the device and "
+            "its system software), as the runtime decides at each launch, where it checks the whole record again, "
+            "and check.sh says beforehand; every other launch of chat is an experimental validation run. In setup B "
+            "face recognition and identity retention stay experimental. Answers are advisory in both" + kept + "\n")
 
 
 def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict[str, bytes]]:
@@ -1734,7 +1954,9 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
                "and they establish no memory need: none is measured as a requirement, and the launcher uses the "
                "memory guard's existing start conditions for it (on-device admission evidence pending). (Beta.2 "
                "fix14: until then this line read 'NEVER LAUNCHED on any device' beside that account.)\n"
-               f"{chat_support_line(application_files.get(CHAT_REGISTRY, b''))}"
+               f"runtime_identity={packaged_identity(application_files)} (the SHA-256 over the packaged runtime's "
+               "own files, which a chat approval record names: scene.chat_admission.code_identity)\n"
+               f"{chat_support_line(application_files.get(CHAT_REGISTRY, b''), packaged_identity(application_files))}"
                "route_verified=with revision 5, once, on the reference device's own real builds: the record, its "
                "verification and the route's decisions for that record (2026-11-15; no camera, no model loaded). "
                "check.sh stopped there at the missing enrollment, as it must: the complete check and a launch through "

@@ -544,8 +544,12 @@ def test_the_guide_describes_this_package_and_keeps_the_three_memory_figures_apa
             "the build `mod56f7042`, installed and tested there on 17 December 2026)") in flat
     assert "This package's own build has run on no device." in flat
     assert "Revision 9: the dashboard's script, checked in a test browser with synthetic data" in flat
-    assert ("This revision, 10 (in development, not released): which observations may notify a channel, checked with "
+    # (the guide has named this revision "beta.2" since 2162954; until beta.2 fix19 this test still expected "in
+    # development, not released" and failed on every commit from there on)
+    assert ("This revision, 10 (beta.2): which observations may notify a channel, checked with "
             "synthetic incident databases") in flat and "no notification provider was called" in flat
+    assert ("The two chat setups and the one decision between them (beta.2 fix19), checked with synthetic approval "
+            "records") in flat and "neither setup has run on a device with this build" in flat
     assert ("With face recognition enabled and no enrollment it stops at `there is no enrollment`: that is a refusal, "
             "not a pass") in flat
     assert "Core monitoring is checked without any enrollment, face weight, llama.cpp build or scene model" in flat
