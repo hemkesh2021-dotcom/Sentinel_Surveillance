@@ -383,14 +383,20 @@ def check_alignment(page: Page, served: dict[str, Any], label: str, *, bars: flo
             if bar >= 40:
                 assert abs(naive - (left + 0.55 * width)) >= 4 and not shot.yellow(naive, row), (label, naive)
         # ... and the point of the person in the doorway is a green disc there (sampled two pixels from its centre:
-        # clear of the cross through the centre and of the ring around the disc, wherever the centre falls in a pixel)
+        # clear of the cross through the centre and of the ring around the disc, wherever the centre falls in a pixel).
+        # (25 December 2026) The third person's box is drawn after this disc, with a dark casing 4.5 px wide, and the
+        # point stands inside that box, a little elsewhere on every frame: in a picture narrower than about 400 px
+        # the box's right edge came within the casing's reach of a sample taken on its side (two frames of forty at
+        # 800 x 450). The sample is taken on the side of that box's centre, still two pixels from each arm of the cross.
         point = next(d.anchor for d in decided(tracked, shown["marksFrame"])
                      if d.track.track_id == 1 and d.zone_id == "Doorway")
         if shot.seen(top + point[1] * height + 2):
-            assert shot.green(left + point[0] * width + 2, top + point[1] * height + 2), (
+            later = PEOPLE[3][0]
+            side = -2 if point[0] > (later.x1 + later.x2) / 2 else 2
+            assert shot.green(left + point[0] * width + side, top + point[1] * height + 2), (
                 label, "no disc at the point", point, shown["marksFrame"], shown["frame"],
                 [shot.at(left + point[0] * width + dx, top + point[1] * height + 2) for dx in range(-12, 13, 2)])
-            assert not shot.green(left + point[0] * width + 2, top + point[1] * height - 40), label
+            assert not shot.green(left + point[0] * width + side, top + point[1] * height - 40), label
     return {**shown, "bar": bar, "painted": shot is not None and shot.seen(top + 0.36 * height)}
 
 
