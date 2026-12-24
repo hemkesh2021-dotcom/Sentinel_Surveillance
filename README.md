@@ -11,7 +11,7 @@
 
 **Sentinel v2: edge monitoring for one camera on an NVIDIA Jetson**
 *Person detection and tracking · zone rules · incidents and alerts · a local dashboard ·
-local visual chat on the reference setup · experimental face recognition*
+local visual chat (experimental until a setup is approved for the exact build) · experimental face recognition*
 
 ![Version](https://img.shields.io/badge/version-2.0.0--beta.2-orange?style=for-the-badge)
 ![Status](https://img.shields.io/badge/status-experimental_pre--release-red?style=for-the-badge)
@@ -141,7 +141,9 @@ flowchart TB
 ```
 
 Solid arrows show the core data flow. The preview reuses captured frames. Visual chat is supported
-for the measured reference configuration without face recognition. Recognition remains experimental.
+only where a record of the exact build covers the launch's setup; for the current candidate both
+setups (substream without face recognition, main stream with it) are pending. Recognition remains
+experimental.
 
 - **Two Ask paths:** visual questions use the shared local scene model, with scene monitoring taking priority and
   chat bounded and cancellable. Questions about recorded activity use current track state, bounded RAM history and
@@ -178,7 +180,7 @@ acceptance are different claims.
 | Dashboard, live preview and incident details | Browser tests and reference-device observations; light/dark appearance and Settings | Preview is opt-in; snapshots and notifications are off in the tester profile |
 | Face recognition | YuNet / Facenet512, track association and single-person observations; satisfactory behavior reported by the maintainer on 11 November | Validation runs only; F2 has never passed, false-acceptance data and multiple-person testing are pending |
 | Identity retention | Separate established-identity ledger, bounded by track life, evidence and time; regression tests and operator feedback | Opt-in `--identity-retention`; proposed values, not validated wrong-identity retention rates |
-| Visual Ask, follow-ups, refresh, zoom and scan | Local LFM3 model path with scene priority, bounded held frames and cancellation; offline/browser checks and operator feedback | Supported on the measured reference setup. Answer accuracy and combined face and chat operation remain unverified. |
+| Visual Ask, follow-ups, refresh, zoom and scan | Local LFM3 model path with scene priority, bounded held frames and cancellation; offline/browser checks and operator feedback | Supported only by a record of the exact build for one of two setups (A: 640 × 480 substream, no face recognition; B: main stream with face recognition, chat alone). Both are pending for the current candidate; Check 23 covered setup A's configuration on an earlier build. Answer accuracy is unverified. |
 | Ask from records | Supported questions use track state, bounded RAM history and read-only incident/delivery queries; coverage and gaps are stated | Shares chat availability; no model inference on this path and no arbitrary database queries |
 | Scene analysis | Capped LFM3 profile and guarded integration observations on the reference device | Requires the configured admitted profile or validation route; no general device/resource guarantee |
 | Runtime feature controls | Same-origin/page-token protections and operator key; pause/resume the run's existing lanes | Opt-in; controls do not load or admit new features |
