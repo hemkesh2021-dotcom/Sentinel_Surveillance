@@ -37,7 +37,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from chat_runs import Trial, Visit, build_run
+from chat_runs import Trial, Visit, build_run, reseal
 
 from sentinel.scene import chat_admission as ca
 
@@ -47,11 +47,25 @@ PLATFORM = {"device_model": "NVIDIA Jetson Orin Nano Engineering Reference Devel
             "kernel": "5.15.148-tegra"}
 BOOT = "1b4460d8-15de-478e-9d16-93769eb5b2e1"
 CAPTURES = ((120.0, "steady"), (600.0, "c10"), (1200.0, "c20"), (1790.0, "end"))  # start.sh --chat-qualification
-LAUNCH = ("kind=live_observation_validates_nothing\nhistory=validation\nprepared_utc=2026-12-24T10:00:00Z\n"
-          "camera_start_typed_utc=2026-12-24T10:00:05Z\npackage=sentinel-personal-beta-949da67-modxxxxxxx-r10\n"
-          "features_configured=core,chat\nfeatures_launched=core,chat\nguard_readiness_required=core_chat\n"
-          "on_device_admission_evidence=pending\nchat_mode=validation\nchat_qualification_run=requested\n"
-          "chat_qualification_run_s=1800\nguard_swap_rule=strict\n")
+A, B = "sub_core_chat", "main_face_chat"  # the build's two setups (scene.chat_admission.CHAT_PROFILES)
+COMMIT = "c" * 40  # SYNTHETIC: the commit a tested package's VERSION would name
+
+
+def launch_text(setup: str = A) -> str:
+    """The launcher's own record of a qualification run of ``setup`` (start.sh), as it stands when the run has
+    ended: START typed five seconds before the folder was made."""
+    launched = "core,chat" if setup == A else "core,face,chat"
+    readiness = ca.CHAT_PROFILES[setup].qualification_readiness
+    return ("kind=live_observation_validates_nothing\nhistory=validation\nprepared_utc=2026-12-24T09:59:40Z\n"
+            "camera_start_typed_utc=2026-12-24T09:59:55Z\npackage=sentinel-personal-beta-949da67-modxxxxxxx-r10\n"
+            f"features_configured={launched}\nfeatures_launched={launched}\n"
+            f"guard_readiness_required={readiness}\non_device_admission_evidence=pending\nchat_mode=validation\n"
+            f"chat_setup={setup}\npackage_commit={COMMIT}\nchat_qualification_run=requested\n"
+            "chat_qualification_run_s=1800\nguard_swap_rule=strict\n"
+            f"enrollment={'not_used' if setup == A else 'unchanged'}\n")
+
+
+LAUNCH = launch_text(A)
 
 
 @pytest.fixture(scope="module")
@@ -65,16 +79,23 @@ def mods():
         sys.path.remove(str(RUNNERS))
 
 
-def facts() -> dict[str, Any]:
-    return {"features": ["core", "scene", "chat"], "stream_profile": "sub", "profile_id": PROFILE,
+def facts(setup: str = A) -> dict[str, Any]:
+    chosen = ca.CHAT_PROFILES[setup]
+    return {"features": list(chosen.features), "stream_profile": chosen.stream_profile, "profile_id": PROFILE,
             "model_set": "lfm3-vl", "device_artifacts": False, "code_identity": ca.code_identity(),
-            "platform": dict(PLATFORM)}
+            "platform": dict(PLATFORM), "options": list(chosen.options), "notification_channels": 0,
+            "face": None if chosen.face is None else chosen.face.record(), "settings": []}
 
 
-def edit_json(path: Path, change) -> None:
+def edit_json(path: Path, change, *, sealed: bool = True) -> None:
+    """Change one JSON file of a run. A status capture is then sealed again in the guard's record (as if the guard
+    had saved that file: tests/support/chat_runs.reseal), so that a test changes one reading and nothing else;
+    ``sealed=False`` leaves the guard's record as it was, for the tests of the seal itself."""
     document = json.loads(path.read_text())
     change(document)
     path.write_text(json.dumps(document))
+    if sealed and path.name.startswith("status-"):
+        reseal(path.parent)
 
 
 def restate(mods, guard_dir: Path, change) -> None:
@@ -98,15 +119,14 @@ def trial_run(mods, root: Path, **script: Any) -> Path:
     restricted zone while a question runs: a real case, its frame to the scene worker, its report in the store."""
     obs = root / "obs-20261224T100000Z"
     (obs / "db").mkdir(parents=True)
-    built = build_run(mods, root, fps=2.0, duration=1800.0, captures_at=CAPTURES,
-                      trial=Trial(obs / "db" / "sentinel.db", boot_id=BOOT, **script))
+    trial = Trial(obs / "db" / "sentinel.db", boot_id=BOOT, **script)
+    built = build_run(mods, root, fps=2.0, duration=1800.0, captures_at=CAPTURES, trial=trial)
     guard_dir = obs / "guard"
     built.rename(guard_dir)
-    (obs / "launch.txt").write_text(LAUNCH)
-    restate(mods, guard_dir, lambda startup: startup.update(chat_admission={
-        "state": "validation_run", "criteria": "chat-core-v1", "boot_id": BOOT, "facts": facts()}))
-    edit_json(guard_dir / "result.json", lambda result: result.update(
-        readiness={"required": "core_chat", "met": True, "reason": None, "starting_after_s": 60.0}))
+    (obs / "launch.txt").write_text(launch_text(trial.setup))
+    # the run states which setup it was and what it was (tests/support/chat_runs.trial_facts), for this checkout
+    assert json.loads((guard_dir / "run.jsonl").read_text().splitlines()[0])["startup"]["chat_admission"]["facts"] \
+        == facts(trial.setup)
     # SET BY THE TEST: the simulation steps twice a second; a device's processed rate is what a capture would hold
     every_status(guard_dir, lambda status: status["rates"].update(processed_fps=14.7, captured_fps=15.0))
     return obs
@@ -116,6 +136,13 @@ def trial_run(mods, root: Path, **script: Any) -> Path:
 def made(mods, tmp_path_factory) -> Path:
     """A sound qualification run: one case, opened while a question ran, with its scene report stored."""
     return trial_run(mods, tmp_path_factory.mktemp("qualification"))
+
+
+@pytest.fixture(scope="module")
+def made_b(mods, tmp_path_factory) -> Path:
+    """A sound qualification run of setup B: the main stream, face recognition in its validation run with the
+    head-window stage's settings and track-once retention, one enrollment, and the same case and load."""
+    return trial_run(mods, tmp_path_factory.mktemp("qualification-b"), setup=B)
 
 
 @pytest.fixture(scope="module")
@@ -174,7 +201,7 @@ def run(made: Path, tmp_path: Path) -> Path:
 
 
 def lines(mods, obs: Path, **options) -> tuple[bool, str]:
-    reading, _ = mods.qualify.read(obs / "guard", **options)
+    reading, _ = mods.qualify.read(obs / "guard", **{"setup": A, **options})
     return reading.ok, "\n".join(reading.lines)
 
 
@@ -201,7 +228,7 @@ def listing(folder: Path) -> list[tuple[str, int]]:
 ])
 def test_missing_incident_work_denies_qualification(mods, run, group, name, value):
     edit_json(run / "guard/status-end.json", lambda s: s["components"]["scene"][group].update({name: value}))
-    result, facts = mods.qualify.read(run / "guard")
+    result, facts = mods.qualify.read(run / "guard", setup=A)
     assert not result.ok
     assert facts["measured"]["scene_enrichment_skipped"] != 0
 
@@ -275,52 +302,132 @@ def test_a_sound_run_passes_every_item_and_nothing_is_written_into_its_folder(mo
     ok, text = lines(mods, run)
     judged = [line for line in text.splitlines() if not line.startswith("DESCRIPTIVE")]
     assert ok and judged and all(line.startswith("PASS ") for line in judged), text
-    assert len(judged) >= 20
+    assert len(judged) >= 30
     assert "DESCRIPTIVE the gate's closing, cancelling and re-admission under pressure" in text  # said, never passed
     report = tmp_path / "chat-qualification.json"
-    assert mods.qualify.main(["read", str(run / "guard"), "--out", str(report)]) == 0
+    assert mods.qualify.main(["read", str(run / "guard"), "--setup", A, "--out", str(report)]) == 0
     out = capsys.readouterr().out
-    assert "chat-qualification: eligible for the maintainer's review (chat-core-v1). This admits nothing" in out
+    assert "chat-qualification: eligible for the maintainer's review (chat-core-v2). This admits nothing" in out
+    assert "ChatQualification(" not in out  # a reading prints no record: that needs its second reading and the audit
     assert listing(run) == before  # the run's folder is read, never written
     document = json.loads(report.read_text())
-    assert document["schema"] == "sentinel-chat-qualification-report/1" and document["eligible"] is True
+    assert document["schema"] == "sentinel-chat-qualification-report/2" and document["eligible"] is True
+    assert (document["criteria"], document["numbers"]["setup"], document["scope"]) == (
+        "chat-core-v2", A, ca.SETUP_A.scope)
     assert {name for name, _ in document["evidence_sha256"]} >= {
         "result.json", "guard.jsonl", "run.jsonl", "chat-load.jsonl", "status-end.json", "launch.txt"}
-    assert mods.qualify.main(["read", str(run / "guard"), "--out", str(report)]) == 2  # never overwritten
+    # which reader made it is in the report: this checkout's own program files, by checksum
+    assert document["numbers"]["reader"] == [[name, mods.qualify._sha256(RUNNERS / name)]
+                                             for name in ("chat_qualify.py", "alpha_check.py", "step5_check.py")]
+    assert document["numbers"]["tested_commit"] == COMMIT and document["numbers"]["stream_size"] == [640, 480]
+    assert mods.qualify.main(["read", str(run / "guard"), "--setup", A, "--out", str(report)]) == 2  # never overwritten
     assert "refused" in capsys.readouterr().err and json.loads(report.read_text()) == document
+
+
+def audited(mods, report: Path, **changes: Any) -> dict[str, Any]:
+    """SYNTHETIC: what the independent audit (kept outside this checkout) writes when it holds nothing of a report."""
+    numbers = json.loads(report.read_text())["numbers"]
+    return {"schema": mods.qualify.AUDIT_SCHEMA, "hold": [], "setup": numbers["setup"], "run_dir": numbers["run_dir"],
+            "qualification_report_sha256": mods.qualify._sha256(report), "second_reading": "byte-identical",
+            "runtime_fingerprint": numbers["facts"]["code_identity"], **changes}
+
+
+def recorded(mods, obs: Path, tmp_path: Path, capsys, setup: str = A) -> tuple[str, Path, Path, Path]:
+    """Two readings of one run and the audit's result, then the record the reading prints from them."""
+    first, second, audit = (tmp_path / name for name in ("first.json", "second.json", "audit.json"))
+    for report in (first, second):
+        assert mods.qualify.main(["read", str(obs / "guard"), "--setup", setup, "--out", str(report)]) == 0
+    assert first.read_bytes() == second.read_bytes()  # the reading is deterministic
+    audit.write_text(json.dumps(audited(mods, first)))
+    capsys.readouterr()
+    assert mods.qualify.main(["record", str(first), "--second-reading", str(second), "--audit", str(audit)]) == 0
+    out = capsys.readouterr().out
+    return out[out.index("    \"chatqual-"):], first, second, audit
+
+
+def printed(text: str) -> tuple[str, ca.ChatQualification]:
+    names = {"ChatQualification": ca.ChatQualification, "QualificationStatus": ca.QualificationStatus,
+             "PlatformFacts": ca.PlatformFacts}
+    (rid, record), = eval("{" + text + "}", names).items()  # noqa: S307 - the reading's own output, in this test only
+    return rid, record
 
 
 def test_the_printed_record_admits_nothing_as_printed_and_exactly_this_run_once_a_maintainer_completes_it(
         mods, run: Path, tmp_path: Path, capsys) -> None:
-    report = tmp_path / "chat-qualification.json"
-    assert mods.qualify.main(["read", str(run / "guard"), "--out", str(report)]) == 0
-    out = capsys.readouterr().out
-    text = out[out.index("    \"chatqual-"):]
-    assert "status=QualificationStatus.PENDING" in text and 'decision=""' in text and 'tested_commit=""' in text
-    names = {"ChatQualification": ca.ChatQualification, "QualificationStatus": ca.QualificationStatus,
-             "PlatformFacts": ca.PlatformFacts}
-    printed = eval("{" + text + "}", names)  # noqa: S307 - the reading's own output, in this test only
-    (rid, record), = printed.items()
-    assert rid == "chatqual-obs-20261224t100000z" == record.qualification_id
-    assert dict(record.evidence_sha256)[ca.REPORT_NAME] == mods.qualify._sha256(report)
+    import dataclasses
+
+    text, first, second, audit = recorded(mods, run, tmp_path, capsys)
+    assert "status=QualificationStatus.PENDING" in text and 'decision=""' in text
+    assert f'tested_commit="{COMMIT}"' in text  # from the launcher's own record of the tested package
+    rid, record = printed(text)
+    assert rid == "chatqual-obs-20261224t100000z" == record.qualification_id == ca.record_id_for(record.run_dir)
+    assert dict(record.evidence_sha256) == {
+        ca.REPORT_NAME: mods.qualify._sha256(first), ca.SECOND_READING_NAME: mods.qualify._sha256(second),
+        ca.SUMS_NAME: dict(record.evidence_sha256)[ca.SUMS_NAME], ca.AUDIT_NAME: mods.qualify._sha256(audit)}
     assert record.boot_id == BOOT and record.duration_s == 1800.0 and record.questions_cancelled_for_scene >= 1
     assert record.questions_cancelled_for_incident == 1
     assert record.questions_answered >= ca.MIN_ANSWERED and record.processed_fps_min == 14.7
-    # as printed: no status, no commit, no decision. It admits nothing.
+    # everything that says which setup it is for is written out, never left to a default
+    for stated in ('profile="sub_core_chat"', "features=('core', 'scene', 'chat')", 'stream_profile="sub"',
+                   "options=('feature_controls', 'live_preview')", 'criteria_id="chat-core-v2"', "limitations=("):
+        assert stated in text, stated
+    assert (record.profile, record.features, record.stream_profile, record.criteria_id, record.limitations) == (
+        A, ca.SETUP_A.features, "sub", "chat-core-v2", (ca.SETUP_A.scope,))
+    assert record.stream_size == (640, 480) and record.face_admission_id == "" and record.face_enrolled is None
+    assert (record.guard_pressure_stop_bytes, record.swap_rule, record.load_every_s, record.feature_changes,
+            record.workloads_running_captures) == (4_800_000_000, "strict", 6.0, 0, 4)
+    assert record.load_span_s >= 1500.0 and [name for name, _, _ in record.captures] == ["steady", "c10", "c20", "end"]
+    # as printed: no status, no decision. It admits nothing.
     assert "is pending, not qualified" in ca.record_problem(record)
-    this_run = ca.RunFacts(("core", "scene", "chat"), "sub", PROFILE, "lfm3-vl", False,
-                           ca.PlatformFacts(**PLATFORM), ca.code_identity())
+    this_run = ca.RunFacts(ca.SETUP_A.features, "sub", PROFILE, "lfm3-vl", False, ca.PlatformFacts(**PLATFORM),
+                           ca.code_identity(), options=ca.OPTIONS_MEASURED)
     assert not ca.decide(this_run, {rid: record}).supported
     # SYNTHETIC completion, as a maintainer's commit would make it: then it admits exactly the run that was read
-    import dataclasses
-
-    approved = dataclasses.replace(record, status=ca.QualificationStatus.QUALIFIED, tested_commit="c" * 40,
+    approved = dataclasses.replace(record, status=ca.QualificationStatus.QUALIFIED,
                                    decision="SYNTHETIC: a test's stand-in for a maintainer's decision")
     assert ca.record_problem(approved) is None
     assert ca.decide(this_run, {rid: approved}).supported
     assert not ca.decide(dataclasses.replace(this_run, code_identity="0" * 64), {rid: approved}).supported
-    assert not ca.decide(dataclasses.replace(this_run, features=("core", "face", "scene", "chat")),
-                         {rid: approved}).supported
+    # and never the other setup's run: a record of setup A's evidence is setup A's
+    that_setup = dataclasses.replace(this_run, features=ca.SETUP_B.features, stream_profile="main_single",
+                                     face=ca.MAIN_FACE)
+    pending = ca.decide(that_setup, {rid: approved})
+    assert not pending.supported and (pending.profile, pending.difference) == (B, "no_record_for_setup")
+
+
+@pytest.mark.parametrize("why", ["different", "the same file", "audit holds", "audit of another report",
+                                 "audit of another setup", "audit of another run", "audit without the second reading",
+                                 "audit of another build", "not an audit", "not eligible"])
+def test_no_record_is_printed_without_two_identical_readings_and_an_audit_that_agrees(mods, run: Path, tmp_path: Path,
+                                                                                    capsys, why: str) -> None:
+    """Two independent reports and one audit must agree. The reading proposes a record only when they do, and then
+    PENDING only: a second reading that differs, a reading given twice, or an audit that holds something, names
+    another report, run, setup or build, or was made without the second reading prints no record at all."""
+    first, second, audit = (tmp_path / name for name in ("first.json", "second.json", "audit.json"))
+    if why == "not eligible":
+        (run / "guard/status-end.json").write_text((run / "guard/status-end.json").read_text().replace(
+            '"deadline_missed": 0', '"deadline_missed": 2'))
+        edit_json(run / "guard/status-end.json", lambda s: s["components"]["scene"]["lane"].update(deadline_missed=2))
+    for report in (first, second):
+        assert mods.qualify.main(["read", str(run / "guard"), "--setup", A, "--out", str(report)]) == (
+            1 if why == "not eligible" else 0)
+    document = audited(mods, first)
+    if why == "different":
+        second.write_text(second.read_text().replace('"eligible": true', '"eligible": true '))
+    change = {"audit holds": {"hold": ["Evidence file mismatch"]}, "audit of another report":
+              {"qualification_report_sha256": "0" * 64}, "audit of another setup": {"setup": B},
+              "audit of another run": {"run_dir": "obs-20261225T100000Z"},
+              "audit without the second reading": {"second_reading": "not supplied"},
+              "audit of another build": {"runtime_fingerprint": "0" * 64},
+              "not an audit": {"schema": "sentinel-chat-qualification-audit/1"}}.get(why, {})
+    audit.write_text(json.dumps({**document, **change}))
+    capsys.readouterr()
+    command = ["record", str(first), "--second-reading", str(first if why == "the same file" else second),
+               "--audit", str(audit)]
+    assert mods.qualify.main(command) == 1
+    said = capsys.readouterr()
+    assert "ChatQualification(" not in said.out and "PENDING" not in said.out
+    assert "chat-qualification: no record:" in said.err and "nothing here can admit" in said.err
 
 
 def drop_cancellation(run: Path) -> None:
@@ -342,25 +449,25 @@ def drop_cancellation(run: Path) -> None:
     (lambda mods, run: edit_json(run / "guard/result.json", lambda r: r.update(status="guard_stop")),
      "supervision status and runtime exit", "FAIL"),
     (lambda mods, run: edit_json(run / "guard/result.json", lambda r: r["readiness"].update(required="core")),
-     "the guard required the validation run's readiness", "FAIL"),
+     "the guard required this setup's qualification readiness", "FAIL"),
     (lambda mods, run: (run / "launch.txt").unlink(), "the launcher's own record", "MISSING"),
     (lambda mods, run: (run / "launch.txt").write_text(LAUNCH.replace("history=validation", "history=monitoring")),
      "the launcher's own record", "FAIL"),
     (lambda mods, run: (run / "launch.txt").write_text(LAUNCH.replace("chat_qualification_run=requested\n", "")),
-     "the launcher's own record", "FAIL"),
+     "the launcher's own record", "MISSING"),  # a line that is not there is missing evidence, never contrary
     (lambda mods, run: (run / "launch.txt").write_text(LAUNCH.replace("guard_swap_rule=strict",
                                                                       "guard_swap_rule=one_page_in_supervised_core_trial")),
      "the launcher's own record", "FAIL"),
     (lambda mods, run: (run / "guard/status-end.json").rename(run / "guard/status-late.json"),
      "status captures, the last named end", "MISSING"),
     (lambda mods, run: restate(mods, run / "guard", lambda s: s.pop("chat_admission")),
-     "the starting line states the decision of a validation run", "MISSING"),
+     "the run states that it was a validation run of exactly the setup", "MISSING"),
     (lambda mods, run: restate(mods, run / "guard", lambda s: s["chat_admission"].update(state="supported")),
-     "the starting line states the decision of a validation run", "FAIL"),
+     "the run states that it was a validation run of exactly the setup", "FAIL"),
     (lambda mods, run: restate(mods, run / "guard", lambda s: s["chat_admission"]["facts"].update(
-        features=["core", "face", "scene", "chat"])), "no face recognition, the substream", "FAIL"),
+        features=["core", "face", "scene", "chat"])), "the run is the setup exactly", "FAIL"),
     (lambda mods, run: restate(mods, run / "guard", lambda s: s["chat_admission"]["facts"].update(
-        device_artifacts=True)), "no face recognition, the substream", "FAIL"),
+        device_artifacts=True)), "the run is the setup exactly", "FAIL"),
     (lambda mods, run: restate(mods, run / "guard", lambda s: s["chat_admission"]["facts"].update(
         profile_id="provisional-demo-20261003T085010Z")), "an accepted scene resource profile", "FAIL"),
     (lambda mods, run: restate(mods, run / "guard", lambda s: s["chat_admission"]["facts"].update(
@@ -399,7 +506,7 @@ def test_each_item_fails_or_is_missing_when_its_evidence_says_so(mods, run: Path
     change(mods, run)
     ok, text = lines(mods, run)
     assert not ok and line_for(text, item).startswith(label + " "), line_for(text, item)
-    assert mods.qualify.main(["read", str(run / "guard")]) == 1
+    assert mods.qualify.main(["read", str(run / "guard"), "--setup", A]) == 1
 
 
 def test_a_peak_above_the_limit_fails_and_fewer_answers_than_asked_for_fail(mods, run: Path) -> None:
@@ -442,11 +549,11 @@ def test_a_run_shaped_like_the_one_of_21_december_is_a_baseline_not_a_qualificat
     assert line_for(text, "the run lasted at least 1800 s").startswith("FAIL ")
     assert line_for(text, "at least 100 questions answered").startswith("FAIL ")
     assert line_for(text, "the build that ran is this checkout").startswith("FAIL ")
-    assert line_for(text, "the launcher's own record").startswith("FAIL ")
+    assert line_for(text, "the launcher's own record").startswith("MISSING ")  # an ordinary launch says none of it
     assert line_for(text, "real answers").startswith("PASS ")  # what it did show, it showed
-    assert mods.qualify.main(["read", str(guard_dir)]) == 1
+    assert mods.qualify.main(["read", str(guard_dir), "--setup", A]) == 1
     out = capsys.readouterr().out
-    assert "chat-qualification: not eligible (chat-core-v1); nothing is admitted" in out and "ChatQualification(" not in out
+    assert "chat-qualification: not eligible (chat-core-v2); nothing is admitted" in out and "ChatQualification(" not in out
 
 
 def test_the_comparison_with_a_core_launch_is_described_and_never_judged(mods, run: Path, tmp_path: Path, capsys) -> None:
@@ -454,12 +561,12 @@ def test_the_comparison_with_a_core_launch_is_described_and_never_judged(mods, r
     shutil.copytree(run / "guard", core)
     every_status(core, lambda status: status["rates"].update(processed_fps=14.9))
     edit_json(core / "result.json", lambda r: r["guard"].update(peak_pressure_bytes=2_450_000_000))
-    assert mods.qualify.main(["read", str(run / "guard"), "--core", str(core)]) == 0
+    assert mods.qualify.main(["read", str(run / "guard"), "--setup", A, "--core", str(core)]) == 0
     out = capsys.readouterr().out
     described = line_for(out, "measured difference, with chat less core")
     assert described.startswith("DESCRIPTIVE ") and '"processed_fps_min": -0.2' in described.replace("-0.19999999999999929", "-0.2")
     every_status(core, lambda status: status["rates"].update(processed_fps=30.0))  # a far better core changes nothing
-    assert mods.qualify.main(["read", str(run / "guard"), "--core", str(core)]) == 0
+    assert mods.qualify.main(["read", str(run / "guard"), "--setup", A, "--core", str(core)]) == 0
 
 
 # ---------------------------------------------------------------- beta.2 fix17, finding 1: the stored scene reports
@@ -519,7 +626,7 @@ def verdict(mods, obs: Path, tmp_path: Path, capsys) -> dict[str, Any]:
     ok, text = lines(mods, obs)
     report = tmp_path / f"report-{len(list(tmp_path.glob('report-*.json')))}.json"
     capsys.readouterr()
-    code = mods.qualify.main(["read", str(obs / "guard"), "--out", str(report)])
+    code = mods.qualify.main(["read", str(obs / "guard"), "--setup", A, "--out", str(report)])
     out = capsys.readouterr().out
     return {"ok": ok, "text": text, "exit": code, "out": out, "report": json.loads(report.read_text())}
 
@@ -528,7 +635,7 @@ def refused(said: dict[str, Any]) -> None:
     """Not eligible, by read() and by the command: a nonzero exit, eligible false in the report, and no record."""
     assert said["ok"] is False, "the reading called this run eligible"
     assert said["exit"] == 1 and said["report"]["eligible"] is False
-    assert "chat-qualification: not eligible (chat-core-v1); nothing is admitted" in said["out"]
+    assert "chat-qualification: not eligible (chat-core-v2); nothing is admitted" in said["out"]
     assert "ChatQualification(" not in said["out"] and "PENDING" not in said["out"]
 
 
@@ -771,21 +878,21 @@ def test_a_named_copy_of_the_store_is_read_only_where_the_runs_own_is_not_anothe
     copy.parent.mkdir()
     shutil.copy2(store_of(run), copy)
     # the run's own store is there, and the one named is another file: two stores, and none is chosen
-    reading, numbers = mods.qualify.read(run / "guard", database=copy)
+    reading, numbers = mods.qualify.read(run / "guard", setup=A, database=copy)
     item = line_for("\n".join(reading.lines), "scene report in the run's incident store")
     assert not reading.ok and item.startswith("FAIL ") and "two incident stores" in item
     assert numbers["incident_store"] is None
-    assert mods.qualify.main(["read", str(run / "guard"), "--database", str(copy)]) == 1
+    assert mods.qualify.main(["read", str(run / "guard"), "--setup", A, "--database", str(copy)]) == 1
     assert "two incident stores" in capsys.readouterr().out
     # the run's own store named itself: one store
-    assert mods.qualify.read(run / "guard", database=store_of(run))[0].ok
+    assert mods.qualify.read(run / "guard", setup=A, database=store_of(run))[0].ok
     # the run's folder was copied without its store, which is kept elsewhere: that copy is read, and says its name
     shutil.rmtree(run / "db")
-    reading, numbers = mods.qualify.read(run / "guard", database=copy)
+    reading, numbers = mods.qualify.read(run / "guard", setup=A, database=copy)
     assert reading.ok and numbers["incident_store"]["name"] == "sentinel.db"
     assert numbers["incident_store"]["sha256"] == mods.qualify._sha256(copy)
-    assert mods.qualify.main(["read", str(run / "guard"), "--database", str(copy)]) == 0
-    assert not mods.qualify.read(run / "guard", database=tmp_path / "kept" / "none.db")[0].ok  # named, and not there
+    assert mods.qualify.main(["read", str(run / "guard"), "--setup", A, "--database", str(copy)]) == 0
+    assert not mods.qualify.read(run / "guard", setup=A, database=tmp_path / "kept" / "none.db")[0].ok  # named, and not there
 
 
 def test_two_cases_each_with_its_own_report_pass_and_the_report_names_the_store(mods, made_two_cases: Path,
@@ -805,7 +912,8 @@ def test_two_cases_each_with_its_own_report_pass_and_the_report_names_the_store(
     measured = said["report"]["numbers"]["measured"]
     # one of the two cases ended a question; the other came while none ran
     assert measured["questions_cancelled_for_incident"] == 1 and measured["scene_enrichment_skipped"] == 0
-    assert "status=QualificationStatus.PENDING" in said["out"] and "QualificationStatus.QUALIFIED" not in said["out"]
+    assert "eligible for the maintainer's review (chat-core-v2)" in said["out"]
+    assert "ChatQualification(" not in said["out"] and "QualificationStatus.QUALIFIED" not in said["out"]
     assert manifest(obs) == before
 
 
@@ -830,9 +938,7 @@ def test_the_reading_leaves_the_whole_observation_as_it_was_and_binds_the_store_
     # numbers and fixed labels only: no case's ID, no report's words, no frame's identity
     (case,), = rows(run, "SELECT incident_id FROM incidents")
     assert "A synthetic report." not in text and case not in text and not re.search(r"run-[0-9a-f]{32}", text)
-    out = said["out"]
-    record = out[out.index("    \"chatqual-"):]
-    assert f'("{ca.REPORT_NAME}", "{mods.qualify._sha256(Path(tmp_path / "report-0.json"))}")' in record
+    assert "ChatQualification(" not in said["out"]  # a reading prints no record (the record command does)
 
 
 # ---------------------------------------------------------------- beta.2 fix17, finding 2: the load's interruption
@@ -868,7 +974,8 @@ def evidence(mods, questions: list[dict[str, Any]], *, worker: tuple[int, int, i
     before = [x for x in questions if x.get("post_status") == 202 and isinstance(x.get("ended_mono_s"), float)
               and x["ended_mono_s"] < edge]
     counters = {"accepted": len(before) if accepted is ... else accepted,
-                "cancelled": sum(x.get("state") == "cancelled" for x in before) if cancelled is ... else cancelled}
+                "cancelled": sum(x.get("state") == "cancelled" for x in before) if cancelled is ... else cancelled,
+                "answered": sum(x.get("state") == "answered" for x in before)}
     status = {"runtime": {"status_age_s": age_s}, "components": {
         "scene": {"worker": {"side_preempted": worker[0], "side_preempted_for_incident": worker[1],
                              "side_preempted_after_grace": worker[2]}},
@@ -959,7 +1066,8 @@ def test_a_genuine_incident_with_the_loads_normal_startup_refusals_is_eligible(m
     assert said["exit"] == 0 and said["report"]["eligible"] is True
     measured = said["report"]["numbers"]["measured"]
     assert (measured["questions_cancelled_for_incident"], measured["questions_cancelled_for_scene"]) == (1, 1)
-    assert "status=QualificationStatus.PENDING" in said["out"] and "QualificationStatus.QUALIFIED" not in said["out"]
+    assert "eligible for the maintainer's review (chat-core-v2)" in said["out"]
+    assert "ChatQualification(" not in said["out"] and "QualificationStatus.QUALIFIED" not in said["out"]
 
 
 def test_somebody_elses_question_in_the_run_cannot_be_told_from_the_loads(mods, run: Path, tmp_path: Path,
@@ -1250,7 +1358,9 @@ def test_counters_that_have_not_counted_are_absent_and_read_as_zero(mods) -> Non
 def test_a_load_left_asking_after_the_final_capture_adds_nothing_and_breaks_nothing(mods, run: Path, tmp_path: Path,
                                                                                   capsys) -> None:
     """The sound run, with the load left asking to the end of the run: a question cancelled after the final
-    capture is no interruption of this reading's, and the one before it is still the one."""
+    capture is no interruption of this reading's, and the one before it is still the one. Beta.2 fix19: but such
+    a load is not the qualification's schedule (1,500 s from the first accepted question, ended by the tool's own
+    stop), so the run is not eligible for that, and for nothing else."""
     ready, records = ready_of(run), load_lines(run)
     assert records[-1]["event"] == "stopped_asking"
     late = [{**records[2], "asked_mono_s": ready + t, "accepted_mono_s": ready + t, "ended_mono_s": ready + t + 1.0}
@@ -1258,10 +1368,14 @@ def test_a_load_left_asking_after_the_final_capture_adds_nothing_and_breaks_noth
     late[0].update(state="cancelled", reason=SCENE)
     write_load(run, [*records[:-1], *late])
     said = verdict(mods, run, tmp_path, capsys)
-    assert said["ok"] and said["exit"] == 0
     assert '"asked_after_the_final_capture": 2' in line_for(said["text"], "the question load is this run's own")
+    assert line_for(said["text"], "the question load is this run's own").startswith("PASS ")
+    assert line_for(said["text"], "incident interruption of a running question").startswith("PASS ")
     measured = said["report"]["numbers"]["measured"]
     assert (measured["questions_cancelled_for_scene"], measured["questions_cancelled_for_incident"]) == (1, 1)
+    failed = [line for line in said["text"].splitlines() if line.startswith(("FAIL ", "MISSING "))]
+    assert len(failed) == 1 and failed[0].startswith("FAIL the load's schedule: "), failed
+    assert not said["ok"] and said["exit"] == 1 and measured["load_span_s"] is None
 
 
 def test_a_load_recorded_by_an_earlier_alpha_load_is_missing_evidence_by_the_command_too(mods, run: Path,
@@ -1291,3 +1405,543 @@ def test_the_sound_runs_load_is_bound_to_the_run_and_its_one_interruption_is_the
     assert '"final_capture_window_after_readiness_s": [1789.104, 1793.104]' in bound
     item = line_for(text, "incident interruption")
     assert item.startswith("PASS ") and '"at_least": 1' in item and '"for_an_incident": 1' in item
+
+
+# ---------------------------------------------------------------- beta.2 fix19: two setups, each read as itself
+#
+# A reading is of one setup, named when it is asked for. Setup B's run is made by the real runtime too: the main
+# stream's picture with its working copy, a face worker in its validation run with the head-window stage's settings
+# and track-once retention, one enrollment, the runtime's own feature controls. Everything below was first shown
+# failing against the reading as it was (it knew one setup, and read neither the guard's rule, the load's
+# schedule, the control lines nor the picture).
+
+
+@pytest.fixture
+def run_b(made_b: Path, tmp_path: Path) -> Path:
+    return fresh(made_b, tmp_path)
+
+
+def test_setup_b_s_sound_run_passes_every_item_of_its_own_reading_and_prints_its_own_record(
+        mods, run_b: Path, tmp_path: Path, capsys) -> None:
+    import dataclasses
+
+    ok, text = lines(mods, run_b, setup=B)
+    judged = [line for line in text.splitlines() if not line.startswith("DESCRIPTIVE")]
+    assert ok and all(line.startswith("PASS ") for line in judged), text
+    for item in ("face recognition loaded as the setup's", "every part of the setup was requested on and running",
+                 "no feature was switched during the run", "the decoded picture at every capture is the setup's",
+                 "one enrollment in effect at every capture", "the guard's strict stop at 4,800,000,000 B",
+                 "the load's schedule", "a zone case of this run's store opened while"):
+        assert line_for(text, item).startswith("PASS "), item
+    first = json.loads((run_b / "guard/status-steady.json").read_text())
+    assert first["components"]["face"]["policy"]["track_once"] is True  # the runtime's own status, not a stand-in
+    assert first["components"]["capture"]["stream"]["decoded"] == [2304, 1296]
+    assert first["features"]["items"]["face"] | {"requested": "on", "actual": "running"} == first["features"]["items"]["face"]
+    record_text, first_report, _, _ = recorded(mods, run_b, tmp_path, capsys, setup=B)
+    document = json.loads(first_report.read_text())
+    assert (document["criteria"], document["numbers"]["setup"], document["scope"]) == ("chat-face-v1", B, ca.SETUP_B.scope)
+    assert document["numbers"]["stream_size"] == [2304, 1296] and document["numbers"]["measured"]["face_enrolled"] == 1
+    rid, record = printed(record_text)
+    assert (record.profile, record.features, record.stream_profile, record.criteria_id, record.limitations) == (
+        B, ca.SETUP_B.features, "main_single", "chat-face-v1", (ca.SETUP_B.scope,))
+    assert record.stream_size == (2304, 1296) and record.face_enrolled == 1
+    assert record.face_admission_id == ca.MAIN_FACE.admission_id and ca.HEX64.fullmatch(record.face_model_sha256)
+    approved = dataclasses.replace(record, status=ca.QualificationStatus.QUALIFIED, decision="SYNTHETIC")
+    assert ca.record_problem(approved) is None
+    b_run = ca.RunFacts(ca.SETUP_B.features, "main_single", PROFILE, "lfm3-vl", False, ca.PlatformFacts(**PLATFORM),
+                        ca.code_identity(), options=ca.OPTIONS_MEASURED, face=ca.MAIN_FACE)
+    assert ca.decide(b_run, {rid: approved}).supported
+    a_run = dataclasses.replace(b_run, features=ca.SETUP_A.features, stream_profile="sub", face=None)
+    assert not ca.decide(a_run, {rid: approved}).supported  # setup B's evidence approves setup B, and nothing else
+
+
+def test_no_personal_detail_of_setup_b_s_run_reaches_the_report_or_the_record(mods, run_b: Path, tmp_path: Path,
+                                                                             capsys) -> None:
+    """The run's own output holds the enrolled identity's opaque ID on every identity record; nothing of it, no
+    label, no directory and no address is in a report, and a starting line that carried more than the fixed list of
+    facts leaves the rest behind."""
+    output = (run_b / "guard/run.jsonl").read_text().splitlines()
+    # as a face run's output holds them: an identity record with the enrolled identity's opaque ID and a label
+    output.insert(1, json.dumps({"identity": {"schema": 8, "track_id": 1, "identity_id": "idn-00000000000a",
+                                              "label": "Asha", "state": "known"}}))
+    (run_b / "guard/run.jsonl").write_text("\n".join(output) + "\n")
+    assert "idn-00000000000a" in (run_b / "guard/run.jsonl").read_text()  # the evidence itself does hold it
+    restate(mods, run_b / "guard", lambda s: s["chat_admission"]["facts"].update(
+        display_label="Asha", identity_dir="/home/someone/ids"))
+    restate(mods, run_b / "guard", lambda s: s["chat_admission"]["facts"]["face"].update(label="Asha"))
+    report = tmp_path / "report.json"
+    mods.qualify.main(["read", str(run_b / "guard"), "--setup", B, "--out", str(report)])
+    text = report.read_text() + capsys.readouterr().out
+    assert "idn-" not in text and "Asha" not in text and "/home/" not in text and "identity_dir" not in text
+    assert mods.qualify.personal(report.read_text()) == 0
+    facts_kept = json.loads(report.read_text())["numbers"]["facts"]
+    assert set(facts_kept) == set(mods.qualify.FACTS_KEPT) and set(facts_kept["face"]) == set(mods.qualify.FACE_KEPT)
+    # and a reading that would hold one is refused, never written
+    for leaked in ('"idn-0123456789ab"', '"rtsp://camera.invalid/main"', '"/home/someone/sentinel"',
+                   '"http://user:secret@camera.invalid/"'):
+        assert mods.qualify.personal(leaked) == 1, leaked
+    assert mods.qualify.personal(json.dumps({"path": "db/sentinel.db", "id": "chatqual-obs-20261224t100000z"})) == 0
+
+
+@pytest.mark.parametrize(("made_as", "read_as"), [(A, B), (B, A)])
+def test_one_setup_s_run_is_never_eligible_as_the_other_s(mods, made: Path, made_b: Path, tmp_path: Path, capsys,
+                                                         made_as: str, read_as: str) -> None:
+    """Swapped evidence: a sound run of one setup, asked to be read as the other. Its own statement, its launcher's
+    record, its guard's requirement and its facts each say which run it was."""
+    obs = fresh(made if made_as == A else made_b, tmp_path)
+    ok, text = lines(mods, obs, setup=read_as)
+    assert not ok
+    for item in ("the run states that it was a validation run of exactly the setup",
+                 "the guard required this setup's qualification readiness", "the launcher's own record",
+                 "the run is the setup exactly"):
+        assert line_for(text, item).startswith("FAIL "), item
+    report = tmp_path / "report.json"
+    assert mods.qualify.main(["read", str(obs / "guard"), "--setup", read_as, "--out", str(report)]) == 1
+    assert json.loads(report.read_text())["eligible"] is False
+    assert mods.qualify.main(["record", str(report), "--second-reading", str(report), "--audit", str(report)]) == 1
+    assert "ChatQualification(" not in capsys.readouterr().out
+
+
+def test_a_reading_must_be_asked_for_a_setup_this_build_defines(mods, run: Path, capsys) -> None:
+    for asked_for in ("chat-core-v1", "core_chat", "", "sub_core_chat "):
+        ok, text = lines(mods, run, setup=asked_for)
+        assert not ok and line_for(text, "the run states that it was a validation run").startswith("MISSING ")
+    with pytest.raises(SystemExit):
+        mods.qualify.main(["read", str(run / "guard")])  # no setup named: nothing is read
+    assert "--setup" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(("source", "target", "names", "items"), [
+    # the other setup's run, file by file, in an otherwise sound run of setup B
+    (A, B, ("run.jsonl",), ("the guard's own record of the starting line", "the run states that it was")),
+    (A, B, ("result.json",), ("the guard's own record of the starting line", "the guard required this setup's")),
+    (A, B, ("status-c10.json",), ("every part of the setup was requested on and running", "the decoded picture")),
+    (A, B, ("status-end.json",), ("every part of the setup was requested on and running",)),
+    (B, A, ("status-c20.json",), ("the decoded picture at every capture is the setup's",)),
+    (B, A, ("run.jsonl",), ("the guard's own record of the starting line",)),
+])
+def test_evidence_put_together_from_two_runs_does_not_agree_with_itself(mods, made: Path, made_b: Path,
+                                                                       tmp_path: Path, source, target, names,
+                                                                       items) -> None:
+    obs = fresh(made if target == A else made_b, tmp_path)
+    other = made if source == A else made_b
+    for name in names:
+        shutil.copy2(other / "guard" / name, obs / "guard" / name)
+    ok, text = lines(mods, obs, setup=target)
+    assert not ok
+    for item in items:
+        assert not line_for(text, item).startswith("PASS "), (item, line_for(text, item))
+
+
+def test_a_run_folder_named_relatively_is_read_as_the_same_folder(mods, run: Path,
+                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    """The second review: the folder's name (the run's id, judged against the launcher's record) was taken from the
+    path as it was typed. From inside the run's folder, ``guard`` has no parent to name: the item read MISSING and
+    a sound run was not eligible, by how its path was written. The folder is resolved once."""
+    whole = mods.qualify.read(run / "guard", setup=A)
+    assert whole[0].ok, "\n".join(whole[0].lines)
+    for inside, typed in ((run, Path("guard")), (run / "guard", Path(".")), (run.parent, Path(run.name) / "guard")):
+        monkeypatch.chdir(inside)
+        reading, numbers = mods.qualify.read(typed, setup=A)
+        text = "\n".join(reading.lines)
+        assert reading.ok, (str(typed), text)
+        assert line_for(text, "the launcher's record is this folder's").startswith("PASS "), str(typed)
+        assert numbers["run_dir"] == whole[1]["run_dir"] == run.name, str(typed)
+
+
+def test_the_report_of_a_run_is_the_same_however_its_folder_was_typed(mods, run: Path, tmp_path: Path,
+                                                                       monkeypatch: pytest.MonkeyPatch,
+                                                                       capsys: pytest.CaptureFixture[str]) -> None:
+    """The third review: ``read`` resolved the folder and the command did not. From inside the guard's folder the
+    reading judged the launcher's record beside it, and the report's checksum list looked for that record in the
+    guard's folder, found none and left it out: a record's checksums that do not bind the launcher's record, and
+    two readings of one run that differ by how the path was written (so ``record`` refused them)."""
+    reports = []
+    for index, (inside, typed) in enumerate(((tmp_path, run / "guard"), (run, Path("guard")), (run / "guard", Path(".")),
+                                             (run.parent, Path(run.name) / "guard"))):
+        monkeypatch.chdir(inside)
+        out = tmp_path / f"reading-{index}.json"
+        assert mods.qualify.main(["read", str(typed), "--setup", A, "--out", str(out)]) == 0, capsys.readouterr().out
+        reports.append(out.read_bytes())
+    capsys.readouterr()
+    assert reports[0] == reports[1] == reports[2] == reports[3]  # byte for byte: a reading is deterministic
+    named = [name for name, _ in json.loads(reports[0])["evidence_sha256"]]
+    assert "launch.txt" in named and "result.json" in named
+
+
+def test_a_report_is_never_written_into_the_run_s_own_folder(mods, run: Path, monkeypatch: pytest.MonkeyPatch,
+                                                            capsys: pytest.CaptureFixture[str]) -> None:
+    """The fourth review: "it never writes into the run's folder" was a statement, and only an existing file was
+    refused. Typed from inside the guard's folder (which is now a supported way to name the run), a bare --out
+    name put the report among the evidence."""
+    before = listing(run)
+    for inside, typed, out in ((run / "guard", ".", "chat-qualification.json"), (run, "guard", "report.json"),
+                               (run.parent, str(Path(run.name) / "guard"), str(Path(run.name) / "guard" / "r.json")),
+                               (run.parent, str(run / "guard"), str(run / "notes" / "r.json"))):
+        monkeypatch.chdir(inside)
+        assert mods.qualify.main(["read", typed, "--setup", A, "--out", out]) == 2, (typed, out)
+        said = capsys.readouterr()
+        assert "refused: the report would be written into the run's own folder" in said.err and said.out == ""
+    assert listing(run) == before  # nothing was read into a report, and nothing was written
+
+
+def test_a_number_no_float_can_hold_is_no_duration_and_no_case_time_and_never_a_traceback(mods, run: Path) -> None:
+    """The fourth review: two places still multiplied or divided an integer of any size as a float, and the
+    reading ended in a traceback in place of its "not eligible" lines."""
+    edit_json(run / "guard" / "result.json", lambda r: r["parameters"].__setitem__("duration_s", 10 ** 400))
+    ok, text = lines(mods, run)
+    assert not ok
+    assert not line_for(text, "chat's pressure gate sampled through the run").startswith("PASS ")
+
+
+def test_a_launch_record_or_a_load_of_another_run_is_not_this_run_s(mods, run: Path, tmp_path: Path) -> None:
+    # the launcher's record of a launch made on another day, named in place of the run's own
+    elsewhere = tmp_path / "launch.txt"
+    elsewhere.write_text(LAUNCH.replace("2026-12-24T09:59:55Z", "2026-12-23T09:59:55Z"))
+    ok, text = lines(mods, run, launch=elsewhere)
+    assert not ok and line_for(text, "the launcher's record is this folder's").startswith("FAIL ")
+    ok, text = lines(mods, run, launch=tmp_path / "none.txt")
+    assert not ok and line_for(text, "the launcher's record is this folder's").startswith("MISSING ")
+    # the folder renamed (its name is the run's id): the launcher's record and the guard's times are another folder's
+    renamed = run.with_name("obs-20270101T000000Z")
+    shutil.copytree(run, renamed)
+    ok, text = lines(mods, renamed)
+    assert not ok and line_for(text, "the launcher's record is this folder's").startswith("FAIL ")
+    # a load whose answers were given about frames of another day
+    records = load_lines(run)
+    write_load(run, [{**record, "ingest_utc": record["ingest_utc"].replace("2026-12-24", "2026-12-21")}
+                     if record.get("ingest_utc") else record for record in records])
+    ok, text = lines(mods, run)
+    assert not ok and line_for(text, "every answered question's frame was ingested while this run ran").startswith("FAIL ")
+    # two records of one load: the one named is not the one in the run's own folder
+    write_load(run, records)
+    other = tmp_path / "chat-load.jsonl"
+    other.write_text((run / "guard/chat-load.jsonl").read_text().replace('"kind": "short"', '"kind": "long"', 1))
+    ok, text = lines(mods, run, load=other)
+    assert not ok and line_for(text, "one record of the question load").startswith("FAIL ")
+    names = [name for name, _ in mods.qualify.evidence_sums(run / "guard", other, None)]
+    assert names.count("chat-load.jsonl") == 1 and len(names) == len(set(names))
+
+
+@pytest.mark.parametrize(("setup", "switches", "expected"), [
+    (A, ((700.0, "scene", False), (1100.0, "scene", True)), 2),  # off and on again between two captures
+    (A, ((700.0, "chat", False), (900.0, "chat", True)), 2),
+    (B, ((700.0, "face", False), (1100.0, "face", True)), 2),  # the face workload, off for 400 s of the run
+    (B, ((130.0, "live_view", False),), 1),  # nothing of the setup's parts: still a switch, still not the measured run
+], ids=["scene off and on", "chat off and on", "face off and on", "the live view off"])
+def test_a_part_switched_off_and_on_between_two_captures_is_found_and_the_run_is_not_eligible(
+        mods, tmp_path: Path, setup: str, switches, expected: int) -> None:
+    """The false pass: every one of the four captures shows every part on and running, and a reading that looked
+    at the captures alone would pass. The runtime's own control lines say what happened between them."""
+    obs = trial_run(mods, tmp_path, setup=setup, switches=switches, visits=(), held_at=())  # the switches alone
+    if (switches[0][1], len(switches)) != ("live_view", 1):
+        for name in ("steady", "c10", "c20", "end"):
+            items = json.loads((obs / f"guard/status-{name}.json").read_text())["features"]["items"]
+            assert items[switches[0][1]]["actual"] == "running", name  # on at every capture
+    ok, text = lines(mods, obs, setup=setup)
+    item = line_for(text, "no feature was switched during the run")
+    assert not ok and item.startswith("FAIL ") and f'"control_lines_applied": {expected}' in item
+    reading, numbers = mods.qualify.read(obs / "guard", setup=setup)
+    assert numbers["measured"]["feature_changes"] in (None, expected) and numbers["measured"]["feature_changes"] != 0
+
+
+def test_a_part_that_is_off_or_changed_at_a_capture_is_not_the_setup_running(mods, run_b: Path) -> None:
+    for name, change, item in (
+            ("c10", lambda s: s["features"]["items"]["face"].update(actual="off"), "every part of the setup"),
+            ("c20", lambda s: s["components"]["face"].update(paused=True), "every part of the setup"),
+            ("c20", lambda s: s["components"]["scene"].update(paused=True), "every part of the setup"),
+            ("end", lambda s: s["components"]["face"].update(identities_enrolled=2), "every part of the setup"),
+            ("end", lambda s: s["components"]["face"].update(gallery={"generation": 2, "changes": 1}),
+             "every part of the setup"),
+            ("c10", lambda s: s["components"]["face"]["policy"].pop("track_once"), "every part of the setup"),
+            ("c10", lambda s: s["components"]["face"]["policy"]["retention"].update(max_since_match_s=120.0),
+             "every part of the setup"),
+            ("end", lambda s: s["components"]["face"]["worker"]["counters"].update(ticks=1), "one enrollment in effect"),
+            ("end", lambda s: s["components"]["face"]["worker"]["counters"].pop("completed", None),
+             "one enrollment in effect"),
+            ("c20", lambda s: s["components"]["chat"]["admission"].update(picture=[1920, 1080]), "the decoded picture"),
+            ("end", lambda s: s["components"]["capture"]["stream"].update(decoded=[1920, 1080]), "the decoded picture"),
+            ("end", lambda s: s["features"]["counters"].update(applied=1), "no feature was switched"),
+            ("end", lambda s: s["features"]["counters"].update(records_dropped=1), "no feature was switched")):
+        obs = run_b.with_name(f"{name}-{abs(hash(item + str(change.__code__.co_consts))) % 10**8}")
+        shutil.copytree(run_b, obs / "obs-20261224T100000Z")
+        obs = obs / "obs-20261224T100000Z"
+        edit_json(obs / f"guard/status-{name}.json", change)
+        ok, text = lines(mods, obs, setup=B)
+        assert not ok and not line_for(text, item).startswith("PASS "), (name, item)
+
+
+def test_setup_b_needs_its_loaded_face_stage_its_retention_marker_and_an_unchanged_enrollment(mods, run_b: Path) -> None:
+    for change, item in (
+            (lambda s: s["face"].update(identities_enrolled=2), "face recognition loaded as the setup's"),
+            (lambda s: s["face"].update(identities_enrolled=0), "face recognition loaded as the setup's"),
+            (lambda s: s["face"].update(detection="deepface"), "face recognition loaded as the setup's"),
+            (lambda s: s.pop("identity_retention"), "face recognition loaded as the setup's"),
+            (lambda s: s.update(identity_track_once=False), "face recognition loaded as the setup's"),
+            (lambda s: s.update(face_problem="weights_hash_mismatch"), "face recognition loaded as the setup's"),
+            (lambda s: s["chat_admission"]["facts"]["face"].update(retention=None, track_once=False),
+             "the run is the setup exactly"),
+            (lambda s: s["chat_admission"]["facts"]["face"]["thresholds"].update(match_threshold=0.6),
+             "the run is the setup exactly"),
+            (lambda s: s["chat_admission"]["facts"]["face"].update(extras=["shadow"]), "the run is the setup exactly"),
+            (lambda s: s["chat_admission"]["facts"]["face"].update(display_labels=1), "the run is the setup exactly"),
+            (lambda s: s["chat_admission"]["facts"].update(notification_channels=1), "the run is the setup exactly"),
+            (lambda s: s["chat_admission"]["facts"].update(options=["feature_controls", "live_preview", "snapshots"]),
+             "the run is the setup exactly"),
+            (lambda s: s["scene_server"].update(layers="24/25"), "scene server ready")):
+        obs = run_b.with_name(f"loaded-{abs(hash(str(change.__code__.co_consts) + item)) % 10**8}") / run_b.name
+        shutil.copytree(run_b, obs)
+        restate(mods, obs / "guard", change)
+        ok, text = lines(mods, obs, setup=B)
+        assert not ok and not line_for(text, item).startswith("PASS "), item
+    for stated in ("changed_by_identity_commands", "CHANGED", "not_used"):
+        (run_b / "launch.txt").write_text(launch_text(B).replace("enrollment=unchanged", f"enrollment={stated}"))
+        ok, text = lines(mods, run_b, setup=B)
+        assert not ok and line_for(text, "one enrollment in effect at every capture").startswith("FAIL "), stated
+    (run_b / "launch.txt").write_text(launch_text(B).replace("enrollment=unchanged\n", ""))
+    assert line_for(lines(mods, run_b, setup=B)[1], "one enrollment in effect at every capture").startswith("MISSING ")
+
+
+@pytest.mark.parametrize(("change", "item", "label"), [
+    # the guard's rule, its clock and its requirement: a relaxed or open-ended run is not a qualification run
+    (lambda r: r["limits"].update(pressure_stop_bytes=5_400_000_000), "the guard's strict stop", "FAIL"),
+    (lambda r: r["limits"].update(swap_counters="one_page_in_once_then_unchanged"), "the guard's strict stop", "FAIL"),
+    (lambda r: r.update(swap_policy={"requested": "one_page_in_supervised_core_trial", "selected": "strict",
+                                     "fallback": "not_a_core_only_run"}), "the guard's strict stop", "FAIL"),
+    (lambda r: r.pop("limits"), "the guard's strict stop", "MISSING"),
+    (lambda r: r["parameters"].update(from_launch=True), "the guard counted from readiness", "FAIL"),
+    (lambda r: r["parameters"].update(duration_s=None), "the run lasted at least 1800 s", "FAIL"),  # until stopped
+    (lambda r: r["parameters"].update(status_at=[]), "the guard counted from readiness", "FAIL"),
+    (lambda r: r["parameters"].update(cues=[{"at_s": 100.0, "name": "walk"}]), "the guard counted from readiness", "FAIL"),
+    (lambda r: r["parameters"].update(scene_layers="17/17"), "the guard required this setup's", "FAIL"),
+    (lambda r: r["parameters"].pop("scene_layers"), "the guard required this setup's", "MISSING"),
+    (lambda r: r["parameters"].update(require_ready="core_chat_supported"), "the guard required this setup's", "FAIL"),
+    (lambda r: r["readiness"].update(required="face_chat_windows"), "the guard required this setup's", "FAIL"),
+    (lambda r: r["readiness"].update(met=False), "the guard required this setup's", "FAIL"),
+    (lambda r: r["child"].update(exited_utc="2026-12-24T10:05:00+00:00"), "every answered question's frame", "FAIL"),
+    (lambda r: r["child"].pop("launched_utc"), "the launcher's record is this folder's", "MISSING"),
+])
+def test_a_run_under_another_guard_rule_clock_or_requirement_is_no_qualification_run(mods, run: Path, change,
+                                                                                   item: str, label: str) -> None:
+    edit_json(run / "guard/result.json", change)
+    ok, text = lines(mods, run)
+    assert not ok and line_for(text, item).startswith(label + " "), line_for(text, item)
+
+
+@pytest.mark.parametrize(("line", "label"), [
+    ("duration=until_stopped\n", "FAIL"), ("lighter_profile=core-face\n", "FAIL"), ("diagnostic=zone_overlay\n", "FAIL"),
+    ("route=device_artifacts_experimental_validation_run\n", "FAIL"),
+])
+def test_a_launch_that_was_open_ended_lighter_diagnostic_or_on_another_route_is_no_qualification_run(
+        mods, run: Path, line: str, label: str) -> None:
+    (run / "launch.txt").write_text(LAUNCH + line)
+    ok, text = lines(mods, run)
+    assert not ok and line_for(text, "the launcher's own record").startswith(label + " ")
+
+
+@pytest.mark.parametrize(("change", "says"), [
+    (lambda records: [{**records[0], "every_s": 4.0}, *records[1:]], '"every_s": 4.0'),
+    (lambda records: [records[0], *[{**r, "asked_mono_s": records[1]["asked_mono_s"] + 4.2 * i,
+                                     "accepted_mono_s": None if r.get("accepted_mono_s") is None
+                                     else records[1]["asked_mono_s"] + 4.2 * i,
+                                     "ended_mono_s": records[1]["asked_mono_s"] + 4.2 * i + 0.5}
+                                    for i, r in enumerate(records[1:-1])], records[-1]], '"shortest_gap_s": 4.2'),
+    (lambda records: [*records[:120], {"event": "stopped_asking", "mono_s": records[119]["asked_mono_s"] + 6.0}],
+     '"span_from_first_acceptance_s": 71'),
+    (lambda records: [records[0], {**records[1], "kind": "grounding"}, *records[2:]], '"grounding"'),
+    (lambda records: records[:-1], '"stopped_asking": 0'),
+])
+def test_the_load_must_be_the_approved_schedule(mods, run: Path, change, says: str) -> None:
+    write_load(run, change(load_lines(run)))
+    ok, text = lines(mods, run)
+    item = line_for(text, "the load's schedule")
+    assert not ok and item.startswith("FAIL ") and says in item, item
+
+
+def test_the_sound_load_is_one_question_every_six_seconds_for_1500_s_from_its_first_acceptance(mods, run: Path) -> None:
+    item = line_for(lines(mods, run)[1], "the load's schedule")
+    assert item.startswith("PASS ") and '"every_s": 6.0' in item and '"shortest_gap_s": 6.0' in item
+    assert '"span_from_first_acceptance_s": 1500.0' in item and '"kinds": ["long", "short"]' in item
+    _, numbers = mods.qualify.read(run / "guard", setup=A)
+    assert (numbers["measured"]["load_every_s"], numbers["measured"]["load_span_s"]) == (6.0, 1500.0)
+
+
+def test_the_pressure_gate_must_have_sampled_in_every_stretch_between_two_captures(mods, run: Path) -> None:
+    """Coverage against the wrong base: 1,700 samples by the end hide a gate that took none for ten minutes."""
+    edit_json(run / "guard/status-c10.json",
+              lambda s: s["components"]["chat"]["gate"]["counters"].update(samples=130))
+    edit_json(run / "guard/status-c20.json",
+              lambda s: s["components"]["chat"]["gate"]["counters"].update(samples=140))  # 10 samples in 600 s
+    ok, text = lines(mods, run)
+    item = line_for(text, "chat's pressure gate sampled through the run")
+    assert not ok and item.startswith("FAIL ") and '["c20", 10, 600.0]' in item
+
+
+def test_a_final_capture_that_is_not_the_run_s_end_binds_nothing(mods, run: Path) -> None:
+    edit_json(run / "guard/status-end.json", lambda s: s["runtime"].update(status_age_s=200.0))
+    ok, text = lines(mods, run)
+    item = line_for(text, "the question load is this run's own")
+    assert not ok and item.startswith("FAIL ") and "they are not the run's end" in item
+    assert line_for(text, "incident interruption of a running question").startswith("MISSING ")
+
+
+def test_the_guard_s_samples_must_cover_the_whole_run(mods, run: Path) -> None:
+    path = run / "guard/guard.jsonl"
+    samples = [json.loads(line) for line in path.read_text().splitlines()]
+    ready = ready_of(run)
+    for kept, says in (([s for s in samples if not ready + 700 < s["t_mono"] < ready + 760], '"largest_gap_s": 60'),
+                       ([s for s in samples if s["t_mono"] < ready + 130], '"last_after_readiness_s": 129'),
+                       ([*samples[:500], {"t_mono": "soon"}, *samples[500:]], '"lines": ')):
+        path.write_text("".join(json.dumps(sample) + "\n" for sample in kept))
+        ok, text = lines(mods, run)
+        item = line_for(text, "the guard's memory samples cover the run")
+        assert not ok and item.startswith("FAIL ") and says in item, item
+
+
+def test_an_interruption_counts_only_when_a_case_of_the_store_opened_while_that_question_ran(mods, run: Path) -> None:
+    """Never an out-of-window event: the worker's count says that an incident's job ended a question; the store
+    must hold the case that opened while one of the load's cancelled questions was running."""
+    item = line_for(lines(mods, run)[1], "a zone case of this run's store opened while")
+    assert item.startswith("PASS ") and '"of_them_with_a_case_opened_in_their_window": 1' in item
+    # the case's opening moved ten minutes on (its frame and its report with it stay consistent): nothing ran then
+    def later(connection: sqlite3.Connection) -> None:
+        (observation, payload), = connection.execute(
+            "SELECT observation_id, payload FROM incident_evidence WHERE phase = 'entered'").fetchall()
+        document = json.loads(payload)
+        document["last_mono_ns"] += 600 * 10**9
+        connection.execute("UPDATE incident_evidence SET payload = ? WHERE observation_id = ?",
+                           (json.dumps(document), observation))
+
+    edit_store(run, later)
+    reading, numbers = mods.qualify.read(run / "guard", setup=A)
+    text = "\n".join(reading.lines)
+    assert not reading.ok and line_for(text, "a zone case of this run's store opened while").startswith("MISSING ")
+    assert line_for(text, "incident interruption of a running question").startswith("PASS ")  # the bound alone holds
+    assert numbers["measured"]["questions_cancelled_for_incident"] is None  # and is credited nothing
+
+
+def test_chat_must_have_counted_every_answer_the_load_records(mods, run: Path) -> None:
+    every_status(run / "guard", lambda s: s["components"]["chat"]["counters"].update(answered=50))
+    ok, text = lines(mods, run)
+    item = line_for(text, "the question load is this run's own")
+    assert not ok and item.startswith("FAIL ") and "more answered questions before the final capture" in item
+
+
+def test_a_queued_notification_is_one_that_was_to_leave_the_device(mods, run: Path) -> None:
+    edit_json(run / "guard/status-end.json", lambda s: s["delivery"]["totals"].update(queued=1))
+    ok, text = lines(mods, run)
+    assert not ok and line_for(text, "nothing left the device").startswith("FAIL ")
+
+
+def test_the_reading_s_pins_are_the_runtime_s_and_the_launcher_s(mods) -> None:
+    q = mods.qualify
+    assert q.ENROLLMENTS == ca.ENROLLMENTS == 1 and q.QUALIFY_CAPTURES == tuple((at, name) for name, at in ca.CAPTURES)
+    assert q.LAUNCH_SAID["chat_qualification_run_s"] == f"{ca.MIN_DURATION_S:g}"
+    assert q._launched(ca.SETUP_A) == "core,chat" and q._launched(ca.SETUP_B) == "core,face,chat"
+    start = (RUNNERS.parents[1] / "packaging/beta-install/start.sh").read_text()
+    for said in ("QUALIFY_S=1800", "--status-at 120:steady --status-at 600:c10 --status-at 1200:c20 --status-at 1790:end",
+                 'echo "chat_setup=$CHAT_SETUP"', 'echo "package_commit=', "CHAT_SETUP=sub_core_chat; CHAT_SETUP_LETTER=A",
+                 "CHAT_SETUP=main_face_chat; CHAT_SETUP_LETTER=B", "--require-ready face_chat_windows_qualification",
+                 "--require-ready face_chat_windows_supported", "--require-ready core_chat_supported",
+                 "--require-ready core_chat_qualification"):
+        assert said in start, said
+    assert q.REPORT_SCHEMA.endswith("/2") and q.AUDIT_SCHEMA.endswith("/2")
+    assert (ca.SETUP_A.qualification_readiness, ca.SETUP_B.qualification_readiness) == (
+        "core_chat_qualification", "face_chat_windows_qualification")
+
+
+# ---------------------------------------------------------------- the review of 24 December 2026: more false passes
+
+
+@pytest.mark.parametrize("setup", [A, B])
+def test_each_status_capture_must_be_the_file_the_guard_saved_and_state_this_setup(mods, made: Path, made_b: Path,
+                                                                                   tmp_path: Path, setup: str) -> None:
+    """The three middle captures were tied to their run by nothing: a capture of another launch of the same setup,
+    with a better frame rate, read as this run's. The guard now records the SHA-256 of each capture it saves (its
+    result is among the evidence), and the reading requires each status file to be that file and to state a
+    validation run of exactly this setup."""
+    obs = fresh(made if setup == A else made_b, tmp_path)
+    item = "each status capture is the file the guard saved"
+    assert line_for(lines(mods, obs, setup=setup)[1], item).startswith("PASS ")
+    result = json.loads((obs / "guard/result.json").read_text())
+    assert all(len(capture["sha256"]) == 64 for capture in result["captures"])
+    # this run's own capture said 12.9 at ten minutes; another launch's file, which says 14.9, is put in its place
+    edit_json(obs / "guard/status-c10.json", lambda s: s["rates"].update(processed_fps=14.9), sealed=False)
+    ok, text = lines(mods, obs, setup=setup)
+    assert not ok and line_for(text, item).startswith("FAIL ")
+    assert re.search(r'"capture": "c10", "states": \[[^\]]*\], "states_a_difference": false, '
+                     r'"the_file_the_guard_saved": false', line_for(text, item))
+    assert line_for(text, item).count('"the_file_the_guard_saved": true') == 3  # the other three are the guard's
+    assert line_for(text, "processed frame rate at every capture").startswith("PASS ")  # which alone would have passed
+    # a capture the guard did save, which states another run than a validation run of this setup
+    other = fresh(made if setup == A else made_b, tmp_path / "other")
+    edit_json(other / "guard/status-c20.json", lambda s: s["components"]["chat"]["admission"].update(
+        profile=None, criteria=None, difference="settings"))
+    ok, text = lines(mods, other, setup=setup)
+    assert not ok and line_for(text, item).startswith("FAIL ") and '"states_a_difference": true' in line_for(text, item)
+    # a guard result that seals nothing (an earlier guard's) is missing evidence
+    unsealed = fresh(made if setup == A else made_b, tmp_path / "unsealed")
+    edit_json(unsealed / "guard/result.json", lambda r: [capture.pop("sha256") for capture in r["captures"]])
+    ok, text = lines(mods, unsealed, setup=setup)
+    assert not ok and line_for(text, item).startswith("MISSING ")
+
+
+def test_a_load_that_fell_silent_for_minutes_is_not_the_approved_schedule(mods, run: Path) -> None:
+    """Nine gaps in ten at the cadence passed, with no bound on the tenth: a client suspended for five minutes read
+    as "one question every 6 s for 1,500 s"."""
+    item = "the load's schedule"
+    assert '"longest_gap_s": 6.' in line_for(lines(mods, run)[1], item)
+    records = load_lines(run)
+    questions = [index for index, record in enumerate(records) if "state" in record]
+    silent = set(questions[120:170])  # fifty questions that were never asked: 300 s of silence
+    write_load(run, [record for index, record in enumerate(records) if index not in silent])
+    ok, text = lines(mods, run)
+    said = line_for(text, item)
+    assert not ok and said.startswith("FAIL ") and '"longest_gap_s": 306.0' in said
+    assert '"share_of_gaps_at_the_cadence": 0.99' in said  # the share alone still read as on schedule
+
+
+def test_a_run_longer_than_the_launcher_s_qualification_length_is_not_judged_to_its_end(mods, run: Path) -> None:
+    edit_json(run / "guard/result.json", lambda r: r["parameters"].update(duration_s=1950.0))
+    ok, text = lines(mods, run)
+    assert not ok and line_for(text, "the run lasted at least 1800 s").startswith("FAIL ")
+
+
+def test_the_guard_s_samples_must_cover_the_run_s_first_and_last_minutes_too(mods, run: Path) -> None:
+    """A sample before readiness and one after the stop met the two ends, with the first and the last five
+    minutes of the run unsampled."""
+    path = run / "guard/guard.jsonl"
+    samples = [json.loads(line) for line in path.read_text().splitlines()]
+    ready = ready_of(run)
+    item = "the guard's memory samples cover the run"
+    for name, keep in (("the first minutes", lambda t: t < ready or t >= ready + 300.0),
+                       ("the last minutes", lambda t: t <= ready + 1500.0)):
+        path.write_text("".join(json.dumps(sample) + "\n" for sample in samples if keep(sample["t_mono"])))
+        ok, text = lines(mods, run)
+        assert not ok and line_for(text, item).startswith("FAIL "), name
+        assert '"largest_gap_s": 30' in line_for(text, item), name  # 300 s, said
+    path.write_text("".join(json.dumps(sample) + "\n" for sample in samples))
+    assert line_for(lines(mods, run)[1], item).startswith("PASS ")
+
+
+@pytest.mark.parametrize("setup", [A, B])
+def test_a_run_whose_configuration_changed_a_measured_value_is_not_the_setup_s_run(mods, made: Path, made_b: Path,
+                                                                                  tmp_path: Path, capsys,
+                                                                                  setup: str) -> None:
+    """A scene deadline of two minutes makes "no missed scene deadline" empty. The run states the names of the
+    configuration values it changed; the reading requires that it changed none, and keeps names only."""
+    obs = fresh(made if setup == A else made_b, tmp_path)
+    assert json.loads((obs / "guard/run.jsonl").read_text().splitlines()[0])["startup"]["chat_admission"]["facts"][
+        "settings"] == []
+    restate(mods, obs / "guard", lambda startup: startup["chat_admission"]["facts"].update(
+        settings=["scene.job_timeout_s", "/home/asha/config.yaml"]))
+    report = tmp_path / "report.json"
+    assert mods.qualify.main(["read", str(obs / "guard"), "--setup", setup, "--out", str(report)]) == 1
+    out = capsys.readouterr().out
+    assert line_for(out, "the run is the setup exactly").startswith("FAIL ")
+    assert '"settings": ["scene.job_timeout_s", "not a setting\'s name"]' in line_for(out, "the run is the setup exactly")
+    assert "/home/asha" not in out + report.read_text()
+    missing = fresh(made if setup == A else made_b, tmp_path / "missing")
+    restate(mods, missing / "guard", lambda startup: startup["chat_admission"]["facts"].pop("settings"))
+    ok, text = lines(mods, missing, setup=setup)
+    assert not ok and line_for(text, "the run is the setup exactly").startswith(("FAIL ", "MISSING "))

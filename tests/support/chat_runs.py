@@ -17,19 +17,21 @@ must be able to tell from a sound run.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sqlite3
 import threading
 import time
-from dataclasses import dataclass
-from datetime import datetime, timezone
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 from sentinel.cli import status_line
 from sentinel.config import parse_config
-from sentinel.contracts import NormalizedBox, PixelFormat, StreamIdentity
+from sentinel.contracts import NormalizedBox, PixelFormat, ResizeTransform, StreamIdentity
 from sentinel.demo_runtime import DemoRuntime, FaceRuntime, SceneRuntime
+from sentinel.identity.window_stage import WindowSettings
 from sentinel.identity.association import FaceObservation
 from sentinel.identity.legacy_deepface import FaceRun
 from sentinel.identity.matching import EnrolledIdentity, Enrollment
@@ -41,6 +43,7 @@ from sentinel.media.clock import FakeClock
 from sentinel.media.frames import FrameStamper
 from sentinel.media.jpeg import EncodedJpeg
 from sentinel.scene.analyzer import RecentImages, ThreadedSceneAnalyzer
+from sentinel.scene import chat_admission as ca
 from sentinel.scene.chat import CHAT_ADMISSION, ChatCancelled, ChatQuestion
 from sentinel.status_page import CHAT_STARTING, build_status, read_store
 from sentinel.storage.database import Database
@@ -100,6 +103,15 @@ class Trial:
     # Questions the load asked while the runtime was still starting (the page answers 503 until chat exists).
     startup_refusals: int = 0
     up_s: float = 5000.0  # the device's monotonic clock at readiness (the load's and the guard's clock)
+    # Beta.2 fix19: which of the build's two setups the run is (scene.chat_admission.CHAT_PROFILES). Setup B adds
+    # face recognition on the main stream: a face worker in its validation run with the head-window stage's
+    # settings and track-once retention, one enrollment, and a decoded picture of ``main_size`` with its 640x480
+    # working copy. ``switches``: features the operator turns off or on during the run, through the runtime's own
+    # feature controls (seconds from readiness, the feature, on); the run's output then carries their control lines.
+    setup: str = "sub_core_chat"
+    main_size: tuple[int, int] = (2304, 1296)
+    switches: tuple[tuple[float, str, bool], ...] = ()
+    profile_id: str = "step4cand-lfm3cap-20261028T174508Z"  # the accepted scene profile of the capped LFM3 launch
 
 
 class ModelFailed(Exception):
@@ -223,6 +235,36 @@ ENROLLMENT = Enrollment(model_revision="synthetic", dimension=4,
 FACE_RELEASES = {"files": {"facenet512_weights.h5": {"result": "returned_0"},
                            "face_detection_yunet_2023mar.onnx": {"result": "returned_0"}}}
 FCI_CAPTURES = ((60.0, "c1"), (240.0, "c2"), (470.0, "end"))
+# Beta.2 fix19, a qualification run (``trial``): the wall clock at readiness. The launcher's records folder of the
+# tests (obs-20261224T100000Z) was made 70 s before, START was typed 5 s before that, and the guard launched the
+# runtime 10 s after the folder was made, 60 s before readiness.
+TRIAL_READY = datetime(2026, 12, 24, 10, 1, 10, tzinfo=timezone.utc)
+TRIAL_PLATFORM = {"device_model": "NVIDIA Jetson Orin Nano Engineering Reference Developer Kit Super", "l4t": "36.4.7",
+                  "kernel": "5.15.148-tegra"}
+
+
+def reseal(guard_dir: Path) -> None:
+    """SET BY A TEST: after a test changed a status capture to state another device reading (a frame rate, a
+    counter, a part that is off), the guard's record of the capture is brought up to date, as if the guard had
+    saved that file. A test of the seal itself leaves it stale on purpose."""
+    path = guard_dir / "result.json"
+    result = json.loads(path.read_text())
+    for capture in result.get("captures", []):
+        saved = guard_dir / f"status-{capture.get('name')}.json"
+        if "sha256" in capture and saved.is_file():
+            body = saved.read_bytes()
+            capture.update(bytes=len(body), sha256=hashlib.sha256(body).hexdigest())
+    path.write_text(json.dumps(result))
+
+
+def trial_facts(trial: "Trial") -> dict[str, Any]:
+    """What a qualification run of ``trial.setup`` states of itself (demo_runtime.chat_facts_record), for THIS
+    checkout's build: the setup's own values, as the runtime would read them from the launcher's options."""
+    setup = ca.CHAT_PROFILES[trial.setup]
+    return {"features": list(setup.features), "stream_profile": setup.stream_profile, "profile_id": trial.profile_id,
+            "model_set": setup.model_set, "device_artifacts": False, "code_identity": ca.code_identity(),
+            "platform": dict(TRIAL_PLATFORM), "options": list(setup.options), "notification_channels": 0,
+            "face": None if setup.face is None else setup.face.record(), "settings": []}
 
 
 def _matching_face(frame, image) -> FaceRun:
@@ -260,10 +302,14 @@ def build_run(mods, root: Path, *, fps: float = 4.0, duration: float = 600.0, pr
     page's live-view counters count it. ``trial`` (beta.2 fix17): a chat qualification run, as ``Trial`` says."""
     run = root / "run"
     run.mkdir()
-    clock = FakeClock(utc=NOW) if trial is None else FakeClock(utc=NOW, boot_id=trial.boot_id,
+    clock = FakeClock(utc=NOW) if trial is None else FakeClock(utc=TRIAL_READY, boot_id=trial.boot_id,
                                                                mono_ns=round(trial.up_s * 1e9))
+    setup = None if trial is None else ca.CHAT_PROFILES[trial.setup]
+    main = setup is not None and setup.face is not None  # setup B: the main stream, with face recognition
+    face = face or main
     config = parse_config({"config_version": 1, "camera": {"id": "cam-1"},
-                           **({"zones": list(ZONES.values())} if trial is not None else {})})
+                           **({"zones": list(ZONES.values())} if trial is not None else {}),
+                           **({"capture": {"stream_profile": "main_single"}} if main else {})})
     slot, capture = LatestFrame(), Capture(clock)
     images = RecentImages()
     timers = SimTimers(clock)
@@ -283,6 +329,14 @@ def build_run(mods, root: Path, *, fps: float = 4.0, duration: float = 600.0, pr
     model = Model({g_slots[g][2]: (spec["answer"], spec.get("cut", False)) for g, spec in (grounding or {}).items()
                    if "answer" in spec})
     worker = FaceWorker(analyze, clock) if face else None
+    face_runtime = None
+    if face:  # setup B: with the head-window stage's settings and track-once retention, as its launch has them
+        face_runtime = FaceRuntime(worker, 1, True, **({"windows": WindowSettings(), "retention": replace(
+            config.identity.retention_policy(), track_once=True)} if main else {}))
+    # a qualification run states which setup it is (a validation run: nothing admits it), and has the feature
+    # controls its launcher starts every run with
+    statement = None if trial is None else {"state": "validation_run", "criteria": setup.criteria_id,
+                                            "profile": setup.key, "approval": "pending"}
     runtime = DemoRuntime(config, clock, capture=capture, slot=slot,
                           incidents=service(db, clock, incidents=config.incidents,
                                             notifications=config.notifications),
@@ -290,7 +344,8 @@ def build_run(mods, root: Path, *, fps: float = 4.0, duration: float = 600.0, pr
                           status_refresh_s=0.0, live_preview=live,
                           encode=lambda *a, **k: EncodedJpeg(b"\xff\xd8p\xff\xd9", 8, 8), chat=True, chat_run=model,
                           chat_admission=CHAT_ADMISSION, chat_validation=True, pressure=lambda: 3_000_000_000,
-                          **({"face": FaceRuntime(worker, 1, True), "enrollment": ENROLLMENT} if face else {}))
+                          chat_decision=statement, feature_controls=trial is not None,
+                          **({"face": face_runtime, "enrollment": ENROLLMENT} if face else {}))
     runtime.start()
     t0 = clock.monotonic_ns()
     ready = t0 / 1e9  # the clock's start (FakeClock's own: 1.0), the runtime's readiness on the guard's clock
@@ -298,7 +353,21 @@ def build_run(mods, root: Path, *, fps: float = 4.0, duration: float = 600.0, pr
                **({"live_preview": runtime.preview.bounds()} if live else {}),
                **({"face": {"validation_run": True, "identities_enrolled": 1}, "face_problem": None,
                    "releases": {**STARTUP["releases"], "face": FACE_RELEASES}} if face else {})}
+    if trial is not None:  # as assemble states it for such a run (the runtime here is built directly)
+        startup.update(
+            scene_server={**STARTUP["scene_server"], "layers": setup.scene_layers},
+            chat_admission={**statement, "boot_id": trial.boot_id, "facts": trial_facts(trial)},
+            feature_controls={name: runtime.controls.switchable(name) for name in ("face", "scene", "chat",
+                                                                                  "live_view", "snapshots")})
+    if main:
+        startup.update(
+            face={"validation_run": True, "identities_enrolled": 1, "detection": setup.face.detection,
+                  "stage": dict(setup.face.stage)},
+            identity_retention=dict(setup.face.retention), identity_track_once=True,
+            stream={"profile": "main_single", "decode_threads": 2, "working": [640, 480], "resize": "area",
+                    "tracker_frame_counted": {"frames": {"bytetrack_lost_track": 30}}})
     lines = [json.dumps({"run": "starting", "startup": startup})]
+    switches = [] if trial is None else sorted(trial.switches)
     refused_first = 0 if trial is None else trial.startup_refusals
     # the page's first answer to the load: at readiness, or, for a load started before the guard, while it started
     chat_lines = [json.dumps({"event": "started", "mono_s": ready - (6.0 * refused_first + 1.0 if refused_first else 0),
@@ -322,8 +391,18 @@ def build_run(mods, root: Path, *, fps: float = 4.0, duration: float = 600.0, pr
         if trial is not None:  # where the person stands on this frame
             zone = next((visit.zone for visit in trial.visits if visit.start_s <= t < visit.end_s), None)
             stands.box = CLEAR_PX if zone is None else STANDS_PX[zone]
-        frame = capture.stamper.stamp(native_width=640, native_height=480, pixel_format=PixelFormat.BGR)
-        slot.publish(CapturedFrame(frame, Image()))
+        while switches and t >= switches[0][0]:  # the operator's own switch, through the runtime's feature controls
+            _, feature, on = switches.pop(0)
+            assert runtime.controls.request(feature, "on" if on else "off")[0] == 202
+        if main:  # the main stream's decoded picture, with the 640x480 working copy the tracker and chat read
+            wide, high = trial.main_size
+            frame = capture.stamper.stamp(native_width=wide, native_height=high, pixel_format=PixelFormat.BGR,
+                                          resize=ResizeTransform(output_width=640, output_height=480,
+                                                                 scale_x=640 / wide, scale_y=480 / high))
+            slot.publish(CapturedFrame(frame, Image(), Image()))
+        else:
+            frame = capture.stamper.stamp(native_width=640, native_height=480, pixel_format=PixelFormat.BGR)
+            slot.publish(CapturedFrame(frame, Image()))
         runtime.step(timeout_s=0)
         _settle(worker)  # the face worker's analysis (its own thread) ends before the loop goes on
         deadline = time.monotonic() + 5
@@ -337,6 +416,7 @@ def build_run(mods, root: Path, *, fps: float = 4.0, duration: float = 600.0, pr
             time.sleep(0.0005)  # scene jobs finish at once here; only the held question stays running
         runtime.step(timeout_s=0)
         lines.extend(json.dumps(record) for record in runtime.drain_identity_records())
+        lines.extend(json.dumps(record) for record in runtime.drain_control_records())  # as sentinel run prints them
         if held is not None and not model.holding.is_set():
             status, document = _follow(runtime, *runtime.chat.poll(held[1]))
             if held[2] is not None:  # the load's own question: it was accepted when asked, and ended now
@@ -404,11 +484,15 @@ def build_run(mods, root: Path, *, fps: float = 4.0, duration: float = 600.0, pr
             at, name = pending.pop(0)
             status = build_status(runtime.snapshot(), read_store(db_path), clock.utc_now(),
                                   runtime.preview.view() if live else None)
-            (run / f"status-{name}.json").write_text(json.dumps(status))
+            body = json.dumps(status).encode()
+            (run / f"status-{name}.json").write_bytes(body)
             # a trial's guard started this capture at its first pass after the offset (60 s to readiness, as
-            # ``child`` says below); every other run keeps the figure its readings were made with
+            # ``child`` says below); every other run keeps the figure its readings were made with. Beta.2 fix19:
+            # the guard records the SHA-256 of what it saved (step5_guard.capture)
             captures.append({"name": name, "at_s": at, "status": "saved", "listeners": LOOPBACK,
-                             "taken_after_launch_s": 70.0 + at if trial is None else round(60.0 + at + 0.104, 3)})
+                             "taken_after_launch_s": 70.0 + at if trial is None else round(60.0 + at + 0.104, 3),
+                             **({} if trial is None else {"bytes": len(body),
+                                                          "sha256": hashlib.sha256(body).hexdigest()})})
     shutdown = runtime.shutdown()
     lines.extend(json.dumps(record) for record in runtime.drain_identity_records())
     lines.append(json.dumps({"run": "stopped", "shutdown": shutdown, "database_closed": True,
@@ -443,5 +527,18 @@ def build_run(mods, root: Path, *, fps: float = 4.0, duration: float = 600.0, pr
         **({"readiness": {"required": "face_chat", "met": True, "reason": None, "starting_after_s": 60.0}}
            if face else {}),
     }
+    if trial is not None:  # as the guard writes them for the launcher's qualification run of this setup
+        stamp = lambda seconds: (TRIAL_READY + timedelta(seconds=seconds)).isoformat()  # noqa: E731
+        result.update(
+            parameters={"duration_s": duration, "from_launch": False, "ready_timeout_s": 300.0, "stop_grace_s": 90.0,
+                        "step4_headroom": True, "status_at": [{"at_s": at, "name": name} for at, name in captures_at],
+                        "cues": [], "require_ready": setup.qualification_readiness,
+                        "scene_layers": setup.scene_layers},
+            limits={"pressure_stop_bytes": 4_800_000_000, "mem_free_floor_bytes": 1 << 30,
+                    "mem_available_floor_bytes": 2 << 30, "swap_counters": "unchanged", "max_sample_gap_s": 0.5},
+            child={"launched_utc": stamp(-60.0), "ready_after_s": 60.0, "ready_mono_s": ready, "returncode": 0,
+                   "exited_utc": stamp(duration + 2.0), "ran_s": duration + 62.0},
+            readiness={"required": setup.qualification_readiness, "met": True, "reason": None,
+                       "starting_after_s": 60.0})
     (run / "result.json").write_text(json.dumps(result))
     return run
