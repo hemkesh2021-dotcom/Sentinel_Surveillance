@@ -1,12 +1,26 @@
-"""The chat qualification records this build carries (beta.2 fix16): data only.
+"""The chat qualification records this build carries (beta.2 fix16, fix19): data only.
 
 One entry per measured run that the maintainer approved (``scene.chat_admission.ChatQualification``; the reading is
-``benchmarks/runner/chat_qualify.py``, which prints the entry to add and never adds it). ``chat_admission.decide``
-admits chat in a run only when a sound entry here covers that run exactly: this build, this model and llama.cpp
-build, this device and system software, core monitoring with scene analysis and chat and no face recognition.
+``benchmarks/runner/chat_qualify.py``, which prints the entry to propose, as PENDING, and never adds it).
+``chat_admission.decide`` admits chat in a run only when a sound entry here covers that run exactly, and only an
+entry of the run's own setup is looked at (``chat_admission.CHAT_PROFILES``):
 
-Check 23 covers one reference configuration. The recorded approval accepts a real, unscripted doorway
-interruption. It does not claim that a cued long question was interrupted.
+- setup A, ``sub_core_chat`` (criteria ``chat-core-v2``): one 640 x 480 substream, core monitoring with scene
+  analysis and chat, face recognition off;
+- setup B, ``main_face_chat`` (criteria ``chat-face-v1``): one main stream, core monitoring with face recognition,
+  scene analysis and chat, on the head-window pipeline with track-once identity retention and one enrollment. Its
+  entry covers chat alone; face recognition and identity retention stay experimental.
+
+An entry covers this build only: it names the build's identity (``chat_admission.code_identity``), and a change to
+any file of the runtime or its page makes the build another one. An entry that names another build, or the earlier
+criteria, is HISTORY: it is kept exactly as it was written, it is listed as history, and it admits nothing and is
+never said to qualify this build.
+
+Check 23 (``chatqual-obs-20261223t153101z``) is such an entry in this build. It measured what is now setup A, on
+the build before the two setups existed (identity ``3cfc98a4...``, package 558ccc5) and under the earlier criteria
+(``chat-core-v1``). Its recorded approval accepts a real, unscripted doorway interruption, for that build only; it
+does not claim that a cued long question was interrupted. Both setups of this build are pending until a run of
+each, on this build, has been read twice, audited and approved.
 
 An entry is added by a commit that changes this file alone among the runtime's files (with its test and the
 documents): this file is the one file of the package that ``chat_admission.code_identity`` leaves out, so the commit

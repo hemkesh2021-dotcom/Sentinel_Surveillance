@@ -1174,3 +1174,238 @@ def test_chat_turned_off_and_on_while_an_answer_is_being_recorded_leaves_its_pic
     assert document["state"] == "answered" and "picture" not in document
     assert r.service.picture_numbers()["held"] == 0  # the store is open again, and holds nothing from before
     assert r.service.availability()["state"] == "available"
+
+
+# ---------------------------------------------------------------- beta.2 fix19: an admitted chat that waits
+
+HOLD = "picture questions wait: the camera's picture is not the size this setup was approved with"  # (the runtime's)
+
+
+def test_a_chat_that_waits_refuses_new_questions_and_holds_no_frame_and_goes_on_when_the_wait_ends(rig) -> None:
+    r = rig(completion("An answer."))
+    r.frame()
+    r.service.set_hold(HOLD)
+    assert r.service.availability() == {"state": "paused", "reason": HOLD}
+    code, document = r.service.ask(ChatQuestion("Is anyone there?"))
+    assert (code, document["state"], document["reason"]) == (503, "paused", HOLD)
+    assert r.service.hold()[0] == 503 and r.transport.bodies == [] and r.encoded == []
+    r.service.set_hold(None)
+    assert r.service.availability()["state"] == "available"
+    code, accepted = r.service.ask(ChatQuestion("Is anyone there?"))
+    assert code == 202 and r.answer(accepted["job"])["answer"] == "An answer."
+    assert "cancelled_hold" not in r.service.counters  # nothing was waiting when the wait began
+
+
+def test_a_wait_ends_a_question_that_had_not_started_and_it_never_reaches_the_model(rig) -> None:
+    """The second review's finding: set_hold() closed ask() and hold() only. A question accepted before the wait
+    and still behind a scene job started DURING the wait; its own frame's stream had ended by then (a picture of
+    another size needs a new connection), so the newest frame was sent in its place: the very picture that made
+    chat wait, answered and held, while the status said the approved setup was not in effect."""
+    entered, release = threading.Event(), threading.Event()
+
+    def held(job: AnalysisJob, image: Any) -> WorkerOutcome:
+        entered.set()
+        release.wait(10.0)
+        return WorkerOutcome.completed(job.job_id, "{}")
+
+    r = rig(completion("a new answer"), scene_job=held)
+    try:
+        _held_scene_job(r, entered)
+        code, accepted = r.service.ask(ChatQuestion("Is there a chair?"))
+        assert (code, accepted["state"]) == (202, "waiting")
+        r.service.set_hold(HOLD)
+        code, document = r.service.poll(accepted["job"])  # over at once, not when the scene job ends
+        assert (code, document["state"], document["reason"]) == (200, "cancelled", HOLD)
+        assert "answer" not in document and "wait_ms" not in document  # it never started
+        r.stamper.disconnect()
+        r.stamper.connect()
+        r.frame()  # the frame that made chat wait is the newest now
+    finally:
+        release.set()
+    _until(lambda: not r.analyzer.busy())
+    assert r.transport.bodies == [] and r.encoded == []  # nothing was sent, not even a picture was prepared
+    assert r.service.picture_numbers()["held"] == 0
+    counted = r.service.counters
+    assert (counted["cancelled"], counted["cancelled_hold"], counted["answered"]) == (1, 1, 0)
+    worker = r.analyzer.counters  # withdrawn: neither given up, nor started, nor ended by an abort
+    assert (worker["side_cancelled"], worker["side_given_up"], worker["side_completed"], worker["side_aborted"]) == (
+        1, 0, 0, 0)
+    # the wait ends: the ended question stays ended, and a new one is answered about a frame of its own
+    r.service.set_hold(None)
+    r.clock.advance(4.1)
+    r.frame()
+    code, second = r.service.ask(ChatQuestion("And now?"))
+    assert code == 202 and r.answer(second["job"])["answer"] == "a new answer"
+    assert r.service.poll(accepted["job"])[1]["state"] == "cancelled"
+    assert len(r.transport.bodies) == 1 and "And now?" in json.dumps(r.transport.bodies[0])
+
+
+def test_a_question_the_worker_is_just_taking_when_the_wait_begins_never_reaches_the_model(rig) -> None:
+    r = rig(completion("unused"))
+    taken, go = threading.Event(), threading.Event()
+    run_side = r.analyzer._run_side
+
+    def held_at_the_start(*args: Any) -> None:  # the worker has taken it; its started() has not run yet
+        taken.set()
+        go.wait(10.0)
+        run_side(*args)
+
+    r.analyzer._run_side = held_at_the_start  # type: ignore[method-assign]
+    try:
+        r.frame()
+        code, accepted = r.service.ask(ChatQuestion("Anyone there?"))
+        assert code == 202 and taken.wait(5.0)
+        assert r.service.poll(accepted["job"])[1]["state"] == "waiting"
+        r.service.set_hold(HOLD)  # the worker holds it already: nothing is left to withdraw
+    finally:
+        go.set()
+    _until(lambda: not r.analyzer.busy())
+    document = r.service.poll(accepted["job"])[1]
+    assert (document["state"], document["reason"]) == ("cancelled", HOLD)
+    assert "wait_ms" not in document  # never counted as started
+    assert r.transport.bodies == [] and r.encoded == []  # not even its picture was prepared
+    assert r.service.picture_numbers()["held"] == 0
+    counted = r.service.counters
+    assert (counted["cancelled"], counted["cancelled_hold"]) == (1, 1)
+
+
+def test_a_question_whose_frame_is_gone_when_it_is_sent_during_a_wait_is_not_sent_the_newest_frame(rig) -> None:
+    """Without a wait, a question whose own frame is no longer live is sent the newest live frame (session 114).
+    While chat waits the newest frame is not the approved setup's: the question ends there."""
+    r, scene = waiting_rig(rig, completion("never used"))
+    code, accepted = r.service.ask(ChatQuestion("Who is at the door?"))
+    assert code == 202
+    sending = r.service._image_to_send
+    reached = threading.Event()
+
+    def as_the_wait_begins(job: Any, frame: Any, image: Any) -> Any:  # on the worker: past run(), before the frame
+        r.stamper.disconnect()
+        r.stamper.connect()  # the asked frame's stream has ended
+        r.service._hold = HOLD  # the runtime's loop, at this very moment (set_hold would find nothing waiting)
+        r.frame()  # and the frame that made chat wait is the newest
+        reached.set()
+        return sending(job, frame, image)
+
+    r.service._image_to_send = as_the_wait_begins  # type: ignore[method-assign]
+    scene.set()
+    document = r.answer(accepted["job"])
+    assert reached.is_set()
+    assert (document["state"], document["reason"]) == ("cancelled", HOLD)
+    assert r.transport.bodies == [] and r.encoded == [] and "frame_replaced" not in document
+    assert counters(r)["cancelled_hold"] == 1 and counters(r).get("frame_replaced", 0) == 0
+
+
+def test_an_answer_that_arrives_while_chat_waits_is_shown_and_holds_no_picture(rig) -> None:
+    """A question that is being answered when the wait begins finishes about the picture it was asked about. It
+    holds no picture: "the same picture" is not offered from a run that is not the approved setup just now."""
+    r = rig(completion("An answer."))
+    answered = r.service._answered
+
+    def while_recording(job: Any, reply: Any) -> Any:  # on the worker's thread, the answer in hand
+        r.service.set_hold(HOLD)
+        return answered(job, reply)
+
+    r.service._answered = while_recording  # type: ignore[method-assign]
+    r.frame()
+    code, accepted = r.service.ask(ChatQuestion("What is there?"))
+    assert code == 202
+    document = r.answer(accepted["job"])
+    assert document["state"] == "answered" and document["answer"] == "An answer." and "picture" not in document
+    assert r.service.picture_numbers()["held"] == 0
+    assert r.service.counters.get("cancelled_hold", 0) == 0  # it was running: nothing was ended
+
+
+def test_the_reason_a_chat_waits_is_read_once_per_answer(rig) -> None:
+    """availability() is read on request threads while the runtime's loop sets and clears the wait: a reason read
+    a second time could be None beside the state "paused"."""
+    r = rig(completion("unused"))
+
+    class Flips:
+        """A reason that is there when it is looked at first, and gone at any later look."""
+
+        def __init__(self) -> None:
+            self.looks = 0
+
+        def __get__(self, instance: Any, owner: Any) -> Any:
+            self.looks += 1
+            return HOLD if self.looks == 1 else None
+
+        def __set__(self, instance: Any, value: Any) -> None:  # a data descriptor: read before the object's own
+            pass
+
+    flips = Flips()
+    patched = type("Patched", (type(r.service),), {"_hold": flips})
+    r.service.__class__ = patched
+    try:
+        assert r.service.availability() == {"state": "paused", "reason": HOLD}
+        assert flips.looks == 1
+    finally:
+        r.service.__class__ = patched.__mro__[1]
+
+
+def test_a_question_that_passed_the_availability_check_before_the_wait_began_is_refused_at_the_hand_over(rig) -> None:
+    """The third review: ``_submit`` looked at the switch under its lock and not at the wait. A question that had
+    passed ``ask()``'s check was handed to the scene worker after the wait had begun and found nothing waiting;
+    the wait's own step then withdrew that question's place at the worker without ending the question, which
+    stayed "waiting" for the rest of the run and made every later question "another question is being answered"."""
+    r = rig(completion("after"))
+    r.frame()
+    latest = r.service._latest
+
+    def the_wait_begins_meanwhile() -> Any:  # the runtime's loop, while the request is on its way
+        r.service.set_hold(HOLD)
+        return latest()
+
+    r.service._latest = the_wait_begins_meanwhile  # type: ignore[attr-defined]
+    code, document = r.service.ask(ChatQuestion("What is there?"))
+    assert (code, document) == (503, {"state": "paused", "reason": HOLD})
+    assert r.analyzer.counters["side_accepted"] == 0 and not r.analyzer.busy()
+    counted = r.service.counters
+    assert counted["refused_paused"] == 1 and counted["accepted"] == 0 and counted.get("cancelled_hold", 0) == 0
+    assert r.transport.bodies == [] and r.encoded == []
+    r.service._latest = latest  # type: ignore[attr-defined]
+    r.service.set_hold(None)
+    code, accepted = r.service.ask(ChatQuestion("What is there?"))  # nothing of the refused one is in the way
+    assert code == 202 and r.answer(accepted["job"])["answer"] == "after"
+
+
+def test_a_question_that_met_a_wait_as_the_worker_took_it_is_not_asked_also_if_the_wait_has_ended_by_then(rig) -> None:
+    """The same review, the other half: the worker's two calls for one question read the wait separately. Not
+    marked as started because chat waited, and then asked of the model because the wait had ended between the
+    two calls: a question answered while it still said "waiting". The wait it met is decided once."""
+    r = rig(completion("never used"))
+    run_side = r.analyzer._run_side
+    taken, go = threading.Event(), threading.Event()
+
+    def held_at_the_start(*args: Any) -> None:  # the worker has taken it; its started() has not run yet
+        taken.set()
+        go.wait(10.0)
+        run_side(*args)
+
+    r.analyzer._run_side = held_at_the_start  # type: ignore[method-assign]
+    r.frame()
+    code, accepted = r.service.ask(ChatQuestion("Anyone there?"))
+    assert code == 202 and taken.wait(5.0)
+    # the wait is set as the worker goes on, and ends again between the worker's two calls for this question
+    kind = type(r.service)
+
+    class EndsAfterTheFirstLook:
+        looks = 0
+
+        def __get__(self, instance: Any, owner: Any) -> Any:
+            type(self).looks += 1
+            return HOLD if type(self).looks == 1 else None
+
+        def __set__(self, instance: Any, value: Any) -> None:
+            pass
+
+    r.service.__class__ = type("Patched", (kind,), {"_hold": EndsAfterTheFirstLook()})
+    try:
+        go.set()
+        _until(lambda: not r.analyzer.busy())
+        document = r.service.poll(accepted["job"])[1]
+    finally:
+        r.service.__class__ = kind
+    assert (document["state"], document["reason"]) == ("cancelled", HOLD)
+    assert "wait_ms" not in document and r.transport.bodies == [] and r.encoded == []
+    assert r.service.counters["cancelled_hold"] == 1 and r.service.counters["answered"] == 0

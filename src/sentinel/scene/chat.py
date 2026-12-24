@@ -12,7 +12,8 @@ the camera, run commands or establish an identity; nothing here holds a referenc
   page and the status then say that chat is being validated, not admitted. Beta.2 fix16: the record has a form of
   its own (``scene.chat_admission``): a chat qualification names the build, the model, the device and the selected
   features it measured, and ``decide`` gives a run an admitted ChatAdmission only when a record of the build covers
-  it exactly. This build carries no record (``scene.chat_qualifications``), so its decision is CHAT_ADMISSION.
+  it exactly. Beta.2 fix19: a record is for one of the build's two setups, and a build whose registry holds only
+  earlier records (history) decides as a build with none: chat is not admitted, and says which setup is pending.
 - **A running question yields (D77, D81).** An incident's scene job that arrives while a question runs ends it at
   once (the scene worker's ``abort``: the question's request connection is closed and llama-server cancels the
   task); a periodic scene job lets it finish within the worker's grace (analyzer.SIDE_GRACE_S, PROPOSED), then ends
@@ -540,6 +541,9 @@ class ChatService:
         self._pictures = HeldPictures()  # part 28: what "Analyse again, same picture" asks about
         self._stopping = False  # the runtime is stopping: the picture stores are closed for good
         self._operator_off = False  # D99: turned off in Features; scene analysis is not touched
+        # Beta.2 fix19: why chat waits although it is admitted (the runtime's: the run is, for now, another setup
+        # than the approved one); None: it does not wait. Fixed text, set and cleared by the runtime's own loop.
+        self._hold: str | None = None
         self._offs = 0  # how many times it was turned off: every question accepted before the latest one is over
         self._pace = ChatPace()
         # (wait ms, run ms, answer limit, tokens) of the latest questions that started: numbers only
@@ -561,6 +565,9 @@ class ChatService:
                     "reason": "the scene model is not running (start sentinel run with --scene)"}
         if self.worker_lost:
             return {"state": "unavailable", "reason": WORKER_STOPPED}
+        hold = self._hold  # read once: the runtime's loop sets and clears it while a request's thread reads it
+        if hold is not None:  # beta.2 fix19: admitted for a setup that is not in effect now
+            return {"state": "paused", "reason": hold}
         if self._gate is not None:
             open_, why = self._gate.allows_new()
             if not open_:
@@ -619,6 +626,41 @@ class ChatService:
         running); the operator's switch and the pressure gate aside."""
         return self._enabled and (self._admission.admitted or self._validation) and self._scene is not None \
             and self._run is not None
+
+    def set_hold(self, reason: str | None) -> None:
+        """Beta.2 fix19: make chat wait (``reason``, fixed text) or let it go on (None). What waits is every
+        question that needs the model or a picture: none is accepted and no picture is held. (Answers from the
+        run's own records and about what chat can do need neither, and are given as in any pause: ``refusal``.)
+        A question that was accepted and has not started is over
+        when the wait begins: it would otherwise start during the wait, about whatever picture is newest then. A
+        question that is being answered finishes, about the picture it was asked about, and holds no picture; if
+        the frame it was asked about is no longer live when it is sent, it ends there (never another frame).
+        Only an admitted chat is ever held: the runtime calls this for the approved setup that is not in effect,
+        and for nothing else (scene.chat_admission.HOLDS)."""
+        new = reason if isinstance(reason, str) and reason else None
+        with self._lock:  # with _submit: a question is handed over before this, and ended below, or refused after
+            began = new is not None and self._hold is None
+            self._hold = new
+            pending = [job for job in self._jobs.values() if job.state == "waiting"] if began else []
+        if began:
+            self._end_for_hold(pending, new)  # type: ignore[arg-type]
+
+    def _end_for_hold(self, pending: list[_Job], reason: str) -> None:
+        """End the questions that were accepted and had not started when chat began to wait (``set_hold``): withdrawn
+        from the scene worker, which then never starts them. One the worker has already taken stops in ``_submit``'s
+        ``run`` before its picture or the model is touched."""
+        withdrawn = self._scene is not None and self._scene.cancel_side()
+        counted = []
+        now = self._clock.monotonic_ns()
+        for job in pending:
+            with job.lock:
+                if withdrawn and job.state == "waiting":
+                    job.state, job.reason, job.finished_ns = CANCELLED, reason, now
+                    counted.append("cancelled")
+        if withdrawn:
+            counted.append("cancelled_hold")
+        for name in counted:
+            self._count(name)
 
     def set_operator_off(self, off: bool) -> None:
         """D99: chat turned off (or on again) in Features. Off, new questions are refused and every accepted one is
@@ -878,14 +920,24 @@ class ChatService:
         def plan(window: SideWindow) -> SidePlan:
             return self._plan(job, window)
 
+        met: list[str] = []  # beta.2 fix19: the wait this question met as the worker took it, decided once
+
         def started() -> None:
+            hold = self._hold
+            if hold is not None:
+                met.append(hold)
             with job.lock:
-                if job.state == "waiting" and not self._turned_off_since(job):
+                if job.state == "waiting" and not self._turned_off_since(job) and not met:
                     job.state, job.started_ns = "answering", self._clock.monotonic_ns()
 
         def run() -> Any:
             if self._turned_off_since(job):  # turned off just as the worker took it: the model is not asked
                 raise ChatCancelled(OPERATOR_OFF)
+            hold = met[0] if met else self._hold
+            if hold is not None:  # beta.2 fix19: chat began to wait just as the worker took it: the same (also if
+                # the wait has ended again by now: a question that was not started is not asked of the model)
+                self._count("cancelled_hold")
+                raise ChatCancelled(hold)
             return work()
 
         def finished(result: Any) -> None:
@@ -895,6 +947,11 @@ class ChatService:
             if self._operator_off:  # turned off since ask() looked (D99): refused as every question is, not handed over
                 self.counters["refused_unavailable"] += 1
                 return 503, {"state": "off", "reason": OPERATOR_OFF}
+            hold = self._hold
+            if hold is not None:  # beta.2 fix19: began to wait since ask() looked: the same, under the lock the
+                # wait is set under, so that a wait ends exactly the questions it found waiting and no other
+                self.counters["refused_paused"] += 1
+                return 503, {"state": "paused", "reason": hold}
             job.offs = self._offs
             accepted = self._scene.submit_side(run, started=started, finished=finished, abort=job.abort.abort,
                                                plan=plan, wait_limit_s=CHAT_START_S)
@@ -985,6 +1042,13 @@ class ChatService:
             return image, frame
         del image
         latest = self._latest()
+        # Beta.2 fix19: read after the newest frame was. The runtime makes an admitted chat wait BEFORE the frame
+        # that made it wait (a picture of another size) becomes the newest, so a frame read here that is not the
+        # approved setup's is always seen with the wait set: it is never sent in the asked frame's place.
+        hold = self._hold
+        if hold is not None:
+            self._count("cancelled_hold")
+            raise ChatCancelled(hold)
         if latest is None:
             raise ChatNotLive(NOT_LIVE)
         newest, image = latest
@@ -1027,7 +1091,9 @@ class ChatService:
                     # held under the lock the switch takes: turned off before this, nothing is held; turned off
                     # after it, the store's closing drops what was held.
                     with self._lock:
-                        if not self._turned_off_since(job):
+                        # (beta.2 fix19: nor while chat waits for its approved setup: the answer is shown, about
+                        # the picture it was asked about, without "the same picture")
+                        if not self._turned_off_since(job) and self._hold is None:
                             job.picture = self._pictures.hold(facts, *sent)  # None while the stores are closed
                 if result.timing is None:
                     counted.append("timing_missing")

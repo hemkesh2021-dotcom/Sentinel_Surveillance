@@ -1710,10 +1710,16 @@ def test_sentinel_run_offers_chat_only_with_its_flag_and_says_it_is_not_admitted
     out = capsys.readouterr()
     assert code == 0, out.err
     page, status, answer = seen
-    assert 'data-chat-state="unavailable"' in page and "operator-run resource and interference checks" in page
-    assert (status, answer) == (503, {"state": "unavailable", "reason": CHAT_ADMISSION.reason})
+    # Beta.2 fix19: --chat without --scene is neither of the two setups an approval can cover, and says so. (From
+    # the registration of Check 23 until fix19 this test failed: it still expected the reason of a build without any
+    # record, while the build carried one and named it in the reason.)
+    reason = ("not admitted: this run is neither of the two setups an approval can cover (its features are neither "
+              "setup's), so chat stays unavailable")
+    assert 'data-chat-state="unavailable"' in page and "neither of the two setups an approval can cover" in page
+    assert (status, answer) == (503, {"state": "unavailable", "reason": reason})
     lines = [json.loads(line) for line in out.out.splitlines()]
-    assert lines[0]["startup"]["chat"] == {"state": "unavailable", "reason": CHAT_ADMISSION.reason}
+    assert lines[0]["startup"]["chat"] == {"state": "unavailable", "reason": reason}
+    assert lines[0]["startup"]["chat_admission"]["difference"] == "features"
     assert "Is the door open?" not in out.out + out.err
 
 

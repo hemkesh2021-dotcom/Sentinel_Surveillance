@@ -74,9 +74,14 @@ no sessions, roles, API or media. It is reached over an SSH port forward.
   Sec-Fetch-Site same-origin when sent), a JSON body of at most
   CHAT_MAX_BODY bytes with a Content-Length, and the token this server put in
   its page (both chat routes); OPTIONS stays refused, so no cross-origin
-  preflight can pass. Chat is advisory (``sentinel.scene.chat``) and not
-  admitted in this build: it is unavailable, except in a guarded validation
-  run (``--chat-validation``, D77), which says so.
+  preflight can pass. Chat is advisory (``sentinel.scene.chat``). It is
+  admitted only by the runtime's own decision (``scene.chat_admission``:
+  a record of this build for the very setup the run is); the page says
+  "Visual chat · Supported" for that statement alone, while the approved
+  setup is in effect, and never from a flag, the Features block or its
+  own state. Otherwise chat is unavailable and says which setup is
+  pending, except in a guarded validation run (``--chat-validation``,
+  D77), which says so.
 - **Bounded connections.** At most MAX_CONNECTIONS at once (more get 503 and
   are closed); each connection's reads and writes time out after
   HANDLER_TIMEOUT_S, and its kernel send buffer is fixed, so a slow or
@@ -186,6 +191,7 @@ from .zone_overlay import frame_token, line_shown, marks_of_held
 from .zone_overlay import saved as saved_zones
 from .chat_evidence import guide_answer, recorded_answer
 from .scene.chat import ADVISORY, CHAT_MAX_BODY, CHAT_MAX_QUESTION, ChatRequestError, parse_chat_request
+from .scene.chat_admission import CHAT_PROFILES, NOT_IN_EFFECT, RECORD_ID, ChatProfile
 from .scene.chat_capability import capability_answer
 from .scene.chat_routing import CAPABILITY, GUIDES, HISTORY, VISUAL, Route, route
 from .scene.roi import SCAN_DEADLINE_S
@@ -217,7 +223,11 @@ EARLIER_NOTE = (f"Incidents that this installation's earlier runs recorded, each
                 "apart: a monitoring run lists only monitoring runs, and a validation run only validation runs.")
 # Review R7: which history a run's records belong to. A run with face recognition or visual chat (the guarded
 # --face-validation and --chat-validation runs) is a validation run; every other run is a monitoring run (beta.2
-# fix16: also a run whose chat a qualification record of the build admits, which needs no --chat-validation). Each run
+# fix16: also a run whose chat a qualification record of the build admits, which needs no --chat-validation; beta.2
+# fix19: when it has no face recognition, setup A. A run with face recognition is a validation run whatever admits
+# its chat: a launcher's record that names face recognition among what it launched, or setup B, is read as a
+# validation run's whatever its history line says. That rests on the record: a record that states neither, and a
+# folder with no launcher's record at all (as a run started by hand leaves), are read as before). Each run
 # lists, and opens, only the earlier runs of its own history. Which one a run was is read from the launcher's own
 # record beside its data directory (LAUNCH_RECORD): this revision's "history=" line; for a run of an earlier revision,
 # what that record already says ("features_launched=", written for every launch but the full selection; a record
@@ -369,6 +379,14 @@ CAPABILITY_HINT = ("Asked to do something (move the camera, change a zone, send 
 # Part 35: the Ask panel's information key (its accessible name) and the compact flag of a validation run's chat
 CHAT_ABOUT_NAME = "About asking and answers"
 CHAT_EXPERIMENTAL = "Experimental"
+# Beta.2 fix19: what the page says of an approved chat setup. A current claim (D71): once the page is not current
+# it reads as what was last reported. Said only for the runtime's own statement (components.chat.admission) of a
+# record admitting THIS run's setup, while that setup is in effect and chat is available.
+CHAT_SUPPORTED = "Visual chat · Supported"
+CHAT_SUPPORTED_BEFORE = "Visual chat · last reported as supported"
+CHAT_NOT_IN_EFFECT = "Visual chat · approved setup not in effect"
+CHAT_FACE_STAYS = ("Face recognition and identity retention stay experimental: the approval is of chat alone. It says "
+                   "nothing of who is recognized, and a displayed name is never an access decision.")
 # Part 28, the page's automatic refresh of one answered question (off until started): the seconds between cycles a
 # viewer may choose. Never below the server's own interval for automatic questions (chat.AUTO_MIN_INTERVAL_S).
 AUTO_REFRESH_MIN_S = 15
@@ -618,7 +636,12 @@ def _stated_history(path: str) -> str | None:
         if sep and key not in values:
             values[key] = value
     if values.get("history") in (HISTORY_MONITORING, HISTORY_VALIDATION):
-        return values["history"]
+        # beta.2 fix19: a record that names face recognition among what it launched is a validation run's, whatever
+        # its history line says: face recognition is never part of a monitoring run
+        # (what was LAUNCHED decides, not what the configuration selects: a core-only launch from a configuration
+        # with face recognition is a monitoring run)
+        face = "face" in values.get("features_launched", "").split(",") or values.get("chat_setup") == "main_face_chat"
+        return HISTORY_VALIDATION if face else values["history"]
     if "features_launched" in values:  # an earlier revision's launch of less than the full selection
         return HISTORY_MONITORING if values["features_launched"] == "core" else HISTORY_VALIDATION
     if LAUNCH_KIND in lines:  # the full selection, face and chat validation (beta.1's only launch)
@@ -1378,12 +1401,23 @@ def _settings_warnings(status: Mapping[str, Any]) -> str:
                                 "control keys."))
     items = block.get("items") or {} if isinstance(block, Mapping) and controls.get("enabled") else {}
     running = {name for name, item in items.items() if isinstance(item, Mapping) and item.get("actual") == "running"}
-    if {"face", "chat"} <= running:
-        lines.append(("combined", "Face recognition and chat are both on. They have been checked separately only; "
-                                  "together they are not validated."))
-    return "".join(f'<div class="hw k-warn" data-key="hw-features-{key}" data-panel=features>{icon("warn")}'
-                   f'<p>{_e(text)}</p><button type=button class=ghost data-open-settings=features>{icon("toggle")}'
-                   "Open Features</button></div>" for key, text in lines)
+    approved_pair = {"face", "chat"} <= running and _pair_approved(status.get("components") or {})
+    if {"face", "chat"} <= running and not approved_pair:
+        lines.append(("combined", FEATURES_COMBINED))
+
+    def strip(key: str, text: str) -> str:
+        return (f'<div class="hw k-warn" data-key="hw-features-{key}" data-panel=features>{icon("warn")}'
+                f'<p>{_e(text)}</p><button type=button class=ghost data-open-settings=features>{icon("toggle")}'
+                "Open Features</button></div>")
+
+    out = "".join(strip(key, text) for key, text in lines)
+    if approved_pair:
+        # beta.2 fix19: the pair as setup B with its chat approved. In view, as the pair's caution always was: what
+        # stays experimental beside the approved chat, as a claim of now; on a page that is no longer current, what
+        # was last reported, as in Features (both layers hold a line: a claim's layers share one place, so an
+        # empty one would leave a gap)
+        out += _claim(strip("setup-b", FEATURES_SETUP_B), strip("setup-b-before", FEATURES_SETUP_B_BEFORE), block=True)
+    return out
 
 
 def _clock(stamp: object, *, date: bool = False) -> str:
@@ -1923,24 +1957,58 @@ FEATURE_RESTART = {
     "snapshots": "This run did not start incident snapshots. They start only at launch.",
 }
 FEATURE_FLAGS = {  # added to sentinel run, besides what the run already uses
-    "face": "--face --face-validation", "scene": "--scene", "chat": "--chat (with --scene; --chat-validation in a "
+    "face": "--face --face-validation", "scene": "--scene", "chat": "--chat (with --scene; a flag admits nothing: "
+    "chat is supported only where a record of this build approves the run's setup, and --chat-validation makes a "
     "validation run)", "live_view": "--live-preview", "snapshots": "--snapshots",
 }
 FEATURE_VALIDATION = {
     "pending_validation": "Experimental · pending validation: turning it on does not admit or validate it.",
     "validation_run": "Validation run: chat is not admitted, and turning it on does not admit it.",
     "not_admitted": "Not admitted for this run.",
-    # beta.2 fix16: admitted by a chat qualification record of this build (scene.chat_admission): what was measured
-    # is this build, model and device with scene analysis and chat and no face recognition; answers stay advisory
-    "qualified": "Supported: a qualification record of this build covers this model, device and selection. Answers "
-                 "stay advisory.",
+    # beta.2 fix16: admitted by a chat qualification record of this build (scene.chat_admission). Beta.2 fix19: a
+    # record of the run's own setup (A without face recognition, B with it), and said only on the runtime's own
+    # statement of that decision (_chat_supported), never on this label alone; answers stay advisory
+    "qualified": "Visual chat · Supported: a qualification record of this build covers this model, device and setup. "
+                 "Answers stay advisory.",
+    # beta.2 fix19: admitted, and a part of the approved setup is off or changed now (Ask says which)
+    "not_in_effect": "Visual chat · approved setup not in effect: a part of the setup that was approved is off, not "
+                     "running or changed, and questions about the picture wait until it is in effect again (when "
+                     "the scene model or face recognition has stopped, or the enrollment changed: until Sentinel is "
+                     "started again). Ask says which.",
 }
+FEATURE_SUPPORTED_BEFORE = "Visual chat · last reported as supported (this page is not current)."
+# Beta.2 fix19: with face recognition and chat both on. Either the pair is setup B with its chat approved (then the
+# approval is of chat alone, and the page says what stays experimental), or it is the experimental pair.
+FEATURES_COMBINED = ("Face recognition and chat are both on. They have been checked separately only; together they "
+                     "are not validated.")
+FEATURES_SETUP_B = ("Face recognition and chat are both on, as setup B: visual chat is supported beside face "
+                    "recognition by a qualification record of this build. " + CHAT_FACE_STAYS)
+# What stands in that notice's place once the page is no longer current: what was last reported, as the Ask row says
+# it of the label. (Not the experimental pair's caution: "checked separately only" is not true of a run that a
+# record of setup B admitted, and the record did not stop existing when the page stopped refreshing.)
+FEATURES_SETUP_B_BEFORE = ("Face recognition and chat were last reported as both on, as setup B with its chat "
+                           "supported (this page is not current). Face recognition and identity retention are "
+                           "experimental.")
 FEATURES_NOTE = ("These controls change what the runtime does, for every viewer. Appearance changes only this "
                  "browser. Core monitoring (the camera, detection, tracking, rules, incidents and alerts) has no switch "
                  "here, and nothing is loaded, admitted or restarted from this page.")
 
 
-def _feature_why(name: str, item: Mapping[str, Any]) -> str:
+# Beta.2 fix19: in a run whose chat a record admits, chat is approved as a whole setup and waits while a part of
+# it is off. The Features panel then says so of the part, in place of "chat can still use it".
+FEATURE_TURNED_OFF_APPROVED = {
+    "scene": "Turned off: no scene check runs and no scene result is current. Chat is approved in this run as a "
+             "setup that includes scene analysis, so questions about the picture wait until it is turned on again.",
+    "face": "Turned off: earlier recognition is cleared and nothing is shown as current. The model stays loaded; "
+            "turning it on starts every track unresolved. Chat is approved in this run as a setup that includes face "
+            "recognition, so questions about the picture wait until it is turned on again.",
+}
+FEATURE_CHAT_APPROVED = ("Lets this page ask the scene model about the live picture. In this run chat is approved as "
+                         "one whole setup: it waits while a part of that setup is off, not running or changed.")
+
+
+def _feature_why(name: str, item: Mapping[str, Any], approved: ChatProfile | None = None) -> str:
+    """``approved``: the setup a record admits this run's chat for, if any (the runtime's own statement)."""
     why, problem = item.get("why"), item.get("problem")
     if why == "running":
         return {"face": "Recognizing faces on the live stream.", "scene": "Checking the scene on the live stream.",
@@ -1949,6 +2017,8 @@ def _feature_why(name: str, item: Mapping[str, Any]) -> str:
     if why == "pending":
         return "Waiting for the runtime to apply the change (at its next step)."
     if why == "turned_off":
+        if approved is not None and (name == "scene" or (name == "face" and approved.face is not None)):
+            return FEATURE_TURNED_OFF_APPROVED[name]
         return FEATURE_TURNED_OFF.get(name, "Turned off.")
     if why == "finishing":
         return FEATURE_FINISHING.get(name, "Stopping.")
@@ -1956,6 +2026,8 @@ def _feature_why(name: str, item: Mapping[str, Any]) -> str:
         return FEATURE_RESTART.get(name, "This run did not start it.")
     text = {"failed_at_start": "Unavailable since startup", "not_admitted": "Unavailable",
             "paused_by_gate": "Paused by the runtime", "worker_stopped": "Error: the face worker stopped",
+            # beta.2 fix19: an admitted chat whose approved setup is not in effect (the reason says which part)
+            "setup_not_in_effect": "Paused: the approved setup is not in effect",
             "scene_worker_stopped": "Error: the scene worker stopped",  # beta.2 fix16: scene analysis and chat
             "server_not_ready": "Error: the scene server is not ready", "writer_problem": "Error"}.get(str(why),
                                                                                                    str(why))
@@ -1994,7 +2066,10 @@ def _features(status: Mapping[str, Any]) -> str:
     meta += "</div>"
     rows = []
     components = status.get("components") or {}
+    approved = _chat_supported(_chat_decided(components))[0]  # the setup a record admits this run's chat for
     for name, (label, what) in FEATURE_INFO.items():
+        if name == "chat" and approved is not None:
+            what = FEATURE_CHAT_APPROVED  # not "either can be off while the other runs": chat waits for its setup
         item = items.get(name) if enabled else None
         if item is None:  # read only: what the run's own status says
             item = _feature_from_components(name, status, components)
@@ -2011,19 +2086,39 @@ def _features(status: Mapping[str, Any]) -> str:
                        f'data-feature={name} data-want={"off" if on else "on"} data-allowed={1 if switchable else 0} '
                        f'disabled aria-describedby="fw-{name}"><span class=vh>{_e(label)}: '
                        f'{"on" if on else "off"}</span><span class=knob aria-hidden=true></span></button>')
-        validation = FEATURE_VALIDATION.get(str(item.get("validation")))
-        flag = f"<p class=flag>{icon('flask')}{_e(validation)}</p>" if validation else ""
+        said = str(item.get("validation"))  # the validation state the block states (never the row's name)
+        if name == "chat" and said in ("qualified", "not_in_effect"):
+            # beta.2 fix19: "Supported" is the runtime's decision or nothing. The label a Features block carries is
+            # shown only when components.chat.admission says the same, complete: as supported only while chat is
+            # running and the approved setup is in effect; as not in effect while chat is on and it is not; and
+            # an off, unavailable, busy or failed chat says nothing of support
+            setup, in_effect = _chat_supported(_chat_decided(components))
+            said = ("" if setup is None else "qualified" if in_effect and actual == "running"
+                    else "not_in_effect" if not in_effect and actual not in ("off", "unavailable") else "")
+        validation = FEATURE_VALIDATION.get(said)
+        flag = (f"<p class=flag>{icon('check' if said == 'qualified' else 'flask')}{_e(validation)}</p>"
+                if validation else "")
+        if said == "qualified":  # a current claim (D71): a page that is no longer current says what was last reported
+            flag = _claim(_Markup(flag), _Markup(f"<p class=flag>{icon('clock')}{_e(FEATURE_SUPPORTED_BEFORE)}</p>"),
+                          block=True)
         restart = _feature_restart(name) if enabled and item.get("why") == "not_started" else ""
         asked = (f"<p class=freq>Requested: <strong>{_e(requested or '–')}</strong> · now: "
                  f"<strong>{_e(word.lower())}</strong></p>") if enabled else ""
         rows.append(f'<li class=feature data-key="f-{name}" data-actual="{_e(actual)}">'
                     f"<div class=fhead><span class=ftitle><span class=fname>{_e(label)}</span>"
                     f"<span class=fstate>{badge}</span></span>{control}</div><p class=fwhat>{_e(what)}</p>"
-                    f'<p class=fwhy id="fw-{name}">{_e(_feature_why(name, item))}</p>{asked}{flag}{restart}</li>')
+                    f'<p class=fwhy id="fw-{name}">{_e(_feature_why(name, item, approved))}</p>{asked}{flag}{restart}'
+                    "</li>")
     running = {name for name, item in items.items() if isinstance(item, Mapping) and item.get("actual") == "running"}
-    combined = (f"<div class='alertbox k-warn'>{icon('warn')}<p>Face recognition and chat are both on. They have been "
-                "checked separately only; together they are not validated.</p></div>"
-                if {"face", "chat"} <= running else "")
+    combined = ""
+    if {"face", "chat"} <= running:
+        experimental_pair = f"<div class='alertbox k-warn'>{icon('warn')}<p>{_e(FEATURES_COMBINED)}</p></div>"
+        # the pair as setup B with its chat approved is a current claim too: not current, the page says what was
+        # last reported (never, of a run that a record of this pair admitted, that the pair was not checked)
+        combined = (_claim(_Markup(f"<div class='alertbox k-off'>{icon('info')}<p>{_e(FEATURES_SETUP_B)}</p></div>"),
+                           _Markup(f"<div class='alertbox k-off'>{icon('clock')}<p>{_e(FEATURES_SETUP_B_BEFORE)}</p>"
+                                   "</div>"), block=True)
+                    if _pair_approved(components) else experimental_pair)
     log = (block or {}).get("log") if enabled else None
     history = ""
     if log:
@@ -2044,24 +2139,41 @@ def _features(status: Mapping[str, Any]) -> str:
     return f"{meta}{combined}<ul class=features>{''.join(rows)}</ul>{history}{launch}"
 
 
+def _pair_approved(components: Mapping[str, Any]) -> bool:
+    """Beta.2 fix19: face recognition and chat run together as setup B with its chat approved and in effect: the
+    runtime's own statement, complete (_chat_supported), of a setup that has a face workload."""
+    setup, in_effect = _chat_supported(_chat_decided(components))
+    return setup is not None and setup.face is not None and in_effect
+
+
 def _feature_from_components(name: str, status: Mapping[str, Any], components: Mapping[str, Any]) -> dict[str, Any]:
-    """Read-only state of a feature from the run's own status (no --feature-controls)."""
+    """Read-only state of a feature from the run's own status (no --feature-controls). Beta.2 fix19: with what the
+    run's own status says of its validation, so that a page without the controls says the same of an experimental
+    face recognition, of a validation run's chat and of an approved chat setup as a page with them."""
     if name in ("face", "scene"):
         part = components.get(name) or {}
         state = part.get("state")
+        experimental = {"validation": "pending_validation"} if name == "face" and part.get("validation_run") else {}
         if state == "available":
-            return {"actual": "running", "why": "running", "requested": "on"}
+            return {"actual": "running", "why": "running", "requested": "on", **experimental}
         if state == "unavailable":
             return {"actual": "unavailable", "why": "failed_at_start", "problem": part.get("problem")}
         return {"actual": "off", "why": "not_started"}
     if name == "chat":
         chat = status.get("chat") or {}
+        said = ({"validation": "validation_run"} if (components.get("chat") or {}).get("validation_run") is True
+                else {"validation": "qualified"} if _chat_supported(_chat_decided(components))[0] is not None else {})
         if chat.get("state") == "available":
-            return {"actual": "running", "why": "running"}
+            return {"actual": "running", "why": "running", **said}
         if chat.get("state") in ("unavailable", "paused"):
+            # (a paused chat keeps what the run states of its validation: an approved setup that is not in effect
+            # makes chat wait, and this page says "not in effect" of it as a page with the controls does)
+            approved, in_effect = _chat_supported(_chat_decided(components))
+            waits = approved is not None and not in_effect  # the run's own statement: admitted, not in effect
             return {"actual": "unavailable" if chat.get("state") == "unavailable" else "busy",
-                    "why": "not_admitted" if chat.get("state") == "unavailable" else "paused_by_gate",
-                    "problem": chat.get("reason")}
+                    "why": ("not_admitted" if chat.get("state") == "unavailable" else
+                            "setup_not_in_effect" if waits else "paused_by_gate"),
+                    "problem": chat.get("reason"), **(said if chat.get("state") == "paused" else {})}
         return {"actual": "off", "why": "not_started"}
     if name == "live_view":
         view = status.get("preview")
@@ -2565,33 +2677,96 @@ def _chat_experimental(components: Mapping[str, Any]) -> bool:
     return (components.get("chat") or {}).get("validation_run") is True
 
 
-def _chat_state(view: Mapping[str, Any] | None, video: object = None, experimental: bool = False) -> str:
+def _chat_decided(components: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """Beta.2 fix19: the runtime's own statement of what decided chat in this run (components.chat.admission), or
+    None. This alone makes the page say that chat is supported: never a flag of the Features block, a label a
+    document carries elsewhere, an earlier document or anything this browser keeps."""
+    decided = (components.get("chat") or {}).get("admission")
+    return decided if isinstance(decided, Mapping) else None
+
+
+def _chat_supported(decided: Mapping[str, Any] | None) -> tuple[ChatProfile | None, bool]:
+    """(the setup a record admits this run's chat for, whether that setup is in effect now). (None, False) unless
+    the statement is complete: the state ``supported``, one of the build's two setups with that setup's own
+    criteria, and a record's id. A statement that lacks any of it supports nothing."""
+    if decided is None or decided.get("state") != "supported":
+        return None, False
+    key, record = decided.get("profile"), decided.get("qualification")
+    setup = CHAT_PROFILES.get(key) if isinstance(key, str) else None
+    if (setup is None or decided.get("criteria") != setup.criteria_id or not isinstance(record, str)
+            or not RECORD_ID.fullmatch(record)):
+        return None, False
+    return setup, decided.get("in_effect") is True
+
+
+def _chat_state(view: Mapping[str, Any] | None, video: object = None, experimental: bool = False,
+                decided: Mapping[str, Any] | None = None) -> str:
     """Whether chat can be asked now (D74); available is a current claim (D71). ``video`` (part 28): the runtime's
     video state, carried as data for the page's automatic refresh, which pauses unless it is fresh. Part 35: the
     reason stays here, in view, for every state but available, whose reason (what may be asked, with a validation
-    run's note) is in the panel's information card (_chat_about); ``experimental`` adds the compact flag."""
+    run's note) is in the panel's information card (_chat_about); ``experimental`` adds the compact flag.
+
+    Beta.2 fix19, ``decided`` (the runtime's statement, _chat_decided): "Visual chat · Supported" only while a
+    record admits this run's own setup, that setup is in effect and chat is available, as a current claim like
+    the badge beside it; with a part of the approved setup off or changed the row says that instead; a validation
+    run says which setup it is and whether its approval is pending. Off, paused and unavailable say their reason
+    and nothing of support."""
     view = view or CHAT_OFF
     state = str(view.get("state"))
     if state == "available":
         badge = _claim(_badge("ok", "Available", glyph="chat"), _badge("off", "Was available", glyph="clock"))
-    elif state == "paused":  # D77: memory pressure or missed scene deadlines; monitoring comes first
+    elif state == "paused":  # D77: memory pressure or missed scene deadlines (monitoring comes first); beta.2
+        # fix19: or an admitted chat whose approved setup is not in effect. The reason shown below says which.
         badge = _badge("warn", "Paused", glyph="clock")
     else:
         badge = _badge("off", {"off": "Off", "unavailable": "Unavailable"}.get(state, state.capitalize()), glyph="off")
     flag = f"<span class=flag>{icon('flask')}{_e(CHAT_EXPERIMENTAL)}</span>" if experimental else ""
+    setup, in_effect = (None, False) if experimental else _chat_supported(decided)
+    if setup is not None and state == "available" and in_effect:
+        flag = _claim(_badge("ok", CHAT_SUPPORTED, glyph="check"), _badge("off", CHAT_SUPPORTED_BEFORE, glyph="clock"))
+    elif setup is not None and not in_effect:
+        told = NOT_IN_EFFECT.get(str((decided or {}).get("not_in_effect")), "the approved setup is not in effect")
+        flag = f"<span class=flag>{icon('info')}{_e(CHAT_NOT_IN_EFFECT)}</span>"
+        if state == "available":  # otherwise the reason below already says why chat waits
+            flag += f"<span class=muted>{_e(told[:1].upper() + told[1:])}.</span>"
+    if experimental and decided is not None and decided.get("state") == "validation_run":
+        validated = CHAT_PROFILES.get(decided.get("profile")) if isinstance(decided.get("profile"), str) else None
+        if validated is not None:  # which setup this validation run is, and whether its approval is pending
+            approval = decided.get("approval")
+            flag += ("<span class=muted>" + _e(
+                f"Validation run of setup {validated.letter}, as asked: this run is not the approved one."
+                if approval == "recorded" else
+                # an approval that exists is never said to be pending: it does not cover this device or model
+                f"Validation run of setup {validated.letter}: an approval of this build exists and does not cover "
+                "this run (another device, system software or model)." if approval == "not_covering" else
+                f"Validation run of setup {validated.letter}: its approval for this build is pending.") + "</span>")
     why = "" if state == "available" else f'<span class=muted>{_e(view.get("reason"))}.</span>'
     live = video if video in ("fresh", "stale", "offline", "starting") else "unknown"
     return f'<div class=row data-chat-state="{_e(state)}" data-video={live}>{badge}{flag}{why}</div>'
 
 
-def _chat_about(view: Mapping[str, Any] | None) -> str:
+def _chat_about(view: Mapping[str, Any] | None, decided: Mapping[str, Any] | None = None,
+                experimental: bool = False) -> str:
     """Part 35: the runtime's own reason while chat is available (what may be asked, and in a validation run, that
     chat is not admitted), for the panel's information card; empty in every other state, whose reason _chat_state
-    keeps in view."""
+    keeps in view. Beta.2 fix19: for an admitted chat, by which record and for which setup, and in setup B that
+    face recognition and identity retention stay experimental."""
     view = view or CHAT_OFF
     if str(view.get("state")) != "available":
         return ""
-    return f'<p class=note>{_e(view.get("reason"))}.</p>'
+    about = f'<p class=note>{_e(view.get("reason"))}.</p>'
+    setup, in_effect = (None, False) if experimental else _chat_supported(decided)
+    if setup is not None and in_effect:  # a current claim (D71), like the row's badge: never said of what was
+        record = f"<code>{_e((decided or {}).get('qualification'))}</code>"
+        about += _claim(
+            _Markup(f"<p class=note>{_e('Supported for this build, model and device by qualification ')}{record}"
+                    f"{_e(f', which approves setup {setup.letter} ({setup.says}) and nothing else. Answers are advisory and can be wrong.')}"
+                    "</p>"),
+            _Markup(f"<p class=note>{_e('Last reported as supported by qualification ')}{record}"
+                    f"{_e(f' (setup {setup.letter}). This page is not current.')}</p>"), block=True)
+        if setup.face is not None:
+            about += f"<p class=note>{_e(CHAT_FACE_STAYS)}</p>"
+    return about
 
 
 # Beta.2 incident analytics (increment 1): a zone rule's case in words, from ``incidents.entries``. Why a departure is
@@ -3175,8 +3350,9 @@ def status_regions(status: Mapping[str, Any], *, theme: Look | str | None = None
                      + _details("Alert rows", _table(["incident", "channel", "message", "state", "attempts", "ambiguous",
                                                       "next attempt (UTC)", "last error"], delivery_rows, "No alerts."),
                                 key="alerts")),
-        "chat-state": _chat_state(status.get("chat"), live.get("video"), _chat_experimental(components)),
-        "chat-about": _chat_about(status.get("chat")),
+        "chat-state": _chat_state(status.get("chat"), live.get("video"), _chat_experimental(components),
+                                  _chat_decided(components)),
+        "chat-about": _chat_about(status.get("chat"), _chat_decided(components), _chat_experimental(components)),
         "features": _features(status),
         "hidden": _hidden_panels(status),
         "settings-status": pills,  # part 28: the same line inside the Settings dialog, so it stays in view there

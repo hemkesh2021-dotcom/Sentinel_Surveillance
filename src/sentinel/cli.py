@@ -50,7 +50,7 @@ from .media.clock import Clock, SystemClock
 from .media.frames import FrameStamper
 from .memory_policy import policy_from_flags
 from .media.probe import run_probe
-from .scene.chat_admission import support_statement as chat_support_statement
+from .scene.chat_admission import SETUPS_HELP as CHAT_SETUPS_HELP
 from .scene.models import (
     DEFAULT_SCENE_MODEL_SET,
     FALLBACK_SCENE_MODEL_SET,
@@ -532,14 +532,15 @@ def main(
         "--chat", action="store_true",
         help="D74 (off by default): offer advisory questions about the live frame on the status page, answered by the "
         "admitted scene model on its own worker, monitoring first. It needs --scene and a chat admission, which only "
-        "a qualification record of the build gives, for the exact run it measured (beta.2 fix16; no option, file or "
-        "environment value stands for one): " + chat_support_statement() + ". Needs the status page",
+        "a qualification record of this very build gives, for the exact setup it measured (beta.2 fix16, fix19; no "
+        "option, file, environment value or earlier record stands for one). An approval is for one of two setups, "
+        "never for the other: " + CHAT_SETUPS_HELP + ". Needs the status page",
     )
     run.add_argument(
         "--chat-validation", action="store_true",
         help="D77: a guarded validation run only: chat may ask the scene model although it is not admitted, so that "
-        "its resource and interference checks can be made; the page and the status say so, on any build, and the "
-        "run's incidents are kept apart from monitoring history. Needs --chat",
+        "its resource and interference checks can be made; the page and the status say so, on any build (also one "
+        "that approves the setup), and the run's incidents are kept apart from monitoring history. Needs --chat",
     )
     run.add_argument(
         "--device-artifacts", type=Path, default=None, metavar="FILE",
@@ -1054,7 +1055,9 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
         )
     runs = None
     if args.earlier_runs is not None:  # beta.2 phase 2: the layout was checked above
-        # review R7: a run with face recognition or visual chat (their validation runs) lists validation runs only
+        # review R7: a run with face recognition (always a validation run, also where a record approves its chat:
+        # setup B) or with visual chat as a validation run lists validation runs only; chat admitted by a record
+        # without face recognition (setup A) is a monitoring run
         runs = earlier_runs_records(args.data_dir.expanduser(),
                                     validation=bool(args.face_validation or args.chat_validation))
     options = RunOptions(
@@ -1194,9 +1197,21 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
         print(json.dumps(record), file=out, flush=True)
     for record in runtime.drain_control_records():
         print(json.dumps(record), file=out, flush=True)
-    print(json.dumps({"run": "stopped", "shutdown": shutdown, "database_closed": closed,
-                      "status": status_line(runtime.snapshot())}), file=out, flush=True)
+    print(json.dumps(stopped_line(runtime, shutdown, closed)), file=out, flush=True)
     return 0 if shutdown["all_stopped"] and closed else 2
+
+
+def stopped_line(runtime: Any, shutdown: dict[str, Any], closed: bool) -> dict[str, Any]:
+    """The run's last line. Beta.2 fix19: for a run whose chat a record admitted, and for no other, also whether
+    the approved setup was in effect at any time of the run and what was not at its end (``chat_supported``). The
+    starting line states what was admitted and loaded before any picture was read; only this says that the run
+    then was the approved setup, and the package's launcher says "chat ran as supported" from nothing else."""
+    stopped = {"run": "stopped", "shutdown": shutdown, "database_closed": closed,
+               "status": status_line(runtime.snapshot())}
+    supported = runtime.chat_supported_summary()
+    if supported is not None:
+        stopped["chat_supported"] = supported
+    return stopped
 
 
 def status_line(snapshot: dict[str, Any]) -> dict[str, Any]:

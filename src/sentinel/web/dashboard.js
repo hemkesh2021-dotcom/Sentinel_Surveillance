@@ -3455,7 +3455,7 @@
       if (document.hidden) return "this tab is hidden";
       if (!(Number.isFinite(state.currentUntil) && performance.now() < state.currentUntil)) return "this page is not current";
       const row = document.querySelector("[data-chat-state]");
-      if (row && row.dataset.chatState === "paused") return "chat is paused by the runtime (monitoring comes first)";
+      if (row && row.dataset.chatState === "paused") return "chat is paused by the runtime (the Ask panel says why)";
       if (row && row.dataset.video && row.dataset.video !== "fresh") {
         return `the camera is ${row.dataset.video === "unknown" ? "not reporting" : row.dataset.video}`;
       }

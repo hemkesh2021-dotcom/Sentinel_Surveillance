@@ -234,8 +234,26 @@ from .runtime import (
 )
 from .scene.analyzer import IMAGES_KEPT, RecentImages, ThreadedSceneAnalyzer
 from .scene.chat import CHAT_ADMISSION, ChatAdmission, ChatService
-from .scene.chat_admission import CRITERIA_ID as CHAT_CRITERIA_ID, ChatQualification, PlatformFacts, RunFacts
-from .scene.chat_admission import code_identity, decide as decide_chat, read_platform
+from .scene.chat_admission import (
+    ENROLLMENTS,
+    HOLD_REASON,
+    approval_of,
+    OPTION_NAMES,
+    ChatDecision,
+    ChatQualification,
+    FaceFacts,
+    LiveFacts,
+    LoadedFacts,
+    PlatformFacts,
+    RunFacts,
+    code_identity,
+    effect_problem,
+    pairs,
+    read_platform,
+    validation_summary,
+)
+from .scene.chat_admission import confirm as confirm_chat
+from .scene.chat_admission import decide as decide_chat
 from .scene.roi import PinnedFrames
 from .scene.chat_gate import SAMPLE_INTERVAL_S as CHAT_GATE_SAMPLE_S, ChatGate, read_pressure
 from .scene.llama_server import PROFILED_FLAGS, PROMPT_CACHE_FLAGS
@@ -463,6 +481,7 @@ class DemoRuntime:
         chat_admission: ChatAdmission = CHAT_ADMISSION,
         chat_validation: bool = False,
         chat_decision: Mapping[str, Any] | None = None,
+        chat_approval: ChatDecision | None = None,
         pressure: Callable[[], int | None] = read_pressure,
         feature_controls: bool = False,
         tracking_diagnostic: DiagnosticBounds | None = None,
@@ -483,6 +502,7 @@ class DemoRuntime:
         self._tracking_problems: Counter[str] = Counter()
         self._config = config
         self._decoded_size: tuple[int, int] | None = None  # route B: the last decoded picture's size
+        self._picture_size: tuple[int, int] | None = None  # beta.2 fix19: the last decoded picture's, on either stream
         self._clock = clock
         self._capture = capture
         self._slot = slot
@@ -547,9 +567,21 @@ class DemoRuntime:
                          if live_preview and self._recent is not None else None)
         self._chat: ChatService | None = None
         # Beta.2 fix16: what decided chat in this run (scene.chat_admission.ChatDecision.summary: fixed labels), when
-        # assemble made the decision; reported with chat's status. None: as before (a validation run, or a runtime
-        # built with an admission of its own, as tests do).
+        # assemble made the decision; reported with chat's status. None: as before (a runtime built with an
+        # admission of its own, as tests do). Beta.2 fix19: a run with face recognition states it too, and a
+        # validation run states which setup it is and whether an approval of that setup is recorded.
         self._chat_decision = None if chat_decision is None else dict(chat_decision)
+        # Beta.2 fix19: the decision that admitted chat (None: nothing admitted it), for what is in effect now:
+        # the approved setup is every part of it running on the measured picture (scene.chat_admission.LiveFacts)
+        self._chat_approval = chat_approval if chat_approval is not None and chat_approval.supported else None
+        # why the approved setup is not in effect now; None while it is. From the start: no picture has been read.
+        # The live check, and with it chat's waiting, begins when the runtime starts (start()): until then chat's
+        # availability is the decision's own, which is what the starting line states and the guard reads.
+        self._chat_effect: str | None = "no_picture" if self._chat_approval is not None else None
+        self._chat_effect_live = False
+        self._chat_effect_seen = False  # the approved setup was in effect at some time of this run
+        self._detector_answered = False  # the detector answered for the latest frame it was given, of this picture
+        self._enrollment_changed = False  # kept once seen: an enrollment that changed does not change back in a run
         self._pins: PinnedFrames | None = None
         self._chat_gate: ChatGate | None = None  # D77: chat's pressure response, sampled on this loop at most once a second
         self._pressure = pressure
@@ -665,6 +697,7 @@ class DemoRuntime:
             self._outbox.start()
         self._capture.start()
         self._state = RuntimeState.RUNNING
+        self._chat_effect_live = True  # beta.2 fix19: from here the approved setup is checked against what runs
         self._refresh_status(force=True)
 
     @property
@@ -730,6 +763,10 @@ class DemoRuntime:
 
         self._state = RuntimeState.STOPPING
         attempt("status", lambda: self._refresh_status(force=True))
+        # beta.2 fix19: read for the last time just now, with every part still running. What this runtime stops
+        # below (the scene server, the face worker) is no part of the approved setup that "was not in effect at
+        # the run's end": the run's last line says what the run was while it ran.
+        self._chat_effect_live = False
         capture = self._config.capture
         stopped: dict[str, bool] = {"capture": attempt(
             "capture", lambda: self._capture.stop(capture.open_timeout_s + capture.read_timeout_s + 1.0), False)}
@@ -936,10 +973,13 @@ class DemoRuntime:
         if name == "face" and self._face is not None:
             item["validation"] = "pending_validation"  # the face admission is PENDING_VALIDATION (D61, D92)
         if name == "chat" and self._chat is not None:
-            # beta.2 fix16: an admitted chat rests on a qualification record of this build; said, never implied
-            qualified = self._chat_decision is not None and self._chat_decision.get("state") == "supported"
+            # beta.2 fix16: an admitted chat rests on a qualification record of this build; said, never implied.
+            # Beta.2 fix19: by the decision itself (never a label handed in), and only while the setup it approved
+            # is in effect; with a part of it off or changed the item says that instead
+            approved = (("qualified" if self._chat_effect is None else "not_in_effect")
+                        if self._chat_approval is not None else None)
             item["validation"] = "validation_run" if self._chat.summary().get("validation_run") else (
-                ("qualified" if qualified else None) if self._chat.usable else "not_admitted")
+                approved if self._chat.usable else "not_admitted")
         started = {"face": self._face, "scene": self._scene, "chat": self._chat, "live_view": self._preview,
                    "snapshots": self._snapshots}[name]
         if started is None:
@@ -969,7 +1009,9 @@ class DemoRuntime:
                 return state("error", "scene_worker_stopped", self._chat.availability()["reason"])  # type: ignore[union-attr]
             available = self._chat.availability()  # type: ignore[union-attr]
             if available["state"] == "paused":
-                return state("busy", "paused_by_gate", available["reason"])
+                # beta.2 fix19: an admitted chat that waits for its approved setup is not paused by the memory gate
+                held = self._chat_effect is not None and available["reason"] == HOLD_REASON.get(self._chat_effect)
+                return state("busy", "setup_not_in_effect" if held else "paused_by_gate", available["reason"])
             return state("running", "running") if available["state"] == "available" else \
                 state("unavailable", "not_admitted", available["reason"])
         if name == "live_view":
@@ -1005,6 +1047,16 @@ class DemoRuntime:
         self.counters["frames_taken"] += 1
         if captured.full is not None:  # route B: the decoded size, for the status (one geometry per epoch)
             self._decoded_size = (frame.native_width, frame.native_height)
+        if self._chat_decision is not None:  # beta.2 fix19: an approval names the picture it was measured with,
+            # so a run that states chat's decision (a qualification run among them) states the picture it reads
+            size = (frame.native_width, frame.native_height)
+            if size != self._picture_size:
+                self._picture_size = size
+                self._detector_answered = False  # not for a picture of this size
+                # at once, before this frame is anybody's: a picture of another size than the approved one makes
+                # an admitted chat wait from this very frame on, not from the next status refresh. (The measured
+                # picture does not end a wait here: the detector has not answered for it yet; see below.)
+                self._update_chat_effect()
         if self._recent is not None:
             self._recent.put(frame, captured.image)  # a reference; the preview judges freshness itself
         self._frames[frame.key] = frame
@@ -1021,6 +1073,9 @@ class DemoRuntime:
         if result.outcome is FrameOutcome.PROCESSED:
             self.counters["frames_processed"] += 1
             self._last_frame_problem = None
+            self._detector_answered = True
+            if self._chat_effect == "detector_unavailable":  # beta.2 fix19: all that an admitted chat waited for
+                self._update_chat_effect()  # was this answer: checked again now, not at the next status refresh
             self._note_health(self._health.reported(frame))
             self._core.set_detector(Capability.AVAILABLE)
             output = self._core.on_frame(frame, result.persons, connected)
@@ -1052,6 +1107,9 @@ class DemoRuntime:
             self.counters["frames_failed"] += 1
             detail = f" ({result.error_type})" if result.error_type else ""
             self._last_frame_problem = f"{result.problem}{detail}"
+            self._detector_answered = False
+            if self._chat_effect is None:  # beta.2 fix19: an admitted chat waits from this frame on, not from the
+                self._update_chat_effect()  # next status refresh (nothing happens in a run without an approval)
             self._note_health(self._health.failed(frame, self._last_frame_problem))
             self._core.set_detector(Capability.UNAVAILABLE)  # occupancy is unknown, never empty (D18)
             return self._core.on_frame(frame, (), connected)
@@ -1427,6 +1485,7 @@ class DemoRuntime:
         if not force and now.ns < self._next_status_ns:
             return
         self._next_status_ns = now.ns + self._status_refresh_ns
+        self._update_chat_effect()
         slot = self._slot.counts()
         self._samples.append((now.ns, slot["published"], self.counters["frames_processed"], self.counters["frames_failed"]))
         while len(self._samples) > 2 and now.ns - self._samples[1][0] >= RATE_WINDOW_NS:
@@ -1462,8 +1521,8 @@ class DemoRuntime:
                 components["preview"] = {**components["preview"], "zone_overlay": self._overlay.summary()}
         if self._chat is not None:  # only when enabled; availability and counters, never a question or an answer
             components["chat"] = self._chat.summary()
-            if self._chat_decision is not None:  # beta.2 fix16: only where assemble decided (never in a face run)
-                components["chat"]["admission"] = dict(self._chat_decision)
+            if self._chat_decision is not None:  # beta.2 fix16: only where assemble decided
+                components["chat"]["admission"] = self._chat_admission_view()
         snapshot = {
             "runtime": {
                 "state": self._state.value,
@@ -1506,6 +1565,61 @@ class DemoRuntime:
             self._occupants = occupants
             if self._page_reads is not None:  # under the swap's lock: a page read sees both or neither
                 self._page_reads.published(self._clock.mono().ns)
+
+    def _update_chat_effect(self) -> None:
+        """Beta.2 fix19: whether the setup that admitted chat is in effect now (scene.chat_admission.effect_problem),
+        read from this runtime's own state with every status refresh, and at once when the picture's size changes.
+        The approval is of the setup exactly: while a picture of the approved size has not been read, the detector,
+        the scene model or (setup B) face recognition is off or not running, or the enrollment changed, the status
+        says which, the page does not say Supported, and chat WAITS until the setup is in effect again (a changed
+        enrollment: until the next launch decides anew). Nothing here admits anything: without an admitting
+        decision it does nothing."""
+        approval = self._chat_approval
+        if approval is None or self._chat is None or not self._chat_effect_live:
+            return
+        face = self._face
+        gallery = face.gallery if face is not None else None
+        scene = self._scene
+        scene_running = scene is not None and not self._scene_worker_lost() and (
+            scene.server is None or scene.server.status().state.value == "ready")
+        # an enrollment that changed during the run is kept as that until the next start decides anew, whatever
+        # the gallery holds afterwards (a second enrollment that was then removed again is still another gallery)
+        if face is not None and ((gallery is not None and bool(gallery.changes)) or face.identities != ENROLLMENTS):
+            self._enrollment_changed = True
+        live = LiveFacts(
+            frame=self._picture_size, scene_on=self._core.scene_on,
+            # the detector ANSWERED for the latest frame it was given, of the picture being read now: a detector
+            # that loaded and has not processed a frame yet (or fails on every one) has not shown to run
+            detector_running=self._tracker is not None and self._detector_answered,
+            scene_running=scene_running, face_on=self._face_on,
+            face_running=(face is not None and self._gallery_problem is None
+                          and face.worker.status()["state"] == "running"),
+            identities=None if face is None else face.identities,
+            gallery_changed=self._enrollment_changed)
+        self._chat_effect = effect_problem(approval, live)
+        self._chat_effect_seen = self._chat_effect_seen or self._chat_effect is None
+        self._chat.set_hold(HOLD_REASON.get(self._chat_effect))  # type: ignore[arg-type]
+
+    def chat_supported_summary(self) -> dict[str, Any] | None:
+        """Beta.2 fix19, for the stop line of a run whose chat a record admitted (None for every other run): whether
+        the approved setup was in effect at any time of the run, and what was not at its end (None: in effect).
+        The decision at the start says what was admitted and loaded; only this says that it then ran as approved:
+        a camera that delivered another picture than the measured one is admitted, loaded, and never in effect."""
+        if self._chat_approval is None:
+            return None
+        return {"in_effect_seen": self._chat_effect_seen, "last": self._chat_effect}
+
+    def _chat_admission_view(self) -> dict[str, Any]:
+        """What decided chat in this run (fixed labels) and the size of the decoded picture being read (None until
+        one was), and for an admitted run whether the approved setup is in effect now, with the label of what is
+        not."""
+        view = dict(self._chat_decision or {})
+        view["picture"] = None if self._picture_size is None else list(self._picture_size)
+        if self._chat_approval is not None:
+            view["in_effect"] = self._chat_effect is None
+            if self._chat_effect is not None:
+                view["not_in_effect"] = self._chat_effect
+        return view
 
     def _queue_view(self) -> dict[str, Any] | None:
         """Beta.2 S9: the durable queue as the status says it (numbers and fixed labels), or None for a run without
@@ -2234,6 +2348,31 @@ def face_admission(
     return None
 
 
+# Beta.2 fix19: the sections of the configuration whose values the measured behaviour of a chat setup rests on (the
+# timings of capture, freshness and scene analysis, the scene server's, the hazard and incident rules, and with face
+# recognition every identity rule). A run is a setup exactly only with each of them at the value the setups were
+# measured with: the configuration's own default. What a run's facts state elsewhere is left out here: the stream
+# profile, the scene interval (the accepted resource profile's own, checked by the scene admission), the display
+# labels (counted in the face facts) and the notification channels (counted). The camera's id, the zones and the
+# adapters are the site's own.
+CHAT_SETTINGS_SECTIONS = ("capture", "freshness", "scene", "scene_server", "hazard", "incidents")
+CHAT_SETTINGS_WITH_FACE = ("identity",)
+CHAT_SETTINGS_STATED_ELSEWHERE = {"capture": ("stream_profile",), "scene": ("interval_s",),
+                                  "identity": ("display_labels",)}
+
+
+def chat_settings(config: SentinelConfig, *, face: bool) -> tuple[str, ...]:
+    """The configuration keys ("section.key", sorted) whose value is not the one the chat setups were measured
+    with. Names only, never a value. (): none, the only case in which a run can be a setup exactly."""
+    changed: list[str] = []
+    for name in (*CHAT_SETTINGS_SECTIONS, *(CHAT_SETTINGS_WITH_FACE if face else ())):
+        section = getattr(config, name)
+        ours, measured = section.model_dump(), type(section)().model_dump()
+        changed += [f"{name}.{key}" for key in ours
+                    if key not in CHAT_SETTINGS_STATED_ELSEWHERE.get(name, ()) and ours[key] != measured[key]]
+    return tuple(sorted(changed))
+
+
 def chat_run_facts(config: SentinelConfig, options: RunOptions, *, platform: PlatformFacts | None = None,
                    profiles: Mapping[str, ResourceProfile] = RESOURCE_PROFILES) -> RunFacts:
     """Beta.2 fix16: what this run is, for chat's one decision (scene.chat_admission.decide). Everything is read
@@ -2246,26 +2385,81 @@ def chat_run_facts(config: SentinelConfig, options: RunOptions, *, platform: Pla
         features.append("scene")
     if options.chat:
         features.append("chat")
-    scene = [s for s in resolve(config.adapters, profiles=profiles) if s.manifest.adapter_id == SCENE_ADAPTER_ID]
+    adapters = resolve(config.adapters, profiles=profiles)
+    scene = [s for s in adapters if s.manifest.adapter_id == SCENE_ADAPTER_ID]
     try:
         identity: str | None = code_identity()
     except OSError:
         identity = None  # this build's own files cannot be read: it then matches no record
-    return RunFacts(features=tuple(features), stream_profile=config.capture.stream_profile,
+    # Beta.2 fix19: what also makes a run one setup or another: what it switches on beside its features, whether
+    # anything could leave the device, and what its face workload is
+    switched = {"feature_controls": options.feature_controls, "live_preview": options.live_preview,
+                "snapshots": options.snapshots is not None, "zone_overlay": options.zone_overlay}
+    face_adapter = [s for s in adapters if s.manifest.adapter_id == FACE_ADAPTER_ID]
+    return RunFacts(settings=chat_settings(config, face=options.face is not None),
+                    features=tuple(features), stream_profile=config.capture.stream_profile,
                     profile_id=scene[0].manifest.resource_profile_id if scene else None,
                     model_set=None if options.scene is None else options.scene.model_set,
                     device_artifacts=options.device_artifacts is not None,
-                    platform=read_platform() if platform is None else platform, code_identity=identity)
+                    platform=read_platform() if platform is None else platform, code_identity=identity,
+                    options=tuple(name for name in OPTION_NAMES if switched[name]),
+                    notification_channels=len(config.notifications.channels),
+                    face=None if options.face is None else chat_face_facts(
+                        config, options.face,
+                        admission_id=face_adapter[0].manifest.resource_profile_id if face_adapter else None))
+
+
+def chat_face_facts(config: SentinelConfig, face: FaceOptions, *, admission_id: str | None) -> FaceFacts:
+    """Beta.2 fix19: what this run's face workload is, for chat's decision: the stage, the identity rules and the
+    retention rule as this run configures them, and every option that makes it another run than the plain one.
+    Numbers and fixed labels; no identity, label or directory."""
+    identity, route_b = config.identity, config.capture.stream_profile == STREAM_MAIN_SINGLE
+    extras = {"comparison": face.comparison, "full_scale": face.detection == DETECTION_FULL_SCALE,
+              "continuity": face.continuity, "tracking_diagnostic": face.tracking_diagnostic,
+              "landmark_diagnostic": face.landmark_diagnostic, "shadow": face.shadow_dir is not None,
+              "capture": face.capture_dir is not None, "capture_raw": face.capture_raw}
+    return FaceFacts(
+        validation_run=face.validation_run, admission_id=admission_id,
+        detection=DETECTION_WINDOWS if route_b else face.detection,
+        stage=pairs(WindowSettings(head_fraction=identity.head_fraction).numbers()) if route_b else (),
+        thresholds=pairs({"match_threshold": identity.match_threshold, "margin": identity.margin,
+                          "min_quality": identity.min_quality, "confirmations": identity.confirmations,
+                          "vote_ttl_s": identity.vote_ttl_s, "face_interval_s": identity.face_interval_s,
+                          "min_face_inside": identity.min_face_inside}),
+        retention=(pairs(reported_numbers(identity.retention_policy(), identity.continuity_policy()))
+                   if face.retention else ()),
+        track_once=bool(face.retention and route_b),
+        extras=tuple(sorted(name for name, on in extras.items() if on)),
+        display_labels=len(identity.display_labels))
 
 
 def chat_facts_record(facts: RunFacts) -> dict[str, Any]:
-    """``facts`` as the starting line states them (fixed labels, checksums and the device's own names): what a chat
-    qualification would have to name for this run (benchmarks/runner/chat_qualify.py reads it)."""
+    """``facts`` as the starting line states them (fixed labels, numbers, checksums and the device's own names): what
+    a chat qualification would have to name for this run (benchmarks/runner/chat_qualify.py reads it)."""
     return {"features": list(facts.features), "stream_profile": facts.stream_profile, "profile_id": facts.profile_id,
             "model_set": facts.model_set, "device_artifacts": facts.device_artifacts,
             "code_identity": facts.code_identity,
             "platform": {"device_model": facts.platform.device_model, "l4t": facts.platform.l4t,
-                         "kernel": facts.platform.kernel}}
+                         "kernel": facts.platform.kernel},
+            "options": list(facts.options), "notification_channels": facts.notification_channels,
+            "face": None if facts.face is None else facts.face.record(),
+            "settings": list(facts.settings)}  # the names of bound configuration values that were changed: [] in a setup
+
+
+def _chat_statement(facts: RunFacts | None, decision: ChatDecision | None,
+                    recorded: ChatDecision | None) -> dict[str, Any] | None:
+    """What a run states of chat's decision, in its starting line and its status (fixed labels only): the decision's
+    own summary; or, for a validation run (``decision`` None), that it is one, of which setup, and what this build
+    records of that setup's approval (``recorded``: what the records say of the run, which admits nothing here):
+    recorded, pending, or recorded for this build and not covering this run. None without chat."""
+    if facts is None:
+        return None
+    if decision is not None:
+        return decision.summary()
+    summary = validation_summary(facts)
+    if summary["profile"] is None:  # neither setup, or not exactly one: no approval could cover it, and none is
+        return summary              # said to be pending for it (the difference it states says why)
+    return {**summary, "approval": approval_of(recorded)}
 
 
 def _weights_dir(backend: Any, requested: Path | None) -> Path:
@@ -2367,7 +2561,13 @@ def assemble(
     what the run is (chat_run_facts) and the qualification records this build carries. ``chat_qualifications`` and
     ``chat_platform`` are for tests, as ``profiles`` is: ``sentinel run`` has no option, file or environment value
     that changes either, and None means the build's own registry and the device as it reports itself. A run started
-    with ``--chat-validation`` is a validation run on any build (D77): no record is asked for it.
+    with ``--chat-validation`` is a validation run on any build (D77): no record admits anything in it; it only
+    says which setup it is and whether an approval of that setup is recorded.
+
+    Beta.2 fix19: the decision is for one of the build's two setups, by a record of that setup alone, and a run
+    with face recognition states it like any other. It is made before anything loads, so it is confirmed once
+    everything has (scene.chat_admission.confirm): a detector, a scene server or, in setup B, a face stage or an
+    enrollment that is not the setup's takes the admission back, and chat is then unavailable and says why.
 
     Refusals (StartupRefused) happen before any model is loaded: a missing or
     invalid stream URL, a scene request without an accepted, matching combined
@@ -2435,11 +2635,13 @@ def assemble(
                                                 artifacts=artifacts)
         if problem is not None:
             raise StartupRefused(f"scene_not_admitted: {problem}")
-    # Beta.2 fix16: chat's one decision. A validation run asks for none; a run with face recognition states no facts
-    # in its starting line (its evidence readers know every key of that line), and no record covers it either way.
+    # Beta.2 fix16: chat's one decision. Beta.2 fix19: by a record of the run's own setup; a validation run is
+    # admitted by none (chat_decision stays None, and CHAT_ADMISSION is what its chat service is given), and what
+    # the records would say of it is kept only to state whether an approval of its setup is recorded.
     chat_facts = chat_run_facts(config, options, platform=chat_platform, profiles=profiles) if options.chat else None
-    chat_decision = (decide_chat(chat_facts, chat_qualifications, profiles)
-                     if chat_facts is not None and not options.chat_validation else None)
+    chat_recorded = (decide_chat(chat_facts, chat_qualifications, profiles, face_admissions)
+                     if chat_facts is not None else None)
+    chat_decision = None if options.chat_validation else chat_recorded
     gallery: GalleryDocument | None = None
     face_problem: str | None = None
     face_backend = None
@@ -2586,6 +2788,7 @@ def assemble(
 
         scene = None
         scene_problem = None
+        scene_loaded: tuple[str | None, bool] = (None, False)  # beta.2 fix19: its layers and vision encoder, once ready
         # Session 115: the set scene_admission checked; scene and chat requests carry its model's name. Which model a
         # run used reaches its evidence through the manifest's model_revision (the producer revision), not this line.
         scene_set = None if options.scene is None else scene_model_set(options.scene.model_set)
@@ -2615,6 +2818,7 @@ def assemble(
                     analyzer = ThreadedSceneAnalyzer(run_job, images, revision=revision or "unknown",
                                                      periodic_interval_s=config.scene.interval_s)
                     scene = SceneRuntime(analyzer, images, server)
+                    scene_loaded = (status.layers, status.vision_on_gpu is True)
                 else:
                     scene_problem = f"server_{status.state.value}:{status.problem}"
                     server = None
@@ -2797,6 +3001,17 @@ def assemble(
                 earlier = {"problem": f"recovery_failed:{type(exc).__name__}", "runs": [], "replayed": 0,
                            "duplicates": 0, "held": 0, "remaining": 0}
             startup["observation_queue"]["earlier_runs"] = earlier
+        if chat_decision is not None and chat_decision.supported:
+            # Beta.2 fix19: what was asked for is not what runs until it has loaded. The decision above read the
+            # run's options and configuration; here it meets the detector, the scene server and the face workload
+            # as they loaded, and an admission of a setup that did not load as itself is taken back.
+            chat_decision = confirm_chat(chat_decision, LoadedFacts(
+                detector=tracker is not None, scene_layers=scene_loaded[0] if scene is not None else None,
+                vision_on_gpu=scene_loaded[1], face=face is not None,
+                face_detection=(None if face is None else DETECTION_WINDOWS if face.windows is not None
+                                else face.detection),
+                track_once=face is not None and face.retention is not None and face.retention.track_once,
+                identities=None if face is None else face.identities))
         runtime = DemoRuntime(
             config, clock, capture=capture, slot=slot, incidents=incidents, outbox=outbox,
             tracker=tracker, detector_problem=detector_problem, scene=scene, scene_problem=scene_problem,
@@ -2804,7 +3019,8 @@ def assemble(
             notifier_problems=notifier_problems, live_preview=options.live_preview, encode=devices.encode,
             snapshots=snapshots, chat=options.chat, chat_validation=options.chat_validation,
             chat_admission=CHAT_ADMISSION if chat_decision is None else chat_decision.admission,
-            chat_decision=(None if chat_decision is None or options.face is not None else chat_decision.summary()),
+            chat_decision=_chat_statement(chat_facts, chat_decision, chat_recorded),
+            chat_approval=chat_decision,
             feature_controls=options.feature_controls,
             zone_overlay=options.zone_overlay, zone_render=devices.zone_render,
             chat_run=(devices.chat_request(config.scene_server.port, config.scene_server.request_timeout_s,
@@ -2821,12 +3037,12 @@ def assemble(
             startup["zone_overlay"] = runtime.zone_overlay.bounds()
         if runtime.chat is not None:
             startup["chat"] = runtime.chat.availability()
-            if chat_facts is not None and options.face is None:
-                # beta.2 fix16, only in a run with chat and without face recognition: what decided chat here (a
-                # validation run says that it is one), and what this run is, as a qualification would have to name it
+            if chat_facts is not None:
+                # beta.2 fix16: what decided chat here (a validation run says that it is one), and what this run is,
+                # as a qualification would have to name it. Beta.2 fix19: in a run with face recognition too (its
+                # face workload among the facts), with the setup the run is
                 startup["chat_admission"] = {
-                    **({"state": "validation_run", "criteria": CHAT_CRITERIA_ID} if chat_decision is None
-                       else chat_decision.summary()),
+                    **(_chat_statement(chat_facts, chat_decision, chat_recorded) or {}),
                     "boot_id": clock.boot_id,  # which boot this run was: a record names its run's
                     "facts": chat_facts_record(chat_facts)}
         if runtime.controls is not None:  # D99: which features this run can pause and resume (never the key)

@@ -37,3 +37,15 @@ tests/unit/test_zone_editor_browser.py::test_with_a_phones_keyboard_up_the_way_b
 tests/unit/test_zone_editor_browser.py::test_with_a_phones_keyboard_up_the_keyboard_alone_names_a_zone_with_the_way_back_in_the_window
 tests/unit/test_zone_editor_browser.py::test_with_a_phones_keyboard_up_a_deliberate_scroll_is_the_testers_inside_the_answer_and_of_the_page
 tests/unit/test_zone_editor_browser.py::test_in_a_desktop_window_the_answer_keeps_its_own_height_and_the_block_is_in_the_window
+
+# Beta.2 fix19 (2026-12-24): what the real dashboard says of visual chat for each of the build's two setups, read
+# from the page in a browser with the real runtime assembled on synthetic devices and SYNTHETIC approval records:
+# "Visual chat · Supported" only by the setup's own record of this build, the separate experimental notice for face
+# recognition in setup B, the label withdrawn while a part of the setup is off or changed and after the page stops
+# being current, the pending setup named in a validation run, and what a restart decides anew.
+tests/unit/test_chat_supported_browser.py::test_each_setup_s_own_record_shows_visual_chat_supported_and_setup_b_keeps_its_face_notice
+tests/unit/test_chat_supported_browser.py::test_a_part_turned_off_withdraws_the_label_and_turning_it_on_brings_it_back_without_a_reload
+tests/unit/test_chat_supported_browser.py::test_another_picture_or_a_changed_enrollment_makes_chat_wait_and_the_page_says_so
+tests/unit/test_chat_supported_browser.py::test_without_an_approval_the_validation_run_is_experimental_and_names_the_pending_setup
+tests/unit/test_chat_supported_browser.py::test_a_stale_withdrawn_or_other_setup_s_record_shows_no_support_and_says_why
+tests/unit/test_chat_supported_browser.py::test_after_a_restart_the_page_says_what_the_new_run_decided

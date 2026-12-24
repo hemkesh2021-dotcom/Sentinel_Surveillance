@@ -816,8 +816,8 @@ def _overview(view: Mapping[str, Any]) -> tuple[str, list[str]]:
     picture = ("It can answer a question about the picture the camera is showing: the on-device scene model "
                "describes one frame, and can be wrong (advisory)."
                if not paused else
-               "Questions about the picture are paused by the runtime right now (monitoring comes first); they are "
-               "answered again when it allows.")
+               "Questions about the picture are paused by the runtime right now (the Ask panel says why); they "
+               "are answered again when it allows.")
     zoom = ("On one held picture it can look closer: “Zoom into a region” and “Scan visible room”, below the "
             "question box." if view.get("zoom") else
             "Zooming into a region and scanning are not available in this run.")
