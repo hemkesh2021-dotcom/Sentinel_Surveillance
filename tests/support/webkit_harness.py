@@ -81,7 +81,9 @@ def webkit_page(url: str, width: int, height: int) -> Iterator[WebKitPage]:
         runtime, home = root / "runtime", root / "home"
         runtime.mkdir(mode=0o700)
         home.mkdir()
-        env = {"PATH": "/usr/bin:/bin", "HOME": str(home), "XDG_RUNTIME_DIR": str(runtime), "LANG": "C.UTF-8",
+        # Avoid late writes to the temporary shader cache during test cleanup.
+        env = {"MESA_SHADER_CACHE_DISABLE": "true",
+               "PATH": "/usr/bin:/bin", "HOME": str(home), "XDG_RUNTIME_DIR": str(runtime), "LANG": "C.UTF-8",
                "XDG_CONFIG_HOME": str(home / ".config"), "XDG_CACHE_HOME": str(home / ".cache"),
                "XDG_DATA_HOME": str(home / ".local/share")}
         log = open(root / "weston.log", "wb")

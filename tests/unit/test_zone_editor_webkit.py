@@ -30,12 +30,15 @@ STATE = """(() => {
   const pic = document.querySelector('#frame figure.frame .pic');
   const layer = document.querySelector('#frame svg.zone-marks');
   const lines = [...document.querySelectorAll('#zone-readout span')].map((s) => s.textContent);
+  const under = $('zone-readout').getBoundingClientRect();
   const figure = pic ? pic.closest('figure') : null;
   const box = (() => { if (!pic || pic.tagName !== 'CANVAS') return null; const r = pic.getBoundingClientRect();
     const s = Math.min(r.width / pic.width, r.height / pic.height);
     return [r.left + (r.width - pic.width * s) / 2, r.top + (r.height - pic.height * s) / 2, pic.width * s, pic.height * s]; })();
   return {
     ready: document.readyState, player: $('player-state').innerText.replace(/\\s+/g, ' ').trim(), box,
+    underVisible: under.top < innerHeight && under.bottom > 0,
+    verdict: $('zone-draft-verdict').textContent,
     layer: layer && layer.isConnected ? rect(layer) : null, frame: figure ? (figure.dataset.frameShown || '') : '',
     figure: figure ? (figure.dataset.state || '') : '', marksFrame: layer ? layer.dataset.marks : '',
     pixel: pic && pic.tagName === 'CANVAS' ? pic.getContext('2d').getImageData(5, 5, 1, 1).data[0] : null,
@@ -120,6 +123,12 @@ def test_the_zones_and_the_editor_s_drawing_in_webkit(site: dict[str, Any]) -> N
         time.sleep(1.2)
         still = state(page)
         assert (still["frame"], still["pixel"], still["figure"]) == (frame, pixel, "held") and len(site["frames"]) >= made + 8
+        # The readout under the picture is intentionally frozen when offscreen.
+        # The fields must always describe the right frame. Check both locations.
+        assert f"HELD FRAME {frame}" in still["verdict"], still["verdict"]
+        if not still["underVisible"]:
+            page.evaluate("document.getElementById('zone-readout').scrollIntoView({block:'center',behavior:'instant'})")
+            still = until(page, lambda s: s["underVisible"] and s["source"].startswith(f"HELD FRAME {frame}"))
         assert still["source"].startswith(f"HELD FRAME {frame}") and still["marksFrame"] == frame
         # draw a box around that frame's person; the device's verdict for the draft, for that frame's person
         click(page, "#zone-draw")

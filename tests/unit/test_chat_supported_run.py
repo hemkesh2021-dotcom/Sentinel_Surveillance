@@ -474,6 +474,8 @@ def test_the_runtime_s_own_gallery_follower_closes_an_approved_chat_when_the_gal
     follower = runtime._face.gallery
     assert isinstance(follower, GalleryFollower) and follower.changes == 0
     assert refreshed(assembly, w)[0]["components"]["chat"]["admission"]["in_effect"] is True
+    # Isolate the gallery transition from the host's memory load and from missing /proc on macOS.
+    runtime._pressure = lambda: 3_000_000_000
     runtime.step(timeout_s=0)  # a step that finds the gallery as it was changes nothing
     assert follower.changes == 0 and chat.availability()["state"] == "available"
     w.fingerprint = "the gallery file written again"  # the same single enrollment, another file

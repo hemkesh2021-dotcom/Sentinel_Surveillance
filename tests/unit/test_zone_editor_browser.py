@@ -1625,17 +1625,32 @@ def test_a_held_frame_gives_its_verdict_at_the_fields_and_asks_for_no_picture(br
         at = sight(page)["scrollY"]
         press(page, "#zone-hold")
         until(page, lambda s: s["figure"] == "held")
+        # ResourceTiming only lists a request after completion. A request
+        # already in flight can finish after Hold and clearResourceTimings.
+        held_since = page.evaluate("performance.now()")
+
+        def no_new_frames(seconds: float) -> None:
+            time.sleep(seconds)
+            assert page.evaluate(
+                "performance.getEntriesByType('resource').filter(e => "
+                f"e.name.includes('/live/frame') && e.startTime >= {held_since!r}).length"
+            ) == 0
+
         assert sight(page)["scrollY"] == at
         at_the_button(page, "#zone-add-whole")
         held = until(page, lambda s: "would be IN whole-view" in (sight(page)["verdict"] or ""))
+        # The draft reply and IntersectionObserver run in different tasks.
+        assert wait_until(lambda: (sight(page)["verdict"] or "").endswith(OUT_OF_SIGHT), 1.0), sight(page)
         now = sight(page)
         assert now["picInView"] is False and now["focus"] == "zone-name"
         assert "would be IN whole-view" in now["verdict"] and "HELD FRAME" in now["verdict"]
         assert now["verdict"].endswith(OUT_OF_SIGHT) and now["show"]["hidden"] is False
-        assert held["figure"] == "held" and quiet_for(page) == 0
+        assert held["figure"] == "held"
+        no_new_frames(1.5)
         rename(page, "Porch")  # the draft changes at the fields: the held frame's own verdict follows
         until(page, lambda s: "would be IN Porch" in sight(page)["verdict"])
-        assert editor(page)["figure"] == "held" and quiet_for(page, 1.0) == 0
+        assert editor(page)["figure"] == "held"
+        no_new_frames(1.0)
         press(page, "#zone-show-picture")  # and under the held picture, once it is looked at again
         until(page, lambda s: previewed(s, "Porch", True) and s["source"].startswith("HELD FRAME"))
     finally:
