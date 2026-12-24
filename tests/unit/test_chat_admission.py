@@ -59,6 +59,7 @@ from sentinel.scene.chat_qualifications import CHAT_QUALIFICATIONS  # noqa: E402
 from sentinel.scene.models import LFM3_LLAMA_CPP_COMMIT  # noqa: E402
 
 CHECK23 = "chatqual-obs-20261223t153101z"
+CHECK24 = "chatqual-obs-20261224t151503z"
 OLD_IDENTITY = "3cfc98a43fc201b503139434d8105944206733df29f43418474becb01b12e65f"
 SETUPS = [(ca.SETUP_A, record_a, facts_a, RID_A), (ca.SETUP_B, record_b, facts_b, RID_B)]
 IDS = ["setup A", "setup B"]
@@ -742,7 +743,7 @@ def test_check_23_is_kept_exactly_as_it_was_approved_and_is_history_in_this_buil
     """Check 23 (criteria chat-core-v1) approved core monitoring with chat on the substream for the build
     3cfc98a4... and nothing else. It stays in the registry as it was; it admits nothing here, even for a run that
     names its build, and the build is never said to be qualified by it."""
-    assert list(ca.registry()) == [CHECK23]
+    assert list(ca.registry()) == [CHECK23, CHECK24]
     approved = CHAT_QUALIFICATIONS[CHECK23]
     assert approved.status is ca.QualificationStatus.QUALIFIED and approved.code_identity == OLD_IDENTITY
     assert approved.tested_commit == "558ccc5f1c75a3de6da3c10295a7d3c6d2528184"
@@ -764,14 +765,42 @@ def test_check_23_is_kept_exactly_as_it_was_approved_and_is_history_in_this_buil
     assert here != OLD_IDENTITY  # the runtime's files changed with fix19: another build than the one it names
     for run in (facts_a(code_identity=here), facts_a(code_identity=OLD_IDENTITY), facts_b(code_identity=here),
                 facts_b(code_identity=OLD_IDENTITY)):
-        decision = ca.decide(run)
+        decision = ca.decide(run, {CHECK23: approved})
         assert not decision.supported and decision.difference == "no_record_for_setup"
         assert decision.qualification_id is None and CHECK23 not in decision.admission.reason
-    statement = ca.support_statement()
+    statement = ca.support_statement({CHECK23: approved})
     assert statement.startswith("this build has no approved chat setup: ")
     assert f"Kept as history, admitting nothing in this build: {CHECK23} (" in statement
     assert "is approved for chat" not in statement
-    assert ca.support_statement(identity=OLD_IDENTITY) == statement  # nor would naming its build make it current
+    assert ca.support_statement({CHECK23: approved}, identity=OLD_IDENTITY) == statement  # nor would naming its build make it current
+
+
+def test_24_december_approves_only_chat_with_the_single_main_stream_and_one_enrollment() -> None:
+    record = ca.registry()[CHECK24]
+    here = ca.code_identity()
+    assert record.code_identity == here == "10617c81c9298817d5c843b6b4c9e27d15eeb2eedbc1d5a104f851986360fe8e"
+    assert record.tested_commit == "7c0fa5cc75020b6b2f54d5214bd04d8d9ae3dbcc"
+    assert record.status is ca.QualificationStatus.QUALIFIED and ca.record_problem(record) is None
+    assert record.profile == ca.SETUP_B.key and record.criteria_id == "chat-face-v1"
+    assert record.stream_size == (2304, 1296) and record.face_enrolled == 1
+    assert (record.questions_answered, record.questions_cancelled_for_incident, record.duration_s) == (201, 2, 1800.0)
+    report = "13d5003423166041c114a95a5b99ccd761adcd310f3b3ea238894f48ce95dcdf"
+    assert dict(record.evidence_sha256) == {
+        ca.REPORT_NAME: report,
+        "chat-qualification-second-reading.json": report,
+        "SHA256SUMS": "279baf7719fe31688cac3c31b3fb65079055061e20711094b02882bffd52bf74",
+        "chat-qualification-audit.json": "14a6b52ffd6dfea4c865d6dc0a77ef015af027a7a8ac80605f12ac54bf99eef9",
+    }
+    assert "timing deviations" in record.decision and "Three cued long requests completed normally" in record.note
+    assert "face recognition and identity retention stay experimental" in record.limitations[0]
+    assert not ca.decide(facts_b(code_identity=OLD_IDENTITY)).supported
+    a = ca.decide(facts_a(code_identity=here, platform=record.platform))
+    b = ca.decide(facts_b(code_identity=here, platform=record.platform))
+    assert not a.supported and a.difference == "no_record_for_setup" and a.qualification_id is None
+    assert b.supported and b.qualification_id == CHECK24
+    current, history = ca.support_statement().split("Kept as history")
+    assert f"is approved for chat by {CHECK24}" in current and CHECK23 not in current
+    assert CHECK23 in history and CHECK24 not in history
 
 
 def test_the_registry_file_is_data_only() -> None:

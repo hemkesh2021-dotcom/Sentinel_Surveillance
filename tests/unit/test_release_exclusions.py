@@ -28,6 +28,7 @@ SYNTHETIC_ID = re.compile("|".join(map(re.escape, sorted({RID_A, RID_B, "chatqua
                                                           "chatqual-obs-20261224t120000z"})))
                           + r"|chatqual-synthetic-[a-z0-9-]+")
 CHECK_23 = "chatqual-obs-20261223t153101z"
+CHECK_24 = "chatqual-obs-20261224t151503z"
 
 
 def package() -> tuple[object, dict[str, bytes]]:
@@ -51,7 +52,7 @@ def test_the_package_holds_no_private_option_no_keychain_helper_and_no_machine_p
 def test_the_packaged_registry_is_the_source_s_and_no_synthetic_approval_is_packaged() -> None:
     build, members = package()
     packaged = members[f"app/{build.CHAT_REGISTRY}"].decode()
-    assert [record["key"] for record in build.chat_records(packaged.encode())] == list(ca.registry()) == [CHECK_23]
+    assert [record["key"] for record in build.chat_records(packaged.encode())] == list(ca.registry()) == [CHECK_23, CHECK_24]
     for path, content in members.items():
         assert not path.startswith(("tests/", "app/tests/")) and "/tests/" not in path, path  # no test code at all
         found = SYNTHETIC_ID.search(content.decode("utf-8", errors="replace"))
@@ -62,8 +63,15 @@ def test_the_packaged_registry_is_the_source_s_and_no_synthetic_approval_is_pack
     said = ca.support_statement(synthetic)
     assert ") is pending:" not in said and all(rid in said for rid in synthetic)
     # ... and saying so of them changes nothing the build says of itself: its own registry is read each time
-    assert set(ca.registry()) == {CHECK_23} and not set(synthetic) & set(ca.registry())
-    assert ca.support_statement().startswith("this build has no approved chat setup")
+    assert set(ca.registry()) == {CHECK_23, CHECK_24} and not set(synthetic) & set(ca.registry())
+    statement = ca.support_statement().split("Kept as history")[0]
+    assert "setup A (" in statement and ") is pending:" in statement.split("setup B (")[0]
+    assert f"is approved for chat by {CHECK_24}" in statement and CHECK_23 not in statement
     (line,) = [entry for entry in members["VERSION"].decode().splitlines() if entry.startswith("chat_support=")]
-    assert line.startswith("chat_support=experimental validation run only: this build has no approved chat setup")
+    assert line.startswith("chat_support=chat approval record(s) of this build")
+    current, history = line.split("Kept as history")
+    a, b = current.split("setup B (")
+    assert "setup A (" in a and "): pending" in a and CHECK_24 not in a
+    assert f"): {CHECK_24}" in b and "identity retention stay experimental" in b
+    assert CHECK_23 in history and CHECK_23 not in current and CHECK_24 not in history
     assert not SYNTHETIC_ID.search(line)

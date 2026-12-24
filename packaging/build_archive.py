@@ -1486,8 +1486,8 @@ for _path, _part in (
                                     _old_tests + ". " + _SETUPS_RUN_WITH)
 _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED["src/sentinel/scene/chat_qualifications.py"]
 CHANGED_SINCE_ACCEPTED["src/sentinel/scene/chat_qualifications.py"] = (
-    _old_reason + ". Beta.2 fix19: its one entry, the record of Check 23, is unchanged and is history in this "
-    "build (it names an earlier build and the earlier criteria); the file's own description says so",
+    _old_reason + ". Beta.2 fix19 keeps Check 23 as history and adds the 24 December record for setup B chat. "
+    "Face recognition and identity retention remain experimental",
     _old_tests + ". " + _SETUPS_RUN_WITH)
 PACKAGE_FILES_CHANGED["lib/admission_check.py"] += (
     ". Also " + _SETUPS + ". In this file: the decision is asked for the launch exactly as the launcher starts it "
@@ -1984,14 +1984,10 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
                "labelled synthetic replays; detector health, with synthetic frames and a fake detector through the "
                "runtime loop; incident recording health, with real read-only and full volumes in a namespace; "
                "notification timeout validation with local YAML files) alike: "
-               "no file of this "
-               "revision that differs from revision 5 (package_files_without_real_device_evidence above, the "
-               "application's version file, the dashboard's script, those six files, the guard, the route's "
-               "three files, the six of zone timing and the zone diagnostic, the zone entries' file and the two of "
-               "detector health, the one of recording health, and the notification configuration) is covered by "
-               "recorded real-device evidence in the form packaged here. Earlier builds of this revision ran a "
-               "camera and a detector on the reference device (core_monitoring above); this build has not run on "
-               "any device\n")
+               "the archive carrying the new record has had no live launch on any device. "
+               "The 24 December trial of the runtime at 7c0fa5c covered visual chat in setup B only. "
+               "The chat_support line gives the registry decision for these files. "
+               "Recognition and retention remain experimental.\n")
     members["VERSION"] = version.encode()
     sums = "".join(f"{hashlib.sha256(members[path]).hexdigest()}  {path}\n" for path in sorted(members))
     members["SHA256SUMS"] = sums.encode()

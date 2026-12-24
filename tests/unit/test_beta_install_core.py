@@ -1856,8 +1856,9 @@ def test_the_guide_says_what_the_launcher_does_for_core_monitoring() -> None:
                  "**A record covers only the features it names:**",
                  "`bash fetch-assets.sh --features face`", "`bash fetch-assets.sh --features chat`",
                  "**Core monitoring and visual chat need no enrollment: skip this section unless you enable face recognition**",
-                 "Every check ends with `on_device_admission_evidence=pending`",
-                 "**core monitoring by this build on any device**: earlier builds were launched on the reference device"):
+                 "`on_device_admission_evidence=chat_qualification_record` with the matching record.",
+                 "Every other check ends with `on_device_admission_evidence=pending`",
+                 "Core monitoring alone, the device-artifacts route and a start with a desktop running have no new measurements"):
         assert told in guide, told
     for word in ("READY: memory is sufficient", "NOT READY: ", "type WAIT to wait for memory", "type LIGHTER to launch $LIGHTER_ID this once",
                  'echo "on_device_admission_evidence=pending', "BETA_CHECK_PROFILE="):

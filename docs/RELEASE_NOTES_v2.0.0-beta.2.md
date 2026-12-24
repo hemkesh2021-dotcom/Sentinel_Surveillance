@@ -14,14 +14,20 @@ This is a supervised, single-camera beta for one Jetson. It has no production ac
   Super; one camera stream). It answers questions about one identified frame, recorded facts from the system's own
   records, same-frame follow-ups, a refreshed frame, a digitally zoomed region of a held picture and a scan of the
   visible room in four parts. It performs no action, names nobody, and no model-only claim leaves the device.
-- **Two setups, each approved only by a record of its own for the exact build (fix19). Both are pending
-  for this candidate.** Setup A: one 640 × 480 substream, core monitoring with scene analysis and chat, face
-  recognition off. Setup B: one main stream, core monitoring with face recognition, scene analysis and chat, on
-  the head-window face pipeline with track-once identity retention and one enrollment; a record of it covers chat
-  alone. Until a supervised run of each on this candidate has been read twice, audited and approved by the
-  maintainer, every launch of chat from this candidate is an experimental validation run. For a launch that is
-  exactly its setup the launcher and the dashboard say which setup is pending; for one that is not (a run option,
-  a changed timing or rule) the launcher names what differs. The package checks this on each launch.
+- **Setup B supports visual chat** under `chatqual-obs-20261224t151503z`. The reference Jetson Orin Nano Super
+  ran L4T 36.4.7 with kernel 5.15.148-tegra, the pinned detector and LFM3-VL-2B files, one 2304 × 1296 main
+  stream, core monitoring, scene analysis, chat and the head-window face pipeline with track-once retention
+  and one enrollment. Check the exact match with `bash check.sh`. Face recognition and retention remain
+  experimental. Setup B cases stay in validation history. Setup A (640 × 480 substream, faces off) is pending.
+- **24 December trial and decision.** The owner ran the runtime from `7c0fa5c` for 30 minutes on one Jetson.
+  Both readings agreed on all 47 checks and the independent audit passed. Chat answered 201 requests.
+  All five cases received reports on time. The slowest checkpoint was 19.61 fps. System memory pressure
+  peaked at 4.547 GB against a 4.8 GB stop threshold, without swap activity. Maximum scene wait was
+  1,501.5 ms against the 2,000 ms limit.
+- **Timing exception.** All three questions selected for the walking cues finished normally. Two other
+  questions were interrupted by actual cases. A later long question overlapped the first delayed step's case.
+  A short question overlapped an uncued crossing. The owner confirmed both additional crossings and accepted
+  the timing deviations for Setup B chat only. This does not demonstrate repeatable interruption on cue.
 - **What Check 23 covers, exactly.** Record `chatqual-obs-20261223t153101z` approved the measured runtime
   (identity `3cfc98a4…`, package `558ccc5`) on Jetson Orin Nano Super, L4T 36.4.7, kernel 5.15.148-tegra and the
   pinned reference files, with one 640 × 480 substream, scene analysis and chat, without face recognition. That
@@ -46,10 +52,8 @@ This is a supervised, single-camera beta for one Jetson. It has no production ac
 
 Use `bash start.sh --until-stopped` for a single monitoring run without a scheduled stop.
 The strict memory guard remains active. Ctrl-C in the launcher or `bash stop.sh` ends the run.
-The owner build also allows the main-stream face and chat combination (setup B): experimental
-throughout while its approval is pending, and with chat approved its face recognition and identity
-retention stay experimental. Either way it uses validation history. Qualification and all other
-validation sessions stay timed.
+A covered Setup B launch can also run until stopped. Face recognition and identity retention remain
+experimental and the run uses validation history. Qualification runs stay timed.
 
 ## What changed for chat in beta.2 fix19
 
@@ -88,8 +92,9 @@ validation sessions stay timed.
   readiness to the stop. An interruption counts only when a case of the run's own store opened while that
   question was running. A report holds no personal detail. The reader proposes PENDING only, and only from two
   identical readings and an independent audit that recounts every figure from the evidence.
-- **Checked with synthetic records, simulated runs and stand-ins only.** No run of this candidate has been made
-  on the device.
+- **Evidence boundary.** Synthetic tests exercise both setups. The live trial covered Setup B chat at
+  `7c0fa5c`. The later registration changes the approval data without changing the measured runtime identity.
+  The archive carrying the approval has had no live launch.
 
 ## What changed for chat in beta.2 fix16
 
@@ -114,14 +119,14 @@ validation sessions stay timed.
 - **The question box stays where it is while the live picture changes by itself** (at a phone's width, in a browser
   without scroll anchoring): the picture's change to PAUSED when it leaves the window made its label 50 px higher,
   and turning the live view off removed 354 px, and the box under them moved by as much. Checked in WebKitGTK and
-  Chromium on the reference device; not in Safari and not on a phone. A reader who is not writing a question is not
+  Chromium on the reference device. Separate synthetic checks on Mac Chrome and Safari preserved the draft
+  when the preview disappeared. On Safari 27.3 a growing track list moved the question field by 1.47 CSS px
+  at the tested zoom, above the one-pixel target. Phone testing remains open. A reader outside the field is not
   covered: their page still moves by as much there.
 
 ## Still missing (nothing here is claimed)
 
-- **A qualification run of setup A and one of setup B on this candidate**, each supervised, read twice, audited
-  and decided by the maintainer. Neither has been run. No run of the combined configuration on an earlier build
-  is evidence for either setup.
+- **Setup A on this runtime.** The trial with faces on covers Setup B chat only.
 - Face recognition in setup B: accuracy, false matches, two people crossing, occlusion, lost or reused tracks and
   revocation (beta.3).
 - Real recovery from chat memory pressure and a repeatable interruption of a cued long question.

@@ -1,6 +1,24 @@
 # Sentinel v2 — implementation status
 
-## 24 December 2026 · Beta.2 fix19: two chat setups, each approved by a record of its own (both pending)
+## 24 December 2026 · Maintainer decision for Setup B visual chat
+
+The maintainer approved visual chat in Setup B alone. Record `chatqual-obs-20261224t151503z` names the
+[30-minute owner trial and timing exceptions](RELEASE_NOTES_v2.0.0-beta.2.md) on `7c0fa5c`. The two readings
+agreed, all 47 checks passed and the independent audit matched five on-time reports. All three cued questions
+finished normally. Two other questions were interrupted by cases, one after a delayed step and the other
+during an uncued crossing. The maintainer accepted those differences. This leaves repeatability on cue open.
+
+The sole change under `src/` adds the registry entry and documents it. The measured runtime hash remains
+`10617c81c9298817d5c843b6b4c9e27d15eeb2eedbc1d5a104f851986360fe8e`. Setup A is pending. The experimental
+status of face recognition and track-once retention is unchanged. No new live run of the registered archive
+was requested. The owner trial does not establish independent installation or recognition or answer accuracy.
+
+The isolated test fixes for WebKit and the held-frame readout passed ten targeted browser tests on Python
+3.10 and ten on 3.12 on the Jetson. They address late cache writes, asynchronous visibility and when a picture
+request began. The previous full-run results below still describe that earlier commit. The separate Safari
+rounding experiment is excluded from the measured runtime.
+
+## 24 December 2026 · Fix19 before the supervised trial (historical results for the two pending setups)
 
 Branch `codex/beta2-fix19`, base `05b7702a0b97952d3b28086c88b3b584520c40c0`. Selected package: the owner's
 decision of 23 December 2026 to prepare ONE candidate that can qualify opt-in local visual chat in two exactly

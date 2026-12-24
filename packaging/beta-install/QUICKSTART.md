@@ -14,16 +14,16 @@ An experimental tester pre-release (Sentinel v2.0.0-beta.2, application version 
 identity retention remain experimental. Visual chat requires a matching record, and nothing you set can stand for one. Snapshots and external notifications are off. Testing with more
 than one person is deferred.
 
-**Visual chat in beta.2: two setups, each approved by a record of its own. Both are pending for this build.**
-Setup A is one 640 × 480 substream with core monitoring, scene analysis and chat, face recognition off. Setup B
-is one main stream with core monitoring, face recognition, scene analysis and chat; its approval would cover chat
-alone, and face recognition and identity retention stay experimental in it. A record covers one build exactly:
-this build's runtime files, the LFM3-VL-2B model, its llama.cpp build, the reference files and the reference
-Jetson Orin Nano Super on L4T 36.4.7 with kernel 5.15.148-tegra. This build has no such record for either setup
-yet, so every launch of chat from it is an experimental validation run, and `check.sh` says which setup's approval
-is pending. The record of Check 23, `chatqual-obs-20261223t153101z`, approved what is now setup A for the
-earlier build it measured (package `558ccc5`). The runtime's files have changed since, so it is kept as history
-and covers nothing here. Section 9 explains how to confirm the decision for your launch.
+**Visual chat is supported in Setup B on the measured configuration.** Run `bash check.sh` before launch.
+Look for `chat_support=supported` and record `chatqual-obs-20261224t151503z`. The reference setup uses one
+2304 × 1296 main stream, core monitoring, scene analysis, local LFM3-VL-2B chat, and face recognition with one
+enrollment and track-once retention. The runtime, weights, detector, llama.cpp build and reference Jetson Orin
+Nano Super on L4T 36.4.7 with kernel 5.15.148-tegra must match. **Only chat is approved.** Face recognition
+and identity retention remain experimental. Cases from this combination stay in validation history.
+
+Setup A uses one 640 × 480 substream with face recognition off. Its approval is pending on this runtime.
+Check 23 (`chatqual-obs-20261223t153101z`) is kept as history for the earlier build `558ccc5`.
+Uncovered configurations remain experimental. Section 9 explains how to read the decision for your launch.
 
 **A new installation starts core monitoring:** person detection and tracking, optional zones drawn in the
 dashboard or set in the configuration, incidents kept on this device, and the live view. **Nobody is enrolled for it:**
@@ -170,15 +170,14 @@ Revision 10 belongs to beta.2. The beta.1 archive was revision 9.
 In total, 52 application files differ from revision 9. Changes include zone entries, the guard,
 incident recording, device checks and the dashboard. The launcher defaults to core monitoring without
 enrollment (sections 7 to 9). `VERSION`
-lists the files; **those changes were verified offline only**, with temporary directories and stand-ins, the
-dashboard's script in a test browser, and revision 10's files with synthetic databases, a stand-in notifier and
-stand-ins for the camera, the detector and the memory guard. Earlier
+lists the files. The offline checks used temporary directories, test browsers, synthetic databases and
+stand-ins for the camera, detector, notifier and memory guard. Earlier
 builds of this revision have been installed and launched on the reference device: a rehearsal on 23 November 2026,
 and the build `mod56f7042`, installed and tested there on 17 December 2026 (two of its core-monitoring runs were
 stopped by the memory guard on one page swapped in each, and two launches were refused by the guard's own later
-reading: section 9). Those are observations of one device and of earlier builds. **No launch has been made from
-this package**, and nothing that changed since that build (`VERSION` names each file) has run with a camera or a
-model. (Until beta.2 fix14 this paragraph and `VERSION` said that core monitoring had never been launched on any
+reading: section 9). The 24 December trial used the same runtime as this package, from commit `7c0fa5c`.
+The archive that adds the approval record has been checked offline only. The live trial qualifies visual chat in
+Setup B only. (Until beta.2 fix14 the text said that core monitoring had never been launched on any
 device.)
 
 The steps for core monitoring, in order: prerequisites (2) → install (3) → environment and the detector weights
@@ -306,8 +305,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod8b84d89-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod8b84d89-r10.tar.gz && cd sentinel-personal-beta-949da67-mod8b84d89-r10
+sha256sum -c sentinel-personal-beta-949da67-mod0708842-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod0708842-r10.tar.gz && cd sentinel-personal-beta-949da67-mod0708842-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -650,8 +649,9 @@ looked for. With face recognition enabled and no enrollment it stops at `there i
 refusal, not a pass, whatever the lines above it say.
 With the route it also prints `artifact_verification=passed`, `resource_validation=pending` and a
 `BETA_CHECK_ROUTE=` line: your files equal your record, and nothing about your device's resources was validated.
-Every check ends with `on_device_admission_evidence=pending`: no run of your selection has been measured on your
-device.
+For a covered chat launch, the check prints `on_device_admission_evidence=chat_qualification_record` with
+the matching record. Every other check ends with `on_device_admission_evidence=pending`. The check itself
+runs no measurement of your device.
 Plain `bash check.sh` is the default admission: on a device other than the reference device it stops at "an
 admission decision is not as this package expects" (section 1).
 
@@ -856,7 +856,7 @@ be, in its `chat_support=` line, and the launcher says it again in the box befor
   run option such as the zone diagnostic, a changed timing or rule, the device-artifacts route), or that an
   approval of this build does not cover (another device, system software or model), names that first difference
   instead, whether or not any record exists. The Ask panel shows Experimental and monitoring history excludes
-  these cases. **This is what this build says for both setups: neither has a record yet.**
+  these cases. **Setup A is pending on this build.**
 - `chat_support=supported (Visual chat · Supported: qualification <id> ...)`: only from a build that carries a
   record of the launch's own setup which covers it exactly. Chat is then started without the validation flag,
   the Ask panel and the launcher say **Visual chat · Supported**, Settings → Features says so with the reason,
@@ -1340,7 +1340,7 @@ under the monitor that is now `lib/guarded_run.py`; the device-artifacts record 
 verification, and the route's admission decision for that record. In that rehearsal the caches and temporary files
 were kept inside its own directory by a file of the rehearsal's, not by the package.
 
-**The changes of revisions 6, 7, 8, 9 and 10, offline only** (temporary directories, synthetic files, stand-ins; the
+**Offline checks of changes in revisions 6, 7, 8, 9 and 10** (temporary directories, synthetic files, stand-ins; the
 package's tests). Revision 6: the installation's own cache, settings and temporary locations in every script;
 `guarded-build.sh` and its front end, with the monitor unchanged; uninstall removing `cache/` and `tmp/`. Revision 7:
 this guide's wording, `README.md`, `LICENSE` and `THIRD_PARTY_NOTICES.md`. Revision 8: the release designation
@@ -1371,26 +1371,25 @@ namespace) and SQLite's real read-only and full errors: what the dashboard shows
 write, the resumption with its measured interval, and the next entry recorded exactly once; not on a real failing
 disk. The two chat setups and the one decision between them (beta.2 fix19), checked with synthetic approval
 records, simulated qualification runs of each setup read by the reader, stand-ins for the launcher's devices and a
-test browser on the real dashboard; no camera, model or enrollment was used, and neither setup has run on a
-device with this build.
-**Nothing that
-revisions 6, 7, 8, 9 or 10 changed is covered by recorded real-device evidence.** Earlier builds of revision 10
+test browser on the real dashboard. Those checks used no camera, model or enrollment.
+
+**Live evidence covers visual chat in Setup B only.** The measured runtime at `7c0fa5c` ran for 30 minutes
+on the reference Jetson with one enrollment. It answered 201 questions and reported five cases on time.
+The three questions selected for the walking cues finished normally. Two other questions were interrupted by
+cases, one after a delayed step and one during an uncued crossing. The maintainer accepted the timing deviations.
+This trial establishes neither repeatable timing on cue nor the accuracy of answers or recognition.
+Setup A has no approval on this runtime. The post-approval archive has had no live launch.
+
+Earlier builds of revision 10
 were launched on the reference device (a rehearsal on 23 November 2026; the build `mod56f7042`, installed and
 tested there on 17 December 2026): the camera and the detector ran under the launcher and the guard, which are
-observations of those builds (section 9), not evidence for this package. This package's own build has run on no
-device. (Until beta.2 fix14 this sentence said that nothing those revisions changed had run a camera on any
-device.)
+observations of those builds (section 9).
 
-**Not verified:** anything on another device; stock JetPack 6 on Ubuntu 22.04 (JetPack's `python3-libnvinfer`
-installed with apt, cuDSS from NVIDIA's repository); the complete `check.sh` on real builds (the rehearsal has no
-enrollment, so it stopped there as it should); an enrollment made with this package; any launch from this package,
-with or without the route; **core monitoring by this build on any device**: earlier builds were launched on the
-reference device (above) and the guard recorded their memory, but there is no launch of this build, no memory
-figure that is a requirement, and no figure for whether its start conditions can be met with a desktop running; the
-memory guard as changed since those builds in a guarded run with a camera or a model (its ownership of
-processes is covered by synthetic tests and by tests with small stand-in processes only); the least memory and the
-time the builds need; **any device's resources but the reference device's**: no resource profile, memory level,
-frame rate or stability figure exists for another Jetson. Tests with stand-ins are not an installation on a clean
+**Not verified** on another device or on stock JetPack 6 with Ubuntu 22.04. The Setup B trial used the
+reference files. Core monitoring alone, the device-artifacts route and a start with a desktop running have
+no new measurements from this trial. The drawings and input checks on a Mac used synthetic data.
+Minimum build memory and time remain unknown. No resource profile,
+memory level, frame rate or stability figure exists for another Jetson. Tests with stand-ins are not an installation on a clean
 Jetson.
 
 ## 15. Licences
