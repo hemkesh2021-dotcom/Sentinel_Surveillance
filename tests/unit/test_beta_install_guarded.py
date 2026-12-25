@@ -529,16 +529,40 @@ def test_the_guide_describes_this_package_and_keeps_the_three_memory_figures_apa
         assert f"`{variable}`" in guide, variable
     assert "**A value you have set in your shell is not used.**" in flat and "**The face weights are not a cache.**" in flat
     assert "the package, the Python environment, the assets, `cache/`, `tmp/`" in flat
-    assert "**Your data directory is never removed**" in flat
+    assert "**By default your data directory is kept**" in flat  # P3: the first of uninstall's two data choices
+    assert "| `uninstall.sh --delete-data` |" in guide and "only when you type `DELETE`" in flat
     assert "**This is the only step that opens a camera, and only after you type START.**" in flat
     assert "**This step collects face data: your own.**" in flat and "| `start.sh`, after you type START | **yes: the camera's main stream**" in guide
     assert "**Nothing private comes with it:**" in flat and "no device-artifacts record" in flat
     # revision 5's evidence and this revision's verification are not mixed
-    assert "**those changes were verified offline only**" in flat
-    assert ("**Nothing that revisions 6, 7, 8 or 9 changed has run a download, a build, an export, a model or a camera "
-            "on any device.**") in flat
-    assert "This revision, 9: the dashboard's script, checked in a test browser with synthetic data" in flat
-    assert "Without an enrollment it stops at `there is no enrollment`: that is a refusal, not a pass" in flat
+    assert "This candidate has been checked offline only." in flat
+    # beta.2 fix14 (the review of 19 December 2026, finding 5): builds of revision 10 were launched on the reference
+    # device; the guide said that nothing those revisions changed had run a camera on any device
+    assert "**Earlier live evidence covers visual chat in Setup B only.**" in flat
+    assert "The three questions selected for the walking cues finished normally." in flat
+    assert "Two other questions were interrupted by cases" in flat
+    assert "has run a download, a build, an export, a model or a camera on any device.**" not in flat
+    assert ("Earlier builds of revision 10 were launched on the reference device (a rehearsal on 23 November 2026; "
+            "the build `mod56f7042`, installed and tested there on 17 December 2026)") in flat
+    assert "This candidate has had no live launch." in flat
+    assert "Revision 9: the dashboard's script, checked in a test browser with synthetic data" in flat
+    # (the guide has named this revision "beta.2" since 2162954; until beta.2 fix19 this test still expected "in
+    # development, not released" and failed on every commit from there on)
+    assert ("This revision, 10 (beta.2): which observations may notify a channel, checked with "
+            "synthetic incident databases") in flat and "no notification provider was called" in flat
+    assert ("The two chat setups and the one decision between them (beta.2 fix19), checked with synthetic approval "
+            "records") in flat
+    # (25 December 2026) No record approves either setup on this runtime. Setup B's chat rests on the owner's
+    # extension of the earlier trial's approval, and the guide says so with the extension's id and that it was not
+    # retested live. The sentence that said neither setup has approval is gone: it would no longer be the whole truth.
+    assert "Neither setup has approval on this runtime." not in flat
+    assert ("No record approves either setup on this runtime. Setup B chat is supported by the owner's extension of "
+            "that trial's approval, `chatext-obs-20261224t151503z-20261225`, without a live retest. This candidate "
+            "has had no live launch.") in flat
+    assert ("Its Setup B chat support is the owner's extension of that trial, without a live retest.") in flat
+    assert ("With face recognition enabled and no enrollment it stops at `there is no enrollment`: that is a refusal, "
+            "not a pass") in flat
+    assert "Core monitoring is checked without any enrollment, face weight, llama.cpp build or scene model" in flat
 
 
 def test_no_file_of_the_package_names_anybodys_account_device_or_rehearsal() -> None:

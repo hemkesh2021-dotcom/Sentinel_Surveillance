@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checklist step 5 (D59): run ``sentinel run`` for a bounded time under the existing memory guard, keeping evidence.
+"""Run Sentinel under the memory guard for a fixed interval or until monitoring is stopped.
 
 Operator tooling, not part of the runtime. The command after ``--`` starts in its own session, with stdout written to
 ``run.jsonl`` and stderr to ``run.err`` in ``--out``: a new directory, normally under ~/sentinel-runs so that a
@@ -55,11 +55,67 @@ ready (17/17 layers, or the count ``--scene-layers N/N`` names, and the vision e
 unavailable or admitted is not this run). ``--scene-layers`` (session 116, part 5) is for a scene model set whose
 model has another layer count (LFM3-VL-2B: 25/25); it must be fully offloaded, is recorded under ``parameters`` and is
 what the readings then require; without it nothing is recorded and 17/17 is required, as before.
+``--require-ready core`` (beta.2, enrollment-free core monitoring) works the same way for a run of the detector and
+tracker alone: no detector problem (the engine loaded and the tracker was built), the substream profile, and no face
+recognition, scene server or chat started; a run that started more is not this run. The runtime reports no detector
+problem only after its detector verified the engine's checksum, loaded it on the GPU and ran its warm-up frames
+through detection and tracking, so the requirement shows a working detector and tracker. It does not show the
+camera: frames are processed once the camera delivers them, which the status page shows. ``core_chat`` is the same
+with the scene server ready and chat available as a validation run, and still no face. ``core_chat_supported``
+(beta.2 fix16) is ``core_chat`` with chat ADMITTED instead: available with its plain reason, and the starting line
+stating that a chat qualification record covers the run (``chat_admission``: state ``supported`` and the record's
+id); a validation run does not meet it, and neither requirement stands for the other.
+
+Beta.2 fix19: an admission is for one of the build's two setups, and each requirement names its own. A
+(``sub_core_chat``, criteria ``chat-core-v2``): ``core_chat`` is an ordinary validation run of core monitoring with
+chat (whatever the runtime states of a setup, or nothing), ``core_chat_qualification`` its QUALIFICATION run (the
+same, and the runtime's own statement that this is a validation run of exactly setup A under its criteria, with no
+difference) and ``core_chat_supported`` its admitted run, whose statement must name that setup and its criteria.
+B (``main_face_chat``, criteria
+``chat-face-v1``; the main stream with the head-window face stage): ``face_chat_windows_qualification`` is its
+qualification run (everything ``face_chat_windows`` requires, the track-retention marker exactly as pinned with the
+track-once flag, and the runtime's own statement that this is a validation run of setup B) and
+``face_chat_windows_supported`` its admitted run (the same face, stream and marker; chat available with its plain
+reason; and the statement ``supported`` with the record's id, setup B and its criteria). A statement of the other
+setup, of no setup, or one that contradicts the chat entry beside it (the validation words with ``supported``, or
+the reverse) is not readiness: no requirement can be met by the other setup's run.
 
 At each ``--status-at SECONDS:NAME`` offset it saves ``status-NAME.json`` from the loopback status page, and it
 classifies the listeners on 18090 and 18081 as loopback, any or other. ``result.json`` holds numbers and fixed labels
 only. No stream URL, token, chat ID, address or environment value is read or written; the command's own output goes
 to ``run.jsonl`` and ``run.err`` unchanged.
+
+The swap rule (beta.2 fix13). Two core-monitoring runs on the reference device were stopped by this guard on one page
+of ``pswpin`` each (5204 to 5205 at 165.1 s, 5205 to 5206 at 107.5 s; ``pswpout`` unchanged, more than 5.26 GB
+available, pressure below 2.73 GB). The rule that stopped them is the strict one, "any swap-counter change", and it
+stays the rule of every run unless another is named: ``--swap-policy strict`` is the default, and every benchmark,
+build, validation, face and chat run uses it. ``--swap-policy one_page_in_supervised_core_trial`` is a CANDIDATE for a
+supervised trial of core monitoring alone (it is taken only with ``--require-ready core``; with anything else the
+strict rule is used and the result says so). Under it one page swapped IN, once in the whole run, counted from the
+run's own baseline, is a recorded warning instead of a stop, and only when all of this holds: the samples before and
+at it are valid and no more than the sampling limit apart; the sample before it still showed the baseline's count;
+``pswpout`` is unchanged; and memory has been healthy in every sample of the run so far, the one that shows the page
+included. Healthy is defined apart from the stop limits: every stop limit kept with ``TRIAL_HEALTHY_MARGIN`` (1 GiB,
+a proposed value) to spare. A second page, two pages at once, a count that falls, any ``pswpout`` change, missing or
+invalid telemetry, a sampling gap, a pressure or floor stop: each stops at once, as under the strict rule, and a
+sample that meets a stop condition together with the page is a stop. The baseline is never moved: the allowance is
+``TRIAL_PAGES`` for the run, not per sample or per window. The warning is written to ``result.json``
+(``swap_policy``) and to ``swap-notice.json`` beside it, which the runtime's dashboard shows; nothing is restarted,
+and nothing is decided silently. The counters are the whole system's: whose page moved is not known from them.
+
+Supervised means shown to be supervised (beta.2 fix15; the independent review of 20 December 2026, findings 3, 4 and
+10). The trial rule is taken only when the operator's stream is a terminal, the same one the launcher reads its
+input from (``--operator-input``), and connected; and a page is let pass only while that terminal is still
+connected AND a dashboard page in a visible browser tab has acknowledged the guard's notice within the last
+``SEEN_FRESH_S`` (the runtime writes ``swap-notice-seen.json`` when the page says so). A redirected stream, a pipe,
+another terminal, a terminal that tmux keeps alive, a lost SSH session and a dashboard that nobody has open all take
+bytes and show them to nobody: with any of them a swap-in stops the run as under the strict rule, and the result
+says ``supervision_not_live`` with why. A page that is let pass is a PROVISIONAL warning: unless its line is
+written on the terminal and a visible dashboard tab acknowledges the warned notice within ``ACKNOWLEDGE_WITHIN_S``,
+the allowance is withdrawn and the next reading stops the run; one lock decides between the acknowledgement and
+the deadline, and nothing written after it says the other. The strict rule, its default, every start and stop
+limit, the sampling deadline, the stop on invalid telemetry and the one page for the whole run are unchanged, and
+nothing here is ever used under the strict rule.
 
 Exit status 0 means the supervision itself was clean: the runtime exited on its own, or exited 0 after the duration's
 stop, with no guard stop, no forced stop, no leftover process and no listener left. Whether the runtime did what a
@@ -70,10 +126,13 @@ exit alone also covers a runtime that exited on its own before the duration).
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
+import select
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -92,6 +151,7 @@ STATUS_URL = "http://127.0.0.1:18090/status.json"
 MAX_STATUS_BYTES = 1_048_576
 STATUS_TIMEOUT_S = 2.0
 MAX_DURATION_S = 3600.0  # session 109: the one-hour dashboard trial (900 s before it); offsets bounded alike
+MONITOR_LOG_SAMPLES = 18_000  # about one hour per file, retaining this file and the preceding one
 MAX_READY_TIMEOUT_S = 900.0  # the readiness wait keeps its earlier bound
 # sentinel run's shutdown is bounded at about 66 s with scene analysis (capture 16 s, scene server 10 s plus 5 s to
 # kill, scene worker 21 s, outbox 12 s, status page 2 s); the grace leaves room above that.
@@ -100,8 +160,26 @@ KILL_GRACE_S = 5.0
 READY_TIMEOUT_S = 300.0
 READINESS = ("tracking_diagnostic", "landmark_diagnostic", "face_chat",  # --require-ready values
              "face_windows", "face_chat_windows",  # route B (session 116, part 17): main_single validation runs
-             "face_windows_capture_raw", "face_windows_shadow")  # the multi-pose comparison's B and E runs
-ROUTE_B_READINESS = ("face_windows", "face_chat_windows", "face_windows_capture_raw", "face_windows_shadow")
+             "face_windows_capture_raw", "face_windows_shadow",  # the multi-pose comparison's B and E runs
+             "core", "core_chat",  # beta.2: the detector and tracker alone, or with visual chat; never a face
+             "core_chat_supported",  # beta.2 fix16: the same with chat admitted by a qualification record (setup A)
+             "core_chat_qualification",  # beta.2 fix19: setup A's qualification run, stated as exactly that setup
+             # beta.2 fix19, setup B (main_single, face recognition with scene analysis and chat): its
+             # qualification run, and its run with chat admitted by a record of that setup
+             "face_chat_windows_qualification", "face_chat_windows_supported")
+ROUTE_B_READINESS = ("face_windows", "face_chat_windows", "face_windows_capture_raw", "face_windows_shadow",
+                     "face_chat_windows_qualification", "face_chat_windows_supported")
+SETUP_B_READINESS = ("face_chat_windows_qualification", "face_chat_windows_supported")
+CORE_READINESS = ("core", "core_chat", "core_chat_supported", "core_chat_qualification")
+# Beta.2 fix19: the two setups an admission can be for, as the runtime's starting line names them (profile, criteria;
+# scene.chat_admission.SETUP_A and SETUP_B, kept equal by a test: this script imports nothing from the runtime)
+CHAT_SETUP_A = ("sub_core_chat", "chat-core-v2")
+CHAT_SETUP_B = ("main_face_chat", "chat-face-v1")
+# and setup B's track-retention marker, the starting line's identity_retention (identity.retention.reported_numbers
+# over the configuration's defaults; likewise kept equal by a test), which goes with identity_track_once on that stream
+RETENTION_MARKER = {"max_since_match_s": 300.0, "contradiction_votes": 10, "contradiction_span_s": 10.0,
+                    "min_face_width_fraction": 0.03, "conflict_votes": 2, "conflict_window_s": 30.0,
+                    "max_gap_s": 0.5, "overlap_iou": 0.3, "min_step_iou": 0.4}
 # What the landmark diagnostic's startup marker must be before T0 (sentinel.identity.landmarks.marker(); kept equal by a
 # test; this script imports nothing from the runtime).
 LANDMARK_MARKER = {"version": 1, "score": 0.9, "min_eye_spacing_px": 4.0, "persons_max": 4}
@@ -123,6 +201,10 @@ CHAT_VALIDATION_AVAILABLE = {
     "state": "available",
     "reason": ("ask about the picture the camera is showing now (validation run: chat is not admitted; its answers "
                "and their effect on monitoring are being checked)")}
+# Beta.2 fix16: chat admitted (scene.chat_admission.decide found a qualification record that covers the run): its
+# plain reason, with no word of a validation run, and the starting line's own statement of the decision
+CHAT_SUPPORTED_AVAILABLE = {"state": "available", "reason": "ask about the picture the camera is showing now"}
+QUALIFICATION_ID = re.compile(r"chatqual-[a-z0-9][a-z0-9-]{2,60}")
 SCENE_LAYERS = "17/17"  # LFM2-VL and LFM2.5-VL; another set's count is passed with --scene-layers (session 116)
 # What the tracking diagnostic's startup marker must hold before T0: the tracker's settings as the runtime records
 # them under face.tracking_diagnostic.tracker (legacy_ultralytics.diagnostic_settings; equal to
@@ -497,6 +579,19 @@ class SystemBackend:
 # ---------------------------------------------------------------- the runtime's own output
 
 
+CHAT_STATEMENT_KEYS = ("state", "criteria", "profile", "qualification", "difference", "approval", "boot_id")
+
+
+def _chat_statement(decided: Any) -> dict[str, Any] | None:
+    """The starting line's chat_admission as this record keeps it: its fixed labels, the boot, and of its facts the
+    build's identity alone (a checksum); None when it is not a mapping."""
+    if not isinstance(decided, dict):
+        return None
+    facts = decided.get("facts")
+    return {**{key: decided[key] for key in CHAT_STATEMENT_KEYS if key in decided},
+            "code_identity": facts.get("code_identity") if isinstance(facts, dict) else None}
+
+
 def _starting_summary(startup: dict) -> dict[str, Any]:
     """The policy and component evidence from the runtime's ``starting`` line: numbers and fixed labels."""
     releases = {}
@@ -517,6 +612,12 @@ def _starting_summary(startup: dict) -> dict[str, Any]:
         "detector_problem": startup.get("detector_problem"),
         "face": startup.get("face"),  # sentinel run --face: validation_run and identities_enrolled (a count)
         **({"stream": startup.get("stream")} if "stream" in startup else {}),  # route B: only main_single runs have it
+        # Beta.2 fix19, only where the starting line has them: the track-retention marker with its track-once flag,
+        # and the runtime's own statement of chat's decision (fixed labels, its boot and its build's identity), so
+        # that a reading can set this record beside the run's output: one replaced without the other disagrees
+        **({"identity_retention": startup.get("identity_retention")} if "identity_retention" in startup else {}),
+        **({"identity_track_once": startup.get("identity_track_once")} if "identity_track_once" in startup else {}),
+        **({"chat_admission": _chat_statement(startup.get("chat_admission"))} if "chat_admission" in startup else {}),
         "face_problem": startup.get("face_problem"),
         "face_memory_before": startup.get("face_memory_before"),
         "notifier_problems": startup.get("notifier_problems"),
@@ -538,6 +639,7 @@ def readiness_problem(required: str | None, startup: Any, scene_layers: str = SC
         return "unknown_requirement"
     if not isinstance(startup, dict):
         return "startup_missing"
+    asked = required  # beta.2 fix19: the requirement as named (route B's chat modes go on as face_chat below)
     problem = startup.get("detector_problem")
     if problem is not None:
         return f"detector_problem:{problem}"
@@ -566,6 +668,9 @@ def readiness_problem(required: str | None, startup: Any, scene_layers: str = SC
             return problem
         if required in ("face_windows", "face_windows_capture_raw", "face_windows_shadow"):
             return None
+        if required in SETUP_B_READINESS and (startup.get("identity_retention") != RETENTION_MARKER
+                                              or startup.get("identity_track_once") is not True):
+            return "identity_retention_not_the_measured_rule"  # setup B: track-once retention, as pinned
         face = FACE_CHAT_FACE  # the rest exactly as face_chat
         required = "face_chat"
     if required == "face_chat":  # session 103: face, the scene server and chat as a validation run, all ready together
@@ -581,9 +686,37 @@ def readiness_problem(required: str | None, startup: Any, scene_layers: str = SC
         chat = startup.get("chat")
         if not isinstance(chat, dict):
             return "chat_missing"
+        if asked == "face_chat_windows_supported":  # beta.2 fix19: setup B with chat admitted by its own record
+            return _admitted_problem(chat, startup.get("chat_admission"), CHAT_SETUP_B)
         if chat != CHAT_VALIDATION_AVAILABLE:
             return f"chat_not_available_as_validation_run:{chat.get('state')}"
-        return None
+        return _validation_problem(startup.get("chat_admission"),
+                                   CHAT_SETUP_B if asked == "face_chat_windows_qualification" else None)
+    if required in CORE_READINESS:  # beta.2: the detector loaded and the tracker was built (no detector problem,
+        # above), on the substream (above), and no face recognition was started: no enrollment is read by such a run
+        if face is not None or "face_problem" in startup:
+            return "face_started"
+        server, chat = startup.get("scene_server"), startup.get("chat")
+        if required == "core":  # nothing else: no scene model, no chat
+            return "scene_or_chat_started" if server is not None or chat is not None else None
+        if startup.get("scene_problem") is not None:
+            return f"scene_problem:{startup.get('scene_problem')}"
+        if not (isinstance(server, dict) and server.get("state") == "ready" and server.get("problem") is None
+                and server.get("layers") == scene_layers and server.get("vision_on_gpu") is True):
+            return "scene_server_not_ready"
+        if not isinstance(chat, dict):
+            return "chat_missing"
+        if required == "core_chat_supported":
+            # beta.2 fix16: the admitted run. Chat available with its plain reason, and the runtime's own statement
+            # that a qualification record of the build covers this run; a validation run is not this run, and a run
+            # that merely lacks the validation words is not it either. Beta.2 fix19: a record of setup A, by name
+            return _admitted_problem(chat, startup.get("chat_admission"), CHAT_SETUP_A)
+        if chat != CHAT_VALIDATION_AVAILABLE:
+            return f"chat_not_available_as_validation_run:{chat.get('state')}"
+        # beta.2 fix19: the qualification run must be stated as exactly setup A (a run that is not that setup, or
+        # states nothing, is not what a record of setup A may be made from); the ordinary validation run need not
+        return _validation_problem(startup.get("chat_admission"),
+                                   CHAT_SETUP_A if required == "core_chat_qualification" else None)
     if required == "landmark_diagnostic":  # session 90: the face loaded, and the marker exactly as pinned
         if startup.get("face_problem") is not None:
             return f"face_problem:{startup.get('face_problem')}"
@@ -604,6 +737,35 @@ def readiness_problem(required: str | None, startup: Any, scene_layers: str = SC
                 return f"tracker_settings_incomplete:{key}"
         elif isinstance(value, bool) or not isinstance(value, (int, float)):
             return f"tracker_settings_incomplete:{key}"
+    return None
+
+
+def _admitted_problem(chat: dict, decided: Any, setup: tuple[str, str]) -> str | None:
+    """None when the starting line shows chat ADMITTED for ``setup`` (its profile and criteria): available with its
+    plain reason, and the runtime's own statement ``supported`` with a record's id, that setup and its criteria.
+    A statement for the other setup is not this run, whatever the chat entry says (beta.2 fix19)."""
+    if chat != CHAT_SUPPORTED_AVAILABLE:
+        return f"chat_not_available_as_admitted:{chat.get('state')}"
+    if not (isinstance(decided, dict) and decided.get("state") == "supported"
+            and isinstance(decided.get("qualification"), str)
+            and QUALIFICATION_ID.fullmatch(decided["qualification"])):
+        return "chat_not_qualified"
+    if (decided.get("profile"), decided.get("criteria")) != setup:
+        return "chat_qualified_for_another_setup"
+    return None
+
+
+def _validation_problem(decided: Any, setup: tuple[str, str] | None) -> str | None:
+    """None when the runtime's own statement beside a validation run's chat entry is a validation run's. Without
+    ``setup`` a starting line that states nothing is as before (None), but one that states anything else (an
+    admission beside the validation words) is refused; with ``setup`` (a qualification run) the statement must be
+    there and must name that setup and its criteria (beta.2 fix19)."""
+    if decided is None and setup is None:
+        return None
+    if not isinstance(decided, dict) or decided.get("state") != "validation_run":
+        return "chat_admission_not_a_validation_run"
+    if setup is not None and ((decided.get("profile"), decided.get("criteria")) != setup or "difference" in decided):
+        return "chat_validation_run_of_another_setup"
     return None
 
 
@@ -636,15 +798,21 @@ def _stream_problem(stream: Any) -> str | None:
     return None
 
 
+def _log_lines(path: Path):
+    """Stream long monitoring logs at shutdown without retaining the whole run in RAM."""
+    try:
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                yield line.rstrip("\r\n")
+    except OSError:
+        return
+
+
 def read_run_output(path: Path) -> dict[str, Any]:
     """Line counts (D48: every stdout line is JSON), the starting summary and the stopped line."""
     lines = json_lines = 0
     starting = stopped = None
-    try:
-        text = path.read_text(errors="replace")
-    except OSError:
-        text = ""
-    for line in text.splitlines():
+    for line in _log_lines(path):
         if not line.strip():
             continue
         lines += 1
@@ -666,17 +834,619 @@ def read_run_output(path: Path) -> dict[str, Any]:
 
 def last_error_label(path: Path) -> str | None:
     """The runtime's last ``run: <label>`` line on stderr (a refusal names its reason there), else None."""
+    label = None
+    for line in _log_lines(path):
+        if line.startswith("run: "):
+            label = line[len("run: "):][:400]
+    return label
+
+
+# ---------------------------------------------------------------- the swap rule: strict, or the supervised trial
+
+SWAP_STRICT = "strict"  # operator_check.PressureGuard: any change of pswpin or pswpout stops the run. The default.
+SWAP_TRIAL = "one_page_in_supervised_core_trial"  # the candidate below; never a default
+SWAP_POLICIES = (SWAP_STRICT, SWAP_TRIAL)
+SWAP_NOTICE = "swap-notice.json"  # in --out: what the dashboard shows of the trial rule (numbers and fixed labels)
+# Beta.2 fix14: schema 2 adds "renewed" (the boot, the monotonic clock and the time of the latest renewal, and its
+# number): a notice is only what the guard said when it last renewed it, and its reader says so when that is long ago
+# Beta.2 fix15: schema 3 adds "allowance" (provisional, acknowledged or withdrawn, with why) and "supervision" (whether
+# the guard would let a page pass now, and if not, why): a warning is no promise until it is acknowledged
+SWAP_NOTICE_SCHEMA = "sentinel-guard-swap-notice/3"
+NOTICE_RENEW_S = 2.0  # the notice is written again this often while the run goes on, off the sampling loop
+# How long the warning of a page let pass may take to be WRITTEN (its line on the operator's terminal and the
+# dashboard's notice, both) before the allowance is withdrawn and the run is stopped as the strict rule stops it
+DELIVER_WITHIN_S = 2.0
+# Beta.2 fix15 (the review of 20 December 2026, findings 3, 4 and 10; PROPOSED values, not signed off). A line written
+# to a terminal and a file written for the dashboard prove that something was written, not that somebody can see it:
+# a redirected stream, another terminal, a terminal kept alive by tmux after its SSH session is gone, and a
+# dashboard nobody has open all take the bytes. The trial rule's one allowance therefore needs LIVE SUPERVISION at
+# the moment of the page, and its warning needs an ACKNOWLEDGEMENT:
+#   - the operator's stream is a terminal, the same one the launcher reads its input from, and not hung up (asked
+#     with poll, never by writing to it);
+#   - a dashboard page in a VISIBLE browser tab has acknowledged the guard's notice within SEEN_FRESH_S: the page
+#     says so to the runtime each time it has shown the notice, and the runtime writes SWAP_NOTICE_SEEN beside the
+#     notice (the boot, the monotonic clock, the notice's number and its state), which the guard reads;
+#   - both are checked off the sampling loop every SUPERVISION_CHECK_S, and a check older than
+#     SUPERVISION_MAX_AGE_S is no knowledge of now.
+# Without them no page is let pass: a swap-in then stops the run exactly as under the strict rule, with the reason.
+# After a page is let pass the warning is PROVISIONAL: its line and the notice must be written within
+# DELIVER_WITHIN_S and a visible dashboard tab must acknowledge the WARNING itself within ACKNOWLEDGE_WITHIN_S;
+# otherwise the allowance is withdrawn and the next reading stops the run. One lock decides between an
+# acknowledgement and the deadline, whichever comes first, and nothing written afterwards says the other.
+SWAP_NOTICE_SEEN = "swap-notice-seen.json"  # in --out, written by the runtime (sentinel.guard_notice)
+SEEN_SCHEMA = "sentinel-guard-swap-notice-seen/1"
+SEEN_MAX_BYTES = 512
+SEEN_FRESH_S = 6.0  # three of the dashboard's updates (it asks every 2 s while its tab is visible)
+SUPERVISION_CHECK_S = 1.0
+SUPERVISION_MAX_AGE_S = 3.0
+ACKNOWLEDGE_WITHIN_S = 6.0
+SUPERVISION_EVENTS = 16  # how many changes of supervision a result lists (the rest are counted)
+BOOT_ID = "/proc/sys/kernel/random/boot_id"
+TRIAL_PAGES = 1  # for the whole run, from the run's own baseline; never per sample or per window
+# Healthy memory, defined apart from the stop limits (PROPOSED; the maintainer's to confirm): each of the guard's three
+# stop limits kept with this much to spare in every sample of the run so far. 1 GiB is 262,144 pages against the one
+# page that is let pass, it doubles the MemFree floor, and a device this far inside all three limits is not
+# reclaiming memory under pressure: a swap-in there with no swap-out reads back a page that was swapped out before
+# the run began. Both stopped runs had at least 1.0 GB more than this to their nearest limit (pressure).
+TRIAL_HEALTHY_MARGIN = 1 << 30
+TRIAL_ATTRIBUTION = "unknown: the counters are the whole system's and do not say whose page moved"
+
+
+def trial_healthy_limits() -> dict[str, int]:
+    """What "healthy" means for the trial rule, in bytes, from the guard's own stop limits."""
+    return {"pressure_below_bytes": oc.PRESSURE_STOP - TRIAL_HEALTHY_MARGIN,
+            "mem_free_at_least_bytes": oc.FREE_FLOOR + TRIAL_HEALTHY_MARGIN,
+            "mem_available_at_least_bytes": oc.AVAILABLE_FLOOR + TRIAL_HEALTHY_MARGIN}
+
+
+def resolve_swap_policy(requested: str | None, require_ready: str | None) -> tuple[str, str | None]:
+    """(the rule this run uses, why the requested one was not taken or None). Anything but an exact request for the
+    trial on a core-only run is the strict rule."""
+    if requested in (None, SWAP_STRICT):
+        return SWAP_STRICT, None
+    if requested != SWAP_TRIAL:
+        return SWAP_STRICT, "unknown_policy"
+    if require_ready != "core":
+        return SWAP_STRICT, "not_a_core_only_run"
+    return SWAP_TRIAL, None
+
+
+class OnePageInTrial(oc.PressureGuard):
+    """The strict guard with one exception, for a supervised core-only trial (the module's notes say when): the first
+    single page of ``pswpin`` is a recorded warning. Every sample is still judged by operator_check.memory_conditions
+    against the run's own baseline, which is never changed; this class only decides whether the one condition
+    "pswpin is one above the baseline" stops the run. ``allowance`` is the page that was let pass (None until then),
+    ``refusal`` why a swap change was not (a fixed label, set with the stop), ``notify`` is called once with the
+    warning's record."""
+
+    def __init__(self, baseline: dict, emit=lambda reading: None, notify=lambda record: None,
+                 max_gap_s: float = 0.5, supervised=lambda: None) -> None:
+        super().__init__(baseline, emit)
+        self.notify = notify
+        self.max_gap_s = max_gap_s
+        # beta.2 fix15: why the run is not under live supervision now (a fixed label), or None when it is; asked
+        # only at the moment a page would be let pass, after every other reason to refuse it
+        self.supervised = supervised
+        self.limits = trial_healthy_limits()
+        self.allowance: dict[str, Any] | None = None
+        self.refusal: str | None = None
+        # beta.2 fix14: why the allowance was taken back after it was given (its warning reached nobody); from then
+        # on the page that was let pass stops the run, as under the strict rule
+        self.withdrawn: str | None = None
+        self._before: int | None = None  # pswpin of the sample before this one
+        self._extremes: dict[str, int | None] = {"peak_pressure_bytes": None, "min_mem_free_bytes": None,
+                                                 "min_mem_available_bytes": None}
+
+    def _unhealthy(self) -> str | None:
+        """Which healthy limit this run's memory has not kept so far (a fixed label), or None."""
+        peak, free, available = (self._extremes[key] for key in ("peak_pressure_bytes", "min_mem_free_bytes",
+                                                                   "min_mem_available_bytes"))
+        if peak is None or free is None or available is None:
+            return "memory_not_read"
+        if peak >= self.limits["pressure_below_bytes"]:
+            return "pressure_not_healthy"
+        if free < self.limits["mem_free_at_least_bytes"]:
+            return "mem_free_not_healthy"
+        if available < self.limits["mem_available_at_least_bytes"]:
+            return "mem_available_not_healthy"
+        return None
+
+    def conditions(self, sample: dict) -> list[dict]:
+        strict = oc.memory_conditions(sample, self.baseline)
+        if self.trigger is not None:  # the run is being stopped: nothing is judged, let pass or recorded any more
+            return strict
+        before, self._before = self._before, sample.get("pswpin")
+        if any(item["stop"] != "swap_counter_change" or item.get("field") != "pswpin" for item in strict):
+            # telemetry, pressure, a floor or pswpout: a stop, whatever pswpin shows in the same sample
+            if any(item.get("field") == "pswpin" for item in strict) and self.allowance is None:
+                self.refusal = "another_stop_condition_in_the_same_sample"
+            return strict
+        # from here the sample is valid and meets no stop condition but, at most, "pswpin != baseline"
+        total, available, free = sample["MemTotal"], sample["MemAvailable"], sample["MemFree"]
+        extremes = self._extremes
+        pressure = total - available
+        extremes["peak_pressure_bytes"] = pressure if extremes["peak_pressure_bytes"] is None else max(
+            extremes["peak_pressure_bytes"], pressure)
+        extremes["min_mem_free_bytes"] = free if extremes["min_mem_free_bytes"] is None else min(
+            extremes["min_mem_free_bytes"], free)
+        extremes["min_mem_available_bytes"] = available if extremes["min_mem_available_bytes"] is None else min(
+            extremes["min_mem_available_bytes"], available)
+        base, value = self.baseline["pswpin"], sample["pswpin"]
+        if self.allowance is not None:  # the page was let pass: from then on exactly that count, and nothing else
+            if self.withdrawn is not None:
+                self.refusal = self.withdrawn
+                return strict or [oc._condition("swap_counter_change", "pswpin", "!=", base, value)]
+            if value == base + TRIAL_PAGES:
+                return []
+            self.refusal = "allowance_already_used" if value > base + TRIAL_PAGES else "count_fell_after_the_allowed_page"
+            return strict or [oc._condition("swap_counter_change", "pswpin", "!=", base + TRIAL_PAGES, value)]
+        if not strict:
+            return []
+        stamp = sample.get("t_mono")
+        timely = (type(stamp) in (int, float) and self.previous is not None
+                  and 0 <= stamp - self.previous <= self.max_gap_s)
+        if value < base:
+            reason = "count_fell"
+        elif value - base != TRIAL_PAGES:
+            reason = "more_than_one_page"
+        elif not timely:
+            reason = "samples_not_timely"
+        elif before != base:
+            reason = "no_sample_before_it_showed_the_baseline"
+        else:
+            reason = self._unhealthy()
+        if reason is None:
+            # beta.2 fix15: nobody is shown to be watching now: the strict outcome for this event, and no allowance
+            unseen = self.supervised()
+            reason = None if unseen is None else f"supervision_not_live:{unseen}"
+        if reason is not None:
+            self.refusal = reason
+            return strict
+        self.allowance = {
+            "decision": "warned_and_continued", "policy": SWAP_TRIAL, "t_mono": stamp,
+            "guard_jsonl_line": self.samples,
+            "pswpin": {"baseline": base, "value": value, "delta": value - base},
+            "pswpout": {"baseline": self.baseline["pswpout"], "value": sample["pswpout"], "delta": 0},
+            "sample": oc.safe_sample(sample), "extremes_so_far": dict(extremes),
+            "strict_rule_would": strict[0]["stop"], "attribution": TRIAL_ATTRIBUTION}
+        self.notify(self.allowance)
+        return []
+
+    def withdraw(self, reason: str) -> None:
+        """Take the allowance back (beta.2 fix14): the next sample is judged by the strict rule again."""
+        if self.allowance is not None and self.withdrawn is None:
+            self.withdrawn = reason
+
+
+def write_swap_notice(out: Path, document: dict) -> str | None:
+    """``swap-notice.json`` in ``out``, whole or not at all (a reader never sees half of it). Never raises. Returns
+    None when the notice was replaced, else a fixed label of what failed (beta.2 fix14: before, a failure was
+    passed over in silence, and the notice of before it stayed in place saying "no page has been let pass")."""
+    partial = out / (SWAP_NOTICE + ".partial")
     try:
-        lines = [line for line in path.read_text(errors="replace").splitlines() if line.startswith("run: ")]
+        partial.write_text(json.dumps(document) + "\n")
+    except OSError as error:
+        return f"write_failed:{type(error).__name__}"
+    try:
+        os.replace(partial, out / SWAP_NOTICE)
+    except OSError as error:
+        return f"replace_failed:{type(error).__name__}"
+    return None
+
+
+def remove_swap_notice(out: Path) -> str | None:
+    """Take the notice away, so that its reader says "could not be read" and nothing staler. None when it is gone."""
+    try:
+        (out / SWAP_NOTICE).unlink()
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        return f"remove_failed:{type(error).__name__}"
+    return None
+
+
+def boot_id() -> str | None:
+    try:
+        return Path(BOOT_ID).read_text().strip()[:64] or None
     except OSError:
         return None
-    return lines[-1][len("run: "):][:400] if lines else None
+
+
+# What the guard writes on the operator's terminal under the trial rule: fixed words and numbers only (nothing of the
+# runtime's output, the camera or the configuration ever goes there).
+LINE_RULE = ("Memory guard: the SUPERVISED TRIAL swap rule is in force for this run (a candidate, not validated). A page "
+             "swapped in is let pass only while this terminal is connected AND the dashboard's System health is open in "
+             "a visible browser tab; its warning is written here at once and must then be acknowledged by that tab. "
+             "Otherwise, and for anything else, the run is stopped as the strict rule stops it.")
+LINE_ACKNOWLEDGED = ("SWAP WARNING acknowledged by the dashboard: the run goes on. That was the whole allowance: any "
+                     "further swap-counter change stops it.")
+LINE_WITHDRAWN = ("SWAP WARNING NOT DELIVERED ({why}): the allowance is withdrawn and the run is being stopped as the "
+                  "strict rule stops it.")
+LINE_LIVE = ("Memory guard: supervision is live (this terminal, and a visible dashboard tab that shows the guard's "
+             "notice): one page swapped in would now be let pass, once.")
+LINE_LOST = ("Memory guard: supervision is NOT live ({why}): no page is let pass now; a swap-counter change stops the "
+             "run as under the strict rule.")
+# Why supervision is not live, or a warning was not delivered: the fixed labels, and the words for a terminal
+SUPERVISION_WORDS = {
+    "not_checked_yet": "not checked yet",
+    "supervision_check_stalled": "the guard's own check is late",
+    "operator_stream_not_open": "the operator's terminal is not open",
+    "operator_stream_not_a_terminal": "the operator's stream is not a terminal",
+    "operator_stream_is_not_the_terminal_typed_on": "the operator's stream is not the terminal that was typed on",
+    "operator_input_not_readable": "the terminal that was typed on cannot be read",
+    "operator_terminal_hung_up": "the operator's terminal is disconnected",
+    "operator_terminal_check_failed": "the operator's terminal could not be checked",
+    "dashboard_not_seen": "no visible dashboard tab has acknowledged the guard's notice",
+    "dashboard_seen_too_long_ago": f"no visible dashboard tab has acknowledged the guard's notice for {SEEN_FRESH_S:g} s",
+    "dashboard_acknowledgement_not_of_this_notice": "the dashboard's acknowledgement is not of this run's notice",
+    "warning_not_written_to_the_terminal": "it could not be written on this terminal",
+    "warning_notice_not_written": "the dashboard's notice could not be written",
+    "warning_not_written_in_time": f"it was not written within {DELIVER_WITHIN_S:g} s",
+    "warning_not_acknowledged": f"no visible dashboard tab acknowledged it within {ACKNOWLEDGE_WITHIN_S:g} s",
+}
+
+
+class TrialDelivery:
+    """How the supervised trial's warning reaches the operator while the run goes on, and whether anybody is shown to
+    be there (beta.2 fix14: the review of 19 December 2026, findings 3 and 4; beta.2 fix15: the review of 20 December,
+    findings 3, 4 and 10). Two live channels, each written off the sampling loop:
+
+    - **the notice** (``swap-notice.json``, which the dashboard shows): written before the launch and again every
+      ``NOTICE_RENEW_S``, each time with the moment of that renewal on the system's monotonic clock. A notice says
+      what the guard knew when it last renewed it; its reader says "not renewed" once that is long ago. A write that
+      fails also takes the notice of before it away, when it can;
+    - **the operator's stream** (``--operator-notice``: the launcher gives its own terminal; without it, this
+      process's stderr): fixed lines when the rule is taken, when supervision changes, when a page is let pass and
+      when that warning is acknowledged or withdrawn. Opened without blocking: a terminal that does not take a line
+      is a failed delivery, never a held-up sample.
+
+    **Written is not seen (fix15).** ``establish`` succeeds only on a stream that is a terminal, the one the launcher
+    reads its input from (``--operator-input``), and not hung up. While the run goes on, ``_check_supervision`` asks
+    the terminal with ``poll`` (never by writing) and reads the acknowledgement the runtime writes when a dashboard
+    page in a visible tab has shown the notice (``SWAP_NOTICE_SEEN``): supervision is live with both, and
+    ``supervised`` says why not otherwise. The guard lets a page pass only then. The warning that follows is
+    provisional: ``decide`` withdraws the allowance when its line or the notice could not be written within
+    ``DELIVER_WITHIN_S``, or no visible dashboard tab acknowledged the warned notice within ``ACKNOWLEDGE_WITHIN_S``;
+    ``_once`` accepts an acknowledgement. Both take ``lock`` and whichever comes first is the verdict: after a
+    withdrawal no line and no notice says that the run goes on, and after an acknowledgement none says it stops.
+
+    ``inline``: check and write in the caller instead of the worker (tests with a scripted clock). ``terminal``: in
+    place of the real check of the operator's stream (tests). Never raises into the sampling loop."""
+
+    def __init__(self, out: Path, document: dict, *, operator: Path | None, say, mono=time.monotonic,
+                 utc=lambda: datetime.now(timezone.utc).isoformat(), inline: bool = False,
+                 operator_input: Path | None = None, terminal=None) -> None:
+        self.out, self.say, self.mono, self.utc = out, say, mono, utc
+        self.document = {**document, "allowance": None, "withdrawn_why": None}
+        self.operator_path, self.operator_input, self.operator_fd = operator, operator_input, None
+        self.terminal = terminal
+        self.boot = boot_id()
+        self.seq = 0
+        self.inline = inline
+        self.lock = threading.Lock()
+        self.wake = threading.Event()
+        self.closing = False
+        self.lines: list[tuple[str, str]] = []  # (kind, text) for the operator, not yet written, in order
+        self.dirty = False  # the document changed since it was last written
+        self.renewed_at: float | None = None  # the loop's clock at the latest request to renew
+        self.check_at: float | None = None  # the loop's clock at the latest request to check supervision
+        self.warned_at: tuple[float, float] | None = None  # (the loop's clock, the monotonic clock) at the warning
+        self.warned_seq: int | None = None  # the number of the first notice written with the warning
+        self.outcome = {"notice": None, "operator": None}  # the warning written: True, False failed, None pending
+        # the warning's verdict: None (provisional), "acknowledged", or why the allowance was withdrawn
+        self.verdict: str | None = None
+        self.reported = False  # the sampling loop has been told of the withdrawal
+        self.supervision: dict[str, Any] = {"live": False, "why": "not_checked_yet"}
+        self.checked: float | None = None  # the monotonic clock at the latest check
+        self.seen: dict[str, Any] | None = None  # the dashboard's latest acknowledgement that could be read
+        self.events: list[dict[str, Any]] = []
+        self.stats = {"notice": {"renew_every_s": NOTICE_RENEW_S, "written": 0, "failed": 0, "last_error": None},
+                      "operator": {"stream": "given" if operator is not None else "stderr", "lines": 0, "failed": 0,
+                                   "last_error": None},
+                      "supervision": {"checks": 0, "changes": 0, "seen_fresh_s": SEEN_FRESH_S,
+                                      "check_every_s": SUPERVISION_CHECK_S,
+                                      "acknowledge_within_s": ACKNOWLEDGE_WITHIN_S, "events": self.events}}
+        self.worker: threading.Thread | None = None
+        self.established = False  # both channels were set up: nothing is checked or written for a rule not taken
+
+    # ---- the two channels (each returns None, or a fixed label of what failed)
+
+    def _write_notice(self) -> str | None:
+        with self.lock:
+            self.seq += 1
+            seq = self.seq
+            document = {**self.document, "supervision": dict(self.supervision),
+                        "renewed": {"boot_id": self.boot, "mono_s": round(self.mono(), 3), "utc": self.utc(),
+                                    "seq": seq}}
+            warned = document.get("state") == "warned"
+            self.dirty = False
+        problem = write_swap_notice(self.out, document)
+        stats = self.stats["notice"]
+        if problem is None:
+            stats["written"] += 1
+            if warned:
+                with self.lock:
+                    if self.warned_seq is None:
+                        self.warned_seq = seq
+            return None
+        stats["failed"] += 1
+        stats["last_error"] = problem
+        removed = remove_swap_notice(self.out)  # the notice of before it must not go on saying what it said
+        if removed is not None:
+            stats["last_error"] = f"{problem};{removed}"
+        return problem
+
+    def _write_line(self, line: str) -> str | None:
+        stats = self.stats["operator"]
+        try:
+            if self.operator_fd is None:
+                self.say(line)
+            else:
+                data = (line + "\n").encode("ascii", "replace")
+                if os.write(self.operator_fd, data) != len(data):
+                    raise BlockingIOError("short write")
+        except (OSError, ValueError) as error:
+            stats["failed"] += 1
+            stats["last_error"] = f"write_failed:{type(error).__name__}"
+            return stats["last_error"]
+        stats["lines"] += 1
+        return None
+
+    # ---- whether anybody is shown to be there (fix15)
+
+    def _terminal_problem(self, first: bool = False) -> str | None:
+        """Why the operator's stream is no live terminal (a fixed label), or None: a character device that says it
+        is a terminal, on which poll reports no hang-up, error or closed descriptor (nothing is written); at the
+        start also the same terminal as the one the launcher reads its input from."""
+        if self.terminal is not None:
+            return self.terminal()
+        fd = self.operator_fd if self.operator_path is not None else 2
+        if fd is None:
+            return "operator_stream_not_open"
+        try:
+            facts = os.fstat(fd)
+            if not stat.S_ISCHR(facts.st_mode):
+                return "operator_stream_not_a_terminal"  # a file, a pipe, a socket
+            poller = select.poll()
+            poller.register(fd, 0)  # no event asked for: hang-up, error and invalid are reported regardless
+            for _, events in poller.poll(0):
+                if events & (select.POLLHUP | select.POLLERR | select.POLLNVAL):
+                    return "operator_terminal_hung_up"  # (a terminal whose other end is gone no longer says it is one)
+            if not os.isatty(fd):
+                return "operator_stream_not_a_terminal"  # another character device
+            if first and self.operator_input is not None:
+                try:
+                    typed = os.stat(self.operator_input)
+                except OSError:
+                    return "operator_input_not_readable"
+                if not stat.S_ISCHR(typed.st_mode) or facts.st_rdev != typed.st_rdev:
+                    return "operator_stream_is_not_the_terminal_typed_on"
+        except (OSError, ValueError):
+            return "operator_terminal_check_failed"
+        return None
+
+    def _read_seen(self) -> dict[str, Any] | None:
+        """The dashboard's acknowledgement as the runtime wrote it, or None when there is none this guard can read:
+        another boot's, another schema's, too long, or not whole numbers and fixed labels."""
+        try:
+            with open(self.out / SWAP_NOTICE_SEEN, "rb") as handle:
+                raw = handle.read(SEEN_MAX_BYTES + 1)
+            document = json.loads(raw) if len(raw) <= SEEN_MAX_BYTES else None
+        except (OSError, ValueError):
+            return None
+        if not isinstance(document, dict) or document.get("schema") != SEEN_SCHEMA:
+            return None
+        seq, stamp, state = document.get("seq"), document.get("mono_s"), document.get("state")
+        if (self.boot is None or document.get("boot_id") != self.boot or type(seq) is not int or seq < 1
+                or isinstance(stamp, bool) or not isinstance(stamp, (int, float)) or state not in ("watching", "warned")):
+            return None
+        return {"seq": seq, "mono_s": float(stamp), "state": state}
+
+    def _check_supervision(self) -> None:
+        """One bounded check, off the sampling loop: the terminal, then the acknowledgement. Keeps the answer with
+        the moment it was taken, and says a change on the terminal (at most ``SUPERVISION_EVENTS`` times)."""
+        now = self.mono()
+        why = self._terminal_problem()
+        seen = self._read_seen()
+        if why is None:
+            if seen is None:
+                why = "dashboard_not_seen"
+            elif seen["seq"] > self.seq or seen["mono_s"] - now > 1.0:
+                why = "dashboard_acknowledgement_not_of_this_notice"
+            elif now - seen["mono_s"] > SEEN_FRESH_S:
+                why = "dashboard_seen_too_long_ago"
+        state = {"live": why is None, "why": why}
+        with self.lock:
+            self.seen, self.checked = seen, now
+            self.stats["supervision"]["checks"] += 1
+            if state == self.supervision:
+                return
+            was_live, self.supervision = self.supervision["live"], state
+            self.stats["supervision"]["changes"] += 1
+            self.dirty = True
+            if len(self.events) < SUPERVISION_EVENTS:
+                self.events.append({"mono_s": round(now, 3), "utc": self.utc(), **state})
+                if state["live"]:
+                    self.lines.append(("supervision", LINE_LIVE))
+                elif was_live:
+                    self.lines.append(("supervision", LINE_LOST.format(why=SUPERVISION_WORDS.get(why, "not known"))))
+
+    def supervised(self) -> str | None:
+        """For the sampling loop, at the moment a page would be let pass: why supervision is not live (a fixed
+        label), or None. Reads what the latest check found; a check older than ``SUPERVISION_MAX_AGE_S`` is no
+        knowledge of now. No file and no terminal is touched here (but for ``inline``, the tests' scripted clock)."""
+        if self.inline:
+            self._check_supervision()
+        with self.lock:
+            checked, live, why = self.checked, self.supervision["live"], self.supervision["why"]
+        if checked is None or self.mono() - checked > SUPERVISION_MAX_AGE_S:
+            return "supervision_check_stalled"
+        return None if live else why
+
+    # ---- before the launch
+
+    def establish(self) -> str | None:
+        """Both channels, once, in the caller: None when the warning can be delivered, else why the trial rule is
+        not taken (a fixed label). Beta.2 fix15: the operator's stream must be a terminal, the one that was typed
+        on, and connected; a file, a pipe and another terminal take the line and show it to nobody."""
+        if self._write_notice() is not None:
+            return "notice_not_written"
+        if self.operator_path is not None:
+            try:
+                self.operator_fd = os.open(self.operator_path,
+                                           os.O_WRONLY | os.O_APPEND | os.O_NONBLOCK | os.O_NOCTTY | os.O_CLOEXEC)
+            except OSError as error:
+                self.stats["operator"]["last_error"] = f"open_failed:{type(error).__name__}"
+                remove_swap_notice(self.out)
+                return "operator_stream_not_writable"
+        problem = self._terminal_problem(first=True)
+        if problem is not None:
+            self.stats["operator"]["last_error"] = problem
+            remove_swap_notice(self.out)
+            return problem
+        if self._write_line(LINE_RULE) is not None:
+            remove_swap_notice(self.out)
+            return "operator_stream_not_writable"
+        self.established = True
+        if not self.inline:
+            self.worker = threading.Thread(target=self._work, daemon=True)
+            self.worker.start()
+        return None
+
+    # ---- while the run goes on (called from the sampling loop: no file is touched here)
+
+    def tick(self, now: float) -> None:
+        """Ask for a renewal, and for a check of supervision, when each is due; every sample while a warning waits."""
+        due = False
+        if self.renewed_at is None or now - self.renewed_at >= NOTICE_RENEW_S:
+            self.renewed_at = now
+            with self.lock:
+                self.dirty = True
+            due = True
+        if (self.check_at is None or now - self.check_at >= SUPERVISION_CHECK_S
+                or (self.warned_at is not None and self.verdict is None)):
+            self.check_at = now
+            due = True
+        if due:
+            self._go()
+
+    def warn(self, now: float, warning: dict, line: str) -> None:
+        with self.lock:
+            self.document = {**self.document, "state": "warned", "warning": warning, "allowance": "provisional",
+                             "withdrawn_why": None}
+            self.dirty = True
+            self.lines.append(("warning", line))
+            self.warned_at = (now, self.mono())
+            self.warned_seq, self.verdict, self.reported = None, None, False
+            self.outcome = {"notice": None, "operator": None}
+        self._go()
+
+    def _withdraw(self, reason: str) -> None:
+        """(``lock`` held.) The allowance is taken back: said on the terminal and in the notice, once."""
+        self.verdict = reason
+        self.document = {**self.document, "allowance": "withdrawn", "withdrawn_why": reason}
+        self.dirty = True
+        self.lines.append(("withdrawn", LINE_WITHDRAWN.format(why=SUPERVISION_WORDS.get(reason, "not known"))))
+
+    def decide(self, now: float) -> str | None:
+        """For the sampling loop, after a warning: why the allowance must be withdrawn (a fixed label, returned once),
+        or None while the warning is still provisional or once it is acknowledged. Withdrawn when the line could not
+        be written on the terminal, when the notice could not be written, when either was not written within
+        ``DELIVER_WITHIN_S``, and when no visible dashboard tab acknowledged the warned notice within
+        ``ACKNOWLEDGE_WITHIN_S`` (each on the loop's clock and on the monotonic one)."""
+        with self.lock:
+            if self.warned_at is None or self.reported:
+                return None
+            if self.verdict is None:
+                waited = min(now - self.warned_at[0], self.mono() - self.warned_at[1])
+                if self.outcome["operator"] is False:
+                    self._withdraw("warning_not_written_to_the_terminal")
+                elif self.outcome["notice"] is False:
+                    self._withdraw("warning_notice_not_written")
+                elif None in self.outcome.values() and waited >= DELIVER_WITHIN_S:
+                    self._withdraw("warning_not_written_in_time")
+                elif waited >= ACKNOWLEDGE_WITHIN_S:
+                    self._withdraw("warning_not_acknowledged")
+            if self.verdict in (None, "acknowledged"):
+                return None
+            self.reported = True
+            reason = self.verdict
+        self._go()  # the line that says so, and the notice
+        return reason
+
+    def _go(self) -> None:
+        if self.inline:
+            self._once()
+        else:
+            self.wake.set()
+
+    def _once(self) -> None:
+        if not self.established:
+            return
+        self._check_supervision()
+        with self.lock:
+            seen = self.seen
+            if (self.warned_at is not None and self.verdict is None and self.warned_seq is not None
+                    and self.outcome["operator"] is True and seen is not None and seen["state"] == "warned"
+                    and self.warned_seq <= seen["seq"] <= self.seq):
+                # a visible dashboard tab has shown the warned notice, and the line is on the terminal
+                self.verdict = "acknowledged"
+                self.document = {**self.document, "allowance": "acknowledged"}
+                self.dirty = True
+                self.lines.append(("acknowledged", LINE_ACKNOWLEDGED))
+            lines, self.lines = self.lines, []
+            withdrawn = self.verdict not in (None, "acknowledged")
+            dirty, warned = self.dirty, self.document.get("state") == "warned"
+        for kind, line in lines:
+            if kind == "warning" and withdrawn:
+                # the allowance was withdrawn before its warning could be written: nothing provisional is said now
+                if self.outcome["operator"] is None:
+                    self.outcome["operator"] = False
+                continue
+            delivered = self._write_line(line) is None
+            if kind == "warning" and self.outcome["operator"] is None:
+                self.outcome["operator"] = delivered
+        if dirty:
+            written = self._write_notice() is None
+            if warned and self.outcome["notice"] is not True:
+                self.outcome["notice"] = written
+
+    def _work(self) -> None:
+        while True:
+            self.wake.wait()
+            self.wake.clear()
+            if self.closing:
+                return
+            try:
+                self._once()
+            except Exception as error:  # noqa: BLE001 - nothing of the delivery may end the guard
+                self.stats["notice"]["last_error"] = f"worker_failed:{type(error).__name__}"
+
+    def close(self) -> None:
+        """At the end of the run: what is still pending is written once more, in the caller, and the stream closed."""
+        self.closing = True
+        self.wake.set()
+        if self.worker is not None:
+            self.worker.join(STATUS_TIMEOUT_S + 1.0)
+        try:
+            if self.worker is None or not self.worker.is_alive():
+                self._once()
+        except Exception:  # noqa: BLE001
+            pass
+        if self.operator_fd is not None:
+            try:
+                os.close(self.operator_fd)
+            except OSError:
+                pass
+            self.operator_fd = None
 
 
 # ---------------------------------------------------------------- supervision
 
 
-def preflight(backend, out: Path, step4_headroom: bool = False) -> str | None:
+def preflight(backend, out: Path, step4_headroom: bool = False, judged: list | None = None) -> str | None:
+    """Why this run may not start, or None. ``judged``: a list to which the memory reading the two memory checks are
+    decided on is appended (the launcher reports it with a refusal); the checks themselves are as they were."""
     if out.exists():
         return "out_exists"
     if backend.thp_self() != 1:
@@ -686,6 +1456,8 @@ def preflight(backend, out: Path, step4_headroom: bool = False) -> str | None:
     if backend.listeners():
         return "port_in_use"
     sample = backend.sample()
+    if judged is not None:
+        judged.append(sample)
     if oc.memory_problem(sample):
         return "memory_guard_already_met"
     if step4_headroom and oc.baseline_problem(sample):  # step 4's admission headroom, its values unchanged
@@ -749,13 +1521,26 @@ def supervise(argv: list[str], out: Path, *, backend=None, **options) -> dict:
         backend.disown()
 
 
-def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bool = False,
+def _untimed_profile(required: str | None, layers: str | None) -> bool:
+    """Only the normal core modes and the owner's full main-stream combination (as the experimental pair, or with
+    chat admitted by a record of setup B). Never a qualification run: that is timed, with its status captures."""
+    return required in ("core", "core_chat_supported") or (
+        required in ("face_chat_windows", "face_chat_windows_supported") and layers == "25/25")
+
+
+def _supervise(argv: list[str], out: Path, *, duration_s: float | None, from_launch: bool = False,
                ready_timeout_s: float = READY_TIMEOUT_S, stop_grace_s: float = STOP_GRACE_S,
                status_at: tuple[tuple[float, str], ...] = (), step4_headroom: bool = False, backend=None,
                interrupted=lambda: False, cues: tuple[tuple[float, str, str], ...] = (),
                say=lambda text: (sys.stderr.write(text + "\n"), sys.stderr.flush()),
                require_ready: str | None = None, scene_layers: str | None = None,
-               shadow_digest: str | None = None) -> dict:
+               shadow_digest: str | None = None, swap_policy: str | None = None,
+               operator_notice: Path | None = None, delivery_inline: bool = False,
+               mono=time.monotonic, operator_input: Path | None = None, terminal=None) -> dict:
+    if duration_s is None and (not _untimed_profile(require_ready, scene_layers) or not step4_headroom
+                               or swap_policy not in (None, SWAP_STRICT) or from_launch or status_at or cues):
+        raise ValueError("Untimed monitoring requires a permitted profile, strict guard and no trial options")
+    swap_selected, swap_fallback = resolve_swap_policy(swap_policy, require_ready)
     result: dict[str, Any] = {"schema_version": 1, "mode": "step5_guard", "status": None,
                               "parameters": {"duration_s": duration_s, "from_launch": from_launch,
                                              "ready_timeout_s": ready_timeout_s, "stop_grace_s": stop_grace_s,
@@ -768,52 +1553,135 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bo
                               "limits": {"pressure_stop_bytes": oc.PRESSURE_STOP, "mem_free_floor_bytes": oc.FREE_FLOOR,
                                          "mem_available_floor_bytes": oc.AVAILABLE_FLOOR,
                                          "swap_counters": "unchanged", "max_sample_gap_s": 0.5}}
-    refused = preflight(backend, out, step4_headroom) or backend.own()  # no launch without ownership of its leftovers
+    if swap_policy not in (None, SWAP_STRICT):  # asked for by name: said in the result, whichever rule is then used
+        result["swap_policy"] = {"requested": swap_policy if swap_policy in SWAP_POLICIES else "unknown",
+                                 "selected": swap_selected, "fallback": swap_fallback}
+    judged: list = []
+    refused = preflight(backend, out, step4_headroom, judged) or backend.own()  # no launch without ownership of its leftovers
     if refused:
         result["status"] = f"refused:{refused}"
-        result["preflight_sample"] = oc.safe_sample(backend.sample())
+        # the reading the preflight judged, when it took one: a sample taken now would be another reading (the
+        # launcher reports this one as the guard's deciding reading); a refusal before any reading records one now
+        result["preflight_sample"] = oc.safe_sample(judged[0] if judged else backend.sample())
         if refused != "out_exists":  # keep the refusal as evidence; never write into an existing directory
             out.mkdir(mode=0o700, parents=False)
         return result
     out.mkdir(mode=0o700, parents=False)
+    delivery: TrialDelivery | None = None
+    if swap_selected == SWAP_TRIAL:
+        # Beta.2 fix14: the trial rule is taken only when its warning can reach the operator while the run goes on
+        # (the dashboard's notice and the operator's stream, both tried now). Otherwise this run is under the strict
+        # rule, and says so: a page let pass that nobody is told of would be a silent change of policy.
+        notice = {"schema": SWAP_NOTICE_SCHEMA, "policy": SWAP_TRIAL, "pages_allowed": TRIAL_PAGES, "state": "watching",
+                  "healthy": trial_healthy_limits(), "warning": None}
+        delivery = TrialDelivery(out, notice, operator=operator_notice, say=say, mono=mono, utc=backend.utc,
+                                 inline=delivery_inline, operator_input=operator_input, terminal=terminal)
+        swap_fallback = delivery.establish()
+        if swap_fallback is not None:
+            swap_selected = SWAP_STRICT
+            result["swap_policy"].update(selected=SWAP_STRICT, fallback=swap_fallback, delivery=delivery.stats)
+            delivery.close()
+            delivery = None
+    if swap_policy not in (None, SWAP_STRICT):
+        say(f"swap rule: {swap_selected}" + (f" (the requested rule was not taken: {swap_fallback}; any swap-counter "
+                                             "change stops this run)" if swap_fallback else
+                                             " (a candidate for a supervised core-only trial: one page swapped in, "
+                                             "once, under live supervision, is a recorded warning that must be "
+                                             "acknowledged; every other condition stops as before)"))
     baseline = backend.sample()
     result["baseline"] = oc.safe_sample(baseline)
     guard_file = open(out / "guard.jsonl", "w")
-    guard = oc.PressureGuard(baseline, emit=lambda reading: guard_file.write(json.dumps(reading) + "\n"))
-    stdout, stderr = out / "run.jsonl", out / "run.err"
+    written = 0
+
+    def emit(reading):
+        nonlocal guard_file, written
+        if duration_s is None and written and written % MONITOR_LOG_SAMPLES == 0:
+            guard_file.close()
+            (out / "guard.jsonl").replace(out / "guard.previous.jsonl")
+            guard_file = open(out / "guard.jsonl", "x")
+        guard_file.write(json.dumps(reading) + "\n")
+        written += 1
+
+    workers: list[threading.Thread] = []
     launch = backend.clock()
+    stop = {"requested_by": None, "requested_at_s": None, "exited_after_stop_s": None, "forced": False}
+    if delivery is not None:
+        result["limits"]["swap_counters"] = "one_page_in_once_then_unchanged"
+        result["swap_policy"].update(
+            pages_allowed=TRIAL_PAGES, healthy_margin_bytes=TRIAL_HEALTHY_MARGIN, healthy=trial_healthy_limits(),
+            baseline={key: baseline.get(key) for key in ("pswpin", "pswpout")}, warnings=[], not_applied=None,
+            attribution=TRIAL_ATTRIBUTION, delivery=delivery.stats)
+
+        def warned(record: dict) -> None:  # called once, inside a sample: nothing is written on the sampling loop
+            said = {**record, "after_launch_s": round(record["t_mono"] - launch, 3), "utc": backend.utc(),
+                    # beta.2 fix14: a page let pass while the run was already being stopped says so
+                    "after_stop_request": stop["requested_by"]}
+            result["swap_policy"]["warnings"].append(said)
+            sample = record["sample"]
+            # beta.2 fix15: provisional, and said so. The line promised "the run goes on" before anything showed that
+            # it had reached anybody; when the allowance was then withdrawn the terminal had said the opposite.
+            line = (f"\aSWAP WARNING (supervised trial rule, PROVISIONAL): pswpin {record['pswpin']['baseline']} -> "
+                    f"{record['pswpin']['value']} at {said['after_launch_s']} s; pswpout unchanged; MemAvailable "
+                    f"{sample['MemAvailable']} B. The strict rule would have stopped here. The run goes on ONLY IF the "
+                    f"dashboard's visible tab acknowledges this warning within {ACKNOWLEDGE_WITHIN_S:g} s (the next "
+                    "line here says which); any further swap-counter change stops it.")
+            if operator_notice is not None:
+                say(line)  # the guard's own console keeps the line too (a durable record beside result.json)
+            delivery.warn(backend.clock(), {
+                "after_launch_s": said["after_launch_s"], "utc": said["utc"],
+                "pswpin_baseline": record["pswpin"]["baseline"], "pswpin": record["pswpin"]["value"],
+                "pswpout_unchanged": True, "mem_free_bytes": sample["MemFree"],
+                "mem_available_bytes": sample["MemAvailable"], "pressure_bytes": sample["pressure_bytes"]}, line)
+
+        guard: oc.PressureGuard = OnePageInTrial(baseline, emit=emit, notify=warned, supervised=delivery.supervised)
+    else:
+        guard = oc.PressureGuard(baseline, emit=emit)
+    stdout, stderr = out / "run.jsonl", out / "run.err"
     result["child"] = {"launched_utc": backend.utc()}
     child = backend.spawn(argv, stdout, stderr)
     ready_at = None
     not_ready = False  # the starting line came, but the readiness requirement was not met: stop, no cue, no capture
     read_offset = 0
-    stop = {"requested_by": None, "requested_at_s": None, "exited_after_stop_s": None, "forced": False}
+    trigger_at = None  # beta.2 fix14: when the guard's stop condition was first read (seconds after the launch)
     pending = sorted(status_at)
     cue_queue = sorted(cues)
     printed: list[dict[str, Any]] = []
     captures: list[dict[str, Any]] = []
-    workers: list[threading.Thread] = []
     returncode = None
-    gaps, previous, min_available = [], None, None
+    largest_gap = previous = min_available = None
 
     def capture(at: float, name: str, taken: float) -> None:  # off the sampling loop: a slow page never stalls it
         label, body = backend.fetch()
         if label == "saved":
             (out / f"status-{name}.json").write_bytes(body)
+        # beta.2 fix19: with the SHA-256 of exactly what was saved, so that a reading can require each status
+        # file to be the one this guard saved at that moment (a capture put there afterwards is another file)
         captures.append({"name": name, "at_s": at, "taken_after_launch_s": taken, "status": label,
-                         "bytes": len(body), "listeners": backend.listeners()})
+                         "bytes": len(body), "sha256": hashlib.sha256(body).hexdigest() if label == "saved" else None,
+                         "listeners": backend.listeners()})
     try:
         while True:
             now = backend.clock()
             sample = backend.sample()
             guard.observe(sample)
+            if delivery is not None:
+                delivery.tick(now)
+                withdrawn = delivery.decide(now)
+                if withdrawn is not None and isinstance(guard, OnePageInTrial) and guard.withdrawn is None:
+                    # beta.2 fix14: the warning of the page that was let pass reached nobody: the allowance is taken
+                    # back, and the next sample stops the run as the strict rule would have. Fix15: likewise when it
+                    # was written and no visible dashboard tab acknowledged it in time; the label says which
+                    guard.withdraw(withdrawn)
+            if guard.trigger is not None and trigger_at is None:
+                trigger_at = round(now - launch, 3)
             available = sample.get("MemAvailable")
             if type(available) is int:
                 min_available = available if min_available is None else min(min_available, available)
             stamp = sample.get("t_mono")
             if isinstance(stamp, (int, float)):
                 if previous is not None:
-                    gaps.append(stamp - previous)
+                    gap = stamp - previous
+                    largest_gap = gap if largest_gap is None else max(largest_gap, gap)
                 previous = stamp
             if ready_at is None:
                 try:
@@ -857,11 +1725,18 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bo
                     reason = "readiness_refused"
                 elif ready_at is None and not from_launch and now - launch >= ready_timeout_s:
                     reason = "ready_timeout"
-                elif base is not None and now - base >= duration_s:
+                elif duration_s is not None and base is not None and now - base >= duration_s:
                     reason = "duration_elapsed"
                 if reason:
                     child.signal(signal.SIGINT)  # sentinel run's Ctrl-C path: a bounded, clean shutdown
                     stop.update(requested_by=reason, requested_at_s=round(now - launch, 3))
+            if (stop["requested_by"] not in (None, "operator_interrupt") and "interrupt_after_request_s" not in stop
+                    and interrupted()):
+                # beta.2 fix14: the operator's own stop, asked for when (or after) another cause had already stopped
+                # the run: kept beside the first cause, which stays what it was
+                stop["interrupt_after_request_s"] = round(now - launch, 3)
+            if stop["requested_by"] is None:
+                pass
             elif not stop["forced"] and now - launch - stop["requested_at_s"] >= stop_grace_s:
                 stop["forced"] = True
                 child.signal_group(signal.SIGTERM)
@@ -888,6 +1763,8 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bo
         guard_file.close()
         for worker in workers:
             worker.join(STATUS_TIMEOUT_S + 1.0)
+        if delivery is not None:
+            delivery.close()
     ended = backend.clock()
     if require_ready is not None and "readiness" not in result:  # no starting line: never ready, whatever the exit
         result["readiness"] = {"required": require_ready, "met": False, "reason": "no_starting_line",
@@ -907,10 +1784,13 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bo
     after = backend.listeners()
     result.update(
         stop=stop,
-        guard={"samples": guard.samples, "largest_gap_s": round(max(gaps), 3) if gaps else None,
+        guard={"samples": guard.samples, "largest_gap_s": round(largest_gap, 3) if largest_gap is not None else None,
+               **({"samples_per_log": MONITOR_LOG_SAMPLES} if duration_s is None else {}),
                "peak_pressure_bytes": guard.peak, "min_mem_free_bytes": guard.minimum_free,
                "min_mem_available_bytes": min_available, "trigger": guard.trigger,
-               "trigger_after_stop_request": bool(guard.trigger and stop["requested_by"] not in (None, "guard_stop"))},
+               "trigger_after_stop_request": bool(guard.trigger and stop["requested_by"] not in (None, "guard_stop")),
+               # beta.2 fix14: when that condition was first read; with the stop's own time it says which came first
+               **({} if trigger_at is None else {"trigger_after_launch_s": trigger_at})},
         captures=captures,
         cues=printed,
         run_output=read_run_output(stdout),
@@ -932,6 +1812,16 @@ def _supervise(argv: list[str], out: Path, *, duration_s: float, from_launch: bo
         status = "child_exited"
     result["status"] = status
     result["cleanup_clear"] = clear and not orphans and not unresolved
+    if isinstance(guard, OnePageInTrial):
+        # why a swap change stopped the run although the trial rule was in force (None: none did)
+        result["swap_policy"]["not_applied"] = guard.refusal if guard.trigger is not None else None
+        for said in result["swap_policy"]["warnings"]:  # beta.2 fix14: which channel the warning reached, if any
+            said["delivered"] = dict(delivery.outcome) if delivery is not None else None
+            # beta.2 fix15: and what became of it: "acknowledged", why it was withdrawn, or None (the run ended
+            # while it was still provisional)
+            said["verdict"] = delivery.verdict if delivery is not None else None
+        if delivery is not None:
+            result["swap_policy"]["supervision_at_end"] = dict(delivery.supervision)
     return result
 
 
@@ -982,7 +1872,10 @@ def _seconds(limit: float):
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--out", type=Path, required=True, help="a new directory for this part's evidence")
-    parser.add_argument("--duration-s", type=_seconds(MAX_DURATION_S), required=True)
+    timing = parser.add_mutually_exclusive_group(required=True)
+    timing.add_argument("--duration-s", type=_seconds(MAX_DURATION_S))
+    timing.add_argument("--until-stopped", action="store_true",
+                        help="monitor without a clock limit, retaining both startup and memory guard checks")
     parser.add_argument("--from-launch", action="store_true",
                         help="count the duration and the status offsets from launch instead of from readiness")
     parser.add_argument("--ready-timeout-s", type=_seconds(MAX_READY_TIMEOUT_S), default=READY_TIMEOUT_S)
@@ -1004,12 +1897,35 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--shadow-digest", default=None, metavar="SHA256",
                         help="face_windows_shadow (required with it, refused otherwise): the frozen candidate's "
                              "prototypes digest; a run comparing another working gallery stops before T0")
+    parser.add_argument("--swap-policy", choices=SWAP_POLICIES, default=SWAP_STRICT, metavar="RULE",
+                        help=f"{SWAP_STRICT} (the default): any swap-counter change stops the run. {SWAP_TRIAL}: a "
+                             "candidate for a supervised trial of core monitoring alone, taken only with "
+                             "--require-ready core (else the strict rule is used and the result says so): one page "
+                             "swapped in, once in the run, with healthy memory and swap-out unchanged, is a recorded "
+                             "warning; everything else stops as under the strict rule")
+    parser.add_argument("--operator-notice", type=Path, default=None, metavar="FILE",
+                        help=f"with --swap-policy {SWAP_TRIAL} only: where the operator reads while the run goes on "
+                             "(the launcher gives its own terminal). One fixed line is written there when the rule "
+                             "is taken and one when a page is let pass; if it cannot be written the strict rule is "
+                             "used. Without it those lines go to this process's stderr")
+    parser.add_argument("--operator-input", type=Path, default=None, metavar="FILE",
+                        help="with --operator-notice only: the terminal the launcher reads its input from. The trial "
+                             "rule is taken only when --operator-notice is that same terminal (a redirected stream, "
+                             "a pipe and another terminal show the warning to nobody); otherwise the strict rule")
     parser.add_argument("command", nargs=argparse.REMAINDER, help="-- then the sentinel run command")
     args = parser.parse_args(argv)
+    if args.until_stopped and (not _untimed_profile(args.require_ready, args.scene_layers)
+                               or not args.step4_headroom or args.swap_policy not in (None, SWAP_STRICT)
+                               or args.from_launch or args.status_at or args.cue_at):
+        parser.error("--until-stopped requires strict guarded monitoring without trial options")
     if (args.require_ready == "face_windows_shadow") != (args.shadow_digest is not None):
         parser.error("--shadow-digest goes with --require-ready face_windows_shadow, and only with it")
     if args.shadow_digest is not None and not SHADOW_DIGEST.fullmatch(args.shadow_digest):
         parser.error("--shadow-digest is 64 lowercase hexadecimal characters")
+    if args.operator_notice is not None and args.swap_policy != SWAP_TRIAL:
+        parser.error(f"--operator-notice goes with --swap-policy {SWAP_TRIAL}, and only with it")
+    if args.operator_input is not None and args.operator_notice is None:
+        parser.error("--operator-input goes with --operator-notice, and only with it")
     command = args.command[1:] if args.command[:1] == ["--"] else args.command
     if not command:
         parser.error("give the command after --")
@@ -1025,7 +1941,8 @@ def main(argv: list[str] | None = None) -> int:
                            status_at=tuple(args.status_at), step4_headroom=args.step4_headroom,
                            interrupted=lambda: flag["set"], cues=tuple(args.cue_at),
                            require_ready=args.require_ready, scene_layers=args.scene_layers,
-                           shadow_digest=args.shadow_digest)
+                           shadow_digest=args.shadow_digest, swap_policy=args.swap_policy,
+                           operator_notice=args.operator_notice, operator_input=args.operator_input)
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)

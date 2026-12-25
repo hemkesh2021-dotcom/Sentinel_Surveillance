@@ -54,6 +54,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..contracts import FrameRef, NormalizedBox, TrackKey, TrackObservation
+from .association import AssociationGeometry
 from .head_windows import (
     DEFAULT_MARGIN,
     DEFAULT_MAX_WINDOWS,
@@ -88,6 +89,7 @@ class WindowSettings:
     margin: float = DEFAULT_MARGIN
     max_windows: int = DEFAULT_MAX_WINDOWS
     head_fraction: float = 0.4  # the configured association geometry's (identity.head_fraction)
+    min_inside: float = 0.6
 
     def numbers(self) -> dict[str, Any]:
         return {"kind": STAGE, "side": self.side, "margin": self.margin, "max_windows": self.max_windows,
@@ -106,6 +108,8 @@ class WindowImages:
     owners: tuple[tuple[TrackKey, ...], ...]
     uncovered: tuple[TrackKey, ...]
     inputs: tuple[Any, ...]
+    tracked: tuple[TrackObservation, ...] = ()
+    geometry: AssociationGeometry = AssociationGeometry()
 
     @property
     def nbytes(self) -> int:
@@ -149,7 +153,8 @@ def prepare(frame: FrameRef, persons: Sequence[TrackObservation], image: Any, *,
         inputs.append(_read_only(copied))
     return WindowImages(width, height, plan.windows,
                         tuple(tuple(persons[i].key for i in w.owners) for w in plan.windows),
-                        tuple(persons[i].key for i in plan.uncovered), tuple(inputs))
+                        tuple(persons[i].key for i in plan.uncovered), tuple(inputs),
+                        geometry=AssociationGeometry(settings.head_fraction, settings.min_inside))
 
 
 def cut_inside(row: Any, input_width: int, input_height: int, interior: tuple[bool, bool, bool, bool]) -> bool:

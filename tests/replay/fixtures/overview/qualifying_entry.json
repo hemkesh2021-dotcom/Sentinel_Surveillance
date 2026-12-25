@@ -1,0 +1,33 @@
+{
+  "name": "qualifying_entry",
+  "title": "One qualifying entry: a person stands in the door zone for 3.2 s and walks away in view",
+  "order": 2,
+  "required": true,
+  "start_utc": "2026-11-25T12:00:00Z",
+  "end_ms": 12000,
+  "zones": [{"zone_id": "door", "rule": "restricted", "polygon": [[0.6, 0.6], [1.0, 0.6], [1.0, 1.0], [0.6, 1.0]], "min_duration_s": 1.0, "gap_tolerance_s": 1.0, "severity": "warning"}],
+  "labels": {"labelled_by": "by hand from the script of the scene (where each person stands and when, and when the camera delivers frames); not from any Sentinel output", "visits": [{"zone": "door", "enters_ms": 2000, "leaves_ms": 5200, "departure_seen": true}], "coverage_gaps_ms": []},
+  "timeline": [
+    {"event": "timeline", "name": "qualifying-entry", "description": "One qualifying entry: a person stands in the door zone for 3.2 s and walks away in view"},
+    {"at_ms": 0, "event": "connect"},
+    {"at_ms": 0, "event": "frame", "repeat": 10, "every_ms": 100, "persons": []},
+    {"at_ms": 1000, "event": "frame", "repeat": 5, "every_ms": 100, "persons": [{"track": 1, "box": [0.05, 0.2, 0.25, 0.9]}]},
+    {"at_ms": 1500, "event": "frame", "repeat": 1, "every_ms": 100, "persons": [{"track": 1, "box": [0.11, 0.2, 0.31, 0.9]}]},
+    {"at_ms": 1600, "event": "frame", "repeat": 1, "every_ms": 100, "persons": [{"track": 1, "box": [0.19, 0.2, 0.39, 0.9]}]},
+    {"at_ms": 1700, "event": "frame", "repeat": 1, "every_ms": 100, "persons": [{"track": 1, "box": [0.27, 0.2, 0.47, 0.9]}]},
+    {"at_ms": 1800, "event": "frame", "repeat": 1, "every_ms": 100, "persons": [{"track": 1, "box": [0.35, 0.2, 0.55, 0.9]}]},
+    {"at_ms": 1900, "event": "frame", "repeat": 1, "every_ms": 100, "persons": [{"track": 1, "box": [0.43, 0.2, 0.63, 0.9]}]},
+    {"at_ms": 2000, "event": "frame", "repeat": 1, "every_ms": 100, "persons": [{"track": 1, "box": [0.51, 0.2, 0.71, 0.9]}]},
+    {"at_ms": 2100, "event": "frame", "repeat": 1, "every_ms": 100, "persons": [{"track": 1, "box": [0.59, 0.2, 0.79, 0.9]}]},
+    {"at_ms": 2200, "event": "frame", "repeat": 28, "every_ms": 100, "persons": [{"track": 1, "box": [0.65, 0.2, 0.85, 0.9]}]},
+    {"at_ms": 5000, "event": "frame", "repeat": 1, "every_ms": 100, "persons": [{"track": 1, "box": [0.59, 0.2, 0.79, 0.9]}]},
+    {"at_ms": 5100, "event": "frame", "repeat": 1, "every_ms": 100, "persons": [{"track": 1, "box": [0.51, 0.2, 0.71, 0.9]}]},
+    {"at_ms": 5200, "event": "frame", "repeat": 1, "every_ms": 100, "persons": [{"track": 1, "box": [0.43, 0.2, 0.63, 0.9]}]},
+    {"at_ms": 5300, "event": "frame", "repeat": 1, "every_ms": 100, "persons": [{"track": 1, "box": [0.35, 0.2, 0.55, 0.9]}]},
+    {"at_ms": 5400, "event": "frame", "repeat": 1, "every_ms": 100, "persons": [{"track": 1, "box": [0.27, 0.2, 0.47, 0.9]}]},
+    {"at_ms": 5500, "event": "frame", "repeat": 1, "every_ms": 100, "persons": [{"track": 1, "box": [0.19, 0.2, 0.39, 0.9]}]},
+    {"at_ms": 5600, "event": "frame", "repeat": 1, "every_ms": 100, "persons": [{"track": 1, "box": [0.11, 0.2, 0.31, 0.9]}]},
+    {"at_ms": 5700, "event": "frame", "repeat": 23, "every_ms": 100, "persons": [{"track": 1, "box": [0.05, 0.2, 0.25, 0.9]}]},
+    {"at_ms": 8000, "event": "frame", "repeat": 40, "every_ms": 100, "persons": []}
+  ]
+}

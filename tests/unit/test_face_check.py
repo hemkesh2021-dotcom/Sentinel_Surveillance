@@ -23,6 +23,7 @@ import io
 import json
 import math
 import os
+import shlex
 import shutil
 import string
 import subprocess
@@ -1954,7 +1955,10 @@ def test_terms_reach_the_counter_on_stdin_only(f1_evidence, f2_evidence, tmp_pat
                            ("face_counts_f2", (str(f2_evidence),)), ("face_counts_camera", (str(f2_evidence),)),
                            ("face_counts_top", (str(session),)),
                            ("face_recheck_f1", (str(f1), str(identity_dir), str(tmp_path / "r"), "0" * 40))):
-        done = bash_counts(function, *args, photos=PHOTOS[:3], prelude=f'FACE_PY=("$TEST_PY" {recorder});')
+        # the recorder's path is quoted for the shell: a temporary folder may have spaces in its path (beta.2 fix15:
+        # on the second drive, "Internal Part B", the unquoted path became two words and the call failed)
+        done = bash_counts(function, *args, photos=PHOTOS[:3],
+                           prelude=f'FACE_PY=("$TEST_PY" {shlex.quote(str(recorder))});')
         assert done.returncode == 0, done.stderr
     calls = [json.loads(x) for x in record.read_text().splitlines()]
     assert len(calls) == 5
@@ -1996,8 +2000,9 @@ def test_the_vocabularies_are_the_codes(mods) -> None:
     assert set(fe.VOTE_NOTES) == set(state._NOTE_LABELS)
     assert set(fe.VOTE_LABELS) == set(state._NOTE_LABELS.values()) | {state.BEFORE_BREAK,  # D97
                                                                       state.BEFORE_EXPIRY}  # review A, finding 6
-    from sentinel.identity.continuity import NOT_CARRIED, Cause, ContinuityPolicy
+    from sentinel.identity.continuity import NOT_CARRIED, NOT_CARRIED_AMBIGUOUS, Cause, ContinuityPolicy
     assert set(fe.CONTINUITY_CAUSES) == {c.value for c in Cause} and set(fe.NOT_CARRIED) == set(NOT_CARRIED.values())
+    assert fe.NOT_CARRIED_AMBIGUOUS == NOT_CARRIED_AMBIGUOUS
     assert set(fe.CONTINUITY_POLICY) == set(ContinuityPolicy().numbers())
     from sentinel import features, status_page
     from sentinel.live_preview import PAUSED, PAUSED_REASON

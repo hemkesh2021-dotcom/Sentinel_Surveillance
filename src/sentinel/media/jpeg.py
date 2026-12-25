@@ -43,7 +43,8 @@ class EncodedJpeg:
     height: int
 
 
-Encoder = Callable[..., EncodedJpeg]  # (image, pixel_format, *, max_width, max_height, quality) -> EncodedJpeg
+# (image, pixel_format, *, max_width, max_height, quality) -> EncodedJpeg; the zone diagnostic also passes annotate
+Encoder = Callable[..., EncodedJpeg]
 
 
 def fit_within(width: int, height: int, max_width: int, max_height: int) -> tuple[int, int]:
@@ -56,8 +57,12 @@ def fit_within(width: int, height: int, max_width: int, max_height: int) -> tupl
     return max(1, min(max_width, int(width * scale))), max(1, min(max_height, int(height * scale)))
 
 
-def encode_jpeg(image: Any, pixel_format: PixelFormat, *, max_width: int, max_height: int, quality: int) -> EncodedJpeg:
-    """Device encoder: ``image`` (a BGR, RGB or GRAY8 array) as a JPEG of at most ``max_width`` x ``max_height``."""
+def encode_jpeg(image: Any, pixel_format: PixelFormat, *, max_width: int, max_height: int, quality: int,
+                annotate: Callable[[Any], Any] | None = None) -> EncodedJpeg:
+    """Device encoder: ``image`` (a BGR, RGB or GRAY8 array) as a JPEG of at most ``max_width`` x ``max_height``.
+
+    ``annotate`` (the live view's zone diagnostic only) draws into the picture after it was scaled, at its final
+    size, always on a copy in colour (BGR): the frame itself is never written. It returns the picture to encode."""
     import cv2  # device only (~/onvif_env); never imported by portable code paths
 
     shape = getattr(image, "shape", None)
@@ -65,11 +70,13 @@ def encode_jpeg(image: Any, pixel_format: PixelFormat, *, max_width: int, max_he
         raise EncodeError("not_an_image")
     height, width = int(shape[0]), int(shape[1])
     channels = 1 if len(shape) == 2 else int(shape[2])
+    owned = False  # whether ``image`` is a copy made here (the zone diagnostic draws on copies only)
     if pixel_format is PixelFormat.BGR or pixel_format is PixelFormat.RGB:
         if channels != 3:
             raise EncodeError("unexpected_channels")
         if pixel_format is PixelFormat.RGB:
             image = cv2.cvtColor(image, cv2.COLOR_RGB2BGR)  # a copy
+            owned = True
     elif pixel_format is PixelFormat.GRAY8:
         if channels != 1:
             raise EncodeError("unexpected_channels")
@@ -78,6 +85,13 @@ def encode_jpeg(image: Any, pixel_format: PixelFormat, *, max_width: int, max_he
     out_width, out_height = fit_within(width, height, max_width, max_height)
     if (out_width, out_height) != (width, height):
         image = cv2.resize(image, (out_width, out_height), interpolation=cv2.INTER_AREA)  # a copy
+        owned = True
+    if annotate is not None:
+        if channels == 1:
+            image = cv2.cvtColor(image, cv2.COLOR_GRAY2BGR)  # a copy, in colour
+        elif not owned:
+            image = image.copy()
+        image = annotate(image)
     ok, buffer = cv2.imencode(".jpg", image, [int(cv2.IMWRITE_JPEG_QUALITY), int(quality)])
     if not ok:
         raise EncodeError("jpeg_encode_failed")

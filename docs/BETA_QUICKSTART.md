@@ -160,7 +160,7 @@ A Ctrl-C or the 60-minute stop that ends cleanly reads `clean=yes` and `OBS_exit
 |---|---|
 | Face recognition | experimental: `PENDING_VALIDATION`, runs only as a validation run |
 | Identity retention | opt-in experimental mode; every value PROPOSED |
-| Chat | not admitted; runs as an authorized validation run, and the page says so |
+| Chat | The corrected dashboard changes the runtime. Setup B chat is supported by an owner-approved extension of the 24 December approval, and this candidate was not retested live. Setup A is pending and uses validation mode. |
 | Scene analysis (capped LFM3) | passes the runtime's admission check against the D107 profile, which measured a recorded replay without camera, chat or page; this live configuration is outside what it measured, and the guard is the protection |
 | Feature controls | opt-in; not validated |
 

@@ -23,6 +23,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from operator_paths import results_under_this_sessions_temp  # tests/support
 
 from sentinel import adapters
 from sentinel.demo_runtime import profile_mismatch
@@ -43,10 +44,12 @@ VALID_REPORT = json.dumps({"persons_visible": 0, "fire_or_smoke": False, "threat
 
 
 @pytest.fixture
-def runners(monkeypatch):
+def runners(monkeypatch, tmp_path_factory):
     monkeypatch.syspath_prepend(str(RUNNERS))
+    operator = importlib.import_module("operator_check")
+    results_under_this_sessions_temp(operator, monkeypatch, tmp_path_factory)  # (wherever pytest's temporary folder is)
     return SimpleNamespace(criteria=importlib.import_module("step4_criteria"),
-                           operator=importlib.import_module("operator_check"),
+                           operator=operator,
                            profile=importlib.import_module("demo_profile"),
                            workload=importlib.import_module("demo_workload"))
 

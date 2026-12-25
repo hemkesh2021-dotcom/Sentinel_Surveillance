@@ -273,7 +273,10 @@ def test_settings_are_shown_changed_only_when_asked_and_read_as_text_never_execu
     assert shown.returncode == 0, said(shown)
     assert f"configuration file: {world.data / 'config/live.yaml'}" in shown.stdout
     assert f"ENGINE        {world.prefix / 'assets/engine/yolov8n.engine'}  [MISSING]" in shown.stdout
-    assert "enrollment    MISSING: enroll yourself first" in shown.stdout
+    # each path under the feature that needs it; nobody is told to enroll for what a new installation starts
+    assert "core monitoring (person detection and tracking, zones, incidents, the live view):" in shown.stdout
+    assert "enrollment    none (needed for face recognition only: QUICKSTART.md, Enrollment)" in shown.stdout
+    assert "enroll yourself first" not in shown.stdout
     engine = world.tmp / "my engines" / "yolov8n.engine"
     engine.parent.mkdir()
     engine.write_text("x")
@@ -490,3 +493,28 @@ def test_uninstall_is_refused_where_nothing_is_installed(world: World) -> None:
 def beta_from_archive(world: World, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run([str(world.bin / "python3"), "-I", "-B", str(world.package / "lib/beta.py"), *args],
                           env=world.env, capture_output=True, text=True, timeout=120)
+
+
+def test_the_package_tool_loads_the_download_client_only_for_a_download(tmp_path: Path) -> None:
+    """Beta.2 fix13 (A3). lib/beta.py runs for a whole launch as the launcher's watch-run helper, and the memory guard's
+    own first reading, which decides whether the run starts, counts it. It loaded urllib.request (with the HTTP
+    client, TLS and the mail parser behind it: 2.6 MB of the helper's own memory, measured on the reference device)
+    at import, for the one command that downloads. Only a download loads it now, and a download works as before."""
+    import sys
+
+    from beta_install_fixture import REPO
+
+    lib = REPO / "packaging/beta-install/lib"
+    held = "print(sorted(name for name in sys.modules if name in ('urllib.request', 'http.client', 'ssl', 'email')))"
+    plain = subprocess.run([sys.executable, "-I", "-B", "-c", f"import sys; sys.path.insert(0, sys.argv[1]); import beta; {held}",
+                            str(lib)], capture_output=True, text=True, timeout=60)
+    assert plain.returncode == 0 and plain.stdout.strip() == "[]", (plain.stdout, plain.stderr)
+    source, target = tmp_path / "asset.bin", tmp_path / "fetched.bin"
+    source.write_bytes(b"\x00\x01 the bytes of an asset \xff" * 1000)
+    fetched = subprocess.run(
+        [sys.executable, "-I", "-B", "-c",
+         "import sys; sys.path.insert(0, sys.argv[1]); import beta; from pathlib import Path; "
+         f"beta.download(Path(sys.argv[2]).as_uri(), Path(sys.argv[3]), None); {held}", str(lib), str(source), str(target)],
+        capture_output=True, text=True, timeout=60)
+    assert fetched.returncode == 0 and "'urllib.request'" in fetched.stdout, (fetched.stdout, fetched.stderr)
+    assert target.read_bytes() == source.read_bytes()

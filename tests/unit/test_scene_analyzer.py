@@ -26,6 +26,7 @@ from sentinel.scene.analyzer import (
     ThreadedSceneAnalyzer,
 )
 from sentinel.scene.llama_server import LlamaSceneRequest, TransportError
+from sentinel.scene.lane import SceneLane, SceneLaneSettings
 
 REPORT = {
     "persons_visible": 0,
@@ -141,6 +142,86 @@ def test_submit_does_not_wait_for_inference_and_the_outcome_comes_through_drain(
     assert job_id == "job-1" and outcome.kind is OutcomeKind.COMPLETED
     assert gate.calls == [("job-1", "pixels")]  # the job's own frame image
     assert analyzer.stop(2.0)
+
+
+def test_doorway_frame_survives_a_periodic_scan_and_newer_camera_frames(
+    stamper: FrameStamper, clock: FakeClock
+) -> None:
+    gate, images = Gate(open_=False), RecentImages()
+    analyzer = make(gate, images)
+    lane = SceneLane(analyzer, clock, SceneLaneSettings(4_000_000_000, 8_000_000_000, 9_000_000_000))
+    try:
+        periodic = frame_at(stamper, clock)
+        images.put(periodic.key, "periodic")
+        assert not lane.on_frame(periodic, periodic.stream)
+        assert gate.started.wait(2)
+        source = frame_at(stamper, clock)
+        pixels = object()
+        images.put(source.key, pixels)
+        assert not lane.request_enrichment(source, "doorway")
+        for n in range(30):
+            frame = frame_at(stamper, clock)
+            images.put(frame.key, n)
+            assert not lane.on_frame(frame, frame.stream)
+        assert len(images) == 4 and images.get(source.key) is None
+        gate.release.set()
+        (done,) = drained(analyzer)
+        assert lane.complete(*done) is not None
+        assert not lane.poll(source.stream)
+        (done,) = drained(analyzer)
+        assert done[1].kind == OutcomeKind.COMPLETED
+        evidence = lane.complete(*done)
+        assert evidence is not None and evidence.incident_id == "doorway"
+        assert gate.calls[-1][1] is pixels
+        assert analyzer.counters["image_not_retained"] == 0
+    finally:
+        gate.release.set()
+        assert analyzer.stop(2.0)
+
+
+@pytest.mark.parametrize("end", ["pause", "stop", "expire", "replace", "missing"])
+def test_only_one_pending_source_is_held_and_it_is_released(
+    stamper: FrameStamper, clock: FakeClock, end: str
+) -> None:
+    import weakref
+
+    class Image:
+        pass
+
+    images = RecentImages(capacity=1)
+    gate = Gate()
+    analyzer = make(gate, images)
+    lane = SceneLane(analyzer, clock, SceneLaneSettings(4_000_000_000, 8_000_000_000, 9_000_000_000))
+    try:
+        old = frame_at(stamper, clock)
+        pixels = Image()
+        ref = weakref.ref(pixels)
+        images.put(old.key, pixels)
+        assert lane.request_enrichment(old, "old") == []
+        new = frame_at(stamper, clock)
+        images.put(new.key, "new")
+        del pixels
+        assert ref() is not None and images.get(old.key) is None
+        if end == "stop":
+            assert analyzer.stop(2.0)
+        elif end == "pause":
+            (skip,) = lane.set_paused(True)
+            assert skip.incident_id == "old"
+        elif end == "expire":
+            clock.advance(8)
+            (skip,) = lane.poll(new.stream)
+            assert skip.incident_id == "old" and lane.counters["enrichment_skipped"] == 1
+        else:
+            target = new if end == "replace" else frame_at(stamper, clock)
+            (skip,) = lane.request_enrichment(target, "next")
+            assert skip.incident_id == "old"
+            assert not lane.poll(target.stream)
+            (done,) = drained(analyzer)
+            assert done[1].kind == (OutcomeKind.ERROR if end == "missing" else OutcomeKind.COMPLETED)
+            assert [img for _, img in gate.calls] == ([] if end == "missing" else ["new"])
+        assert ref() is None
+    finally:
+        assert analyzer.stop(2.0)
 
 
 def test_a_job_whose_image_is_gone_fails_at_once_and_never_runs(stamper: FrameStamper, clock: FakeClock) -> None:
@@ -444,6 +525,7 @@ def test_when_the_grace_is_over_the_side_request_is_ended_for_the_waiting_period
     counters = analyzer.counters
     assert (counters["side_preempted"], counters["side_preempted_after_grace"], counters["side_finished_in_grace"]) == (
         1, 1, 0)
+    assert counters["side_preempted_for_incident"] == 0
     delays = analyzer.side_delays()
     assert delays["n"] == 1 and delays["run_ms"]["behind_side"]["n"] == 1 and delays["run_ms"]["others"]["n"] == 0
     assert analyzer.stop(2.0)
@@ -459,6 +541,7 @@ def test_an_incidents_job_ends_a_running_side_request_at_once(stamper: FrameStam
     wait_for(lambda: order[-1:] == ["job-1"])
     assert timers.started == [] and side.aborted == ["a scene job is waiting: monitoring comes first"]
     assert (analyzer.counters["side_preempted"], analyzer.counters["side_preempted_after_grace"]) == (1, 0)
+    assert analyzer.counters["side_preempted_for_incident"] == 1
     assert analyzer.stop(2.0)
 
 
@@ -471,6 +554,7 @@ def test_without_a_grace_a_periodic_job_ends_it_at_once(stamper: FrameStamper, c
     analyzer.submit(job_for(held_frame(stamper, clock, images), "job-1"))
     wait_for(lambda: order[-1:] == ["job-1"])
     assert timers.started == [] and len(side.aborted) == 1
+    assert analyzer.counters["side_preempted_for_incident"] == 0
     with pytest.raises(ValueError, match="negative"):
         ThreadedSceneAnalyzer(lambda job, image: None, RecentImages(), revision="1", side_grace_s=-0.1)
     assert analyzer.stop(2.0)

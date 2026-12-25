@@ -23,9 +23,26 @@ What the loop keeps:
   becomes an IncidentSignal and is acknowledged only after ``record()``
   returns. A failed ``record()`` keeps the signal, in order, and retries it at
   most once a second. ``record()`` deduplicates by observation ID, so a retry
-  after a commit whose return was lost changes nothing. At most
-  MAX_PENDING_SIGNALS wait. Beyond that, new signals are dropped, counted and
-  shown as lost durability: this is not a spool, and nothing pretends it is.
+  after a commit whose return was lost changes nothing.
+- **A durable queue before the record (beta.2 S9, storage.spool).** With a
+  queue (``sentinel run`` always opens one beside its incident database), an
+  observation is committed to it before its record is attempted and removed
+  only once the database holds it, so what waits survives an abrupt stop and
+  is recorded at the next start, in arrival order, into the same run's
+  database. One arrival order covers everything that waits: at most
+  MAX_PENDING_SIGNALS are held in memory, always the oldest (with the frame
+  each needs for its snapshot and enrichment); the rest wait in the queue
+  alone and are read back as the head drains, so nothing overtakes. While the
+  queue cannot take an observation (its bounds, a failing or full volume), the
+  observation waits in memory only, if a memory slot is free and nothing waits
+  behind the memory's part of the order; otherwise it is dropped, counted and
+  shown as lost, with its time. Without a queue (a caller that passes none)
+  the bounded memory is all there is, as before: beyond MAX_PENDING_SIGNALS
+  new signals are dropped, counted and shown as lost durability.
+  Every write's outcome, an idle one-page write check and the database
+  volume's headroom are kept in memory (storage.write_health, R6), so the
+  status says that records cannot be written without reading the database,
+  and keeps the measured interruption once writes work again.
 - **Enrichment (D35).** Evidence that names an incident is passed to
   ``annotate()``. A newly created zone incident asks the scene lane to enrich
   its own source frame while scene analysis runs.
@@ -67,7 +84,9 @@ numbers only), ``--face-capture-raw`` (route B only) seals those faces for the m
 decision (schema 6's or 8's "shadow"); the original gallery alone votes and is never written.
 The gallery is sealed (sentinel.identity.vault) and opened at startup with a passphrase the
 operator types; startup refuses on a sealing error, and a missing or empty gallery leaves face recognition
-unavailable without loading the model. The face adapter needs its own admission record, which starts
+unavailable without loading the model. The run then follows the gallery file (beta.2 E1, identity.follow): after a
+revocation, a purge or another enrollment it shows nobody as recognized until it has loaded the gallery now on disk,
+and from then on decides against that gallery alone (``_follow_gallery``). The face adapter needs its own admission record, which starts
 PENDING_VALIDATION: only ``--face-validation`` runs may use it. Nothing here shows names, photos or embeddings.
 
 Live view (D69, ``--live-preview``; off by default): the loop puts each frame it takes into RecentFrames (a
@@ -97,12 +116,14 @@ from __future__ import annotations
 
 import dataclasses
 import hashlib
+import os
+import sqlite3
 import threading
 import time
 from collections import Counter, OrderedDict, deque
 from datetime import datetime, timezone
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from typing import Any, Protocol
@@ -124,12 +145,15 @@ from .features import APPLIED, FEATURES, REFUSED, UNCHANGED, Change, FeatureCont
 from .alerts.telegram import NotifierUnavailable, TelegramNotifier
 from .config import STREAM_MAIN_SINGLE, WORKING_SIZE, CaptureConfig, NotificationsConfig, SentinelConfig
 from .contracts import FrameKey, FrameRef, StreamIdentity, TrackStatus
-from .device_artifacts import DeviceArtifacts, engine_problem, llama_problem, pinned_problem
+from .device_artifacts import CHAT as CHAT_FEATURE
+from .device_artifacts import FACE as FACE_FEATURE
+from .device_artifacts import DeviceArtifacts, engine_problem, feature_problem, llama_problem, pinned_problem
 from .identity.gallery import GalleryDocument, check_consent_date
 from .identity.association import AssociationGeometry
 from .identity.comparison import ComparisonPolicy, FullScaleComparator
 from .identity.experiment import Capture as ExperimentCapture
 from .identity.experiment import ExperimentRefused, RawCapture, Shadow, open_shadow, same_directory
+from .identity.follow import UNREADABLE, Changed, Failed, GalleryFollower
 from .identity.landmarks import marker as landmark_marker
 from .identity.legacy_deepface import (
     DETECTION_DEEPFACE,
@@ -138,11 +162,15 @@ from .identity.legacy_deepface import (
     FaceBackendError,
     static_difference,
 )
+from . import face_rows
 from .identity.window_stage import MIN_FACE_INSIDE_FOR_WINDOWS, WindowSettings
 from .identity.window_stage import prepare as prepare_windows
 from .identity.vault import Secret, VaultError
 from .identity.worker import FaceWorker
-from .incidents.service import IncidentService, RecordOutcome
+from .incidents.entries import presence_view
+from .incidents.health import signal_from_detector_health
+from .incidents import recovery
+from .incidents.service import AnnotationOutcome, IncidentService, RecordOutcome
 from .incidents.snapshots import (
     SNAPSHOT_DIR,
     STOP_TIMEOUT_S as SNAPSHOT_STOP_TIMEOUT_S,
@@ -183,9 +211,12 @@ from .memory_policy import (
     release_component_files,
     release_file_cache,
 )
+from .rules.detector_health import DetectorHealth, DetectorHealthObservation, DetectorHealthPolicy, HealthPhase
 from .rules.zones import ZonePhase
 from .identity.continuity import ContinuityPolicy
 from .identity.retention import ESTABLISHED, NONE as NO_ASSOCIATION, RetentionPolicy, reported_numbers
+from .coverage import CoverageLog
+from .framing import FootTrail
 from .history import RecentHistory
 from .page_reads import ASSOCIATION, IDENTITY, PageReadLatency, page_read_record
 from .runtime import (
@@ -203,11 +234,43 @@ from .runtime import (
 )
 from .scene.analyzer import IMAGES_KEPT, RecentImages, ThreadedSceneAnalyzer
 from .scene.chat import CHAT_ADMISSION, ChatAdmission, ChatService
+from .scene.chat_admission import (
+    ENROLLMENTS,
+    HOLD_REASON,
+    approval_of,
+    OPTION_NAMES,
+    ChatDecision,
+    ChatQualification,
+    FaceFacts,
+    LiveFacts,
+    LoadedFacts,
+    PlatformFacts,
+    RunFacts,
+    code_identity,
+    effect_problem,
+    pairs,
+    read_platform,
+    validation_summary,
+)
+from .scene.chat_admission import confirm as confirm_chat
+from .scene.chat_admission import decide as decide_chat
 from .scene.roi import PinnedFrames
 from .scene.chat_gate import SAMPLE_INTERVAL_S as CHAT_GATE_SAMPLE_S, ChatGate, read_pressure
 from .scene.llama_server import PROFILED_FLAGS, PROMPT_CACHE_FLAGS
 from .scene.models import FALLBACK_SCENE_MODEL_SET, ROLLBACK_SCENE_MODEL_SET, SceneModelSet, scene_model_set
+from .storage import write_health
 from .storage.database import Database, DatabaseError
+from .storage.spool import (
+    CONFLICT_WITH_STORE,
+    SPOOL_NAME,
+    ObservationSpool,
+    PutOutcome,
+    SpoolPolicy,
+    SpoolRefused,
+    SpoolUnusable,
+    run_of,
+)
+from .storage.write_health import RecordingHealth
 from .tracking.diagnostic import (
     DiagnosticBounds,
     TrackerDiagnostics,
@@ -217,22 +280,43 @@ from .tracking.diagnostic import (
     summary_record,
 )
 from .tracking.tracker import FrameOutcome, PersonTracker, TrackerError, TrackingResult, frame_counted_settings
+from .zone_overlay import Renderer, ZoneOverlay, ZoneView
+from .zone_overlay import render as render_zone_overlay
 
 SCENE_ADAPTER_ID = "llama-lfm2-vl-scene"
 DATABASE_NAME = "sentinel.db"
+# Beta.2 E1: why face recognition is unavailable after the gallery changed during a run (components.face.problem)
+GALLERY_CHANGED = "gallery_changed_loading"  # the gallery on disk is being loaded; nothing is shown meanwhile
+GALLERY_NOT_LOADED = "gallery_changed_not_loaded"  # ...and could not be read; followed by the reason's fixed label
+GALLERY_CHANGED_EXPERIMENT = "gallery_changed_experiment_run"  # an enrollment experiment was set up against the old one
 MAX_PENDING_SIGNALS = 256
 PENDING_DURABILITY = (
     f"rule observations waiting to be recorded are held in memory only (at most {MAX_PENDING_SIGNALS}); "
     "they are lost if the process stops abruptly: not a crash-safe spool"
 )
+# Beta.2 S9: the same limitation with the durable queue (storage.spool); the status says which one holds.
+QUEUE_DURABILITY = (
+    "rule observations are committed to a queue file beside the incident database before they are recorded, and "
+    "what waits there is recorded at the next start after an abrupt stop; while that file cannot take them (its "
+    f"limits, a full or read-only volume), at most {MAX_PENDING_SIGNALS} wait in memory only and are lost if the "
+    "process stops: no protection for an observation that is not yet committed, or on a volume that refuses writes"
+)
 RECORD_RETRY_NS = NS_PER_SECOND
+# Beta.2 S9: with a queue, what waits can be thousands of rows. One step records at most this many, within this
+# long, so that a long backlog never holds the loop (a frame every 66 ms at 15 frames per second); the stop's last
+# flush gets DRAIN_STOP_NS, and what it does not reach stays in the queue for the next start. Starting values.
+DRAIN_STEP_ROWS = 32
+DRAIN_STEP_NS = 20_000_000
+DRAIN_STOP_NS = 2 * NS_PER_SECOND
+REFILL_ROWS = 64  # how many waiting rows are read back from the queue at once
 RATE_WINDOW_NS = 10 * NS_PER_SECOND
 FACE_STOP_TIMEOUT_S = 2.0  # a DeepFace call cannot be interrupted; p99 989 ms in the replay profile
 # Shutdown steps with no part of their own; each appears in "stopped" (as false) only when it raised.
 SHUTDOWN_STEPS = ("status", "face_capture", "tracking_summary", "flush")
 MAX_IDENTITY_RECORDS = 10_000  # identity records (ticks, results, transitions) per run; more are counted, not kept
 MAX_PINNED_SNAPSHOT_FRAMES = 4  # distinct frames whose images wait with unrecorded observations (D70)
-MAX_FACE_ROWS = 8  # D95: people listed with their recognition state on the status page; more are counted, not listed
+MAX_FACE_ROWS = 8  # D95: people listed in full with their recognition state on the status page (beta.2 F2: the rest briefly)
+BRIEF_FACE_KEYS = ("track_id", "stream_epoch", "track_status", "state", "basis")  # beta.2 F2: a track past the bound
 
 
 class Capture(Protocol):
@@ -266,6 +350,19 @@ class _Shot:
     missing: str | None
 
 
+@dataclass
+class _Waiting:
+    """One observation waiting to be recorded, in arrival order (``seq``). ``durable``: committed to the queue file
+    (storage.spool); otherwise it exists in this process's memory only. ``enrich`` and ``shot``: the frame it may
+    ask the scene lane about and its snapshot source, known only to the process that observed it (never queued)."""
+
+    seq: int
+    signal: IncidentSignal
+    enrich: FrameKey | None
+    shot: _Shot | None
+    durable: bool
+
+
 class RuntimeState(str, Enum):
     STARTING = "starting"
     RUNNING = "running"
@@ -289,6 +386,8 @@ class FaceRuntime:
     # can replay both galleries with the runtime's own life boundaries; it decides nothing
     lives: bool = False
     retention: RetentionPolicy | None = None  # part 28: the track-retention rule (--identity-retention, validation runs)
+    # beta.2 E1: follows the sealed gallery while the run lasts (identity.follow.GalleryFollower); None: read once
+    gallery: GalleryFollower | None = None
 
     @property
     def experiment(self) -> str | None:
@@ -381,9 +480,18 @@ class DemoRuntime:
         chat_run: Callable[..., Any] | None = None,
         chat_admission: ChatAdmission = CHAT_ADMISSION,
         chat_validation: bool = False,
+        chat_decision: Mapping[str, Any] | None = None,
+        chat_approval: ChatDecision | None = None,
         pressure: Callable[[], int | None] = read_pressure,
         feature_controls: bool = False,
         tracking_diagnostic: DiagnosticBounds | None = None,
+        zone_overlay: bool = False,
+        zone_render: Renderer = render_zone_overlay,
+        recording: RecordingHealth | None = None,
+        queue: ObservationSpool | None = None,
+        queue_problem: str | None = None,
+        queue_recovery: Mapping[str, Any] | None = None,
+        drain_timer: Callable[[], int] = time.perf_counter_ns,
     ) -> None:
         if tracker is None and detector_problem is None:
             detector_problem = "detector_not_configured"
@@ -394,6 +502,7 @@ class DemoRuntime:
         self._tracking_problems: Counter[str] = Counter()
         self._config = config
         self._decoded_size: tuple[int, int] | None = None  # route B: the last decoded picture's size
+        self._picture_size: tuple[int, int] | None = None  # beta.2 fix19: the last decoded picture's, on either stream
         self._clock = clock
         self._capture = capture
         self._slot = slot
@@ -408,6 +517,15 @@ class DemoRuntime:
         self._notifier_problems = dict(notifier_problems or {})
         self._tick_s = tick_s
         self._status_refresh_ns = round(status_refresh_s * NS_PER_SECOND)
+        # The zone diagnostic (--zone-overlay; off by default; zone_overlay): the zone rules' decisions per frame, drawn
+        # into the live view's picture of the same frame. Without it nothing of it exists and nothing here changes.
+        if zone_overlay and not live_preview:
+            raise ValueError("the zone diagnostic draws into the live view: it needs the live view")
+        self._overlay = ZoneOverlay(config.zones, draw=zone_render) if zone_overlay else None
+        # Beta.2 S3: the zones as saved, and each processed frame's published people with the point each zone's rule
+        # tests, for the dashboard's own drawing (zone_overlay.ZoneView: numbers in memory, bounded; no decision, no
+        # picture and no record changes)
+        self._zone_view = ZoneView(config.zones, trail=FootTrail(clock))  # with the trail of measured foot points
         self._core = EdgeCore(
             config,
             clock,
@@ -422,6 +540,7 @@ class DemoRuntime:
             continuity=face.continuity if face is not None else None,
             record_lives=face.lives if face is not None else False,
             retention=face.retention if face is not None else None,
+            zone_trace=self._overlay is not None,
         )
         self._identity_records: deque[dict[str, Any]] = deque()
         # A face validation run's records carry the diagnostic numbers (schema 3, D84 and D86), with the full-scale
@@ -441,10 +560,28 @@ class DemoRuntime:
         self._recent = (RecentFrames() if live_preview or snapshots is not None or chat_usable
                         else None)  # only when something reads it
         self._pinned: Counter[FrameKey] = Counter()  # D70: frames whose images wait with unrecorded observations
-        self._preview = (LivePreview(self._recent, clock, config.freshness, lambda: capture.connected, encode=encode,
-                                     pressure=self._monitoring_backlog)
+        overlay = self._overlay  # with the zone diagnostic, the live view takes frames only once their rules decided
+        self._preview = (LivePreview(self._recent if overlay is None else overlay.frames, clock, config.freshness,
+                                     lambda: capture.connected, encode=encode, pressure=self._monitoring_backlog,
+                                     annotate=None if overlay is None else overlay.annotator)
                          if live_preview and self._recent is not None else None)
         self._chat: ChatService | None = None
+        # Beta.2 fix16: what decided chat in this run (scene.chat_admission.ChatDecision.summary: fixed labels), when
+        # assemble made the decision; reported with chat's status. None: as before (a runtime built with an
+        # admission of its own, as tests do). Beta.2 fix19: a run with face recognition states it too, and a
+        # validation run states which setup it is and whether an approval of that setup is recorded.
+        self._chat_decision = None if chat_decision is None else dict(chat_decision)
+        # Beta.2 fix19: the decision that admitted chat (None: nothing admitted it), for what is in effect now:
+        # the approved setup is every part of it running on the measured picture (scene.chat_admission.LiveFacts)
+        self._chat_approval = chat_approval if chat_approval is not None and chat_approval.supported else None
+        # why the approved setup is not in effect now; None while it is. From the start: no picture has been read.
+        # The live check, and with it chat's waiting, begins when the runtime starts (start()): until then chat's
+        # availability is the decision's own, which is what the starting line states and the guard reads.
+        self._chat_effect: str | None = "no_picture" if self._chat_approval is not None else None
+        self._chat_effect_live = False
+        self._chat_effect_seen = False  # the approved setup was in effect at some time of this run
+        self._detector_answered = False  # the detector answered for the latest frame it was given, of this picture
+        self._enrollment_changed = False  # kept once seen: an enrollment that changed does not change back in a run
         self._pins: PinnedFrames | None = None
         self._chat_gate: ChatGate | None = None  # D77: chat's pressure response, sampled on this loop at most once a second
         self._pressure = pressure
@@ -469,6 +606,9 @@ class DemoRuntime:
         self._occupants: dict[str, Any] | None = None
         # D99: what the operator turned off at runtime (Features); everything this run started starts on
         self._face_on = True
+        # Beta.2 E1: why identity output is suspended (the gallery on disk is not the one in effect, or cannot be used);
+        # None: the gallery in effect is the one on disk
+        self._gallery_problem: str | None = None
         self._snapshots_on = True
         self._controls = FeatureControls(clock, {
             "face": face is not None, "scene": scene is not None,
@@ -476,16 +616,39 @@ class DemoRuntime:
             "live_view": self._preview is not None, "snapshots": snapshots is not None,
         }) if feature_controls else None
         self._frames: OrderedDict[FrameKey, FrameRef] = OrderedDict()
-        self._pending: deque[tuple[IncidentSignal, FrameKey | None, _Shot | None]] = deque()
+        # The observations waiting to be recorded that are held in memory: always the oldest of the arrival order,
+        # at most MAX_PENDING_SIGNALS. Beta.2 S9: with a queue, the rest wait in the queue file alone (_beyond()).
+        self._pending: deque[_Waiting] = deque()
+        self._queue = queue  # storage.spool; None: bounded memory only, as before
+        self._queue_problem = queue_problem if queue is None else None  # why this run has no queue (a fixed label)
+        self._queue_recovery = None if queue_recovery is None else dict(queue_recovery)  # earlier runs, at this start
+        self._queue_replay = 0 if queue is None else queue.found_at_open  # rows an earlier process of this run left
+        self._arrival = 0 if queue is None else queue.last_seq  # the latest arrival number given out
+        self._queue_replay_through = self._arrival  # arrivals up to it were left by an earlier process of this run
+        self._window_last = 0  # the largest arrival number that entered memory: the queue is read back above it
+        self._durable_held = 0  # of the entries in memory, those committed to the queue
+        self._drain_timer = drain_timer
+        # one step's allowance [rows left, deadline]; the deadline is set when the step first records, never while
+        # it waits for a frame; None outside a step
+        self._drain_budget: list[Any] | None = None
         self._retry_at_ns = 0
         self._record_problem: str | None = None
         self._annotate_problem: str | None = None
+        # R6: whether incident records can be written, from this loop's own write outcomes (and, from ``sentinel run``,
+        # an idle probe and the volume's headroom: write_health.monitor); held here, so it is said without the database
+        self._recording = recording if recording is not None else RecordingHealth(clock)
         self._last_frame_problem: str | None = None  # the latest tracker failure, until a frame succeeds
+        # Beta.2 S11: periods in which the detector could not report on live frames, one health incident each
+        self._health = DetectorHealth(DetectorHealthPolicy.from_config(config.freshness, config.incidents))
+        # beta.2 doorway batch: fresh video and its interruptions, in memory, measured between processed frames with
+        # the threshold after which the tracks expire and the zone rules call a gap a stall
+        self._coverage = CoverageLog(clock, config.freshness.track_expiry_ns)
         self._live: LiveState | None = None
         self.counters: Counter[str] = Counter()
         self._samples: deque[tuple[int, int, int, int]] = deque()
         self._next_status_ns = 0
         self._state = RuntimeState.STARTING
+        self._stop_asked = False  # set before any lock is taken (request_stop)
         self._stop = threading.Event()
         self._status_lock = threading.Lock()
         self._snapshot: dict[str, Any] = {}
@@ -506,7 +669,7 @@ class DemoRuntime:
     def _monitoring_backlog(self) -> bool:
         """Whether monitoring work waits (D75: the live view then encodes less): incident signals not yet recorded, or
         snapshots queued. Read from the encoder's thread; both reads are single, thread-safe operations."""
-        if self._pending:
+        if self._pending or self._beyond():
             return True
         return self._snapshots is not None and self._snapshots.status().get("queued", 0) > 0
 
@@ -534,14 +697,25 @@ class DemoRuntime:
             self._outbox.start()
         self._capture.start()
         self._state = RuntimeState.RUNNING
+        self._chat_effect_live = True  # beta.2 fix19: from here the approved setup is checked against what runs
         self._refresh_status(force=True)
 
     @property
     def stop_requested(self) -> bool:
-        return self._stop.is_set()
+        return self._stop_asked or self._stop.is_set()
 
     def request_stop(self) -> None:
-        """Safe from a signal handler or another thread."""
+        """Safe from a signal handler, also from one that runs inside another call of it, and from another thread.
+
+        Python runs a signal's handler between two bytecodes of the main thread, and that can be inside the handler of
+        an earlier signal: one Ctrl-C can reach the runtime twice at once (directly in the launcher's process group,
+        and again forwarded by its supervisor). threading.Event.set() holds the event's own lock, which is not
+        reentrant, so a second set() inside the first waited for it forever and the runtime never stopped. A plain
+        flag is set first, before any lock is taken, and a call that finds it set returns at once: a nested call
+        either returns at once or runs to its end before the outer one takes a lock."""
+        if self._stop_asked:
+            return
+        self._stop_asked = True
         self._stop.set()
         self._slot.close()
 
@@ -570,16 +744,36 @@ class DemoRuntime:
 
         def record() -> dict[str, Any]:
             stopped.update(dict.fromkeys(failed, False))  # a part that raised, whatever a later call of it returned
-            return {"stopped": stopped, "all_stopped": all(stopped.values()),
-                    "signals_not_recorded": len(self._pending) + self.counters["signals_dropped"]}
+            # beta.2 S9: what waits in the queue file is not lost (the next start records it): said apart, below
+            pending, dropped = len(self._pending) - self._durable_held, self.counters["signals_dropped"]
+            summary = {"stopped": stopped, "all_stopped": all(stopped.values()), "signals_not_recorded": pending + dropped}
+            if self._queue is not None or self._queue_problem is not None:  # only a run with a queue says it
+                summary["signals_queued_at_stop"] = self._durable_held + self._beyond()
+                summary["signals_kept_not_replayed"] = 0 if self._queue is None else self._queue.held
+            if pending or dropped:  # beta.2 S9: said apart, only when something was not recorded
+                recording = self._recording.view()["recording"]
+                gaps = [*recording["loss_gaps"]]
+                if recording["failing"] and recording["failing"]["lost"]:  # still failing at the stop: not ended
+                    gaps.append(write_health.loss_gap(recording["failing"]))
+                summary.update({
+                    "signals_pending_at_stop": pending,  # waited in memory to the end: not written, and now gone
+                    "signals_dropped": dropped,  # found the queue full: never held
+                    "signal_loss_gaps": gaps, "signal_loss_gaps_omitted": recording["loss_gaps_omitted"]})
+            return summary
 
         self._state = RuntimeState.STOPPING
         attempt("status", lambda: self._refresh_status(force=True))
+        # beta.2 fix19: read for the last time just now, with every part still running. What this runtime stops
+        # below (the scene server, the face worker) is no part of the approved setup that "was not in effect at
+        # the run's end": the run's last line says what the run was while it ran.
+        self._chat_effect_live = False
         capture = self._config.capture
         stopped: dict[str, bool] = {"capture": attempt(
             "capture", lambda: self._capture.stop(capture.open_timeout_s + capture.read_timeout_s + 1.0), False)}
         face = self._face
         if face is not None:
+            if face.gallery is not None:  # E1: no further load starts; one under way ends by itself, unread
+                attempt("face_worker", face.gallery.close)
             stopped["face_worker"] = attempt("face_worker", lambda: face.worker.stop(FACE_STOP_TIMEOUT_S), False)
             experiment = face.capture
             if experiment is not None:  # D91: after the worker stops (a result in flight is not applied, as in every
@@ -603,6 +797,8 @@ class DemoRuntime:
         preview = self._preview
         if preview is not None:  # D75: its encoder thread, if a viewer started it; waiting requests are answered
             stopped["live_view"] = attempt("live_view", lambda: preview.close(1.0), False)
+        # beta.2 S11: an open detector-health period records what was measured up to the stop, then the last flush
+        attempt("flush", lambda: self._note_health(self._health.stopped()))
         attempt("flush", lambda: self._flush(force=True))  # last chance for observations that are still waiting
         snapshots = self._snapshots
         if snapshots is not None:  # saves what is queued, including incidents the flush just created
@@ -620,15 +816,30 @@ class DemoRuntime:
     # ------------------------------------------------------------ one step
 
     def step(self, timeout_s: float | None = None) -> None:
+        if self._queue is not None:  # beta.2 S9: one allowance for all of this step's recording (_flush)
+            self._drain_budget = [DRAIN_STEP_ROWS, None]  # its 20 ms run from the step's first record, not from here
+        try:
+            self._step(timeout_s)
+        finally:
+            self._drain_budget = None
+
+    def _step(self, timeout_s: float | None) -> None:
         self._apply_features()
+        self._follow_gallery()
         captured = self._slot.take(self._tick_s if timeout_s is None else timeout_s)
         connected = self._capture.connected
+        evaluated = None  # the zone diagnostic: the frame its rules just decided on, offered once that is recorded
         if captured is None:
             output = self._core.tick(connected)
         else:
             output = self._on_frame(captured, connected)
-            del captured  # the loop's reference to the image ends here
+            if self._overlay is not None and output.zone_frame is not None:
+                evaluated = (output.zone_frame, captured.image)
+            del captured  # the loop's reference to the image ends here (the diagnostic's, after _handle)
         self._handle(output)
+        if evaluated is not None:  # its decisions were recorded in _handle: now its picture may be made
+            self._overlay.frames.put(*evaluated)  # type: ignore[union-attr]
+            del evaluated
         if self._scene is not None:
             for job_id, outcome in self._scene.analyzer.drain():
                 self._handle(self._core.on_scene_outcome(job_id, outcome, self._capture.connected))
@@ -643,8 +854,11 @@ class DemoRuntime:
                                                         windows=result.windows))
             for comparison in self._face.worker.drain_comparisons():  # D87: after their frames' production results
                 self._keep_record(self._core.on_face_comparison(comparison).record(self._identity_schema))
-        if self._pending:
+        if self._pending or self._beyond():
             self._handle(None)
+        if self._queue is not None:
+            self._queue.check()  # beta.2 S9: a small write check of the queue's file while one is owed or in doubt
+        self._recording.probe_if_due(waiting=self._waiting())  # R6: only while nothing waits to be recorded
         self._observe_chat_gate()
         if self._chat is not None:  # part 28: held pictures and pinned frames end on time, whoever is or is not asking
             self._chat.expire_pictures()
@@ -652,6 +866,53 @@ class DemoRuntime:
         if self._page_reads is not None:  # part 28: what page requests read since the last step
             for item in self._page_reads.drain():
                 self._keep_record(page_read_record(item, self._identity_schema))
+
+    # ------------------------------------------------------------ beta.2 E1: the gallery changed during the run
+
+    def _follow_gallery(self) -> None:
+        """Before anything else in a step: is the gallery on disk still the one in effect (one ``lstat``)?
+
+        **Changed** (a revocation, a purge, another enrollment): identity output stops in this step, before this
+        step's frame or any face result is applied. Every vote and every current and retained label is dropped, the
+        waiting face job is discarded, no further one is offered, a result still on its way is ignored, and what an
+        enrollment experiment collected is discarded. The follower loads the gallery now on disk on its own thread.
+        **Loaded:** recognition continues against that gallery alone, every track unresolved, and a result for a frame
+        from before this moment is rejected whenever it arrives; when the gallery holds nobody or does not fit the
+        loaded face pipeline, recognition stays unavailable and says which. **Failed** (it could not be read):
+        recognition stays unavailable, with the reason, until a load succeeds. In a run with an enrollment experiment
+        (validation runs) recognition stays unavailable for the rest of the run: the experiment was set up against the
+        gallery that changed.
+
+        Each event is published at once (a state without the earlier identities) and the status is rebuilt, so no
+        page request reads a name the gallery no longer backs. Capture, detection, tracking, zones and incidents never
+        wait for the load."""
+        face = self._face
+        if face is None or face.gallery is None:
+            return
+        event = face.gallery.poll()
+        if event is None:
+            return
+        if isinstance(event, Changed):
+            self._gallery_problem = GALLERY_CHANGED
+            face.worker.discard_pending()
+            if face.capture is not None:
+                face.capture.abandon()
+        elif isinstance(event, Failed):
+            self._gallery_problem = f"{GALLERY_NOT_LOADED}:{event.label}"
+        else:
+            self._core.set_enrollment(event.enrollment)
+            face.identities = event.identities
+            self._gallery_problem = GALLERY_CHANGED_EXPERIMENT if face.experiment is not None else event.problem
+        self._core.set_face_recognition(self._face_capability())
+        self._handle(self._core.tick(self._capture.connected))
+        self._refresh_status(force=True)
+
+    def _face_capability(self) -> Capability:
+        """What face recognition is now: off (the operator's, D99), unavailable (E1: no usable gallery in effect) or
+        available."""
+        if not self._face_on:
+            return Capability.DISABLED
+        return Capability.AVAILABLE if self._gallery_problem is None else Capability.UNAVAILABLE
 
     # ------------------------------------------------------------ D99: features turned on and off at runtime
 
@@ -671,7 +932,7 @@ class DemoRuntime:
         name, on = change.feature, change.on
         if name == "face" and self._face is not None and on != self._face_on:
             self._face_on = on
-            self._core.set_face_recognition(Capability.AVAILABLE if on else Capability.DISABLED)
+            self._core.set_face_recognition(self._face_capability())  # E1: on is unavailable without a usable gallery
             if not on:
                 self._face.worker.discard_pending()
             return True
@@ -712,8 +973,13 @@ class DemoRuntime:
         if name == "face" and self._face is not None:
             item["validation"] = "pending_validation"  # the face admission is PENDING_VALIDATION (D61, D92)
         if name == "chat" and self._chat is not None:
+            # beta.2 fix16: an admitted chat rests on a qualification record of this build; said, never implied.
+            # Beta.2 fix19: by the decision itself (never a label handed in), and only while the setup it approved
+            # is in effect; with a part of it off or changed the item says that instead
+            approved = (("qualified" if self._chat_effect is None else "not_in_effect")
+                        if self._chat_approval is not None else None)
             item["validation"] = "validation_run" if self._chat.summary().get("validation_run") else (
-                None if self._chat.usable else "not_admitted")
+                approved if self._chat.usable else "not_admitted")
         started = {"face": self._face, "scene": self._scene, "chat": self._chat, "live_view": self._preview,
                    "snapshots": self._snapshots}[name]
         if started is None:
@@ -732,14 +998,20 @@ class DemoRuntime:
             lane = self._core.lane
             if self._core.scene_on:
                 problem = self._scene_status().get("problem")
+                if problem == "worker_stopped":  # beta.2 fix16
+                    return state("error", "scene_worker_stopped", problem)
                 return state("error", "server_not_ready", problem) if problem else state("running", "running")
             return state("stopping", "finishing") if lane is not None and lane.in_flight else state("off", "turned_off")
         if name == "chat":
             if self._chat.operator_off:  # type: ignore[union-attr]
                 return state("off", "turned_off")
+            if self._chat.worker_lost:  # type: ignore[union-attr]  # beta.2 fix16: not "not admitted", and not "busy"
+                return state("error", "scene_worker_stopped", self._chat.availability()["reason"])  # type: ignore[union-attr]
             available = self._chat.availability()  # type: ignore[union-attr]
             if available["state"] == "paused":
-                return state("busy", "paused_by_gate", available["reason"])
+                # beta.2 fix19: an admitted chat that waits for its approved setup is not paused by the memory gate
+                held = self._chat_effect is not None and available["reason"] == HOLD_REASON.get(self._chat_effect)
+                return state("busy", "setup_not_in_effect" if held else "paused_by_gate", available["reason"])
             return state("running", "running") if available["state"] == "available" else \
                 state("unavailable", "not_admitted", available["reason"])
         if name == "live_view":
@@ -775,6 +1047,16 @@ class DemoRuntime:
         self.counters["frames_taken"] += 1
         if captured.full is not None:  # route B: the decoded size, for the status (one geometry per epoch)
             self._decoded_size = (frame.native_width, frame.native_height)
+        if self._chat_decision is not None:  # beta.2 fix19: an approval names the picture it was measured with,
+            # so a run that states chat's decision (a qualification run among them) states the picture it reads
+            size = (frame.native_width, frame.native_height)
+            if size != self._picture_size:
+                self._picture_size = size
+                self._detector_answered = False  # not for a picture of this size
+                # at once, before this frame is anybody's: a picture of another size than the approved one makes
+                # an admitted chat wait from this very frame on, not from the next status refresh. (The measured
+                # picture does not end a wait here: the detector has not answered for it yet; see below.)
+                self._update_chat_effect()
         if self._recent is not None:
             self._recent.put(frame, captured.image)  # a reference; the preview judges freshness itself
         self._frames[frame.key] = frame
@@ -791,18 +1073,33 @@ class DemoRuntime:
         if result.outcome is FrameOutcome.PROCESSED:
             self.counters["frames_processed"] += 1
             self._last_frame_problem = None
+            self._detector_answered = True
+            if self._chat_effect == "detector_unavailable":  # beta.2 fix19: all that an admitted chat waited for
+                self._update_chat_effect()  # was this answer: checked again now, not at the next status refresh
+            self._note_health(self._health.reported(frame))
             self._core.set_detector(Capability.AVAILABLE)
             output = self._core.on_frame(frame, result.persons, connected)
+            # beta.2 S3: what the rules were given on this frame, and which of those tracks were detected on it
+            self._zone_view.record(frame, output.state.people, frozenset(p.track_id for p in result.persons))
             if self._tracking is not None:
                 self._keep_tracking(frame, result, output)
             if self._pins is not None and self._chat is not None and not self._chat.operator_off:
                 # part 28: references to this frame's pictures (its working copy and, on route B, the decoded picture)
                 # and the tracker's people on it, replacing the previous frame's: what a zoom or a scan may pin
                 self._pins.latest(frame, captured.image, captured.full, result.persons)
-            if self._face is not None and self._face_on:  # D99: not offered while turned off
+            # D99: not offered while turned off; E1: nor while no usable gallery is in effect
+            if self._face is not None and self._face_on and self._gallery_problem is None:
                 # route B: the decoded picture the working copy was made from (the worker copies its windows only)
                 picture = captured.image if captured.full is None else captured.full
-                tick = self._face.worker.consider(frame, result.persons, picture)  # copies it if offered
+                if self._face.retention is not None and self._face.retention.track_once:
+                    # The core has already applied this frame's loss/jump/crossing, epoch and gallery changes.
+                    held = {(p.stream_epoch, p.track_id) for p in output.state.people
+                            if p.association is not None and p.status is TrackStatus.CONFIRMED and not p.predicted}
+                    tracked = frozenset(p.key for p in result.persons if not p.predicted and
+                                        (p.key.stream_epoch, p.track_id) in held)
+                    tick = self._face.worker.consider(frame, result.persons, picture, tracked=tracked)
+                else:
+                    tick = self._face.worker.consider(frame, result.persons, picture)
                 if tick is not None:
                     self._keep_record(tick_record(frame, result.persons, tick, self._identity_schema))
             return output
@@ -810,10 +1107,21 @@ class DemoRuntime:
             self.counters["frames_failed"] += 1
             detail = f" ({result.error_type})" if result.error_type else ""
             self._last_frame_problem = f"{result.problem}{detail}"
+            self._detector_answered = False
+            if self._chat_effect is None:  # beta.2 fix19: an admitted chat waits from this frame on, not from the
+                self._update_chat_effect()  # next status refresh (nothing happens in a run without an approval)
+            self._note_health(self._health.failed(frame, self._last_frame_problem))
             self._core.set_detector(Capability.UNAVAILABLE)  # occupancy is unknown, never empty (D18)
             return self._core.on_frame(frame, (), connected)
-        self.counters["frames_skipped"] += 1
+        self.counters["frames_skipped"] += 1  # not asked about this frame: nothing for the detector's health
         return self._core.tick(connected)
+
+    def _note_health(self, observations: list[DetectorHealthObservation]) -> None:
+        """Beta.2 S11: a detector-health period's observations wait with the rules' others, in order, to be recorded.
+        An opening carries its frame for the incident's snapshot, as a zone entry does; an end carries none."""
+        for observation in observations:
+            shot = observation.observed_source if observation.phase is HealthPhase.ENTERED else None
+            self._enqueue(signal_from_detector_health(observation), None, shot)
 
     def _handle(self, output: CoreOutput | None) -> None:
         outputs = deque([output] if output is not None else [None])
@@ -821,6 +1129,11 @@ class DemoRuntime:
             current = outputs.popleft()
             if current is not None:
                 self._live = current.state
+                self._coverage.observe(current.state)  # beta.2 doorway batch: when the video was fresh, and when not
+                if self._overlay is not None:  # the zone diagnostic: every step's decisions, a frame's with its frame
+                    self._overlay.record(current.zone_frame, current.zone_trace, video=current.state.video.value,
+                                         occupancy=current.state.occupancy.value,
+                                         detector=current.state.detector.value)
                 if current.face_result is not None:
                     self._keep_record(current.face_result.record(self._identity_schema))
                 for life in current.track_lives:  # the lives this step began or ended, before its transitions
@@ -917,14 +1230,92 @@ class DemoRuntime:
             except Exception as exc:  # noqa: BLE001 - enrichment is history; core monitoring continues
                 self.counters["annotations_failed"] += 1
                 self._annotate_problem = f"annotate_failed:{type(exc).__name__}"
+                self._recording.annotation_failed(exc)
                 continue
             self.counters[f"annotation_{result.outcome.value}"] += 1
+            if result.outcome is AnnotationOutcome.ANNOTATED:  # the only outcome that wrote something
+                self._recording.annotation_stored()
+
+    def _waiting(self) -> int:
+        """How many observations wait to be recorded: those held in memory and those in the queue file alone."""
+        return len(self._pending) + self._beyond()
+
+    def _beyond(self) -> int:
+        """Beta.2 S9: the waiting observations that are in the queue file alone, behind the ones held in memory."""
+        return 0 if self._queue is None else max(self._queue.pending - self._durable_held, 0)
 
     def _enqueue(self, signal: IncidentSignal, enrich: FrameKey | None, source: FrameKey | None = None) -> None:
-        if len(self._pending) >= MAX_PENDING_SIGNALS:
+        """One arrival. Beta.2 S9: committed to the queue file first, when there is one and it takes it; it is then
+        held in memory too only as the next of the arrival order (a free slot, nothing waiting behind memory's part).
+        An observation the queue did not take waits in memory only on the same condition, and is otherwise lost."""
+        queue = self._queue
+        self._refill()  # older waiting rows first: memory always holds the head of the order
+        seq = self._arrival + 1
+        durable = False
+        if queue is not None:
+            try:
+                outcome = queue.put(signal, seq)
+            except SpoolRefused:
+                self.counters["queue_refusals"] += 1
+            else:
+                if outcome is PutOutcome.IDENTICAL:  # this observation is already waiting: nothing to add
+                    self.counters["signals_repeated"] += 1
+                    return
+                if outcome is PutOutcome.CONFLICT:  # its ID waits with other content: refused, never recorded
+                    self.counters["signals_conflicting"] += 1
+                    return
+                durable = True
+        self._arrival = seq
+        next_in_order = len(self._pending) < MAX_PENDING_SIGNALS and not self._beyond_others(durable)
+        if not next_in_order:
+            if durable:
+                return  # it waits in the queue file, and enters memory when the head has drained
             self.counters["signals_dropped"] += 1
+            self._recording.observation_lost(signal.observed_utc)  # beta.2 S9: its own time, for the span shown
             return
-        self._pending.append((signal, enrich, self._shot(source)))
+        self._pending.append(_Waiting(seq, signal, enrich, self._shot(source), durable))
+        self._window_last = seq
+        self._durable_held += durable
+
+    def _beyond_others(self, just_queued: bool) -> int:
+        """The rows waiting in the queue file alone, not counting the arrival that was just committed to it."""
+        return max(self._beyond() - (1 if just_queued else 0), 0)
+
+    def _refill(self) -> None:
+        """Beta.2 S9: memory takes the next waiting rows from the queue file, in arrival order, while it has room.
+        A row read back has no frame of its own any more: it is recorded without a snapshot or an enrichment
+        request (never with a newer frame's)."""
+        queue = self._queue
+        while queue is not None and self._beyond() and len(self._pending) < MAX_PENDING_SIGNALS:
+            try:
+                rows = queue.read(self._window_last, min(MAX_PENDING_SIGNALS - len(self._pending), REFILL_ROWS))
+            except (sqlite3.Error, OSError):
+                self.counters["queue_read_failures"] += 1
+                return
+            if not rows:
+                return
+            for row in rows:
+                self._pending.append(_Waiting(row.seq, row.signal, None, None, True))
+                self._window_last = row.seq
+                self._durable_held += 1
+
+    def _promote(self) -> None:
+        """Beta.2 S9: observations that wait in memory only (the queue did not take them when they arrived) are
+        committed to the queue once it takes writes again, under their own arrival numbers, oldest first."""
+        queue = self._queue
+        if queue is None or self._durable_held == len(self._pending) or not queue.accepting():
+            return
+        for entry in self._pending:
+            if entry.durable:
+                continue
+            try:
+                outcome = queue.put(entry.signal, entry.seq)
+            except SpoolRefused:
+                return
+            if outcome is PutOutcome.QUEUED:
+                entry.durable = True
+                self._durable_held += 1
+                self.counters["signals_queued_late"] += 1
 
     def _shot(self, source: FrameKey | None) -> _Shot | None:
         """D70: the image of exactly ``source``, if still held and within the bound; else why not."""
@@ -952,21 +1343,54 @@ class DemoRuntime:
     def _flush(self, *, force: bool = False) -> list[tuple[FrameRef, str]]:
         """Record waiting signals in order; returns enrichment requests for created incidents.
 
-        After a failure, the next attempt waits RECORD_RETRY_NS unless ``force``.
+        After a failure, the next attempt waits RECORD_RETRY_NS unless ``force``. Beta.2 S9: with a queue, a row is
+        removed from it only after ``record()`` returned for it, memory is topped up from it as the head drains, and
+        one step records at most DRAIN_STEP_ROWS within DRAIN_STEP_NS, over all its calls of this (a call outside a
+        step has that allowance to itself; ``force``, the stop's last flush: within DRAIN_STOP_NS, any number); what
+        is left waits for the next step, or for the next start.
         """
         enrich: list[tuple[FrameRef, str]] = []
         if not force and self._clock.monotonic_ns() < self._retry_at_ns:
+            self._recording.observations_held(self._waiting())  # R6: they wait past their step: recorded late
             return enrich
+        queue = self._queue
+        if not force and self._drain_budget is not None and self._drain_budget[0] <= 0:
+            return enrich  # this step's allowance is used up
+        self._promote()
+        self._refill()
+        budget = None  # [rows left, deadline]: this step's, or this call's own
+        if queue is not None:
+            budget = ([1 << 62, self._drain_timer() + DRAIN_STOP_NS] if force
+                      else self._drain_budget if self._drain_budget is not None
+                      else [DRAIN_STEP_ROWS, None])
+            if budget[1] is None:  # the step's time starts when it first records (after the wait for its frame)
+                budget[1] = self._drain_timer() + DRAIN_STEP_NS
         while self._pending:
-            signal, source, shot = self._pending[0]
+            entry = self._pending[0]
+            signal, source, shot = entry.signal, entry.enrich, entry.shot
             try:
                 result = self._incidents.record(signal)
             except Exception as exc:  # noqa: BLE001 - kept and retried; record() deduplicates
                 self.counters["record_failures"] += 1
                 self._record_problem = f"record_failed:{type(exc).__name__}"
                 self._retry_at_ns = self._clock.monotonic_ns() + RECORD_RETRY_NS
+                self._recording.observation_failed(exc, waiting=self._waiting())
                 break
             self._pending.popleft()  # acknowledged only now (D31)
+            # beta.2 S9: stored under this ID, but not this observation (never from this build's own retries: a
+            # reused ID). Nothing was written; the queued row is kept, out of the replay, and it is counted.
+            conflict = result.outcome is RecordOutcome.DUPLICATE and getattr(result, "same", None) is False
+            if entry.durable:
+                self._durable_held -= 1
+                if conflict:
+                    queue.hold(entry.seq, CONFLICT_WITH_STORE)  # type: ignore[union-attr]
+                else:
+                    queue.acknowledge(entry.seq, signal.observation_id)  # type: ignore[union-attr]
+                if self._queue_replay and entry.seq <= self._queue_replay_through:
+                    self.counters["signals_replayed"] += 1
+            if conflict:
+                self.counters["signals_conflicting"] += 1
+            self._recording.observation_acknowledged(stored=result.outcome is not RecordOutcome.DUPLICATE)
             self._unpin(shot)
             self._record_problem = None
             self.counters[f"record_{result.outcome.value}"] += 1
@@ -982,6 +1406,12 @@ class DemoRuntime:
                     self.counters["enrichment_frame_gone"] += 1
                 else:
                     enrich.append((frame, result.incident_id))  # type: ignore[arg-type]
+            if not self._pending:
+                self._refill()
+            if budget is not None:
+                budget[0] -= 1
+                if self._pending and (budget[0] <= 0 or self._drain_timer() >= budget[1]):
+                    break  # the rest at the next step: a long backlog never holds the loop
         return enrich
 
     # ------------------------------------------------------------ status
@@ -990,6 +1420,16 @@ class DemoRuntime:
         """The latest status: numbers and fixed labels only. Thread-safe."""
         with self._status_lock:
             return self._snapshot
+
+    @property
+    def zone_overlay(self) -> ZoneOverlay | None:
+        """The zone diagnostic (--zone-overlay), or None (the default)."""
+        return self._overlay
+
+    @property
+    def zone_view(self) -> ZoneView:
+        """Beta.2 S3: the zones as saved and the tested points per frame, for the status page. Thread-safe to read."""
+        return self._zone_view
 
     @property
     def history(self) -> RecentHistory | None:
@@ -1011,7 +1451,10 @@ class DemoRuntime:
         labels = self._config.identity.display_labels
         face = ("off" if self._face is None or not self._face_on
                 else {"available": "available", "disabled": "off"}.get(live.face_recognition.value, "unavailable"))
-        people = sorted(live.people, key=lambda p: (p.stream_epoch, p.track_id))
+        people = sorted(live.people, key=lambda p: face_rows.order({  # beta.2 F2: known people first, before the bound
+            "state": p.identity.value, "basis": None if p.identity_basis is None else p.identity_basis.value,
+            "association": None if p.association is None else {"state": p.association.state.value},
+            "stream_epoch": p.stream_epoch, "track_id": p.track_id}))
         rows = []
         for person in people[:MAX_FACE_ROWS]:
             association = person.association
@@ -1042,24 +1485,30 @@ class DemoRuntime:
         if not force and now.ns < self._next_status_ns:
             return
         self._next_status_ns = now.ns + self._status_refresh_ns
+        self._update_chat_effect()
         slot = self._slot.counts()
         self._samples.append((now.ns, slot["published"], self.counters["frames_processed"], self.counters["frames_failed"]))
         while len(self._samples) > 2 and now.ns - self._samples[1][0] >= RATE_WINDOW_NS:
             self._samples.popleft()
         capture = self._capture.status()
+        recording = self._recording.view()  # R6: "recording" and "volume", measured here, never read from the database
+        waiting, queue = self._waiting(), self._queue_view()
         components = {
             "capture": self._capture_status(capture),
             "detector": self._detector_status(),
             "scene": self._scene_status(),
             "face": self._face_status(),
             "incidents": {
-                "state": "degraded" if self._pending or self.counters["signals_dropped"] else "ok",
-                "pending_signals": len(self._pending),
-                "pending_limit": MAX_PENDING_SIGNALS,
-                "durability": PENDING_DURABILITY,
+                "state": ("degraded" if waiting or self.counters["signals_dropped"]
+                          or write_health.degraded(recording) or queue_degraded(queue) else "ok"),
+                "pending_signals": waiting,  # every observation waiting to be recorded, wherever it waits
+                "pending_limit": MAX_PENDING_SIGNALS,  # of them, how many memory holds at most
+                "durability": PENDING_DURABILITY if self._queue is None else QUEUE_DURABILITY,
                 "signals_dropped": self.counters["signals_dropped"],
-                "problem": self._record_problem,
+                "problem": self._record_problem or write_health.problem(recording),
                 "annotation_problem": self._annotate_problem,
+                **({} if queue is None else {"queue": queue}),  # beta.2 S9: only a run with a queue says it
+                **recording,
             },
             "notifications": self._notification_status(),
         }
@@ -1068,8 +1517,12 @@ class DemoRuntime:
                                        "not_queued": self.counters["snapshots_not_queued"]}
         if self._preview is not None:  # only when enabled: the output of a run without it is unchanged
             components["preview"] = self._preview.summary()
+            if self._overlay is not None:  # the zone diagnostic, only when on: decisions by label (numbers only)
+                components["preview"] = {**components["preview"], "zone_overlay": self._overlay.summary()}
         if self._chat is not None:  # only when enabled; availability and counters, never a question or an answer
             components["chat"] = self._chat.summary()
+            if self._chat_decision is not None:  # beta.2 fix16: only where assemble decided
+                components["chat"]["admission"] = self._chat_admission_view()
         snapshot = {
             "runtime": {
                 "state": self._state.value,
@@ -1088,6 +1541,20 @@ class DemoRuntime:
             "live": self._live_summary(),
             "records": {key: value for key, value in sorted(self.counters.items())
                         if key.startswith(("record_", "annotation_", "enrichment_"))},
+            # Beta.2 incident analytics: what the zone rules hold now (the presences that entered and have not ended,
+            # and the frame time decided up to), with how many observations still wait to be recorded. The status
+            # page reads it with the stored cases (incidents.entries); it is not part of the status document.
+            "zone_presence": presence_view(*self._core.zone_presences(), unrecorded=waiting),
+            # Beta.2 S11: the detector-health period the rule follows, with its ID, likewise for the page only
+            # (incidents.health.case_health); the status document carries components.detector.health instead
+            "detector_health": {**self._health.held(), "unrecorded": waiting},
+            # Beta.2 doorway batch: since when this runtime has watched, how long its video was fresh and every
+            # interval it was not (coverage.CoverageLog; memory only), likewise for the page only: "no case" beside
+            # an interruption is not "nobody was there"
+            "coverage": self._coverage.view(),
+            # and what the zones' threshold lines counted (rules.line): confirmed crossings each way and changes of
+            # side that were not confirmed; empty without a line
+            "zone_lines": self._core.zone_lines(),
         }
         if self._controls is not None:  # D99: only with --feature-controls, as every new output key
             snapshot["features"] = self._features_view()
@@ -1098,6 +1565,85 @@ class DemoRuntime:
             self._occupants = occupants
             if self._page_reads is not None:  # under the swap's lock: a page read sees both or neither
                 self._page_reads.published(self._clock.mono().ns)
+
+    def _update_chat_effect(self) -> None:
+        """Beta.2 fix19: whether the setup that admitted chat is in effect now (scene.chat_admission.effect_problem),
+        read from this runtime's own state with every status refresh, and at once when the picture's size changes.
+        The approval is of the setup exactly: while a picture of the approved size has not been read, the detector,
+        the scene model or (setup B) face recognition is off or not running, or the enrollment changed, the status
+        says which, the page does not say Supported, and chat WAITS until the setup is in effect again (a changed
+        enrollment: until the next launch decides anew). Nothing here admits anything: without an admitting
+        decision it does nothing."""
+        approval = self._chat_approval
+        if approval is None or self._chat is None or not self._chat_effect_live:
+            return
+        face = self._face
+        gallery = face.gallery if face is not None else None
+        scene = self._scene
+        scene_running = scene is not None and not self._scene_worker_lost() and (
+            scene.server is None or scene.server.status().state.value == "ready")
+        # an enrollment that changed during the run is kept as that until the next start decides anew, whatever
+        # the gallery holds afterwards (a second enrollment that was then removed again is still another gallery)
+        if face is not None and ((gallery is not None and bool(gallery.changes)) or face.identities != ENROLLMENTS):
+            self._enrollment_changed = True
+        live = LiveFacts(
+            frame=self._picture_size, scene_on=self._core.scene_on,
+            # the detector ANSWERED for the latest frame it was given, of the picture being read now: a detector
+            # that loaded and has not processed a frame yet (or fails on every one) has not shown to run
+            detector_running=self._tracker is not None and self._detector_answered,
+            scene_running=scene_running, face_on=self._face_on,
+            face_running=(face is not None and self._gallery_problem is None
+                          and face.worker.status()["state"] == "running"),
+            identities=None if face is None else face.identities,
+            gallery_changed=self._enrollment_changed)
+        self._chat_effect = effect_problem(approval, live)
+        self._chat_effect_seen = self._chat_effect_seen or self._chat_effect is None
+        self._chat.set_hold(HOLD_REASON.get(self._chat_effect))  # type: ignore[arg-type]
+
+    def chat_supported_summary(self) -> dict[str, Any] | None:
+        """Beta.2 fix19, for the stop line of a run whose chat a record admitted (None for every other run): whether
+        the approved setup was in effect at any time of the run, and what was not at its end (None: in effect).
+        The decision at the start says what was admitted and loaded; only this says that it then ran as approved:
+        a camera that delivered another picture than the measured one is admitted, loaded, and never in effect."""
+        if self._chat_approval is None:
+            return None
+        return {"in_effect_seen": self._chat_effect_seen, "last": self._chat_effect}
+
+    def _chat_admission_view(self) -> dict[str, Any]:
+        """What decided chat in this run (fixed labels) and the size of the decoded picture being read (None until
+        one was), and for an admitted run whether the approved setup is in effect now, with the label of what is
+        not."""
+        view = dict(self._chat_decision or {})
+        view["picture"] = None if self._picture_size is None else list(self._picture_size)
+        if self._chat_approval is not None:
+            view["in_effect"] = self._chat_effect is None
+            if self._chat_effect is not None:
+                view["not_in_effect"] = self._chat_effect
+        return view
+
+    def _queue_view(self) -> dict[str, Any] | None:
+        """Beta.2 S9: the durable queue as the status says it (numbers and fixed labels), or None for a run without
+        one. What waits is said by where it waits: committed to the queue file (it survives an abrupt stop), or in
+        memory only (it does not). ``earlier_runs``: what this start recorded of earlier runs' queues, or left."""
+        queue = self._queue
+        if queue is None and self._queue_problem is None:
+            return None
+        file = None if queue is None else queue.view()
+        return {
+            "state": "unavailable" if file is None else file["state"],
+            "problem": self._queue_problem if file is None else file["problem"],
+            "waiting_durable": self._durable_held + self._beyond(),
+            "waiting_memory_only": len(self._pending) - self._durable_held,
+            "found_at_start": self._queue_replay, "replayed": self.counters["signals_replayed"],
+            "held": 0 if file is None else file["held"],
+            "repeated": self.counters["signals_repeated"], "conflicting": self.counters["signals_conflicting"],
+            "queued_late": self.counters["signals_queued_late"], "refused": self.counters["queue_refusals"],
+            "data_bytes": None if file is None else file["data_bytes"],
+            "log_bytes": None if file is None else file["log_bytes"],
+            "data_limit_bytes": None if file is None else file["data_limit_bytes"],
+            "log_limit_bytes": None if file is None else file["log_limit_bytes"],
+            "earlier_runs": self._queue_recovery,
+        }
 
     def _capture_status(self, status: CaptureStatus) -> dict[str, Any]:
         route_b = self._config.capture.stream_profile == STREAM_MAIN_SINGLE
@@ -1128,9 +1674,15 @@ class DemoRuntime:
         if self._tracker is None:
             return {"state": Capability.UNAVAILABLE.value, "problem": self._detector_problem}
         state = Capability.UNAVAILABLE if self._last_frame_problem else Capability.AVAILABLE
+        health = self._health.view()  # beta.2 S11: only once a frame has failed, so other runs' documents are unchanged
         return {"state": state.value, "problem": self._last_frame_problem,
                 "counters": dict(sorted(self._tracker.counters.items())),
-                **({"tracking": self._tracking_status()} if self._tracking is not None else {})}
+                **({"tracking": self._tracking_status()} if self._tracking is not None else {}),
+                **({"health": health} if health is not None else {})}
+
+    def _scene_worker_lost(self) -> bool:
+        lost = getattr(self._scene.analyzer, "lost", None) if self._scene is not None else None
+        return bool(lost()) if callable(lost) else False
 
     def _scene_status(self) -> dict[str, Any]:
         if self._scene is None:
@@ -1144,6 +1696,10 @@ class DemoRuntime:
                       "vision_on_gpu": status.vision_on_gpu}
             if status.state.value != "ready":
                 problem = f"server_{status.state.value}"
+        if problem is None and self._scene_worker_lost():
+            # beta.2 fix16: the worker's thread has ended and nothing restarts it; every scene job is refused from
+            # then on. Before, scene analysis went on saying that it was available.
+            problem = "worker_stopped"
         lane = self._core.lane
         paused = lane is not None and not self._core.scene_on  # D99: turned off in Features; the model stays loaded
         return {
@@ -1153,7 +1709,8 @@ class DemoRuntime:
             **({"paused": True} if paused else {}),
             "server": server,
             "worker": dict(sorted(self._scene.analyzer.counters.items())),
-            "lane": dict(sorted(lane.counters.items())) if lane is not None else {},
+            "lane": {**dict(sorted(lane.counters.items())),
+                     "enrichment_frame_gone": self.counters["enrichment_frame_gone"]} if lane is not None else {},
         }
 
     def _face_status(self) -> dict[str, Any]:
@@ -1161,9 +1718,10 @@ class DemoRuntime:
             state = Capability.DISABLED if self._face_problem is None else Capability.UNAVAILABLE
             return {"state": state.value, "problem": self._face_problem}
         retention = self._core.retention_numbers  # part 28: the rule this core applies; None without track retention
+        gallery = self._face.gallery
         return {
-            "state": (Capability.AVAILABLE if self._face_on else Capability.DISABLED).value,
-            "problem": None,
+            "state": self._face_capability().value,
+            "problem": self._gallery_problem,  # E1: why recognition is unavailable; None while it is not
             **({} if self._face_on else {"paused": True}),  # D99: turned off in Features; loaded, not analysing
             "validation_run": self._face.validation_run,
             **({"detection": self._face.detection} if self._face.detection != DETECTION_DEEPFACE else {}),
@@ -1171,6 +1729,7 @@ class DemoRuntime:
             "identities_enrolled": self._face.identities,
             # D95: the rule the page explains, as configured (numbers only; nothing here changes it)
             "policy": {"confirmations": self._config.identity.confirmations,
+                       **({"track_once": True} if self._face.retention and self._face.retention.track_once else {}),
                        "vote_ttl_s": self._config.identity.vote_ttl_s,
                        "fresh_window_s": self._config.identity.face_result_max_age_s,
                        **({"continuity": self._face.continuity.numbers()} if self._face.continuity is not None
@@ -1187,6 +1746,11 @@ class DemoRuntime:
                         "dropped": self.counters["identity_records_dropped"], "limit": MAX_IDENTITY_RECORDS},
             # part 28, --identity-retention runs only: the page-read timing's counts (measurement only)
             **({"page_reads": self._page_reads.numbers()} if self._page_reads is not None else {}),
+            # beta.2 E1, only once the gallery changed during this run: which gallery is in effect (the startup's is
+            # 1), how often the one on disk was found changed, loads that failed, and whether one is under way
+            **({"gallery": {"generation": gallery.generation, "changes": gallery.changes,
+                            "load_failures": gallery.failures, "loading": gallery.loading}}
+               if gallery is not None and gallery.changes else {}),
         }
 
     def _notification_status(self) -> dict[str, Any]:
@@ -1260,17 +1824,22 @@ class DemoRuntime:
         it; nothing here votes, retains, expires or changes a state. Part 28 (``retention``): each row also carries the
         track's established association, numbers and fixed labels only, and its most recent end while none stands."""
         people = sorted(live.people, key=lambda p: (p.stream_epoch, p.track_id))
+        rows = sorted((
+            {"track_id": p.track_id, "stream_epoch": p.stream_epoch, "track_status": p.status.value,
+             "predicted": p.predicted, "last_measured_age_ms": p.last_measured_age_ms, "state": p.identity.value,
+             "basis": None if p.identity_basis is None else p.identity_basis.value,
+             "vote_age_ms": p.identity_vote_age_ms, "reason": p.identity_reason,
+             **({"followed_ms": p.identity_followed_ms} if continuity else {}),  # D97
+             **(_association_fields(p) if retention else {})}  # part 28
+            for p in people), key=face_rows.order)  # beta.2 F2: known people first, before the bound
         return {
-            "faces": [
-                {"track_id": p.track_id, "stream_epoch": p.stream_epoch, "track_status": p.status.value,
-                 "predicted": p.predicted, "last_measured_age_ms": p.last_measured_age_ms, "state": p.identity.value,
-                 "basis": None if p.identity_basis is None else p.identity_basis.value,
-                 "vote_age_ms": p.identity_vote_age_ms, "reason": p.identity_reason,
-                 **({"followed_ms": p.identity_followed_ms} if continuity else {}),  # D97
-                 **(_association_fields(p) if retention else {})}  # part 28
-                for p in people[:MAX_FACE_ROWS]
-            ],
-            "faces_not_shown": max(0, len(people) - MAX_FACE_ROWS),
+            "faces": rows[:MAX_FACE_ROWS],
+            # beta.2 F2: every other track too, in the same order, with only what its badge needs (at most MAX_TRACKS)
+            "faces_more": [{key: row[key] for key in BRIEF_FACE_KEYS if key in row}
+                           | ({"association": {"state": row["association"]["state"]}}
+                              if isinstance(row.get("association"), dict) else {})
+                           for row in rows[MAX_FACE_ROWS:]],
+            "faces_not_shown": max(0, len(rows) - MAX_FACE_ROWS),
         }
 
 
@@ -1311,6 +1880,8 @@ def degradation(snapshot: Mapping[str, Any]) -> list[str]:
         reasons.append(f"{incidents['pending_signals']} rule observation(s) not yet recorded ({incidents['problem']})")
     if incidents["signals_dropped"]:
         reasons.append(f"{incidents['signals_dropped']} rule observation(s) lost: not recorded")
+    reasons.extend(queue_reasons(incidents.get("queue")))  # beta.2 S9: the durable queue, only when it has something to say
+    reasons.extend(write_health.reasons(incidents))  # R6: writes failing, or the database's volume low or read-only
     notifications = components["notifications"]
     for channel, state in notifications["channels"].items():
         if state["state"] != "available":
@@ -1394,9 +1965,17 @@ class RunOptions:
     chat: bool = False  # D74: advisory chat on the status page; off by default, and unavailable unless admitted
     chat_validation: bool = False  # D77: --chat-validation: chat may ask the model in this guarded run, not admitted
     feature_controls: bool = False  # D99: --feature-controls: the page may pause and resume what this run started
+    zone_overlay: bool = False  # beta.2: --zone-overlay: the live view draws the zone rules' decisions; off by default
     # Session 116, part 41: --device-artifacts: this device's own files, identified by a record instead of by the
-    # reference device's; --face-validation runs only. It admits nothing and measures nothing (device_artifacts).
+    # reference device's. For a run of the detector and tracker alone (beta.2 core monitoring), a --face-validation
+    # run, or scene analysis with chat as a --chat-validation run; never beyond the features the record names. It
+    # admits nothing and measures nothing (device_artifacts).
     device_artifacts: DeviceArtifacts | None = None
+    # Beta.2 S9: the durable queue's bounds (None: storage.spool's own), and the catalog of this run's own history
+    # (cli.earlier_runs_records; None: no earlier run is looked at), whose waiting observations this start records
+    # into their own runs' databases (incidents.recovery).
+    queue_policy: SpoolPolicy | None = None
+    earlier_runs: Any = None
 
 
 @dataclass(frozen=True)
@@ -1444,8 +2023,10 @@ class Devices:
     encode: Encoder = encode_jpeg  # D69/D70 pictures; cv2 is imported only when it runs
     # Route B: the working copy and a scaled window, (image, width, height) -> a new array; cv2 imported only when it runs
     resize: Callable[[Any, int, int], Any] = area_resize
+    zone_render: Renderer = render_zone_overlay  # the zone diagnostic's drawer; cv2 is imported only when it runs
     # D74: a question on the scene worker (LlamaChatRequest), with the same three arguments as scene_request
     chat_request: Callable[[int, float, SceneModelSet], Any] | None = None
+    volume: Callable[[Path], Any] = os.statvfs  # beta.2 S9: the volume's free space, for the queue's reserve rule
 
 
 @dataclass
@@ -1453,13 +2034,57 @@ class Assembly:
     runtime: DemoRuntime
     database: Database
     startup: dict[str, Any] = field(default_factory=dict)
+    queue: ObservationSpool | None = None  # beta.2 S9: the durable queue beside the database (the loop's alone)
 
     def close(self, shutdown: Mapping[str, Any]) -> bool:
-        """Close the database unless a thread that uses it is still running."""
+        """Close the database unless a thread that uses it is still running. The queue is closed first, whatever
+        that says (only the loop used it, and the loop has ended): what waits in it stays for the next start, and an
+        empty one leaves no file."""
+        if self.queue is not None:
+            self.queue.close()
         if not shutdown["stopped"].get("outbox", True) or not shutdown["stopped"].get("snapshots", True):
             return False
         self.database.close()
         return True
+
+
+def _stored(database: Database, observation_id: str) -> bool:
+    """Beta.2 S9: whether the incident database holds this observation ID (the queue's witness of its database)."""
+    with database.read() as connection:
+        return connection.execute("SELECT 1 FROM observations WHERE observation_id = ?",
+                                  (observation_id,)).fetchone() is not None
+
+
+def queue_degraded(queue: Mapping[str, Any] | None) -> bool:
+    """Beta.2 S9: whether the durable queue makes the incidents component read degraded: it takes no new
+    observation, keeps rows it will never replay, or an earlier run's queue still holds something."""
+    if queue is None:
+        return False
+    earlier = queue.get("earlier_runs") or {}
+    return bool(queue["state"] != "accepting" or queue["held"] or queue["waiting_memory_only"]
+                or earlier.get("problem")
+                or any(run["state"] not in recovery.SETTLED for run in earlier.get("runs") or ()))
+
+
+def queue_reasons(queue: Mapping[str, Any] | None) -> list[str]:
+    """Beta.2 S9: why the durable queue is not fully working, as short fixed phrases with their numbers."""
+    if queue is None:
+        return []
+    found = []
+    if queue["state"] != "accepting":
+        found.append(f"observation queue {'unavailable' if queue['state'] == 'unavailable' else 'not taking new rows'} "
+                     f"({queue['problem']}): new rule observations wait in memory only")
+    if queue["waiting_memory_only"]:
+        found.append(f"{queue['waiting_memory_only']} waiting rule observation(s) are in memory only: lost if the "
+                     "process stops")
+    if queue["held"]:
+        found.append(f"{queue['held']} queued rule observation(s) kept and not recorded (not replayable)")
+    earlier = queue.get("earlier_runs") or {}
+    unfinished = [run for run in earlier.get("runs") or () if run["state"] not in recovery.SETTLED]
+    if unfinished or earlier.get("problem"):
+        found.append(f"{len(unfinished)} earlier run(s) still hold waiting rule observations "
+                     f"({earlier.get('remaining') or 0} waiting, {earlier.get('held') or 0} kept)")
+    return found
 
 
 def memfree_problem(meminfo: Callable[[], dict[str, int] | None], min_free_bytes: int) -> tuple[str | None, Any]:
@@ -1723,6 +2348,120 @@ def face_admission(
     return None
 
 
+# Beta.2 fix19: the sections of the configuration whose values the measured behaviour of a chat setup rests on (the
+# timings of capture, freshness and scene analysis, the scene server's, the hazard and incident rules, and with face
+# recognition every identity rule). A run is a setup exactly only with each of them at the value the setups were
+# measured with: the configuration's own default. What a run's facts state elsewhere is left out here: the stream
+# profile, the scene interval (the accepted resource profile's own, checked by the scene admission), the display
+# labels (counted in the face facts) and the notification channels (counted). The camera's id, the zones and the
+# adapters are the site's own.
+CHAT_SETTINGS_SECTIONS = ("capture", "freshness", "scene", "scene_server", "hazard", "incidents")
+CHAT_SETTINGS_WITH_FACE = ("identity",)
+CHAT_SETTINGS_STATED_ELSEWHERE = {"capture": ("stream_profile",), "scene": ("interval_s",),
+                                  "identity": ("display_labels",)}
+
+
+def chat_settings(config: SentinelConfig, *, face: bool) -> tuple[str, ...]:
+    """The configuration keys ("section.key", sorted) whose value is not the one the chat setups were measured
+    with. Names only, never a value. (): none, the only case in which a run can be a setup exactly."""
+    changed: list[str] = []
+    for name in (*CHAT_SETTINGS_SECTIONS, *(CHAT_SETTINGS_WITH_FACE if face else ())):
+        section = getattr(config, name)
+        ours, measured = section.model_dump(), type(section)().model_dump()
+        changed += [f"{name}.{key}" for key in ours
+                    if key not in CHAT_SETTINGS_STATED_ELSEWHERE.get(name, ()) and ours[key] != measured[key]]
+    return tuple(sorted(changed))
+
+
+def chat_run_facts(config: SentinelConfig, options: RunOptions, *, platform: PlatformFacts | None = None,
+                   profiles: Mapping[str, ResourceProfile] = RESOURCE_PROFILES) -> RunFacts:
+    """Beta.2 fix16: what this run is, for chat's one decision (scene.chat_admission.decide). Everything is read
+    here, from the configuration, the options as parsed, the device and this build's own files; nothing of it can be
+    stated by a flag or a file of the run. ``platform``: tests only (None: the device is read)."""
+    features = ["core"]
+    if options.face is not None:
+        features.append("face")
+    if options.scene is not None:
+        features.append("scene")
+    if options.chat:
+        features.append("chat")
+    adapters = resolve(config.adapters, profiles=profiles)
+    scene = [s for s in adapters if s.manifest.adapter_id == SCENE_ADAPTER_ID]
+    try:
+        identity: str | None = code_identity()
+    except OSError:
+        identity = None  # this build's own files cannot be read: it then matches no record
+    # Beta.2 fix19: what also makes a run one setup or another: what it switches on beside its features, whether
+    # anything could leave the device, and what its face workload is
+    switched = {"feature_controls": options.feature_controls, "live_preview": options.live_preview,
+                "snapshots": options.snapshots is not None, "zone_overlay": options.zone_overlay}
+    face_adapter = [s for s in adapters if s.manifest.adapter_id == FACE_ADAPTER_ID]
+    return RunFacts(settings=chat_settings(config, face=options.face is not None),
+                    features=tuple(features), stream_profile=config.capture.stream_profile,
+                    profile_id=scene[0].manifest.resource_profile_id if scene else None,
+                    model_set=None if options.scene is None else options.scene.model_set,
+                    device_artifacts=options.device_artifacts is not None,
+                    platform=read_platform() if platform is None else platform, code_identity=identity,
+                    options=tuple(name for name in OPTION_NAMES if switched[name]),
+                    notification_channels=len(config.notifications.channels),
+                    face=None if options.face is None else chat_face_facts(
+                        config, options.face,
+                        admission_id=face_adapter[0].manifest.resource_profile_id if face_adapter else None))
+
+
+def chat_face_facts(config: SentinelConfig, face: FaceOptions, *, admission_id: str | None) -> FaceFacts:
+    """Beta.2 fix19: what this run's face workload is, for chat's decision: the stage, the identity rules and the
+    retention rule as this run configures them, and every option that makes it another run than the plain one.
+    Numbers and fixed labels; no identity, label or directory."""
+    identity, route_b = config.identity, config.capture.stream_profile == STREAM_MAIN_SINGLE
+    extras = {"comparison": face.comparison, "full_scale": face.detection == DETECTION_FULL_SCALE,
+              "continuity": face.continuity, "tracking_diagnostic": face.tracking_diagnostic,
+              "landmark_diagnostic": face.landmark_diagnostic, "shadow": face.shadow_dir is not None,
+              "capture": face.capture_dir is not None, "capture_raw": face.capture_raw}
+    return FaceFacts(
+        validation_run=face.validation_run, admission_id=admission_id,
+        detection=DETECTION_WINDOWS if route_b else face.detection,
+        stage=pairs(WindowSettings(head_fraction=identity.head_fraction).numbers()) if route_b else (),
+        thresholds=pairs({"match_threshold": identity.match_threshold, "margin": identity.margin,
+                          "min_quality": identity.min_quality, "confirmations": identity.confirmations,
+                          "vote_ttl_s": identity.vote_ttl_s, "face_interval_s": identity.face_interval_s,
+                          "min_face_inside": identity.min_face_inside}),
+        retention=(pairs(reported_numbers(identity.retention_policy(), identity.continuity_policy()))
+                   if face.retention else ()),
+        track_once=bool(face.retention and route_b),
+        extras=tuple(sorted(name for name, on in extras.items() if on)),
+        display_labels=len(identity.display_labels))
+
+
+def chat_facts_record(facts: RunFacts) -> dict[str, Any]:
+    """``facts`` as the starting line states them (fixed labels, numbers, checksums and the device's own names): what
+    a chat qualification would have to name for this run (benchmarks/runner/chat_qualify.py reads it)."""
+    return {"features": list(facts.features), "stream_profile": facts.stream_profile, "profile_id": facts.profile_id,
+            "model_set": facts.model_set, "device_artifacts": facts.device_artifacts,
+            "code_identity": facts.code_identity,
+            "platform": {"device_model": facts.platform.device_model, "l4t": facts.platform.l4t,
+                         "kernel": facts.platform.kernel},
+            "options": list(facts.options), "notification_channels": facts.notification_channels,
+            "face": None if facts.face is None else facts.face.record(),
+            "settings": list(facts.settings)}  # the names of bound configuration values that were changed: [] in a setup
+
+
+def _chat_statement(facts: RunFacts | None, decision: ChatDecision | None,
+                    recorded: ChatDecision | None) -> dict[str, Any] | None:
+    """What a run states of chat's decision, in its starting line and its status (fixed labels only): the decision's
+    own summary; or, for a validation run (``decision`` None), that it is one, of which setup, and what this build
+    records of that setup's approval (``recorded``: what the records say of the run, which admits nothing here):
+    recorded, pending, or recorded for this build and not covering this run. None without chat."""
+    if facts is None:
+        return None
+    if decision is not None:
+        return decision.summary()
+    summary = validation_summary(facts)
+    if summary["profile"] is None:  # neither setup, or not exactly one: no approval could cover it, and none is
+        return summary              # said to be pending for it (the difference it states says why)
+    return {**summary, "approval": approval_of(recorded)}
+
+
 def _weights_dir(backend: Any, requested: Path | None) -> Path:
     files = getattr(backend, "weight_files", None)
     if files:
@@ -1813,8 +2552,22 @@ def assemble(
     *,
     profiles: Mapping[str, ResourceProfile] = RESOURCE_PROFILES,
     face_admissions: Mapping[str, FaceAdmission] = FACE_ADMISSIONS,
+    chat_qualifications: Mapping[str, ChatQualification] | None = None,
+    chat_platform: PlatformFacts | None = None,
 ) -> Assembly:
     """Check, open and load everything ``sentinel run`` needs, then build the runtime (not started).
+
+    Beta.2 fix16: whether chat is admitted in this run is decided here, once (scene.chat_admission.decide), from
+    what the run is (chat_run_facts) and the qualification records this build carries. ``chat_qualifications`` and
+    ``chat_platform`` are for tests, as ``profiles`` is: ``sentinel run`` has no option, file or environment value
+    that changes either, and None means the build's own registry and the device as it reports itself. A run started
+    with ``--chat-validation`` is a validation run on any build (D77): no record admits anything in it; it only
+    says which setup it is and whether an approval of that setup is recorded.
+
+    Beta.2 fix19: the decision is for one of the build's two setups, by a record of that setup alone, and a run
+    with face recognition states it like any other. It is made before anything loads, so it is confirmed once
+    everything has (scene.chat_admission.confirm): a detector, a scene server or, in setup B, a face stage or an
+    enrollment that is not the setup's takes the admission back, and chat is then unavailable and says why.
 
     Refusals (StartupRefused) happen before any model is loaded: a missing or
     invalid stream URL, a scene request without an accepted, matching combined
@@ -1850,13 +2603,26 @@ def assemble(
         source = devices.capture_source(config.capture)  # the URL is checked before any model loads
     except SourceError as exc:
         raise StartupRefused(exc.reason) from None
-    # Session 116, part 41: a device-artifacts record is for experimental validation runs alone, and its engine must
-    # be the package's own export and the file given; refused here, before anything opens or loads.
+    # Session 116, part 41: a device-artifacts record's engine must be the package's own export and the file given;
+    # refused here, before anything opens or loads. Beta.2: a record identifies the detector engine for a run of the
+    # detector and tracker alone (core monitoring: no face, no scene, no chat). Every optional feature on a record
+    # is still an experimental validation run: face recognition only with --face-validation, scene analysis only in
+    # such a run or with chat as a --chat-validation run. And never more than the record names: a record made for
+    # core monitoring identifies no face weights, no llama.cpp build and no scene model, whatever is on the device.
     artifacts = options.device_artifacts
     if artifacts is not None:
-        if options.face is None or not options.face.validation_run:
+        face_validation = options.face is not None and options.face.validation_run
+        core_only = options.face is None and options.scene is None and not options.chat
+        chat_validation = (options.face is None and options.scene is not None and options.chat
+                           and options.chat_validation)
+        if not (face_validation or core_only or chat_validation):
             raise StartupRefused("device_artifacts_needs_validation: a device-artifacts record identifies this "
-                                 "device's own files for --face --face-validation runs only; it admits nothing")
+                                 "device's own files for a run of the detector and tracker alone, for --face "
+                                 "--face-validation runs, or for --scene --chat --chat-validation; it admits nothing")
+        for feature, asked in ((FACE_FEATURE, options.face is not None), (CHAT_FEATURE, options.scene is not None)):
+            problem = feature_problem(artifacts, feature) if asked else None
+            if problem is not None:
+                raise StartupRefused(f"device_artifacts_profile: {problem}")
         problem = device_engine_problem(options.engine, artifacts)
         if problem is not None:
             raise StartupRefused(f"device_artifacts_refused: {problem}")
@@ -1869,6 +2635,13 @@ def assemble(
                                                 artifacts=artifacts)
         if problem is not None:
             raise StartupRefused(f"scene_not_admitted: {problem}")
+    # Beta.2 fix16: chat's one decision. Beta.2 fix19: by a record of the run's own setup; a validation run is
+    # admitted by none (chat_decision stays None, and CHAT_ADMISSION is what its chat service is given), and what
+    # the records would say of it is kept only to state whether an approval of its setup is recorded.
+    chat_facts = chat_run_facts(config, options, platform=chat_platform, profiles=profiles) if options.chat else None
+    chat_recorded = (decide_chat(chat_facts, chat_qualifications, profiles, face_admissions)
+                     if chat_facts is not None else None)
+    chat_decision = None if options.chat_validation else chat_recorded
     gallery: GalleryDocument | None = None
     face_problem: str | None = None
     face_backend = None
@@ -1955,11 +2728,21 @@ def assemble(
                                      policy=policy, weights_dir=face_weights, artifacts=artifacts)
         if problem is not None:
             raise StartupRefused(f"face_not_admitted: {problem}")
-        gallery, face_problem = open_gallery(devices.identity_store(options.face.identity_dir), options.face.secret)
+        gallery_store = devices.identity_store(options.face.identity_dir)
+        # Beta.2 E1: which gallery file is about to be read, taken first: a change between this and the read is then
+        # found by the run's first step, never missed. A stand-in store without a fingerprint is read once, as before.
+        gallery_fingerprint = getattr(gallery_store, "fingerprint", None)
+        if gallery_fingerprint is not None:
+            try:
+                gallery_in_effect = gallery_fingerprint()
+            except OSError:
+                gallery_in_effect = UNREADABLE
+        gallery, face_problem = open_gallery(gallery_store, options.face.secret)
         shadow, experiment_capture = _experiment(options.face, gallery, devices, config.identity.match_threshold)
     startup: dict[str, Any] = {"memory_policy": policy.labels()}
     if artifacts is not None:  # part 41: said in the run's own first line: files identified, nothing validated
-        startup["device_artifacts"] = artifacts.startup_entry(scene=options.scene is not None)
+        startup["device_artifacts"] = artifacts.startup_entry(scene=options.scene is not None,
+                                                              face=options.face is not None)
     if thp_off:
         before_launch = {"runtime": ops.thp_enabled("self")}
         startup["thp_scope"] = {"before_launch": before_launch}
@@ -1969,9 +2752,27 @@ def assemble(
         database = Database.open(options.data_dir / DATABASE_NAME)
     except DatabaseError as exc:
         raise StartupRefused(f"database: {exc}") from None
+    except write_health.STORAGE_ERRORS as exc:  # R6: a read-only or full volume, a folder it may not write; by cause
+        raise StartupRefused(f"database_unusable:{write_health.cause_of(exc)}") from None
+    if database.upgrade is not None:  # beta.2 E16, only then: an earlier build's database, and where its copy is
+        startup["database_upgrade"] = database.upgrade.report()
     server = None
     store = None
+    queue = None
     try:
+        # Beta.2 S9: the durable queue beside this run's database (its writer lock is held). A file there that is not
+        # this run's usable queue is left as it is, and the run keeps waiting observations in memory only, saying so.
+        queue_problem = None
+        try:
+            queue = ObservationSpool.open(options.data_dir / SPOOL_NAME, run=run_of(options.data_dir), clock=clock,
+                                          policy=options.queue_policy, statvfs=devices.volume,
+                                          parameters=recovery.service_parameters(config),
+                                          store_holds=lambda observation_id: _stored(database, observation_id))
+        except SpoolUnusable as exc:
+            queue_problem = exc.label
+        startup["observation_queue"] = {"state": "unavailable" if queue is None else "open", "problem": queue_problem,
+                                        "found_at_start": 0 if queue is None else queue.found_at_open,
+                                        "earlier_runs": None}
         snapshots = None
         if options.snapshots is not None:  # D70: checked before any model loads
             store = SnapshotStore(database, options.data_dir / SNAPSHOT_DIR, clock, options.snapshots,
@@ -1987,6 +2788,7 @@ def assemble(
 
         scene = None
         scene_problem = None
+        scene_loaded: tuple[str | None, bool] = (None, False)  # beta.2 fix19: its layers and vision encoder, once ready
         # Session 115: the set scene_admission checked; scene and chat requests carry its model's name. Which model a
         # run used reaches its evidence through the manifest's model_revision (the producer revision), not this line.
         scene_set = None if options.scene is None else scene_model_set(options.scene.model_set)
@@ -2016,6 +2818,7 @@ def assemble(
                     analyzer = ThreadedSceneAnalyzer(run_job, images, revision=revision or "unknown",
                                                      periodic_interval_s=config.scene.interval_s)
                     scene = SceneRuntime(analyzer, images, server)
+                    scene_loaded = (status.layers, status.vision_on_gpu is True)
                 else:
                     scene_problem = f"server_{status.state.value}:{status.problem}"
                     server = None
@@ -2103,6 +2906,11 @@ def assemble(
                 # marker in the runtime's own starting line (benchmarks/runner/face_check.read_records)
                 startup["identity_retention"] = reported_numbers(config.identity.retention_policy(),
                                                                  config.identity.continuity_policy())
+                if route_b:
+                    # Beta.2 owner trial: on the main stream the name follows the confirmed, measured track and the
+                    # marker's time bound (max_since_match_s) is not in force. The run's own record says so, beside
+                    # the marker (which stays exact: the launcher's admission check compares it).
+                    startup["identity_track_once"] = True
             if face_problem is None and gallery is not None:
                 face_problem, memory = memfree_problem(devices.meminfo, options.face.min_free_bytes)
                 startup["face_memory_before"] = memory
@@ -2137,7 +2945,8 @@ def assemble(
                                                                            image, row),
                         AssociationGeometry(config.identity.head_fraction, config.identity.min_face_inside),
                         ComparisonPolicy(max_frame_age_ns=config.identity.face_result_max_age_ns))
-                windows = (WindowSettings(head_fraction=config.identity.head_fraction) if route_b else None)
+                windows = (WindowSettings(head_fraction=config.identity.head_fraction,
+                                          min_inside=config.identity.min_face_inside) if route_b else None)
                 if windows is None:
                     worker = FaceWorker(
                         lambda frame, image: backend.faces(frame.key, frame.native_width, frame.native_height, image),
@@ -2151,12 +2960,23 @@ def assemble(
                         pending_max_age_ns=config.identity.face_pending_max_age_ns,
                         prepare=lambda frame, persons, image: prepare_windows(frame, persons, image, resize=resize,
                                                                                settings=settings))
+                follower = None
+                if gallery_fingerprint is not None:  # E1: the run follows the gallery; its loads check what startup did
+                    def usable(document: GalleryDocument) -> str | None:
+                        difference = (static_difference(document.compatibility)
+                                      or backend.compatibility().first_difference(document.compatibility))
+                        return None if difference is None else f"gallery_incompatible:{difference}"
+
+                    follower = GalleryFollower(gallery_store, options.face.secret, gallery_in_effect, usable=usable,
+                                               monotonic_ns=clock.monotonic_ns)
                 face = FaceRuntime(worker, len(gallery.identities), options.face.validation_run,
                                    comparator is not None, options.face.detection, shadow, experiment_capture,
                                    config.identity.continuity_policy() if options.face.continuity else None,
                                    options.face.landmark_diagnostic, windows,
                                    lives=route_b and shadow is not None,
-                                   retention=config.identity.retention_policy() if options.face.retention else None)
+                                   retention=(replace(config.identity.retention_policy(), track_once=route_b)
+                                              if options.face.retention else None),
+                                   gallery=follower)
             startup["face_problem"] = face_problem
 
         slot = LatestFrame()
@@ -2170,30 +2990,74 @@ def assemble(
                 # 15 fps they last proportionally less (the measured rate and durations: the status, capture.stream)
                 "tracker_frame_counted": frame_counted_settings(tracker.confirm_detections, None)
                 if tracker is not None else None}
+        # Beta.2 S9: what earlier runs of this history left waiting is recorded into their own databases (bounded;
+        # never fatal). Last of all: nothing below refuses the launch, so what was recorded is always said, in this
+        # run's starting line and its status; a launch that is refused leaves those queues for one that starts.
+        earlier = None
+        if options.earlier_runs is not None:
+            try:
+                earlier = recovery.recover_earlier(options.earlier_runs, clock=clock)
+            except Exception as exc:  # noqa: BLE001 - a launch never fails for an earlier run's records
+                earlier = {"problem": f"recovery_failed:{type(exc).__name__}", "runs": [], "replayed": 0,
+                           "duplicates": 0, "held": 0, "remaining": 0}
+            startup["observation_queue"]["earlier_runs"] = earlier
+        if chat_decision is not None and chat_decision.supported:
+            # Beta.2 fix19: what was asked for is not what runs until it has loaded. The decision above read the
+            # run's options and configuration; here it meets the detector, the scene server and the face workload
+            # as they loaded, and an admission of a setup that did not load as itself is taken back.
+            chat_decision = confirm_chat(chat_decision, LoadedFacts(
+                detector=tracker is not None, scene_layers=scene_loaded[0] if scene is not None else None,
+                vision_on_gpu=scene_loaded[1], face=face is not None,
+                face_detection=(None if face is None else DETECTION_WINDOWS if face.windows is not None
+                                else face.detection),
+                track_once=face is not None and face.retention is not None and face.retention.track_once,
+                identities=None if face is None else face.identities))
         runtime = DemoRuntime(
             config, clock, capture=capture, slot=slot, incidents=incidents, outbox=outbox,
             tracker=tracker, detector_problem=detector_problem, scene=scene, scene_problem=scene_problem,
             face=face, face_problem=face_problem, enrollment=None if gallery is None else gallery.enrollment(),
             notifier_problems=notifier_problems, live_preview=options.live_preview, encode=devices.encode,
             snapshots=snapshots, chat=options.chat, chat_validation=options.chat_validation,
+            chat_admission=CHAT_ADMISSION if chat_decision is None else chat_decision.admission,
+            chat_decision=_chat_statement(chat_facts, chat_decision, chat_recorded),
+            chat_approval=chat_decision,
             feature_controls=options.feature_controls,
+            zone_overlay=options.zone_overlay, zone_render=devices.zone_render,
             chat_run=(devices.chat_request(config.scene_server.port, config.scene_server.request_timeout_s,
                                            scene_set)  # the scene requests' set: one model for both
                       if options.chat and scene is not None and scene_set is not None
                       and devices.chat_request is not None else None),
             tracking_diagnostic=tracking,
+            recording=write_health.monitor(database, clock),  # R6: the idle write check and the volume's headroom
+            queue=queue, queue_problem=queue_problem, queue_recovery=earlier,  # beta.2 S9
         )
         if runtime.preview is not None:  # only when enabled, as every new output key (evidence profiles are strict)
             startup["live_preview"] = runtime.preview.bounds()
+        if runtime.zone_overlay is not None:  # the zone diagnostic, only when on: the pictures are annotated
+            startup["zone_overlay"] = runtime.zone_overlay.bounds()
         if runtime.chat is not None:
             startup["chat"] = runtime.chat.availability()
+            if chat_facts is not None:
+                # beta.2 fix16: what decided chat here (a validation run says that it is one), and what this run is,
+                # as a qualification would have to name it. Beta.2 fix19: in a run with face recognition too (its
+                # face workload among the facts), with the setup the run is
+                startup["chat_admission"] = {
+                    **(_chat_statement(chat_facts, chat_decision, chat_recorded) or {}),
+                    "boot_id": clock.boot_id,  # which boot this run was: a record names its run's
+                    "facts": chat_facts_record(chat_facts)}
         if runtime.controls is not None:  # D99: which features this run can pause and resume (never the key)
             startup["feature_controls"] = {name: runtime.controls.switchable(name) for name in FEATURES}
-    except BaseException:
+    except BaseException as exc:
         if server is not None:
             server.stop(10.0)
         if store is not None:
             store.close()
+        if queue is not None:
+            queue.close()  # what waits in it stays; an empty one leaves no file
         database.close()
+        if "observation_queue" in startup:  # beta.2 S9: likewise what this start recorded for earlier runs
+            exc.observation_queue = startup["observation_queue"]  # type: ignore[attr-defined]
+        if "database_upgrade" in startup:  # beta.2 E16: the refusal or interruption carries it; the next start cannot
+            exc.database_upgrade = startup["database_upgrade"]  # type: ignore[attr-defined]
         raise
-    return Assembly(runtime, database, startup)
+    return Assembly(runtime, database, startup, queue)

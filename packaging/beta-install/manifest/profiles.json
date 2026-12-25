@@ -1,0 +1,26 @@
+{
+ "schema": "sentinel-beta-profiles/1",
+ "purpose": "the lighter profiles start.sh may offer instead of a selection with visual chat, each with its validation on the target hardware (beta.2 O2). A profile is offered only when it is validated here and a fresh reading fits what it was validated with; the operator chooses it by typing LIGHTER. lib/launch_gate.py reads this file.",
+ "lighter": [
+  {
+   "id": "face-without-chat",
+   "instead_of": "core,face,chat",
+   "features": "core,face",
+   "unavailable": ["scene analysis", "chat"],
+   "validation": {
+    "state": "pending",
+    "why": "no supervised comparison of this profile has run on a compatible Jetson (hardware check 3): no memory figure of its own has been measured on any device"
+   }
+  },
+  {
+   "id": "core-without-chat",
+   "instead_of": "core,chat",
+   "features": "core",
+   "unavailable": ["scene analysis", "chat"],
+   "validation": {
+    "state": "pending",
+    "why": "no supervised comparison of this profile has run on a compatible Jetson (hardware check 3): no memory figure of its own has been measured on any device"
+   }
+  }
+ ]
+}

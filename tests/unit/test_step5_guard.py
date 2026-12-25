@@ -4,6 +4,7 @@ runtime's own Ctrl-C path, leftover cleanup and numbers-only evidence. Fake back
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib
 import json
 import signal
@@ -231,6 +232,9 @@ def test_the_duration_counts_from_readiness_and_stops_with_sigint_to_the_runtime
     assert sorted(c["name"] for c in result["captures"]) == ["end", "start"]
     assert all(c["status"] == "saved" for c in result["captures"])
     assert json.loads((out / "status-start.json").read_text()) == {"runtime": {"state": "running"}}
+    for capture in result["captures"]:  # beta.2 fix19: each saved capture is sealed with the SHA-256 of its bytes
+        body = (out / f"status-{capture['name']}.json").read_bytes()
+        assert capture["sha256"] == hashlib.sha256(body).hexdigest() and capture["bytes"] == len(body)
     assert result["guard"]["samples"] > 250 and result["guard"]["trigger"] is None
     assert result["guard"]["largest_gap_s"] <= 0.5 and result["guard"]["min_mem_available_bytes"] == 5 * GB
     assert (out / "guard.jsonl").read_text().count("\n") == result["guard"]["samples"]
@@ -508,6 +512,7 @@ def test_a_real_runtime_stand_in_stops_on_sigint_and_leaves_nothing(mod, tmp_pat
     assert code == 0 and result["status"] == "duration_stop" and result["child"]["returncode"] == 0
     assert result["run_output"]["non_json_lines"] == 1 and result["run_output"]["stopped"]["database_closed"] is True
     assert result["captures"][0]["status"] == "unavailable:URLError" and not (out / "status-start.json").exists()
+    assert result["captures"][0]["sha256"] is None  # nothing was saved: nothing is sealed
     assert result["stop"]["exited_after_stop_s"] < 5 and result["cleanup_clear"] is True
     assert sorted(p.name for p in out.iterdir()) == ["guard.jsonl", "result.json", "run.err", "run.jsonl"]
 
@@ -532,6 +537,19 @@ def test_step4_headroom_refuses_before_launch_with_the_unchanged_admission_value
     else:
         assert result["status"] == "refused:initial_headroom_refused" and backend.children == [] and out.is_dir()
         assert result["preflight_sample"]["MemFree"] == {**FRESH_BOOT, **changes}["MemFree"]  # recorded, numbers only
+
+
+def test_a_refusal_records_the_sample_it_was_decided_on_and_not_a_later_one(mod, tmp_path, monkeypatch) -> None:
+    """The independent review of 17 December 2026, finding 3: the launcher reports the guard's deciding reading. The
+    guard recorded a sample it took after it had refused; memory moves, so that was another reading."""
+    backend = FakeBackend(ready_s=1.0, stop_s=1.0)
+    readings = iter([{"MemAvailable": 5_990_009_856},  # the one judged: memory in use exactly 2.0 GB
+                     {"MemAvailable": 5_990_009_856 - 4096, "MemFree": 5_599_995_904}, {"MemFree": 5_599_991_808}])
+    monkeypatch.setattr(backend, "sample", lambda: {"t_mono": backend.now, **FRESH_BOOT, **next(readings)})
+    result, _ = run(mod, tmp_path, backend, duration_s=2.0, step4_headroom=True)
+    assert result["status"] == "refused:initial_headroom_refused"
+    judged = result["preflight_sample"]
+    assert (judged["MemAvailable"], judged["MemFree"], judged["pressure_bytes"]) == (5_990_009_856, 5_600_000_000, 2_000_000_000)
 
 
 def test_without_step4_headroom_only_the_guard_limits_apply_before_launch(mod, tmp_path) -> None:
@@ -699,7 +717,324 @@ def test_readiness_met_needs_the_whole_marker_and_the_keys_are_the_runtimes(mod)
     assert mod.TRACKING_SETTING_KEYS == SETTING_KEYS
     assert mod.READINESS == ("tracking_diagnostic", "landmark_diagnostic", "face_chat",  # sessions 90 and 103 added two
                              "face_windows", "face_chat_windows",  # route B (session 116, part 17) added two
-                             "face_windows_capture_raw", "face_windows_shadow")  # the multi-pose comparison's two
+                             "face_windows_capture_raw", "face_windows_shadow",  # the multi-pose comparison's two
+                             "core", "core_chat",  # beta.2: the detector and tracker alone, or with visual chat
+                             "core_chat_supported",  # beta.2 fix16: with chat admitted by a qualification record
+                             "core_chat_qualification",  # beta.2 fix19: setup A's qualification run
+                             # beta.2 fix19: setup B's qualification run, and its run with chat admitted
+                             "face_chat_windows_qualification", "face_chat_windows_supported")
+
+
+# ---------------------------------------------------------------- beta.2: core readiness (no face, no enrollment)
+
+CORE_STARTING = {"run": "starting", "startup": {
+    "memory_policy": {"thp": "workload_disabled", "model_file_release": "post_load"},
+    "detector_memory_before": {"MemFree": 4_000_000_000}, "detector_problem": None, "scene_problem": None,
+    "notifier_problems": {}, "live_preview": {"max_width": 640}, "feature_controls": {"live_view": True}}}
+
+
+def test_until_stopped_outlives_one_hour_and_keeps_monitoring(mod, tmp_path, monkeypatch) -> None:
+    monkeypatch.setitem(HEALTHY, "MemAvailable", 6500000000)
+    backend = FakeBackend(ready_s=1, stop_s=1, starting=CORE_STARTING)
+    result, out = run(mod, tmp_path, backend, duration_s=None, require_ready="core",
+                      step4_headroom=True, interrupted=lambda: backend.now > 3710)
+    assert result["parameters"]["duration_s"] is None
+    assert result["stop"]["requested_at_s"] > 3600
+    assert result["status"] == "operator_interrupt" and result["cleanup_clear"]
+    assert result["guard"]["samples"] > 18000
+    assert (out / "guard.previous.jsonl").stat().st_size > 0
+    assert 0 < len((out / "guard.jsonl").read_text().splitlines()) < 18000
+
+
+def test_untimed_face_and_chat_require_both_models_and_preserve_swap_stop(mod, tmp_path, monkeypatch) -> None:
+    monkeypatch.setitem(HEALTHY, "MemAvailable", 6500000000)
+    stream = {"profile": "main_single", "decode_threads": 2, "working": mod.WORKING_SIZE, "resize": "area",
+              "tracker_frame_counted": {"frames": {"bytetrack_lost_track": mod.BYTETRACK_LOST_TRACK_FRAMES}}}
+    startup = {**CORE_STARTING["startup"], "face": dict(mod.WINDOWS_FACE), "stream": stream,
+               "scene_server": {"state": "ready", "problem": None, "layers": "25/25", "vision_on_gpu": True},
+               "chat": dict(mod.CHAT_VALIDATION_AVAILABLE)}
+    assert mod.readiness_problem("face_chat_windows", startup, "25/25") is None
+    for key in ("face", "chat", "scene_server", "stream"):
+        assert mod.readiness_problem("face_chat_windows", {**startup, key: None}, "25/25")
+    backend = FakeBackend(ready_s=1, stop_s=1, starting={"run": "starting", "startup": startup},
+                          memory=[(3610, {"pswpout": 23})])
+    result, _ = run(mod, tmp_path, backend, duration_s=None, require_ready="face_chat_windows",
+                    scene_layers="25/25", step4_headroom=True, interrupted=lambda: backend.now > 3800)
+    assert result["readiness"]["met"] and result["stop"]["requested_at_s"] > 3600
+    assert result["status"] == "guard_stop" and result["cleanup_clear"]
+    assert result["guard"]["trigger"]["stop"] == "swap_counter_change"
+
+
+def test_until_stopped_keeps_the_swap_stop_and_readiness_timeout(mod, tmp_path, monkeypatch) -> None:
+    monkeypatch.setitem(HEALTHY, "MemAvailable", 6500000000)
+    backend = FakeBackend(ready_s=1, stop_s=1, starting=CORE_STARTING, memory=[(105, {"pswpin": 9})])
+    result, _ = run(mod, tmp_path, backend, duration_s=None, require_ready="core",
+                    step4_headroom=True, interrupted=lambda: backend.now > 250)
+    assert result["status"] == "guard_stop" and result["cleanup_clear"]
+    assert result["guard"]["trigger"]["stop"] == "swap_counter_change"
+    waiting = mod.supervise(["sentinel", "run"], tmp_path / "wait", backend=FakeBackend(stop_s=1),
+                            duration_s=None, require_ready="core", step4_headroom=True, ready_timeout_s=3)
+    assert waiting["status"] == "ready_timeout"
+
+
+@pytest.mark.parametrize("options", [
+    ["--require-ready", "core_chat"], ["--require-ready", "face_chat"], [],
+    ["--require-ready", "face_windows"], ["--require-ready", "face_chat_windows"],
+    ["--require-ready", "face_chat_windows", "--scene-layers", "25/25", "--from-launch"],
+    ["--require-ready", "core", "--duration-s", "3600"],
+    ["--require-ready", "core", "--from-launch"],
+    ["--require-ready", "core_chat_supported", "--status-at", "120:steady"],
+    # beta.2 fix19: a qualification run is never open-ended, of either setup, and setup B's admitted run needs its
+    # layer count and takes no capture, cue or launch-relative clock
+    ["--require-ready", "face_chat_windows_qualification", "--scene-layers", "25/25"],
+    ["--require-ready", "face_chat_windows_qualification", "--scene-layers", "25/25", "--status-at", "120:steady"],
+    ["--require-ready", "face_chat_windows_supported"],
+    ["--require-ready", "face_chat_windows_supported", "--scene-layers", "17/17"],
+    ["--require-ready", "face_chat_windows_supported", "--scene-layers", "25/25", "--status-at", "120:steady"],
+    ["--require-ready", "face_chat_windows_supported", "--scene-layers", "25/25", "--from-launch"],
+    ["--require-ready", "face_chat_windows_supported", "--scene-layers", "25/25", "--swap-policy",
+     "one_page_in_supervised_core_trial"],
+])
+def test_until_stopped_is_only_for_monitoring(mod, tmp_path, options) -> None:
+    with pytest.raises(SystemExit) as error:
+        mod.main(["--out", str(tmp_path / "not-started"), "--step4-headroom", "--until-stopped",
+                  *options, "--", "true"])
+    assert error.value.code == 2 and not (tmp_path / "not-started").exists()
+
+
+def test_core_readiness_is_a_loaded_detector_on_the_substream_with_nothing_else_started(mod, tmp_path) -> None:
+    startup = CORE_STARTING["startup"]
+    assert mod.readiness_problem("core", startup) is None
+    for change, told in (
+            ({"detector_problem": "engine_hash_mismatch"}, "detector_problem:engine_hash_mismatch"),
+            ({"detector_problem": "memfree_below_minimum"}, "detector_problem:memfree_below_minimum"),
+            ({"face": {"validation_run": True, "identities_enrolled": 1}}, "face_started"),
+            ({"face_problem": "no_identities_enrolled"}, "face_started"),
+            ({"scene_server": {"state": "ready", "problem": None, "layers": "25/25", "vision_on_gpu": True}},
+             "scene_or_chat_started"),
+            ({"chat": dict(mod.CHAT_VALIDATION_AVAILABLE)}, "scene_or_chat_started"),
+            ({"stream": {"profile": "main_single"}}, "stream_profile_inconsistent")):
+        assert mod.readiness_problem("core", {**startup, **change}) == told, change
+    assert mod.readiness_problem("core", None) == "startup_missing"
+    # a full-profile run is not a core run, and a core run is none of the others
+    full = {**startup, "face": dict(mod.WINDOWS_FACE), "stream": {"profile": "main_single"}}
+    assert mod.readiness_problem("core", full) == "stream_profile_main_single"
+    for other in ("face_chat", "face_windows", "face_chat_windows", "tracking_diagnostic", "landmark_diagnostic"):
+        assert mod.readiness_problem(other, startup) is not None, other
+    # supervised: met counts from the starting line; a detector that did not load is stopped at once, exit 1
+    for name in ("met", "broken"):
+        (tmp_path / name).mkdir()
+    result, _ = run(mod, tmp_path / "met", FakeBackend(ready_s=3, stop_s=1, starting=CORE_STARTING), duration_s=10.0,
+                    require_ready="core")
+    assert result["status"] == "duration_stop" and result["readiness"] == {
+        "required": "core", "met": True, "reason": None, "starting_after_s": result["readiness"]["starting_after_s"]}
+    broken = {"run": "starting", "startup": {**startup, "detector_problem": "engine_hash_mismatch"}}
+    result, _ = run(mod, tmp_path / "broken", FakeBackend(ready_s=3, stop_s=1, starting=broken), duration_s=10.0,
+                    require_ready="core")
+    assert result["status"] == "readiness_refused"
+    assert result["readiness"]["reason"] == "detector_problem:engine_hash_mismatch"
+
+
+def test_core_chat_readiness_adds_the_scene_server_and_chat_and_still_no_face(mod) -> None:
+    server = {"state": "ready", "problem": None, "layers": "25/25", "vision_on_gpu": True}
+    startup = {**CORE_STARTING["startup"], "scene_server": server, "chat": dict(mod.CHAT_VALIDATION_AVAILABLE)}
+    assert mod.readiness_problem("core_chat", startup, "25/25") is None
+    assert mod.readiness_problem("core_chat", startup) == "scene_server_not_ready"  # 17/17 unless the count is given
+    assert mod.readiness_problem("core", startup) == "scene_or_chat_started"
+    for change, told in (
+            ({"scene_problem": "server_failed:exit"}, "scene_problem:server_failed:exit"),
+            ({"scene_server": {**server, "vision_on_gpu": False}}, "scene_server_not_ready"),
+            ({"scene_server": None}, "scene_server_not_ready"),
+            ({"chat": None}, "chat_missing"),
+            ({"chat": {"state": "paused", "reason": "x"}}, "chat_not_available_as_validation_run:paused"),
+            ({"face": {"validation_run": True, "identities_enrolled": 1}}, "face_started")):
+        assert mod.readiness_problem("core_chat", {**startup, **change}, "25/25") == told, change
+
+
+def test_the_admitted_chat_run_and_the_validation_run_never_stand_for_one_another(mod) -> None:
+    """Beta.2 fix16: ``core_chat_supported`` is met only by chat available with its plain reason AND the starting
+    line's own statement that a qualification record covers the run; ``core_chat`` only by the validation run."""
+    server = {"state": "ready", "problem": None, "layers": "25/25", "vision_on_gpu": True}
+    decided = {"state": "supported", "criteria": "chat-core-v2", "profile": "sub_core_chat",
+               "qualification": "chatqual-synthetic-0001", "facts": {"features": ["core", "scene", "chat"]}}
+    admitted = {**CORE_STARTING["startup"], "scene_server": server, "chat": dict(mod.CHAT_SUPPORTED_AVAILABLE),
+                "chat_admission": decided}
+    validation = {**CORE_STARTING["startup"], "scene_server": server, "chat": dict(mod.CHAT_VALIDATION_AVAILABLE),
+                  "chat_admission": {"state": "validation_run", "criteria": "chat-core-v2",
+                                     "profile": "sub_core_chat", "facts": {}}}
+    assert mod.readiness_problem("core_chat_supported", admitted, "25/25") is None
+    assert mod.readiness_problem("core_chat", validation, "25/25") is None
+    assert mod.readiness_problem("core_chat", admitted, "25/25") == "chat_not_available_as_validation_run:available"
+    assert mod.readiness_problem("core_chat_supported", validation, "25/25") == "chat_not_available_as_admitted:available"
+    assert mod.readiness_problem("core", admitted) == "scene_or_chat_started"
+    for change, told in (
+            ({"chat_admission": None}, "chat_not_qualified"),  # the plain reason alone proves nothing
+            ({"chat_admission": {**decided, "state": "validation_only"}}, "chat_not_qualified"),
+            ({"chat_admission": {**decided, "state": "validation_run"}}, "chat_not_qualified"),
+            ({"chat_admission": {"state": "supported"}}, "chat_not_qualified"),
+            ({"chat_admission": {**decided, "qualification": "anything else"}}, "chat_not_qualified"),
+            ({"chat_admission": {**decided, "qualification": 7}}, "chat_not_qualified"),
+            # beta.2 fix19: a record of the other setup, of no setup, or under the earlier criteria is not this run's
+            ({"chat_admission": {**decided, "profile": "main_face_chat", "criteria": "chat-face-v1"}},
+             "chat_qualified_for_another_setup"),
+            ({"chat_admission": {**decided, "profile": None}}, "chat_qualified_for_another_setup"),
+            ({"chat_admission": {key: value for key, value in decided.items() if key != "profile"}},
+             "chat_qualified_for_another_setup"),
+            ({"chat_admission": {**decided, "criteria": "chat-core-v1"}}, "chat_qualified_for_another_setup"),
+            ({"chat": {"state": "unavailable", "reason": "x"}}, "chat_not_available_as_admitted:unavailable"),
+            ({"chat": {"state": "paused", "reason": "x"}}, "chat_not_available_as_admitted:paused"),
+            ({"chat": None}, "chat_missing"),
+            ({"scene_server": None}, "scene_server_not_ready"),
+            ({"scene_problem": "server_failed:exit"}, "scene_problem:server_failed:exit"),
+            ({"face": {"validation_run": True, "identities_enrolled": 1}}, "face_started")):
+        assert mod.readiness_problem("core_chat_supported", {**admitted, **change}, "25/25") == told, change
+
+
+def setup_b_startup(mod, *, admitted: bool) -> dict:
+    """A starting line of setup B (SYNTHETIC): the head-window face stage with one enrollment, the main stream, the
+    retention marker with its track-once flag, the scene server on the GPU, and chat admitted or as a validation run."""
+    stream = {"profile": "main_single", "decode_threads": 2, "working": mod.WORKING_SIZE, "resize": "area",
+              "tracker_frame_counted": {"frames": {"bytetrack_lost_track": mod.BYTETRACK_LOST_TRACK_FRAMES}}}
+    statement = ({"state": "supported", "qualification": "chatqual-obs-20261224t120000z"} if admitted
+                 else {"state": "validation_run", "approval": "pending"})
+    return {**CORE_STARTING["startup"], "face": dict(mod.WINDOWS_FACE), "face_problem": None, "stream": stream,
+            "identity_retention": dict(mod.RETENTION_MARKER), "identity_track_once": True,
+            "scene_server": {"state": "ready", "problem": None, "layers": "25/25", "vision_on_gpu": True},
+            "chat": dict(mod.CHAT_SUPPORTED_AVAILABLE if admitted else mod.CHAT_VALIDATION_AVAILABLE),
+            "chat_admission": {**statement, "criteria": "chat-face-v1", "profile": "main_face_chat", "facts": {}}}
+
+
+def test_setup_b_has_its_own_admitted_and_qualification_requirements_and_no_other_run_meets_them(mod) -> None:
+    """Beta.2 fix19. The defect: no requirement existed for the main stream with chat admitted, so every launch with
+    face recognition had to be a validation run. ``face_chat_windows_supported`` is met only by setup B with chat
+    admitted by a record of setup B; ``face_chat_windows_qualification`` only by setup B's validation run. Neither
+    is met by the other, by setup A's run, by the experimental pair without the retention marker, by fewer layers
+    on the GPU, by another enrollment count, or by a statement that contradicts the chat entry beside it."""
+    admitted, validation = setup_b_startup(mod, admitted=True), setup_b_startup(mod, admitted=False)
+    problem = mod.readiness_problem
+    assert problem("face_chat_windows_supported", admitted, "25/25") is None
+    assert problem("face_chat_windows_qualification", validation, "25/25") is None
+    assert problem("face_chat_windows", validation, "25/25") is None  # the experimental pair's own, as before
+    assert problem("face_chat_windows_supported", validation, "25/25") == "chat_not_available_as_admitted:available"
+    assert problem("face_chat_windows_qualification", admitted, "25/25") == "chat_not_available_as_validation_run:available"
+    assert problem("face_chat_windows", admitted, "25/25") == "chat_not_available_as_validation_run:available"
+    for other in ("core", "core_chat", "core_chat_supported", "core_chat_qualification"):  # setup A's: the substream
+        assert problem(other, admitted, "25/25") == "stream_profile_main_single", other
+    for change, told in (
+            ({"chat_admission": None}, "chat_not_qualified"),  # the plain reason alone proves nothing
+            ({"chat_admission": {**admitted["chat_admission"], "state": "validation_run"}}, "chat_not_qualified"),
+            ({"chat_admission": {**admitted["chat_admission"], "profile": "sub_core_chat", "criteria": "chat-core-v2"}},
+             "chat_qualified_for_another_setup"),  # setup A's record on a face run: the cross-setup false pass
+            ({"chat_admission": {**admitted["chat_admission"], "criteria": "chat-core-v1"}},
+             "chat_qualified_for_another_setup"),
+            ({"chat_admission": {"state": "supported", "qualification": "chatqual-obs-20261223t153101z"}},
+             "chat_qualified_for_another_setup"),  # an earlier record's statement names no setup
+            ({"identity_retention": None}, "identity_retention_not_the_measured_rule"),
+            ({"identity_track_once": False}, "identity_retention_not_the_measured_rule"),
+            ({"identity_retention": {**mod.RETENTION_MARKER, "max_since_match_s": 120.0}},
+             "identity_retention_not_the_measured_rule"),
+            ({"face": {**mod.WINDOWS_FACE, "identities_enrolled": 2}}, "face_not_the_windows_validation_run"),
+            ({"face": {**mod.WINDOWS_FACE, "identities_enrolled": 0}}, "face_not_the_windows_validation_run"),
+            ({"face": {**mod.WINDOWS_FACE, "validation_run": False}}, "face_not_the_windows_validation_run"),
+            ({"face": None}, "stream_profile_inconsistent"),  # a main-stream entry without its face workload
+            ({"face_problem": "no_identities_enrolled"}, "face_problem:no_identities_enrolled"),
+            ({"stream": None}, "stream_profile_inconsistent"),
+            ({"scene_server": {**admitted["scene_server"], "layers": "24/25"}}, "scene_server_not_ready"),
+            ({"scene_server": {**admitted["scene_server"], "vision_on_gpu": False}}, "scene_server_not_ready"),
+            ({"chat": {"state": "paused", "reason": "x"}}, "chat_not_available_as_admitted:paused"),
+            ({"chat": None}, "chat_missing")):
+        assert problem("face_chat_windows_supported", {**admitted, **change}, "25/25") == told, change
+    assert problem("face_chat_windows_supported", admitted, "17/17") == "scene_server_not_ready"
+    for change, told in (
+            ({"chat_admission": None}, "chat_admission_not_a_validation_run"),  # a qualification run states its setup
+            ({"chat_admission": {**validation["chat_admission"], "state": "supported"}},
+             "chat_admission_not_a_validation_run"),  # the validation words beside an admission: contradictory
+            ({"chat_admission": {**validation["chat_admission"], "profile": "sub_core_chat", "criteria": "chat-core-v2"}},
+             "chat_validation_run_of_another_setup"),
+            ({"chat_admission": {**validation["chat_admission"], "profile": None, "criteria": None,
+                                 "difference": "face_retention"}}, "chat_validation_run_of_another_setup"),
+            ({"identity_retention": None}, "identity_retention_not_the_measured_rule"),
+            ({"face": {**mod.WINDOWS_FACE, "identities_enrolled": 2}}, "face_not_the_windows_validation_run")):
+        assert problem("face_chat_windows_qualification", {**validation, **change}, "25/25") == told, change
+    # a validation run's statement may be absent where no setup is asked for (an earlier build's line), never contrary
+    assert problem("face_chat_windows", {**validation, "chat_admission": {"state": "supported"}}, "25/25") == (
+        "chat_admission_not_a_validation_run")
+    assert mod.CHAT_SETUP_A == ("sub_core_chat", "chat-core-v2") and mod.CHAT_SETUP_B == ("main_face_chat", "chat-face-v1")
+
+
+def test_setup_a_s_qualification_run_must_state_exactly_that_setup_and_an_ordinary_validation_run_need_not(mod) -> None:
+    """(The review of 24 December 2026.) ``core_chat`` is met by any validation run of core monitoring with chat,
+    also one that states no setup or a difference: so it was no requirement for a QUALIFICATION run of setup A,
+    which must be that setup exactly. ``core_chat_qualification`` is: the runtime's own statement of a validation
+    run of setup A under its criteria, with no difference; nothing else meets it, and it is never the requirement
+    of an open-ended launch."""
+    server = {"state": "ready", "problem": None, "layers": "25/25", "vision_on_gpu": True}
+    stated = {"state": "validation_run", "criteria": "chat-core-v2", "profile": "sub_core_chat", "approval": "pending",
+              "facts": {}}
+    validation = {**CORE_STARTING["startup"], "scene_server": server, "chat": dict(mod.CHAT_VALIDATION_AVAILABLE),
+                  "chat_admission": stated}
+    problem = mod.readiness_problem
+    assert problem("core_chat_qualification", validation, "25/25") is None
+    assert problem("core_chat", validation, "25/25") is None
+    for statement, told in (
+            (None, "chat_admission_not_a_validation_run"),  # a qualification run states its setup
+            ({**stated, "profile": None, "criteria": None, "difference": "settings"},
+             "chat_validation_run_of_another_setup"),  # a changed scene deadline: not the setup
+            ({**stated, "difference": "options"}, "chat_validation_run_of_another_setup"),
+            ({**stated, "profile": "main_face_chat", "criteria": "chat-face-v1"}, "chat_validation_run_of_another_setup"),
+            ({**stated, "criteria": "chat-core-v1"}, "chat_validation_run_of_another_setup"),
+            ({**stated, "state": "supported", "qualification": "chatqual-obs-20261224t100000z"},
+             "chat_admission_not_a_validation_run")):
+        assert problem("core_chat_qualification", {**validation, "chat_admission": statement}, "25/25") == told, statement
+        if statement is None or statement.get("state") == "validation_run":
+            assert problem("core_chat", {**validation, "chat_admission": statement}, "25/25") is None  # as before
+    admitted = {**validation, "chat": dict(mod.CHAT_SUPPORTED_AVAILABLE),
+                "chat_admission": {**stated, "state": "supported", "qualification": "chatqual-obs-20261224t100000z"}}
+    assert problem("core_chat_qualification", admitted, "25/25") == "chat_not_available_as_validation_run:available"
+    assert problem("core_chat_qualification", {**validation, "face": {"validation_run": True}}, "25/25") == "face_started"
+    assert problem("core_chat_qualification", validation, "17/17") == "scene_server_not_ready"
+    # a qualification run is timed: neither setup's qualification requirement is an open-ended launch's
+    for required in ("core_chat_qualification", "face_chat_windows_qualification", "core_chat"):
+        assert mod._untimed_profile(required, "25/25") is False, required
+    for required in ("core", "core_chat_supported", "face_chat_windows", "face_chat_windows_supported"):
+        assert mod._untimed_profile(required, "25/25") is True, required
+
+
+def test_the_guard_s_pinned_setups_and_retention_marker_are_the_runtime_s(mod) -> None:
+    """The guard imports nothing from the runtime: what it pins is kept equal here."""
+    from sentinel.config import IdentityConfig
+    from sentinel.identity.retention import reported_numbers
+    from sentinel.scene import chat_admission as ca
+
+    assert mod.CHAT_SETUP_A == (ca.SETUP_A.key, ca.SETUP_A.criteria_id)
+    assert mod.CHAT_SETUP_B == (ca.SETUP_B.key, ca.SETUP_B.criteria_id)
+    identity = IdentityConfig()
+    assert mod.RETENTION_MARKER == reported_numbers(identity.retention_policy(), identity.continuity_policy())
+    assert mod.RETENTION_MARKER == dict(ca.MAIN_FACE.retention)
+    assert mod.WINDOWS_FACE["stage"] == dict(ca.MAIN_FACE.stage) and mod.WINDOWS_FACE["detection"] == ca.MAIN_FACE.detection
+    assert {ca.SETUP_A.qualification_readiness, ca.SETUP_A.supported_readiness, ca.SETUP_B.qualification_readiness,
+            ca.SETUP_B.supported_readiness} <= set(mod.READINESS)
+    assert set(mod.SETUP_B_READINESS) == {ca.SETUP_B.qualification_readiness, ca.SETUP_B.supported_readiness}
+    assert ca.SETUP_A.scene_layers == ca.SETUP_B.scene_layers == "25/25"
+
+
+def test_setup_b_admitted_may_run_until_stopped_and_its_qualification_run_never(mod, tmp_path, monkeypatch) -> None:
+    monkeypatch.setitem(HEALTHY, "MemAvailable", 6500000000)
+    admitted = {"run": "starting", "startup": setup_b_startup(mod, admitted=True)}
+    backend = FakeBackend(ready_s=1, stop_s=1, starting=admitted, memory=[(3610, {"pswpout": 23})])
+    result, _ = run(mod, tmp_path, backend, duration_s=None, require_ready="face_chat_windows_supported",
+                    scene_layers="25/25", step4_headroom=True, interrupted=lambda: backend.now > 3800)
+    assert result["readiness"]["met"] and result["status"] == "guard_stop"  # the strict swap rule still stops it
+    assert result["guard"]["trigger"]["stop"] == "swap_counter_change" and "swap_policy" not in result
+    assert result["limits"]["pressure_stop_bytes"] == 4_800_000_000 and result["limits"]["swap_counters"] == "unchanged"
+    kept = result["run_output"]["starting"]
+    assert kept["chat_admission"] == {"state": "supported", "qualification": "chatqual-obs-20261224t120000z",
+                                      "criteria": "chat-face-v1", "profile": "main_face_chat", "code_identity": None}
+    assert kept["identity_retention"] == mod.RETENTION_MARKER and kept["identity_track_once"] is True
+    with pytest.raises(ValueError, match="Untimed monitoring requires a permitted profile"):
+        mod.supervise(["sentinel", "run"], tmp_path / "never", backend=FakeBackend(stop_s=1), duration_s=None,
+                      require_ready="face_chat_windows_qualification", scene_layers="25/25", step4_headroom=True)
+    assert not (tmp_path / "never").exists()
 
 
 def test_a_clean_exit_before_the_starting_line_never_meets_the_requirement(mod, tmp_path, monkeypatch) -> None:
@@ -832,3 +1167,39 @@ def test_the_layer_count_must_be_a_full_offload(mod, tmp_path, text, capsys) -> 
         mod.main(["--out", str(tmp_path / "x"), "--duration-s", "5", "--scene-layers", text, "--", "true"])
     assert "fully offloaded layer count" in capsys.readouterr().err
     assert not (tmp_path / "x").exists()
+
+
+def test_the_reader_s_seal_item_holds_on_what_the_guard_itself_wrote_and_fails_on_a_file_changed_afterwards(
+        mod, tmp_path) -> None:
+    """Beta.2 fix19, the second review: the guard's capture checksum had no test, and every test of the reader's
+    seal item (and of the independent audit's) ran on a seal that test support wrote itself. A later edit of the
+    guard (another key, a checksum of something other than the bytes written) would have kept the whole suite
+    green and failed every qualification run on the device, after its thirty minutes. Here the real ``supervise``
+    writes the captures and their checksums, and the reader's own item reads them."""
+    chat_qualify = importlib.import_module("chat_qualify")
+    setup = chat_qualify._admission().SETUP_A
+    stated = {"runtime": {"state": "running"}, "components": {"chat": {"admission": {
+        "state": "validation_run", "profile": setup.key, "criteria": setup.criteria_id}}}}
+    backend = FakeBackend(ready_s=1.0, stop_s=1.0)
+    backend.fetch = lambda: ("saved", json.dumps(stated).encode())
+    names = [name for _, name in chat_qualify.QUALIFY_CAPTURES]
+    result, out = run(mod, tmp_path, backend, duration_s=8.0,
+                      status_at=tuple((1.0 + index, name) for index, name in enumerate(names)))
+    # (each capture is appended by its own thread as it ends: their order in the result is not the order asked)
+    assert sorted(c["name"] for c in result["captures"]) == sorted(names)
+    assert all(c["status"] == "saved" for c in result["captures"])
+
+    def sealed() -> tuple[bool, str]:
+        captures = [(name, json.loads((out / f"status-{name}.json").read_text())) for name in names]
+        reading = chat_qualify.s5.Reading()
+        chat_qualify._sealed(reading, out, result, captures, setup)
+        return reading.ok, "\n".join(reading.lines)
+
+    ok, said = sealed()
+    assert ok, said
+    assert said.count('"the_file_the_guard_saved": true') == len(names)
+    # the same statement, re-serialised: another file than the one the guard saved
+    one = out / "status-c10.json"
+    one.write_text(json.dumps(json.loads(one.read_text()), indent=1))
+    ok, said = sealed()
+    assert not ok and said.count('"the_file_the_guard_saved": false') == 1, said

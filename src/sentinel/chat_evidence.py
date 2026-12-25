@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any
 
 from .history import EVENTS_MAX, KEEP_S, SCENES_MAX
+from .incidents import entries as zone_entries
 from .scene.chat import clean_text
 from .scene.chat_routing import ALERTS, HISTORY, SCAN, WHO, ZOOM, Route
 from .storage.database import connect_reader
@@ -155,9 +156,12 @@ def who_answer(view: Mapping[str, Any] | None) -> dict[str, Any]:
 # ---------------------------------------------------------------- alerts: incidents apart from notifications
 
 
-def read_alerts(db_path: Path, since_utc: datetime) -> dict[str, Any]:
+def read_alerts(db_path: Path, since_utc: datetime, *, entries: bool = False,
+                presence: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """Incidents created at or after ``since_utc`` and their notification rows: read only, three fixed queries, at
-    most INCIDENTS_READ incidents (the rest counted)."""
+    most INCIDENTS_READ incidents (the rest counted). ``entries`` (beta.2 fix16): each zone rule's case also gets its
+    presences as the case's own page reads them (``incidents.entries.case_entries``; ``presence``: the running
+    rule's view, as the page is given it), for a question about how many people or visits there were."""
     try:
         connection = connect_reader(db_path)
     except sqlite3.Error as exc:
@@ -175,13 +179,27 @@ def read_alerts(db_path: Path, since_utc: datetime) -> dict[str, Any]:
             deliveries: dict[str, list[dict[str, Any]]] = {}
             if incidents:
                 marks = ",".join("?" * len(incidents))
-                for incident_id, channel, status, attempts, flagged, confirmed in connection.execute(
-                        f"""SELECT incident_id, channel, status, attempts, ambiguous, provider_message_id IS NOT NULL
+                # Schema 4 marks withdrawn alerts; a database no beta.2 runtime has opened yet has no such column.
+                mark = "withdrawn" if connection.execute("PRAGMA user_version").fetchone()[0] >= 4 else "NULL"
+                for incident_id, channel, status, attempts, flagged, confirmed, withdrawn in connection.execute(
+                        f"""SELECT incident_id, channel, status, attempts, ambiguous, provider_message_id IS NOT NULL,
+                                   {mark} IS NOT NULL
                             FROM outbox WHERE incident_id IN ({marks}) ORDER BY outbox_id""",
                         [item["incident_id"] for item in incidents]):
                     deliveries.setdefault(incident_id, []).append({
-                        "channel": channel, "state": delivery_state(status, attempts, bool(flagged), bool(confirmed)),
+                        "channel": channel,
+                        "state": delivery_state(status, attempts, bool(flagged), bool(confirmed),
+                                                withdrawn=bool(withdrawn)),
                         "attempts": attempts})
+            if entries:
+                for item in incidents:
+                    boot_id, last_mono_ns = connection.execute(
+                        "SELECT last_boot_id, last_mono_ns FROM incidents WHERE incident_id = ?",
+                        (item["incident_id"],)).fetchone()
+                    found = zone_entries.case_entries(connection, item["incident_id"], item["kind"], item["status"],
+                                                      boot_id=boot_id, last_mono_ns=last_mono_ns, presence=presence)
+                    if found is not None:
+                        item["entries"] = {key: found[key] for key in ("presences", "visits", "at_least")}
         finally:
             connection.execute("COMMIT")
     except sqlite3.Error as exc:
@@ -198,18 +216,20 @@ DELIVERY_WORDS = {
     "delivered": "delivered (the provider confirmed it)",
     "sent_unconfirmed": "sent, without a confirmation ID from the provider", "failed": "failed (given up)",
     "ambiguous": "ambiguous: it may or may not have arrived",
+    "withdrawn": "withdrawn: kept on this device and not sent (an advisory no detector confirmed)",
 }
 
 
-def delivery_state(status: str, attempts: int, ambiguous: bool, confirmed: bool) -> str:
-    """One outbox row's state for an answer: queued, retrying, sending, delivered, sent_unconfirmed, failed or
-    ambiguous (an attempt whose outcome is not known, whatever its row says next)."""
+def delivery_state(status: str, attempts: int, ambiguous: bool, confirmed: bool, *, withdrawn: bool = False) -> str:
+    """One outbox row's state for an answer: queued, retrying, sending, delivered, sent_unconfirmed, failed,
+    withdrawn (taken out of the queue on purpose, not a failure) or ambiguous (an attempt whose outcome is not
+    known, whatever its row says next)."""
     if status == "sent":
         return "delivered" if confirmed else "sent_unconfirmed"
     if ambiguous:
         return "ambiguous"
     if status == "dead":
-        return "failed"
+        return "withdrawn" if withdrawn else "failed"
     if status == "leased":
         return "sending"
     return "retrying" if attempts > 0 else "queued"
@@ -228,14 +248,96 @@ def _incident_line(item: Mapping[str, Any]) -> str:
             f"“{clean_text(str(item.get('title')), TITLE_MAX)}” [incident {item.get('incident_id')}]: {notifications}.")
 
 
-def alerts_answer(read: Mapping[str, Any], now_utc: datetime, channels: Sequence[str] | None) -> dict[str, Any]:
+THIS_RUN_ONLY = ("Incidents are read from this run's incident database only, from when this run started: each launch "
+                 "keeps its own, and earlier runs' incidents are listed on the dashboard under Earlier runs.")
+
+
+NO_COUNT = ("Sentinel does not count people or visits. A presence is one tracked stay in a zone of at least the zone's "
+            "minimum time: it is not a person and not a visit. A tracker that loses a person and finds them again "
+            "records two presences, and one presence can hold more than one visit. How many different people there "
+            "were is not recorded.")
+NOT_ADDED = ("The fewest visits are stated for each case and are not added up: one stay can continue from one case "
+             "into the next.")
+NOT_ZERO = ("A person who entered no zone, or stayed less than a zone's minimum time, left no case: this is not a count "
+            "of zero people.")
+
+
+def visits_said(entries: Mapping[str, Any]) -> str:
+    """The fewest separate visits a case's presences can be and how many presences that leaves undecided, in the
+    words of the dashboard's overview (status_page._visits_text): never an exact count, never a maximum."""
+    visits = entries.get("visits") or {}
+    least, undecided = visits.get("at_least"), visits.get("undecided")
+    if not isinstance(least, int) or isinstance(least, bool):
+        return "separate visits: not stated"
+    said = f"at least {least} separate visit{'' if least == 1 else 's'}"
+    if not isinstance(undecided, int) or isinstance(undecided, bool):
+        return f"{said} (the case holds more rows than are read)"
+    if undecided > 0:
+        return (f"{said}; {undecided} more presence{'' if undecided == 1 else 's'} may be further visits or "
+                "continuations (the record cannot tell)")
+    return said
+
+
+def counting_answer(read: Mapping[str, Any], now_utc: datetime, covered: Mapping[str, Any], limits: Sequence[str],
+                    off: str | None) -> dict[str, Any]:
+    """Beta.2 fix16: the answer to "how many people came?" or "how many visits were there?". What the records hold
+    of presences in zones, case by case, with the fewest visits each case can show and what it leaves undecided.
+    No figure here is a count of people, and none is an exact count of visits."""
+    limits = [NO_COUNT, *limits]
+    if read.get("state") != "available":
+        return _document(ALERTS, "No data: the incident database could not be read, so nothing can be said about "
+                                 "presences or visits.", [], limits, covered=covered)
+    interval = f"between {_clock(read.get('since_utc'))} and {_clock(_utc(now_utc))}"
+    incidents = read.get("incidents") or []
+    total = int(read.get("total") or 0)
+    zone_cases = [item for item in incidents if isinstance(item.get("entries"), Mapping)]
+    others = total - len(zone_cases)
+    if not zone_cases:
+        lines = [NOT_ZERO]
+        if others > 0:
+            lines.append(f"{_plural(others, 'incident')} of other kinds recorded in that interval "
+                         f"{'says' if others == 1 else 'say'} nothing about presences.")
+        return _document(ALERTS, f"No count of people or visits is recorded, and no zone case was recorded {interval}.",
+                         lines, limits, covered=covered)
+    presences = sum(int(item["entries"].get("presences") or 0) for item in zone_cases)
+    more = any(item["entries"].get("at_least") for item in zone_cases) or total > len(incidents)
+    lead = (f"No count of people or visits is recorded. {interval[0].upper()}{interval[1:]} the records hold "
+            f"{'at least ' if more else ''}{_plural(presences, 'presence')} in {_plural(len(zone_cases), 'zone case')}.")
+    lines = []
+    for item in zone_cases[:INCIDENT_LINES]:
+        entries = item["entries"]
+        lines.append(f"{_clock(item.get('created_utc'))} · “{clean_text(str(item.get('title')), TITLE_MAX)}” "
+                     f"[incident {item.get('incident_id')}]: "
+                     f"{'at least ' if entries.get('at_least') else ''}{_plural(int(entries.get('presences') or 0), 'presence')}; "
+                     f"{visits_said(entries)}.")
+    if len(zone_cases) > len(lines):
+        lines.append(f"{_plural(len(zone_cases) - len(lines), 'earlier zone case')} in that interval not listed.")
+    if total > len(incidents):
+        lines.append(f"{_plural(total - len(incidents), 'earlier incident')} in that interval not read.")
+    if len(zone_cases) > 1:
+        lines.append(NOT_ADDED)
+    if off:
+        lines.append(off)
+    return _document(ALERTS, lead, lines, limits, covered=covered,
+                     references={"incidents": [item.get("incident_id") for item in zone_cases[:INCIDENT_LINES]]})
+
+
+def alerts_answer(read: Mapping[str, Any], now_utc: datetime, channels: Sequence[str] | None, *,
+                  requested_utc: str | None = None, this_run_only: bool = False,
+                  counting: bool = False) -> dict[str, Any]:
     """Incidents (what a rule or the scene check raised) apart from notifications (queued, sent, confirmed, failed,
-    ambiguous). ``channels``: the notification channels this run configured (None: not known)."""
+    ambiguous). ``channels``: the notification channels this run configured (None: not known). ``requested_utc``:
+    where the question's interval began, when the answer covers less of it. ``this_run_only`` (beta.2 phase 2): the
+    database holds this run's incidents only, as with the personal-beta launcher's one database per launch."""
     covered = {"from_utc": read.get("since_utc"), "to_utc": _utc(now_utc),
-               "requested_from_utc": read.get("since_utc"), "complete": read.get("state") == "available"}
+               "requested_from_utc": requested_utc or read.get("since_utc"),
+               "complete": read.get("state") == "available" and requested_utc is None}
     off = ("External notifications were off in this run (no channel is configured), so nothing could be queued or "
            f"delivered. {ZERO_DELIVERIES}") if channels is not None and not channels else None
-    limits = [NOT_NOTHING, "Incidents are read from the incident database, which is kept across restarts."]
+    limits = [NOT_NOTHING, THIS_RUN_ONLY if this_run_only else
+              "Incidents are read from the incident database, which is kept across restarts."]
+    if counting:  # beta.2 fix16: how many people or visits there were
+        return counting_answer(read, now_utc, covered, limits, off)
     if read.get("state") != "available":
         return _document(ALERTS, "No data: the incident database could not be read, so whether alerts were triggered "
                                  "is not known.", [off] if off else [], limits, covered=covered)
@@ -377,14 +479,22 @@ def guide_answer(intent: str, available: bool) -> dict[str, Any]:
 
 def recorded_answer(route: Route, *, now_utc: datetime, db_path: Path, who: Mapping[str, Any] | None,
                     window: Mapping[str, Any] | None, started_utc: datetime | None,
-                    channels: Sequence[str] | None) -> dict[str, Any]:
-    """The recorded-fact answer for a routed question (``chat_routing.route``; never the visual intent)."""
+                    channels: Sequence[str] | None, this_run_only: bool = False,
+                    presence: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The recorded-fact answer for a routed question (``chat_routing.route``; never the visual intent).
+    ``this_run_only`` (beta.2 phase 2): ``db_path`` holds this run's incidents only, so an answer about alerts covers
+    the interval from this run's start and says so."""
     if route.intent == WHO:
         return who_answer(who)
     since = started_utc if route.since_start and started_utc is not None else (
         now_utc - timedelta(seconds=route.period_s or 0))
     if route.intent == ALERTS:
-        return alerts_answer(read_alerts(db_path, since), now_utc, channels)
+        requested = since
+        if this_run_only and started_utc is not None and since < started_utc:
+            since = started_utc  # this run's database holds nothing from before it started
+        return alerts_answer(read_alerts(db_path, since, entries=route.counting, presence=presence), now_utc, channels,
+                             requested_utc=None if since == requested else _utc(requested), this_run_only=this_run_only,
+                             counting=route.counting)
     if route.intent == HISTORY:
         if window is not None and isinstance(window.get("covered_from_utc"), str):
             # the database for the interval the history actually covers, so the two halves describe the same time

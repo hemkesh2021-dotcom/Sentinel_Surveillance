@@ -459,6 +459,65 @@ def test_startup_opens_a_gallery_sealed_with_the_real_helper(face_setup) -> None
                                                 load=lambda secret: wrong.load(Secret("another long passphrase"))))
 
 
+def test_a_run_started_by_assemble_follows_the_gallery_file(face_setup) -> None:
+    """Beta.2 E1 through ``assemble()`` (what ``sentinel run --face`` starts): the gallery file is identified before it is
+    read, the run follows it, and a gallery loaded later is checked as the startup's was (who is enrolled, and the
+    pipeline it was made with)."""
+    from plain_sealer import PlainSealer
+
+    store = IdentityStore(face_setup.tmp / "identity", PlainSealer())
+    store.ensure_directory()
+    other = GalleryIdentity(identity_id="idn-00000000000b", enrolled_utc=NOW, consent_date="2026-10-07",
+                            consent_scope=CONSENT_SCOPE, prototypes=GALLERY.identities[0].prototypes)
+    store.save(GALLERY.with_identity(other), SECRET)
+    assembly, _ = start(face_setup, store=store)
+    runtime = assembly.runtime
+    follower = runtime._face.gallery
+
+    def after_a_step(*, loaded: bool = False) -> dict[str, Any]:
+        if loaded:
+            assert follower.wait(10)
+        runtime.step(timeout_s=0)
+        return runtime.snapshot()["components"]["face"]
+
+    face = after_a_step()
+    assert (face["state"], face["problem"], face["identities_enrolled"]) == ("available", None, 2)
+    assert "gallery" not in face  # nothing changed: the status of a run is as it was
+
+    assert store.revoke("idn-00000000000b", SECRET) is True  # e.g. between the startup's read and the first frames
+    face = after_a_step()
+    assert (face["state"], face["problem"]) == ("unavailable", "gallery_changed_loading")
+    assert runtime.snapshot()["live"]["face_recognition"] == "unavailable"
+    face = after_a_step(loaded=True)
+    assert (face["state"], face["problem"], face["identities_enrolled"]) == ("available", None, 1)
+    assert face["gallery"] == {"generation": 2, "changes": 1, "load_failures": 0, "loading": False}
+
+    made_elsewhere = COMPAT.model_copy(update={"opencv_version": "4.12.0"})  # a gallery of another face pipeline
+    store.save(GalleryDocument(compatibility=made_elsewhere, identities=GALLERY.identities), SECRET)
+    assert after_a_step()["problem"] == "gallery_changed_loading"
+    face = after_a_step(loaded=True)
+    assert (face["state"], face["problem"]) == ("unavailable", "gallery_incompatible:opencv_version")
+    assert "face recognition unavailable (gallery_incompatible:opencv_version)" in runtime.snapshot()["degraded"]
+
+    store.save(GALLERY, SECRET)
+    after_a_step()
+    assert after_a_step(loaded=True)["state"] == "available"
+    assert store.revoke("idn-00000000000a", SECRET) is True  # the last identity
+    after_a_step()
+    face = after_a_step(loaded=True)
+    assert (face["state"], face["problem"], face["identities_enrolled"]) == ("unavailable", "no_identities_enrolled", 0)
+    runtime.shutdown()
+    assembly.database.close()
+
+
+def test_a_stand_in_store_without_a_fingerprint_is_read_once_as_before(face_setup) -> None:
+    assembly, _ = start(face_setup)
+    assert assembly.runtime._face.gallery is None
+    assembly.runtime.step(timeout_s=0)
+    assert "gallery" not in assembly.runtime.snapshot()["components"]["face"]
+    assembly.database.close()
+
+
 # ---------------------------------------------------------------- the CLI's secret
 
 
@@ -1742,12 +1801,65 @@ def test_a_retention_run_reports_the_monitors_values_that_decide_its_breaks_and_
     assembly.database.close()
 
 
+def test_the_starting_line_says_when_the_time_bound_is_replaced_by_the_followed_track(face_setup, tmp_path, monkeypatch) -> None:
+    """Beta.2 owner trial. On the main stream a retention run follows a confirmed track without a time bound (track
+    once), but its starting line carried only the retention marker, which states ``max_since_match_s``: the run's own
+    record named a bound that was not in force, and the launcher told the operator a name is kept "for at most 300 s
+    after its last match". The starting line now says so itself, beside the marker (which stays exact: the launcher's
+    admission check compares it), and the strict run profile declares the flag as exactly true."""
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2] / "benchmarks/runner"))
+    import face_evidence
+
+    def starting_line(startup: dict, name: str) -> Path:
+        path = tmp_path / name / "run.jsonl"
+        path.parent.mkdir()
+        path.write_text(json.dumps({"run": "starting", "startup": {
+            "identity_retention": startup["identity_retention"],
+            **({"identity_track_once": startup["identity_track_once"]} if "identity_track_once" in startup else {})}}) + "\n")
+        return path
+
+    followed, _ = start(face_setup, capture=MAIN, backend_class=WindowBackend, face_extra={"retention": True})
+    assert followed.runtime.snapshot()["components"]["face"]["policy"].get("track_once") is True
+    assert followed.startup["identity_retention"] == RETENTION_NUMBERS  # the marker itself is unchanged
+    assert followed.startup.get("identity_track_once") is True
+    assert face_evidence.read(starting_line(followed.startup, "followed"), "f2").nonconforming == []
+    followed.database.close()
+    bounded, _ = start(face_setup, face_extra={"retention": True})  # the substream: the time bound holds, as before
+    assert "track_once" not in bounded.runtime.snapshot()["components"]["face"]["policy"]
+    assert "identity_track_once" not in bounded.startup
+    assert face_evidence.read(starting_line(bounded.startup, "bounded"), "f2").nonconforming == []
+    bounded.database.close()
+    plain, _ = start(face_setup, capture=MAIN, backend_class=WindowBackend)  # the main stream without retention
+    assert "identity_track_once" not in plain.startup and "identity_retention" not in plain.startup
+    plain.database.close()
+    for wrong in (False, 1, "true", None):  # written only when it holds, and then as true
+        line = starting_line({"identity_retention": RETENTION_NUMBERS, "identity_track_once": wrong}, f"wrong-{wrong!r}")
+        assert face_evidence.read(line, "f2").nonconforming == ["line 1: startup.identity_track_once"], wrong
+
+
+def test_the_retention_flags_help_says_where_the_time_bound_does_not_apply(capsys) -> None:
+    """Beta.2 owner trial: the flag's help named the time bound as the rule everywhere; on the main stream there is
+    none. Both are said, each for its stream."""
+    with pytest.raises(SystemExit) as shown:
+        main(["run", "--help"])
+    assert shown.value.code == 0
+    text = " ".join(capsys.readouterr().out.split())
+    start = text.rindex("--identity-retention")  # the option's own entry, after the usage line
+    entry = text[start:text.index("--tracking-diagnostic", start)]
+    assert "for at most identity.retention_max_since_match_s after its last successful match" in entry  # the substream
+    assert "main_single" in entry and "no time bound" in entry and "no further face comparison" in entry
+
+
 def test_route_b_accepts_retention_and_its_face_entry_stays_the_guards_exact_one(face_setup) -> None:
     plain, _ = start(face_setup, capture=MAIN, backend_class=WindowBackend)
     face = plain.startup["face"]
     plain.database.close()
     assembly, _ = start(face_setup, capture=MAIN, backend_class=WindowBackend, face_extra={"retention": True})
     assert assembly.startup["face"] == face and assembly.startup["identity_retention"] == RETENTION_NUMBERS
+    from sentinel.status_page import _retention_paragraph
+    policy = assembly.runtime.snapshot()["components"]["face"]["policy"]
+    explanation = _retention_paragraph(policy["retention"], policy)
+    assert "ByteTrack" in explanation and "at most 5 min" not in explanation
     assembly.database.close()
 
 

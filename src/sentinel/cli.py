@@ -27,10 +27,13 @@ from .config import (
     NotificationsConfig,
     SentinelConfig,
     load_config,
+    load_with_zones,
 )
 from .demo_runtime import DATABASE_NAME, Devices, FaceOptions, RunOptions, SceneOptions, StartupRefused, assemble
+from .storage.database import upgrade_sentence
 from .device_artifacts import DeviceArtifactsError
 from .device_artifacts import load as load_device_artifacts
+from .identity.experiment import raw_capture_directory
 from .identity.gallery import DEFAULT_IDENTITY_DIR
 from .identity.legacy_deepface import DETECTION_DEEPFACE, DETECTION_FULL_SCALE
 from .incidents.snapshots import SnapshotPolicy
@@ -47,6 +50,7 @@ from .media.clock import Clock, SystemClock
 from .media.frames import FrameStamper
 from .memory_policy import policy_from_flags
 from .media.probe import run_probe
+from .scene.chat_admission import SETUPS_HELP as CHAT_SETUPS_HELP
 from .scene.models import (
     DEFAULT_SCENE_MODEL_SET,
     FALLBACK_SCENE_MODEL_SET,
@@ -165,14 +169,21 @@ def _incident_ack(args: argparse.Namespace, clock: Clock, out: TextIO) -> int:
 
     Every refusal is a fixed label on stderr with exit 1, and changes nothing: an invalid ID is refused before the
     database is touched; an absent database is never created; the writer lock (``Database.open``) refuses while a
-    runtime owns it, and the runtime refuses to start while this holds it.
+    runtime owns it, and the runtime refuses to start while this holds it. One exception (beta.2 E16): opening an
+    earlier build's database upgrades it (after its verified copy), before the incident is looked up; a refusal after
+    that says so and names the copy instead of "nothing changed", as no later command can.
     """
     from .incidents.service import IncidentService, InvalidTransition, UnknownIncident
-    from .storage.database import Database, DatabaseError, MissingDatabase, WriterBusy
+    from .storage.database import Database, DatabaseError, MissingDatabase, UpgradeBackupFailed, WriterBusy
 
     def refuse(label: str) -> int:
         print(f"incident ack: {label}", file=sys.stderr)
         return 1
+
+    def refuse_after_open(label: str, why: str) -> int:  # ``why``: what was refused, said inside the parentheses
+        if upgrade is None:
+            return refuse(f"{label} ({why}; nothing changed)" if why else label)
+        return refuse(f"{label}{f' ({why})' if why else ''}; {upgrade_sentence(upgrade.report())}")
 
     if not _INCIDENT_ID.fullmatch(args.incident_id):
         return refuse("invalid_incident_id (expected the ID shown on the status page, such as inc-...)")
@@ -184,18 +195,26 @@ def _incident_ack(args: argparse.Namespace, clock: Clock, out: TextIO) -> int:
     except WriterBusy:
         return refuse("database_busy (a Sentinel runtime or another command owns the database; stop monitoring "
                       "first, then acknowledge, then start it again)")
+    except UpgradeBackupFailed as exc:  # E16: an earlier build's database is never migrated without a verified copy
+        todo = ("; the data directory can be written but not read, so the copy cannot be made durable: give your own "
+                f"user read permission on it (chmod u+r {args.data_dir}) and run the command again"
+                if exc.cause == "data_directory_not_readable" else "")
+        return refuse(f"upgrade_backup_failed:{exc.cause} (this database was written by an earlier Sentinel, schema "
+                      f"{exc.version}; it is upgraded only after a verified backup of it is in place, and none could "
+                      f"be made{todo}; nothing was changed)")
     except (DatabaseError, sqlite3.Error) as exc:
         return refuse(f"database_unusable:{type(exc).__name__}")
+    upgrade = database.upgrade
     try:
         # Acknowledging reads no policy: the default sections only satisfy the constructor.
         service = IncidentService(database, clock, incidents=IncidentsConfig(), notifications=NotificationsConfig())
         result = service.acknowledge(args.incident_id, actor=f"operator:{args.actor}", reason=args.note)
     except UnknownIncident:
-        return refuse(f"unknown_incident (no incident {args.incident_id} in this database; nothing changed)")
+        return refuse_after_open("unknown_incident", f"no incident {args.incident_id} in this database")
     except InvalidTransition as exc:
-        return refuse(f"not_acknowledgeable ({exc}; nothing changed)")
+        return refuse_after_open("not_acknowledgeable", str(exc))
     except (DatabaseError, sqlite3.Error) as exc:
-        return refuse(f"database_unusable:{type(exc).__name__}")
+        return refuse_after_open(f"database_unusable:{type(exc).__name__}", "")
     finally:
         database.close()
     seen = result.acknowledgment
@@ -204,6 +223,8 @@ def _incident_ack(args: argparse.Namespace, clock: Clock, out: TextIO) -> int:
         "status": "acknowledged", "revision": result.revision,
         "acknowledged_utc": seen.at_utc if seen else None, "actor": seen.actor if seen else None,
         "note": seen.reason if seen else None,
+        # E16, only when this command upgraded an earlier build's database: where the verified copy of it as it was is
+        **({} if upgrade is None else {"database_upgrade": upgrade.report()}),
     }), file=out, flush=True)
     return 0
 
@@ -256,6 +277,24 @@ def _json_stdout() -> Iterator[TextIO]:
                 out.close()
     finally:
         os.close(saved)
+
+
+def earlier_runs_sentence(queue: Any) -> str | None:
+    """Beta.2 S9: what a start recorded for earlier runs (their waiting rule observations, into their own records),
+    in one sentence, for a launch that ends before its starting line; None when it recorded nothing."""
+    from .incidents import recovery
+
+    return recovery.sentence(queue)
+
+
+def earlier_runs_records(data_dir: Path, *, validation: bool) -> Any:
+    """Beta.2 phase 2, review R7: the earlier runs a run's dashboard reads, ``data_dir`` being DIR/<run>/<folder>:
+    the runs of its own history, a validation run's (``validation``) or a monitoring run's."""
+    from .status_page import HISTORY_MONITORING, HISTORY_VALIDATION, RunRecords
+
+    data = Path(data_dir).resolve()
+    return RunRecords(root=data.parent.parent, current=data.parent.name, data=data.name, database=DATABASE_NAME,
+                      history=HISTORY_VALIDATION if validation else HISTORY_MONITORING)
 
 
 def main(
@@ -419,11 +458,12 @@ def main(
         "nothing votes differently and the original is never written",
     )
     run.add_argument(
-        "--face-capture-raw", type=Path, metavar="DIR",
+        "--face-capture-raw", metavar="DIR",
         help="with --face-validation on the main_single profile (route B; the multi-pose comparison): keep the one "
         "person's compared faces with their frame numbers and at the stop seal them, with the same passphrase, into "
         "DIR/raw-capture.sealed (a new private directory) for the offline builder; no gallery is written, nothing votes "
-        "differently and the original is never written",
+        "differently and the original is never written. A plain NAME instead of a path writes Sentinel's own place, "
+        "<identity dir>/raw-captures/NAME, which the personal beta's uninstall --delete-data lists and deletes (E21)",
     )
     run.add_argument("--face-capture-consent-date", metavar="YYYY-MM-DD",
                      help="with --face-capture-gallery or --face-capture-raw: the enrolled person's consent date")
@@ -446,6 +486,9 @@ def main(
         "identity.retention_max_since_match_s after its last successful match (not the whole track), as an association "
         "shown apart from the raw face evidence; a break, ambiguous ownership, a new track life, the video no longer "
         "being live (a stall or a stream reconnect), sustained contradiction or a different enrolled identity ends it. "
+        "On the main stream (capture.stream_profile main_single; beta.2 owner trial, unvalidated) there is no time bound: "
+        "after confirmation the name follows the continuously measured track with no further face comparison, and a "
+        "break, a new stream, turning recognition off or a change to enrollment clears it. "
         "Thresholds and confirmations unchanged; no "
         "continuity rule, candidate, comparison, experiment or diagnostic with it",
     )
@@ -488,20 +531,27 @@ def main(
     run.add_argument(
         "--chat", action="store_true",
         help="D74 (off by default): offer advisory questions about the live frame on the status page, answered by the "
-        "admitted scene model on its own worker, monitoring first. It needs --scene and a chat admission, which this "
-        "build does not have, so chat stays unavailable and says why. Needs the status page",
+        "admitted scene model on its own worker, monitoring first. It needs --scene and a chat admission, which only "
+        "a qualification record of this very build gives, for the exact setup it measured (beta.2 fix16, fix19; no "
+        "option, file, environment value or earlier record stands for one). An approval is for one of two setups, "
+        "never for the other: " + CHAT_SETUPS_HELP + ". One exception, by the owner's decision of 25 December "
+        "2026: the one recorded extension of such a record to this build, which is said as an extension wherever "
+        "chat is said to be supported because the extended build was not retested live. Needs the status page",
     )
     run.add_argument(
         "--chat-validation", action="store_true",
         help="D77: a guarded validation run only: chat may ask the scene model although it is not admitted, so that "
-        "its resource and interference checks can be made; the page and the status say so. Needs --chat",
+        "its resource and interference checks can be made; the page and the status say so, on any build (also one "
+        "that approves the setup), and the run's incidents are kept apart from monitoring history. Needs --chat",
     )
     run.add_argument(
         "--device-artifacts", type=Path, default=None, metavar="FILE",
-        help="session 116, part 41 (off by default; experimental validation runs only: needs --face "
-        "--face-validation): identify the detector engine, the llama.cpp build and the model files by FILE, a record "
-        "of this device's own files written by the personal-beta package's download and build steps, instead of by "
-        "the reference device's records. It admits nothing and measures nothing: every other rule applies unchanged, "
+        help="session 116, part 41 (off by default): identify the detector engine, and for the optional features the "
+        "llama.cpp build and the model files, by FILE, a record of this device's own files written by the "
+        "personal-beta package's download and build steps, instead of by the reference device's records. For a run "
+        "of the detector and tracker alone (core monitoring), or for experimental validation runs only: --face "
+        "--face-validation, or --scene --chat --chat-validation. A record covers only the features it names. It "
+        "admits nothing and measures nothing: every other rule applies unchanged, "
         "a changed, missing or incompatible file is refused, no accepted measurement is of this device, and the "
         "starting line says that resource validation is pending",
     )
@@ -511,6 +561,30 @@ def main(
         "scene analysis, chat, the live view, incident snapshots); never starts, loads or admits anything. Each change "
         "needs the operator's control key, written to DATA_DIR/control-key (0600) at startup and removed at the stop; "
         "it is never printed or logged. Needs the status page",
+    )
+    run.add_argument(
+        "--earlier-runs", type=Path, default=None, metavar="DIR",
+        help="beta.2 (off by default): DIR holds one records folder per run, this run's among them (DATA_DIR must be "
+        "DIR/<run>/<folder>), as the personal-beta package's launcher keeps them. The status page then also lists the "
+        "latest incidents of the earlier runs, apart from this run's, and opens their pages; every incident's page "
+        "names the run that recorded it (its records folder). The earlier runs' databases are only read, never "
+        "written or migrated; the folder of a run that stopped cleanly does not change at all. Needs the status page",
+    )
+    run.add_argument(
+        "--guard-notice", type=Path, default=None, metavar="FILE",
+        help="beta.2 fix13 (off by default): FILE is where the memory guard that supervises this run writes what it "
+        "says of its supervised-trial swap rule (swap-notice.json in the guard's own folder). The status page then "
+        "shows, in System health, that the run is under that rule and any warning with its figures. The file is only "
+        "read. Without this option the guard's rule is the strict one and the page says nothing of it. Needs the "
+        "status page",
+    )
+    run.add_argument(
+        "--zone-overlay", action="store_true",
+        help="beta.2 diagnostic (off by default): draw into each live-view picture the zones, each person box the "
+        "tracker published on that frame, the point of the box the zone rule tested, and what the rule did with it "
+        "(dwell counted, entered, kept, reset, or not counted and why), with the frame's identity and size. Drawn "
+        "after scaling, in the picture's own pixels, from that frame's own decisions; incidents, snapshots and chat "
+        "are unchanged. Memory only: nothing is saved. Needs --live-preview",
     )
     run.add_argument("--status-interval-s", type=_positive_seconds, default=30.0,
                      help="print a numbers-only status line this often (default 30)")
@@ -532,8 +606,13 @@ def main(
     if args.command == "incident":  # reads no configuration: the database holds everything it needs
         with _json_stdout() as out:
             return _incident_ack(args, clock or SystemClock(), out)
+    # Beta.2 S3: a run, and the check of what a run would start (config validate), read the zones saved from the
+    # dashboard beside the configuration file, when there are any, in place of the file's own list. The probes and the
+    # identity commands use no zone: they read the configuration file alone, whatever that other file holds.
+    with_saved_zones = args.command not in ("capture", "track", "identity")
     try:
-        config = load_config(args.path)
+        loaded = load_with_zones(args.path) if with_saved_zones else None
+        config = loaded.config if loaded is not None else load_config(args.path)
     except ConfigError as exc:
         print(exc, file=sys.stderr)
         return 1
@@ -579,7 +658,13 @@ def main(
             windows = ", ".join(f"{w.start}-{w.end}" for w in zone.schedule.windows)
             when = f"{windows} {zone.schedule.timezone}"
         state = "enabled" if zone.enabled else "disabled"
-        print(f"  zone {zone.zone_id}: {zone.rule}, {state}, {zone.severity}, {when}")
+        # (beta.2 doorway batch: a zone's optional threshold line is said at the end of its line, and only then)
+        line = "" if zone.line is None else f", threshold line (inside to the {zone.line.inside})"
+        print(f"  zone {zone.zone_id}: {zone.rule}, {state}, {zone.severity}, {when}{line}")
+    if loaded is not None and loaded.saved is not None:  # beta.2 S3 (a line that is neither a zone's nor an adapter's)
+        print(f"  saved zones: the {len(config.zones)} above are read from {loaded.saved.path.name} (saved from the "
+              f"dashboard, {loaded.saved.saved_utc}); the zones: list of the configuration file itself "
+              f"({len(loaded.own)} listed) is not used while that file exists")
     return 0
 
 
@@ -610,6 +695,21 @@ def _capture_probe(
     summary["settings"] = capture.model_dump()
     print(json.dumps(summary, indent=2))
     return 0 if summary["status"] == "frames_received" and summary["worker"]["stopped"] else 1
+
+
+def stop_once(request: Callable[[], Any]) -> Callable[..., None]:
+    """A SIGINT/SIGTERM handler that makes ``request`` once. Python can run a signal's handler inside the handler of an
+    earlier signal; ``threading.Event.set`` holds a lock that is not reentrant, so a second ``set()`` inside the first
+    would wait for it forever. The flag is set before anything else, and a handler that finds it set returns at once."""
+    asked = [False]
+
+    def handler(*_: object) -> None:
+        if asked[0]:
+            return
+        asked[0] = True
+        request()
+
+    return handler
 
 
 def _track_probe(
@@ -684,7 +784,8 @@ def _track_probe(
                 return 1
             observers.append(feed.observe)
             stop = threading.Event()
-            handlers = {sig: signal.signal(sig, lambda *_: stop.set()) for sig in (signal.SIGINT, signal.SIGTERM)}
+            on_signal = stop_once(stop.set)
+            handlers = {sig: signal.signal(sig, on_signal) for sig in (signal.SIGINT, signal.SIGTERM)}
             server.start()
         backend = tracker_backend(engine)
         started = time.monotonic()
@@ -893,16 +994,34 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
     if args.chat and not args.status_port:
         print("run: --chat needs the status page (--status-port other than 0)", file=sys.stderr)
         return 1
+    if args.zone_overlay and not args.live_preview:
+        print("run: --zone-overlay needs --live-preview (it draws into the live view's pictures)", file=sys.stderr)
+        return 1
     if args.chat_validation and not args.chat:
         print("run: --chat-validation needs --chat", file=sys.stderr)
         return 1
     if args.feature_controls and not args.status_port:
         print("run: --feature-controls needs the status page (--status-port other than 0)", file=sys.stderr)
         return 1
+    if args.earlier_runs is not None and not args.status_port:
+        print("run: --earlier-runs needs the status page (--status-port other than 0)", file=sys.stderr)
+        return 1
+    if args.guard_notice is not None and not args.status_port:
+        print("run: --guard-notice needs the status page (--status-port other than 0)", file=sys.stderr)
+        return 1
+    if args.earlier_runs is not None:  # beta.2 phase 2: this run's own records folder must be one of DIR's
+        data = args.data_dir.expanduser().resolve()
+        if data.parent == data.parent.parent or args.earlier_runs.expanduser().resolve() != data.parent.parent:
+            print("run: --earlier-runs DIR needs --data-dir DIR/<run>/<folder> (this run's own records folder in DIR)",
+                  file=sys.stderr)
+            return 1
     artifacts = None
-    if args.device_artifacts is not None:  # part 41: for experimental validation runs alone; read before anything opens
-        if not (args.face and args.face_validation):
-            print("run: --device-artifacts needs --face --face-validation", file=sys.stderr)
+    if args.device_artifacts is not None:  # part 41; beta.2: also the detector alone. Read before anything opens
+        core_only = not (args.face or args.scene or args.chat)
+        chat_validation = not args.face and args.scene and args.chat and args.chat_validation
+        if not (core_only or (args.face and args.face_validation) or chat_validation):
+            print("run: --device-artifacts needs a run of the detector alone, --face --face-validation, or --scene "
+                  "--chat --chat-validation", file=sys.stderr)
             return 1
         try:
             artifacts = load_device_artifacts(args.device_artifacts.expanduser())
@@ -918,7 +1037,8 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
                            validation_run=args.face_validation, comparison=args.face_comparison,
                            detection=DETECTION_FULL_SCALE if args.face_full_scale_detection else DETECTION_DEEPFACE,
                            shadow_dir=None if args.face_shadow_gallery is None else args.face_shadow_gallery.expanduser(),
-                           capture_dir=(args.face_capture_raw.expanduser() if args.face_capture_raw is not None
+                           capture_dir=(raw_capture_directory(args.face_capture_raw, args.identity_dir.expanduser())
+                                        if args.face_capture_raw is not None
                                         else None if args.face_capture_gallery is None
                                         else args.face_capture_gallery.expanduser()),
                            capture_raw=args.face_capture_raw is not None,
@@ -935,9 +1055,17 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
             ready_timeout_s=args.scene_ready_timeout_s, min_free_bytes=round(args.scene_min_free_gb * GB),
             model_set=chosen.key,
         )
+    runs = None
+    if args.earlier_runs is not None:  # beta.2 phase 2: the layout was checked above
+        # review R7: a run with face recognition (always a validation run, also where a record approves its chat:
+        # setup B) or with visual chat as a validation run lists validation runs only; chat admitted by a record
+        # without face recognition (setup A) is a monitoring run
+        runs = earlier_runs_records(args.data_dir.expanduser(),
+                                    validation=bool(args.face_validation or args.chat_validation))
     options = RunOptions(
         data_dir=args.data_dir.expanduser(), engine=args.engine, min_free_bytes=round(args.min_free_gb * GB), scene=scene,
         face=face,
+        earlier_runs=runs,  # beta.2 S9: what those runs left waiting is recorded into their own databases at this start
         memory_policy=policy_from_flags(workload_thp_disable=args.workload_thp_disable,
                                         post_load_release=args.post_load_release),
         live_preview=args.live_preview,
@@ -946,13 +1074,15 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
         chat_validation=args.chat_validation,
         feature_controls=args.feature_controls,
         device_artifacts=artifacts,
+        zone_overlay=args.zone_overlay,
     )
     clock = SystemClock()
     holder: dict[str, Any] = {}
     page = None
     if args.status_port:
         # Bound before any model loads: a busy port refuses fast, and the page shows "starting" meanwhile.
-        from .status_page import StatusServer
+        from .guard_notice import GuardNotice
+        from .status_page import StatusServer, ZoneStore
 
         def snapshot() -> dict[str, Any]:
             runtime = holder.get("runtime")
@@ -974,10 +1104,19 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
         def evidence() -> Any:  # part 28: what chat's recorded-fact answers read (the runtime's history and tracks)
             return holder.get("runtime")
 
+        def zones() -> Any:  # beta.2 S3: the zones as saved and the points their rules test (None while starting)
+            runtime = holder.get("runtime")
+            return None if runtime is None else runtime.zone_view
+
+        # beta.2 fix15: the same reader also writes the page's acknowledgement for the guard (GuardNotice.seen)
+        guard_said = None if args.guard_notice is None else GuardNotice(args.guard_notice.expanduser())
         try:
             page = StatusServer(args.status_port, snapshot, options.data_dir / DATABASE_NAME,
                                 preview=preview if args.live_preview else None, chat=chat if args.chat else None,
-                                page_snapshot=page_snapshot, evidence=evidence if args.chat else None)
+                                page_snapshot=page_snapshot, evidence=evidence if args.chat else None, runs=runs,
+                                zones=zones, zone_store=ZoneStore(Path(args.path), config.zones),
+                                guard_notice=None if guard_said is None else guard_said.view,
+                                guard_seen=None if guard_said is None else guard_said.seen)
         except OSError as exc:
             print(f"run: status_port_unavailable:{type(exc).__name__}", file=sys.stderr)
             return 1
@@ -987,10 +1126,21 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
     except (StartupRefused, KeyboardInterrupt) as exc:
         if page is not None:
             page.stop(2.0)
+        upgraded = getattr(exc, "database_upgrade", None)  # beta.2 E16: said now, or never (the next start cannot)
+        # beta.2 S9: what this start had already recorded for earlier runs, likewise said now or never
+        recovered = earlier_runs_sentence(getattr(exc, "observation_queue", None))
         if isinstance(exc, KeyboardInterrupt):
             print("run: interrupted during startup", file=sys.stderr)
+            if upgraded is not None:
+                print(f"run: {upgrade_sentence(upgraded)}", file=sys.stderr)
+            if recovered is not None:
+                print(f"run: {recovered}", file=sys.stderr)
             return 130
         print(f"run: {exc.label}", file=sys.stderr)
+        if upgraded is not None:
+            print(f"run: {upgrade_sentence(upgraded)}", file=sys.stderr)
+        if recovered is not None:
+            print(f"run: {recovered}", file=sys.stderr)
         return 1
     except BaseException:
         if page is not None:
@@ -1009,6 +1159,11 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
             page.stop(2.0)
             assembly.close(runtime.shutdown())
             print(f"run: control_key_unwritable:{type(exc).__name__}", file=sys.stderr)
+            if "database_upgrade" in assembly.startup:  # beta.2 E16: said now, or never
+                print(f"run: {upgrade_sentence(assembly.startup['database_upgrade'])}", file=sys.stderr)
+            recovered = earlier_runs_sentence(assembly.startup.get("observation_queue"))  # beta.2 S9: likewise
+            if recovered is not None:
+                print(f"run: {recovered}", file=sys.stderr)
             return 1
         page.enable_controls(lambda: runtime.controls, key)
         del key
@@ -1044,9 +1199,21 @@ def _run(config: SentinelConfig, args: argparse.Namespace, devices: Devices, out
         print(json.dumps(record), file=out, flush=True)
     for record in runtime.drain_control_records():
         print(json.dumps(record), file=out, flush=True)
-    print(json.dumps({"run": "stopped", "shutdown": shutdown, "database_closed": closed,
-                      "status": status_line(runtime.snapshot())}), file=out, flush=True)
+    print(json.dumps(stopped_line(runtime, shutdown, closed)), file=out, flush=True)
     return 0 if shutdown["all_stopped"] and closed else 2
+
+
+def stopped_line(runtime: Any, shutdown: dict[str, Any], closed: bool) -> dict[str, Any]:
+    """The run's last line. Beta.2 fix19: for a run whose chat a record admitted, and for no other, also whether
+    the approved setup was in effect at any time of the run and what was not at its end (``chat_supported``). The
+    starting line states what was admitted and loaded before any picture was read; only this says that the run
+    then was the approved setup, and the package's launcher says "chat ran as supported" from nothing else."""
+    stopped = {"run": "stopped", "shutdown": shutdown, "database_closed": closed,
+               "status": status_line(runtime.snapshot())}
+    supported = runtime.chat_supported_summary()
+    if supported is not None:
+        stopped["chat_supported"] = supported
+    return stopped
 
 
 def status_line(snapshot: dict[str, Any]) -> dict[str, Any]:

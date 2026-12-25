@@ -57,6 +57,7 @@ class Runtime:
         self.lag_s = 0.0
         self.degraded = list(degraded or [])
         self.faces = faces
+        self.face_problem: str | None = None  # beta.2 E1: why recognition is unavailable (the enrollment changed)
         self.video = video
         self.unanswered = 0  # page requests that arrived while the runtime was not answering
         self.served = 0
@@ -76,13 +77,18 @@ class Runtime:
                     "live": {"video": self.video, "detector": "available", "face_recognition": "disabled",
                              "scene_analysis": "disabled", "occupancy": "occupied", "people": 1, "confirmed_people": 1}}
         if self.faces is not None:
-            faces = list(self.faces)
-            snapshot["components"]["face"] = {"state": "available", "problem": None, "validation_run": True,
+            from sentinel import face_rows
+            from sentinel.demo_runtime import BRIEF_FACE_KEYS
+
+            faces = sorted(self.faces, key=face_rows.order)  # as DemoRuntime._face_rows: known people first (F2)
+            state = "available" if self.face_problem is None else "unavailable"
+            snapshot["components"]["face"] = {"state": state, "problem": self.face_problem, "validation_run": True,
                                               "identities_enrolled": 1,
                                               "policy": {"confirmations": 2, "vote_ttl_s": 30.0, "fresh_window_s": 3.0}}
-            snapshot["live"].update({"face_recognition": "available", "people": len(faces),
+            snapshot["live"].update({"face_recognition": state, "people": len(faces),
                                      "confirmed_people": sum(f["track_status"] == "confirmed" for f in faces),
                                      "published_utc": updated.isoformat(), "faces": faces[:8],
+                                     "faces_more": [{k: f[k] for k in BRIEF_FACE_KEYS} for f in faces[8:]],
                                      "faces_not_shown": max(0, len(faces) - 8)})
         if self.controls is not None:  # D99: the stand-in's loop applies each waiting change, then reports it
             for change in self.controls.take():
@@ -101,7 +107,9 @@ class Runtime:
 class Camera:
     """A live view over a real FrameStamper and RecentFrames on a FakeClock; the encoder returns ``picture``."""
 
-    def __init__(self, picture: bytes = PICTURE, size: tuple[int, int] = (8, 8)) -> None:
+    def __init__(self, picture: bytes = PICTURE, size: tuple[int, int] = (8, 8),
+                 native: tuple[int, int] = (640, 480)) -> None:
+        self.native = native  # the camera's own picture size; ``size`` is that of the picture sent (maybe a scaled copy)
         self.clock = FakeClock()
         self.stamper = FrameStamper("cam-1", self.clock)
         self.frames = RecentFrames()
@@ -113,7 +121,8 @@ class Camera:
 
     def frame(self, dt: float = 1 / 15) -> None:
         self.clock.advance(dt)
-        frame = self.stamper.stamp(native_width=640, native_height=480, pixel_format=PixelFormat.BGR)
+        frame = self.stamper.stamp(native_width=self.native[0], native_height=self.native[1],
+                                   pixel_format=PixelFormat.BGR)
         self.frames.put(frame, object())
 
     def run(self, interval_s: float = 0.25) -> threading.Event:
@@ -161,7 +170,7 @@ def incident_store(path: Path, *, count: int = 3, long_titles: bool = False, sna
             severity=Severity.CRITICAL if n == 1 else Severity.WARNING, title=title, observed_utc=clock.utc_now(),
             boot_id="boot-1", observed_mono_ns=clock.monotonic_ns(),
             reason="track 3 stayed in the zone for 1.0 s (at least 1.0 s)" + (" " + "y" * 150 if long_titles else ""),
-            payload="{}")
+            payload="{}", notifiable=True)
         ids.append(service.record(signal).incident_id)
         worker.run_once(limit=1)
     if acknowledge:

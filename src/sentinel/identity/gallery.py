@@ -38,8 +38,11 @@ alone, with the gallery either unchanged or changed; only the gallery says which
 append) stops every change but a purge until an operator deals with it (``audit_log_torn``).
 
 Removal: ``revoke`` rewrites the gallery without the identity; ``purge`` deletes the gallery, any staging or previous
-file left by a stop, and the inbox. The runtime reads the gallery once at startup, so either takes effect at the next
-start. Deleting files on an SSD is not secure erasure.
+file left by a stop, and the inbox. A running runtime follows the gallery file (beta.2 E1; identity.follow): at its next
+loop step after the change it drops every vote and label, ignores face results, and recognizes again only once it has
+loaded the gallery now on disk, so a revoked identity is not named again in that run; until it has loaded it (or if it
+cannot), no identity is shown at all. ``fingerprint`` is what it compares. Deleting files on an SSD is not secure
+erasure.
 """
 
 from __future__ import annotations
@@ -374,6 +377,17 @@ class IdentityStore:
 
     def exists(self) -> bool:
         return self.gallery_path.exists()
+
+    def fingerprint(self) -> tuple[int, ...] | None:
+        """Which file the gallery is now, without opening it (beta.2 E1): its device, inode, size, and modification and
+        change times, or None when there is none. Every change puts a new file in the gallery's place (a commit and
+        ``save`` rename one over it, a purge deletes it), so a fingerprint that differs from the one read before a
+        gallery was loaded means that gallery is no longer the one on disk. An I/O error is raised (OSError): a
+        gallery that cannot be looked at is not an unchanged one."""
+        try:
+            return _file_identity(os.lstat(self.gallery_path))
+        except FileNotFoundError:
+            return None
 
     def load(self, secret: Secret) -> GalleryDocument:
         return self._decode(self._read(self.gallery_path), secret)

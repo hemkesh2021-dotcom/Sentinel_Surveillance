@@ -30,6 +30,11 @@ def test_every_counter_the_scene_worker_can_produce_is_declared() -> None:
     assert sorted(name for name in names if not vocabulary.fit(name)[0]) == []
 
 
+def test_incident_preemptions_are_a_separate_integer_counter(tmp_path) -> None:
+    assert scene_worker_nonconforming({"side_preempted": 3, "side_preempted_after_grace": 2,
+                                       "side_preempted_for_incident": 1}, tmp_path) == []
+
+
 def test_the_session_114_counters_fit_beside_the_others(tmp_path) -> None:
     counters = {"submitted": 113, "delivered": 112, "jobs_waited_for_side": 56, "side_grace_started": 56,
                 "side_finished_in_grace": 56, "side_waits": 5, "side_wait_limit": 1, "side_given_up": 2,
@@ -38,7 +43,7 @@ def test_the_session_114_counters_fit_beside_the_others(tmp_path) -> None:
 
 
 @pytest.mark.parametrize("value", ["5", 5.0, True, None, [5], {"n": 5}])
-@pytest.mark.parametrize("counter", SESSION_114)
+@pytest.mark.parametrize("counter", (*SESSION_114, "side_preempted_for_incident"))
 def test_a_counter_that_is_not_an_integer_is_nonconforming(tmp_path, counter: str, value: Any) -> None:
     assert scene_worker_nonconforming({"submitted": 3, counter: value}, tmp_path) == ["components.scene.worker.*"]
 

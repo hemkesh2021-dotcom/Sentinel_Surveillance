@@ -279,7 +279,9 @@ def test_the_rules_describe_retention_apart_from_recognition_and_state_its_limit
     assert "at most 5 min after its last successful match of that identity: this is not whole-track retention." in words
     assert "at least 10 reliable contradicting results spanning at least 10 s" in words
     assert ("a break in tracking (a detection gap over 0.5 s, its box overlapping its previous box by less than 0.4, or "
-            "another detection overlapping it by at least 0.3; overlap is intersection over union, geometry only)") in words
+            "a crossing: another detection overlapping it by at least 0.3 where the two numbers could have changed hands "
+            "or the two have passed each other; overlap alone is no break; overlap is intersection over union, geometry "
+            "only)") in words  # beta.2: overlap alone was a break
     assert "when the video is no longer live (a stall or a stream reconnect)" in words
     assert "2 consecutive results for a different enrolled identity within 30 s (the recognition rule's vote expiry)" in words
     assert "A non-matching face narrower than 3 % of the frame's width" in words
@@ -302,3 +304,77 @@ def test_no_row_carries_an_identity_id_or_a_similarity() -> None:
                              kept={**association(), "identity_id": "idn-00000000000a", "similarity": 0.83})],
                         policy=RETENTION_POLICY))
     assert "idn-" not in html and "0.83" not in html
+
+
+# ---------------------------------------------------------------- beta.2 F2: known people first
+
+import random  # noqa: E402
+
+from sentinel import face_rows  # noqa: E402
+
+
+def listed(html: str) -> list[tuple[str, str]]:
+    """The panel's rows in the order drawn: (key, group), full rows and the brief ones past them."""
+    return re.findall(r'<li class=person data-key="([pb]-\d+-\d+)"[^>]*? data-group="(\w+)"', html)
+
+
+def test_known_people_are_listed_first_then_retained_then_everyone_else_in_track_order() -> None:
+    """Shuffled input; two current matches; a retained raw state and a retained association; an unknown, an uncertain,
+    an unresolved and a tentative track; twelve rows, so four are past the full rows: every track is listed, in one
+    order, whatever order the rows come in."""
+    rows = [face_row(9, "unknown", basis="fresh", vote_age_ms=900),
+            face_row(4, "known", basis="retained", vote_age_ms=8000),
+            face_row(12, "unresolved", reason="face ownership ambiguous"),
+            face_row(7, "known", basis="fresh", vote_age_ms=400),
+            face_row(2, "uncertain", vote_age_ms=600),
+            {**face_row(11, "unresolved", reason="no face visible"),
+             "association": {"state": "retained", "last_match_age_ms": 20000, "evidence": "no_face",
+                             "evidence_age_ms": 900, "contradictions": 0, "contradiction_limit": 10, "conflicts": 0,
+                             "conflict_limit": 2, "max_since_match_ms": 300000}, "association_ended": None},
+            face_row(3, "known", basis="fresh", vote_age_ms=1200),
+            face_row(1, "unresolved", reason="no face observed yet", status="tentative"),
+            face_row(5, "unresolved"), face_row(6, "unresolved"), face_row(8, "unknown", basis="retained"),
+            face_row(10, "unresolved")]
+    # the tentative track (other, track 1) takes one of the eight full rows and is drawn apart, as ever
+    expected = [("p-1-3", "current"), ("p-1-7", "current"), ("p-1-4", "retained"), ("p-1-11", "retained"),
+                ("p-1-2", "other"), ("p-1-5", "other"), ("p-1-6", "other"),
+                ("b-1-8", "other"), ("b-1-9", "other"), ("b-1-10", "other"), ("b-1-12", "other")]
+    for seed in range(5):  # any order in, the same order out: stable from one poll to the next
+        shuffled = rows[:]
+        random.Random(seed).shuffle(shuffled)
+        ordered = sorted(shuffled, key=face_rows.order)  # as the runtime orders them before its bound
+        doc = status(ordered[:8], more=4)
+        doc["live"]["faces_more"] = [{k: r[k] for k in ("track_id", "stream_epoch", "track_status", "state", "basis")}
+                                     for r in ordered[8:]]
+        html = panel(doc)
+        assert [row for row in listed(html) if row[0] != "p-1-1"] == expected, seed
+        assert "Unconfirmed detections" in html and 'data-key="p-1-1"' in html
+        assert "4 more tracks, in the same order (known people first)" in html
+        assert "more tracks are not listed" not in html
+        given = panel(status(shuffled[:8]))  # the page orders whatever it is given, too
+        groups = [group for _, group in listed(given)]
+        assert groups == sorted(groups, key=face_rows.GROUPS.index)
+        for name in face_rows.GROUPS:
+            tracks = [int(key.split("-")[2]) for key, group in listed(given) if group == name and key != "p-1-1"]
+            assert tracks == sorted(tracks), (seed, name)
+
+
+def test_a_retained_match_that_expires_or_turns_ambiguous_moves_to_everyone_else_and_back_in_track_order() -> None:
+    """The group is the displayed state's: once the runtime reports a retained match as expired (unresolved) or its
+    ownership as ambiguous, the row is listed with everyone else, at its track's place; a new stream epoch's tracks
+    are ordered by epoch, then track."""
+    before = listed(panel(status([face_row(2, "unknown", basis="fresh"), face_row(6, "known", basis="retained",
+                                                                                     vote_age_ms=28000),
+                                  face_row(4, "unresolved")])))
+    assert before == [("p-1-6", "retained"), ("p-1-2", "other"), ("p-1-4", "other")]
+    expired = listed(panel(status([face_row(2, "unknown", basis="fresh"), face_row(6, "unresolved",
+                                                                                   reason="no face visible"),
+                                   face_row(4, "unresolved")])))
+    assert expired == [("p-1-2", "other"), ("p-1-4", "other"), ("p-1-6", "other")]
+    cleared = listed(panel(status([face_row(6, "unresolved",
+                                            reason="not carried after its face ownership became ambiguous"),
+                                   face_row(2, "known", basis="fresh")])))
+    assert cleared == [("p-1-2", "current"), ("p-1-6", "other")]
+    epochs = listed(panel(status([face_row(3, "unresolved", epoch=2), face_row(1, "known", basis="fresh", epoch=2),
+                                  face_row(2, "unresolved", epoch=2)])))
+    assert epochs == [("p-2-1", "current"), ("p-2-2", "other"), ("p-2-3", "other")]

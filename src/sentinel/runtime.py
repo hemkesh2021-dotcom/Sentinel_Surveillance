@@ -37,7 +37,16 @@ from .identity.retention import (
     TrackAssociation,
     reported_numbers,
 )
-from .identity.state import UNKNOWN_VOTE, IdentityPolicy, IdentityResolver, IdentityState, TrackIdentity, VoteRecord
+from .identity.state import (
+    BEFORE_BREAK,
+    BEFORE_EXPIRY,
+    UNKNOWN_VOTE,
+    IdentityPolicy,
+    IdentityResolver,
+    IdentityState,
+    TrackIdentity,
+    VoteRecord,
+)
 from .identity.yunet import YUNET_THRESHOLD
 from .jobs import WorkerOutcome
 from .live_state import Capability, LiveState, Occupancy, PersonState, SceneStatus
@@ -45,7 +54,7 @@ from .media.clock import Clock, MonoInstant
 from .media.frames import FrameNovelty
 from .media.health import FreshnessMonitor, VideoFreshness, VideoState
 from .rules.scene_hazard import HazardCandidate, SceneHazardRule
-from .rules.zones import ZoneObservation, ZoneRules
+from .rules.zones import ZoneDecision, ZoneObservation, ZonePresence, ZoneRules
 from .scene.lane import SceneAnalyzer, SceneLane, SceneLaneSettings
 from .scene.state import CurrentScene, Routing, SceneView, route_evidence
 from .tracking.tracks import TrackTable
@@ -296,6 +305,10 @@ class CoreOutput:
     identity_breaks: tuple[Break, ...] = ()  # D97: breaks in track continuity found by this step (those to record)
     track_lives: tuple[TrackLife, ...] = ()  # validation runs with record_lives: lives begun or ended at this step
     identity_associations: tuple[AssociationChange, ...] = ()  # track retention: changes of established associations
+    # The zone diagnostic only (EdgeCore(zone_trace=True)): this step's zone-rule decisions, and the frame it evaluated
+    # (on_frame; None for a step without a frame). Without it both stay empty.
+    zone_trace: tuple[ZoneDecision, ...] = ()
+    zone_frame: FrameRef | None = None
 
 
 class EdgeCore:
@@ -315,6 +328,7 @@ class EdgeCore:
         continuity: ContinuityPolicy | None = None,
         record_lives: bool = False,
         retention: RetentionPolicy | None = None,
+        zone_trace: bool = False,
     ) -> None:
         if continuity is not None and retention is not None:
             raise ValueError("the continuity rule and track retention are separate rules; use one (D97, part 28)")
@@ -345,7 +359,8 @@ class EdgeCore:
         self._hazard = SceneHazardRule(
             confirmations=config.hazard.confirmations, max_gap_ns=config.hazard.max_gap_ns
         )
-        self._zones = ZoneRules(config.zones)
+        self._zones = ZoneRules(config.zones, config.freshness.track_expiry_ns)
+        self._zone_trace = zone_trace  # the live view's zone diagnostic (zone_overlay): each step's decisions, recorded
         self._scene_problem = None if analyzer is not None else scene_problem
         self._detector = detector
         self._face_recognition = face_recognition
@@ -360,18 +375,21 @@ class EdgeCore:
         # its breaks the same way, but the raw votes keep the plain expiry (identity_policy above; not --face-continuity):
         # what it adds is the established association above the votes (identity.retention).
         monitored = continuity if continuity is not None else (None if retention is None else identity.continuity_policy())
-        self._continuity = None if monitored is None else ContinuityMonitor(monitored)
+        self._continuity = None if monitored is None else ContinuityMonitor(
+            monitored, require_measurements=bool(retention and retention.track_once))
         self._retention = None if retention is None else RetentionLedger(retention)
         self._new_breaks: list[Break] = []
-        # Part 28: which tracks broke on the previous processed frame, and why. A sustained overlap breaks on every
-        # processed frame; in a track-retention run only the first frame of a track's same-cause stretch becomes a record,
-        # so that one overlap cannot use up the run's record budget (MAX_IDENTITY_RECORDS), which would drop later result
+        # Part 28: which tracks broke on the previous processed frame, and why. A sustained break (beta.2: a crossing that
+        # lasts several frames; until then any overlap) breaks on every processed frame; in a track-retention run only the
+        # first frame of a track's same-cause stretch becomes a record,
+        # so that one long stretch cannot use up the run's record budget (MAX_IDENTITY_RECORDS), which would drop later result
         # and association records. Votes and the ledger still take every break, and --face-continuity's records stay one
         # per break (its readers count them).
         self._broke_last_frame: dict[TrackKey, Cause] = {}
         self._scene_on = True  # D99: scene analysis turned off at runtime (the lane paused, nothing held)
         self._queued_evidence: list[Evidence] = []  # D99: skipped by turning scene analysis off; routed next step
         self._face_on_since_ns = 0  # D99: face recognition last turned on at runtime (0: on since the start, if at all)
+        self._gallery_since_ns = 0  # beta.2 E1: the gallery in effect was put in effect then (0: the startup's)
         self._face_result_max_age_ns = identity.face_result_max_age_ns
         self.face_counters: Counter[str] = Counter()  # face results: applied or rejected, and why
         self._reported: dict[TrackKey, tuple[str, str | None, str | None]] = {}
@@ -396,6 +414,16 @@ class EdgeCore:
             "identity_reported": len(self._reported),
             **({} if self._retention is None else {"identity_associations": self._retention.tracked}),
         }
+
+    def zone_lines(self) -> dict[str, dict[str, int]]:
+        """Beta.2 doorway batch: for each enabled zone with a threshold line, its counts since this core began
+        (confirmed crossings each way, and changes of side that were not confirmed, by reason)."""
+        return self._zones.lines()
+
+    def zone_presences(self) -> tuple[MonoInstant | None, tuple[ZonePresence, ...]]:
+        """What the zone rules hold now, for the runtime's status (incidents.entries): the frame time they have
+        decided up to (None before their first evaluation), and the presences that have entered and not ended."""
+        return self._zones.evaluated, tuple(self._zones.presences())
 
     @property
     def identity_counters(self) -> dict[str, int]:
@@ -434,6 +462,21 @@ class EdgeCore:
             self._retention.forget_all(self._clock.mono().ns)
         if capability is Capability.AVAILABLE:
             self._face_on_since_ns = self._clock.mono().ns
+
+    def set_enrollment(self, enrollment: Enrollment | None) -> None:
+        """Beta.2 E1: the gallery changed while the runtime runs (a revocation, a purge, another enrollment), and this is
+        the one now on disk (None: nobody is enrolled). Everything decided against the earlier gallery ends here: every
+        vote, note and break (IdentityResolver.set_enrollment), every established association and its remembered end
+        (track retention), and every face result still on its way, since a result for a frame from before this moment is
+        rejected whenever it arrives (``rejected_gallery_changed``): its faces were sampled while the earlier gallery
+        was the one in effect. Every track starts unresolved and is decided against ``enrollment`` alone, so an identity
+        it does not hold cannot be shown again. The caller keeps face recognition unavailable (set_face_recognition)
+        from the moment it finds the gallery changed until it calls this with the gallery it loaded."""
+        now_ns = self._clock.mono().ns
+        self._identities.set_enrollment(enrollment)
+        if self._retention is not None:
+            self._retention.forget_all(now_ns)
+        self._gallery_since_ns = now_ns
 
     def set_scene_analysis(self, on: bool) -> None:
         """D99: scene analysis turned off at runtime, or on again. Off: no new scene job (one in flight ends by its
@@ -487,11 +530,13 @@ class EdgeCore:
                 association = associate(persons, faces, self._geometry)
                 votes = self._identities.observe(persons, faces, association)
                 self._note_retention_evidence(persons, faces, association.face_of, votes)
+                self._clear_ambiguous(persons, votes)
             if self._lane is not None:
                 new += self._lane.on_frame(frame, freshness.live)
         elif self._lane is not None:
             new += self._lane.poll(freshness.live)
-        return self._finish(freshness, new)
+        output = self._finish(freshness, new)
+        return dataclasses.replace(output, zone_frame=frame) if self._zone_trace else output
 
     def on_face_outcome(
         self,
@@ -512,8 +557,9 @@ class EdgeCore:
 
         Its faces are associated with those people only, and its votes carry that frame's time. It is
         rejected, and counted, when face recognition is not available, the analysis failed, the frame's
-        stream (camera, boot, run, epoch) is not the live one, the frame is from before face recognition
-        was last turned on (D99), or the frame is older than ``identity.face_result_max_age_s``. Votes for
+        stream (camera, boot, run, epoch) is not the live one, the frame is from before the gallery in effect
+        was loaded (beta.2 E1) or from before face recognition was last turned on (D99), or the frame is older
+        than ``identity.face_result_max_age_s``. Votes for
         tracks that are no longer current are dropped by the next ``_finish``; a person whose track has
         expired and come back since that frame gets no vote (identity.state.BEFORE_EXPIRY). With ``landmarks``
         (session 90, the landmark diagnostic) each person on an applied result also gets its landmark record from
@@ -534,6 +580,8 @@ class EdgeCore:
             outcome = "rejected_not_live"
         elif frame.boot_id != now.boot_id:
             outcome = "rejected_boot"
+        elif frame.ingest_mono_ns < self._gallery_since_ns:  # E1: sampled before the gallery in effect was loaded
+            outcome = "rejected_gallery_changed"
         elif frame.ingest_mono_ns < self._face_on_since_ns:  # D99: its frame is from before face was on again
             outcome = "ignored_face_unavailable"
         elif now.ns - frame.ingest_mono_ns > self._face_result_max_age_ns:
@@ -551,6 +599,7 @@ class EdgeCore:
                 self.face_counters[f"faces_{ownership.value}"] += 1
             votes = self._identities.observe(persons, faces, association)
             self._note_retention_evidence(persons, faces, association.face_of, votes, ambiguous_withheld)
+            self._clear_ambiguous(persons, votes, ambiguous_withheld)
             diagnostics = _diagnostics(frame, persons, faces, association.face_of, votes, geometry, self._shadow,
                                        self._identities.policy)
             if landmarks:  # session 90: diagnostic numbers only; nothing above changes
@@ -577,6 +626,21 @@ class EdgeCore:
             processing_ms, error, diagnostics, full_scale_numbers(full_scale, frame, persons, self._geometry),
             detection_numbers(detection, frame), landmark_ms, None if windows is None else windows.numbers())
         return dataclasses.replace(self._finish(freshness, []), face_result=record)
+
+    def _clear_ambiguous(self, persons: Sequence[TrackObservation], votes: Sequence[VoteRecord],
+                         ambiguous_withheld: frozenset[TrackKey] = frozenset()) -> None:
+        """Beta.2, wherever a continuity monitor runs (track retention, D97): each person whose face ownership this result
+        found ambiguous (decided over everyone, also when the window stage then withheld them) loses what the track had
+        up to that frame (IdentityResolver.clear_ambiguous): a name stands only while its faces are that person's alone.
+        A result the resolver did not count for the track (from before its break or its current life) clears nothing:
+        it says nothing about what was earned since. ``votes`` is in ``persons``' order."""
+        if self._continuity is None:
+            return
+        for person, vote in zip(persons, votes, strict=True):
+            if vote.label in (BEFORE_BREAK, BEFORE_EXPIRY):
+                continue
+            if vote.ownership is Ownership.AMBIGUOUS or vote.key in ambiguous_withheld:
+                self._identities.clear_ambiguous(vote.key, person.observed_mono_ns)
 
     def _note_retention_evidence(self, persons: Sequence[TrackObservation], faces: Sequence[FaceObservation],
                                  face_of: dict[TrackKey, int], votes: Sequence[VoteRecord],
@@ -666,8 +730,9 @@ class EdgeCore:
         occupancy, reason = self._occupancy(freshness, tracks, now)
         people_count = None if occupancy is Occupancy.UNKNOWN else _confirmed(tracks)
         candidate = self._hazard.evaluate(view, people_count=people_count)
-        # Zone rules read tracks only: no identity, no scene verdict (guide ch. 9).
-        zones = self._zones.evaluate(tracks, live, now)
+        # Zone rules read tracks only: no identity, no scene verdict (guide ch. 9). Their gaps are frame time.
+        trace: list[ZoneDecision] | None = [] if self._zone_trace else None  # the zone diagnostic only
+        zones = self._zones.evaluate(tracks, live, self._zone_time(now), trace)
         state = self._publish(freshness, tracks, identities, occupancy, reason, view, now, associations, ended)
         return CoreOutput(
             state=state,
@@ -678,7 +743,21 @@ class EdgeCore:
             identity_breaks=breaks,
             track_lives=track_lives,
             identity_associations=association_changes,
+            zone_trace=tuple(trace) if trace else (),
         )
+
+    def _zone_time(self, now: MonoInstant) -> MonoInstant:
+        """The time the zone rules measure a presence's gaps to: the ingest time of the newest frame this core was
+        given, not the moment this step runs (rules.zones: durations are source time). A step that runs late, because
+        inference took longer than a frame interval, then does not end a presence while its track is still measured,
+        in the zone or out of it. A track that is not detected at all is still dropped by the track table's expiry,
+        which reads the step's own clock, and its presence ends then. Without new frames this time stands still: a
+        presence ends when its track expires, as before if the person was last measured in the zone, and up to the
+        gap tolerance later, as expired, if last measured outside it."""
+        newest = self._freshness.newest
+        if newest is None or newest.boot_id != now.boot_id or newest.ingest_mono_ns > now.ns:
+            return now
+        return MonoInstant(now.boot_id, newest.ingest_mono_ns)
 
     def _track_lives(self, lives: dict[TrackKey, int], now: MonoInstant) -> tuple[TrackLife, ...]:
         """Lives ended since the last step (gone, or their number began again), then lives begun (new, or again)."""

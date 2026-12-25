@@ -20,7 +20,8 @@ evidence of continuity: identity.continuity's monitor runs alongside it, with th
 values, and its breaks reach the votes exactly as D97 does (``IdentityResolver.break_track``), while the raw votes keep
 the plain expiry (``continuity_retention_ns`` stays None: this is not ``--face-continuity``).
 
-An association **ends**, with a fixed reason, on: a continuity break (gap, jump, overlap); ownership ambiguous on a
+An association **ends**, with a fixed reason, on: a continuity break (gap, jump, crossing; identity.continuity: since
+beta.2 overlapping boxes alone are no break, only a possible exchange of numbers or a crossing); ownership ambiguous on a
 face result (also for a person the window stage withheld from that result: the ownership decided over everyone before
 withholding counts); the track no longer being current, or beginning a new life with the same number; the video no
 longer being live at a step (``video_not_live``: a stall withdraws every track, and at a reconnect the capture withdraws
@@ -98,7 +99,7 @@ class Evidence(str, Enum):
 class EndReason(str, Enum):
     CONTINUITY_GAP = "continuity_gap"
     CONTINUITY_JUMP = "continuity_jump"
-    CONTINUITY_OVERLAP = "continuity_overlap"
+    CONTINUITY_CROSSING = "continuity_crossing"  # beta.2 (until then continuity_overlap: any overlap ended it)
     AMBIGUOUS_OWNERSHIP = "ambiguous_ownership"
     TRACK_NOT_CURRENT = "track_not_current"
     NEW_TRACK_LIFE = "new_track_life"
@@ -118,7 +119,7 @@ CHANGE_REASONS = (ESTABLISHED, CURRENT_MATCH, NO_CURRENT_MATCH, *(reason.value f
 RECORD_STATES = (NONE, AssociationState.CURRENT.value, AssociationState.RETAINED.value)
 
 _BREAK_REASONS = {Cause.GAP: EndReason.CONTINUITY_GAP, Cause.JUMP: EndReason.CONTINUITY_JUMP,
-                  Cause.OVERLAP: EndReason.CONTINUITY_OVERLAP}
+                  Cause.CROSSING: EndReason.CONTINUITY_CROSSING}
 # Of ContinuityPolicy.numbers(), what a retention run reports beside its own rule: the values that decide every break
 # that ends an association. Its retention_s is left out: this mode does not use it (the raw votes keep the plain expiry)
 MONITOR_NUMBERS = ("max_gap_s", "overlap_iou", "min_step_iou")
@@ -136,6 +137,7 @@ class RetentionPolicy:
     min_face_width_fraction: float = 0.03  # of the frame's width: a narrower non-matching face is degraded evidence
     conflict_votes: int = 2  # consecutive votes for one different enrolled identity that end it at once...
     conflict_window_ns: int = 30 * NS_PER_SECOND  # ...if all are younger than this when the last is applied
+    track_once: bool = False  # packaged, measured ByteTrack frames only
 
     def __post_init__(self) -> None:
         if not 0 < self.max_since_match_ns <= MAX_RETENTION_NS:
@@ -179,7 +181,7 @@ class TrackAssociation(Contract):
     contradiction_limit: PositiveInt
     conflicts: NonNegativeInt  # consecutive votes for one different enrolled identity, those the raw rule still counts
     conflict_limit: PositiveInt
-    max_since_match_ms: NonNegativeInt  # the bound
+    max_since_match_ms: NonNegativeInt | None  # None when only uninterrupted measurements carry a name
 
 
 class AssociationEnded(Contract):
@@ -322,7 +324,7 @@ class RetentionLedger:
                 self._end(key, self._gone_reason(key, live), now.ns, now.ns, remember=False)
             elif lives[key] != entry.life_ns:
                 self._end(key, EndReason.NEW_TRACK_LIFE, now.ns, now.ns, remember=False)
-            elif now.ns - entry.last_match_ns >= self._policy.max_since_match_ns:
+            elif not self._policy.track_once and now.ns - entry.last_match_ns >= self._policy.max_since_match_ns:
                 self._end(key, EndReason.MAX_SINCE_MATCH, now.ns, now.ns)
         for key in [k for k, ended in self._ended.items() if k not in lives or ended.life_ns != lives[k]]:
             del self._ended[key]  # kept per current track and life only
@@ -413,5 +415,5 @@ class RetentionLedger:
             contradiction_limit=self._policy.contradiction_votes,
             conflicts=len(self._still_current(entry.conflict_times, now.ns)),
             conflict_limit=self._policy.conflict_votes,
-            max_since_match_ms=self._policy.max_since_match_ns // NS_PER_MS,
+            max_since_match_ms=None if self._policy.track_once else self._policy.max_since_match_ns // NS_PER_MS,
         )

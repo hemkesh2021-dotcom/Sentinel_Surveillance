@@ -1,0 +1,51 @@
+# The tests that CI's browser job requires (.github/workflows/v2-portable.yml, job "browser-journey").
+#
+# Each test listed here must have executed and passed in that job. One that is skipped (no browser, a condition of
+# the platform, any other reason), deselected, renamed or not collected fails the job: a skip is not a pass there.
+# Everywhere else these tests keep their skips. The command, also for a local replay from the repository's root:
+#
+#     python tests/support/required_tests.py tests/support/required_browser_tests.txt
+#
+# One pytest node ID per line, as pytest prints it from the repository's root. When a listed test is renamed, its
+# line changes in the same commit: tests/unit/test_required_tests.py checks that every line names a test that exists.
+
+# The packaged dashboard journey: the package's own launcher and runtime with synthetic devices, driven in a browser.
+tests/unit/test_core_journey_browser.py::test_the_tester_finds_a_doorway_case_again_after_a_restart_in_a_real_browser
+
+# Beta.2 S3: a zone drawn in the packaged dashboard's editor is the zone the next launch runs (an outside pass records
+# nothing, an entry is recorded once), through the package's own launcher and runtime with synthetic devices.
+tests/unit/test_zone_editor_journey_browser.py::test_a_zone_drawn_on_the_packaged_dashboard_is_the_zone_the_next_launch_runs
+
+# The beta.2 doorway batch (2026-12-16): the operator's journey on the installed package (an outside pass, the
+# disabled-zone control, an entry, a confirmed exit, a re-entry, a missed-frame interval, the old case reopened after
+# a restart), and the zone editor's fine adjustment, samples and threshold line with a keyboard, a pointer and touch.
+tests/unit/test_doorway_journey_browser.py::test_the_doorway_journey_from_an_outside_pass_to_reopening_the_case_after_a_restart
+tests/unit/test_zone_editor_browser.py::test_an_arrow_key_moves_a_corner_by_one_pixel_of_the_cameras_own_picture_at_any_shown_size
+tests/unit/test_zone_editor_browser.py::test_the_arrow_buttons_move_a_corner_or_the_whole_zone_by_pixels_under_a_real_pointer
+tests/unit/test_zone_editor_browser.py::test_a_finger_moves_a_corner_by_a_pixel_with_the_buttons_and_drags_it_on_the_picture
+tests/unit/test_zone_editor_browser.py::test_the_magnified_corner_shows_the_pictures_own_pixels_and_nothing_around_it_moves
+tests/unit/test_zone_editor_browser.py::test_the_editor_compares_recent_foot_points_with_the_active_zones_and_the_draft_as_the_edge_moves_by_pixels
+tests/unit/test_zone_editor_browser.py::test_a_threshold_line_is_added_checked_swapped_moved_saved_and_removed
+
+# Beta.2 fix16 (2026-12-21): a message that asks chat to DO something is answered by Sentinel's fixed text in the
+# page, never by the scene model; and the zone editor's name block (the field, the device's answer, Show the picture)
+# is in the window whole with a phone's keyboard up (390 x 415, 450 and 500), by touch and by keyboard.
+tests/unit/test_chat_capability_browser.py::test_the_four_questions_typed_into_the_page_are_answered_by_sentinel_and_never_by_the_model
+tests/unit/test_chat_capability_browser.py::test_a_follow_up_is_read_with_the_request_and_a_later_question_goes_to_the_model_without_it
+tests/unit/test_chat_capability_browser.py::test_a_request_that_is_refused_for_the_moment_comes_back_into_the_box_and_is_not_shown_as_answered
+tests/unit/test_zone_editor_browser.py::test_with_a_phones_keyboard_up_the_way_back_is_in_the_window_whole_after_a_tap_into_the_name
+tests/unit/test_zone_editor_browser.py::test_with_a_phones_keyboard_up_the_keyboard_alone_names_a_zone_with_the_way_back_in_the_window
+tests/unit/test_zone_editor_browser.py::test_with_a_phones_keyboard_up_a_deliberate_scroll_is_the_testers_inside_the_answer_and_of_the_page
+tests/unit/test_zone_editor_browser.py::test_in_a_desktop_window_the_answer_keeps_its_own_height_and_the_block_is_in_the_window
+
+# Beta.2 fix19 (2026-12-24): what the real dashboard says of visual chat for each of the build's two setups, read
+# from the page in a browser with the real runtime assembled on synthetic devices and SYNTHETIC approval records:
+# "Visual chat · Supported" only by the setup's own record of this build, the separate experimental notice for face
+# recognition in setup B, the label withdrawn while a part of the setup is off or changed and after the page stops
+# being current, the pending setup named in a validation run, and what a restart decides anew.
+tests/unit/test_chat_supported_browser.py::test_each_setup_s_own_record_shows_visual_chat_supported_and_setup_b_keeps_its_face_notice
+tests/unit/test_chat_supported_browser.py::test_a_part_turned_off_withdraws_the_label_and_turning_it_on_brings_it_back_without_a_reload
+tests/unit/test_chat_supported_browser.py::test_another_picture_or_a_changed_enrollment_makes_chat_wait_and_the_page_says_so
+tests/unit/test_chat_supported_browser.py::test_without_an_approval_the_validation_run_is_experimental_and_names_the_pending_setup
+tests/unit/test_chat_supported_browser.py::test_a_stale_withdrawn_or_other_setup_s_record_shows_no_support_and_says_why
+tests/unit/test_chat_supported_browser.py::test_after_a_restart_the_page_says_what_the_new_run_decided

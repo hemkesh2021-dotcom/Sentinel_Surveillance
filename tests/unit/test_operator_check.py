@@ -4,12 +4,15 @@ import importlib
 import hashlib
 import io
 import json
+import shutil
 import signal
 import sys
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from operator_paths import output_root_as_written, results_under_this_sessions_temp  # tests/support
 
 RUNNERS = Path(__file__).resolve().parents[2] / "benchmarks/runner"
 COMMIT = "a" * 40
@@ -22,9 +25,11 @@ SERVICES = (
 
 
 @pytest.fixture
-def operator(monkeypatch):
+def operator(monkeypatch, tmp_path_factory):
     monkeypatch.syspath_prepend(str(RUNNERS))
-    return importlib.import_module("operator_check")
+    module = importlib.import_module("operator_check")
+    results_under_this_sessions_temp(module, monkeypatch, tmp_path_factory)  # (wherever pytest's temporary folder is)
+    return module
 
 
 class FakeChild:
@@ -500,9 +505,12 @@ def test_cli_defaults_to_inspection_and_writes_private_results_only(operator, tm
     output = tmp_path / "sentinel-operator-main"
     output.mkdir(mode=0o700)
     def mkdtemp(**kwargs):
-        assert kwargs["dir"] == Path("/tmp")
+        assert kwargs["dir"] == operator.OUTPUT_ROOT
         return str(output)
 
+    # the tool's own folder for results is /tmp; in this session it is that, or pytest's temporary folder standing
+    # for it where that folder lies elsewhere (tests/support/operator_paths.py)
+    assert output_root_as_written(operator) == Path("/tmp")
     monkeypatch.setattr(operator.tempfile, "mkdtemp", mkdtemp)
     monkeypatch.setattr(operator.signal, "signal", lambda *args: None)
     previous = operator.os.umask(0o077)
@@ -572,10 +580,18 @@ def test_swap_change_between_probes_prevents_the_dependent_process(operator, tmp
 
 
 @pytest.fixture
-def pva_identity(operator, tmp_path, monkeypatch):
-    fragment = tmp_path / "unit"
-    daemon = tmp_path / "daemon"
-    checksums = tmp_path / "md5sums"
+def pva_identity(operator, tmp_path, monkeypatch, request):
+    # The tool reads the launcher's path out of systemd's own ExecStart field, where the real path has no space, and
+    # takes none that has one. Pytest's temporary folder may have one (beta.2 fix15: on a second drive, "Internal
+    # Part B", this fixture's identity was refused): the three synthetic files then lie in a small folder of the
+    # system's temporary directory, removed when the test ends.
+    folder = tmp_path
+    if " " in str(tmp_path):
+        folder = Path(tempfile.mkdtemp(prefix="sentinel-test-pva-"))
+        request.addfinalizer(lambda: shutil.rmtree(folder, ignore_errors=True))
+    fragment = folder / "unit"
+    daemon = folder / "daemon"
+    checksums = folder / "md5sums"
     fragment.write_bytes(b"synthetic packaged unit")
     daemon.write_bytes(b"synthetic packaged launcher")
     checksums.write_text("\n".join(

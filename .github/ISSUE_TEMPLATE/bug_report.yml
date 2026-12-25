@@ -6,7 +6,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        Current beta: v2.0.0-beta.1 (tester package r9). For package setup failures, use the Installation issue form.
+        For v2.0.0-beta.2, include the r10 archive name and the package commit. For package setup failures, use the Installation issue form.
         This tracker is public. Share short, sanitized error excerpts only; no credentials, camera addresses,
         control keys, enrollment, photos, footage or whole run folders.
 
@@ -15,7 +15,7 @@ body:
     attributes:
       label: Sentinel version and package revision
       description: State the release tag or commit; for the tester archive include its revision. Identify legacy v1 reports explicitly.
-      placeholder: "v2.0.0-beta.1 / 2.0.0b1 / tester package r9"
+      placeholder: "v2.0.0-beta.2 / 2.0.0b2 / tester package r10"
     validations:
       required: true
 

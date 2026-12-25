@@ -9,6 +9,12 @@ door open?", "is anyone at the door?" or "what is on the desk?" stay questions a
 the picture costs a model answer that says what it sees; a wrong guess toward records would answer a different
 question than the one asked.
 
+Beta.2 fix16: before any of that, a message that asks chat to DO something, or whether it can ("can you edit my
+doorway zone?", "pan left", "are you able to send alerts for me?"), is a question about what this chat can do
+(``CAPABILITY``; ``scene.chat_capability`` recognises it by its form): it is answered by Sentinel's own fixed text,
+never by the scene model (which answered "Yes.") and never by a count of incidents (which the word "alerts" selected).
+A question that only reads ("can you show me alerts from the last hour?", "can you see an open door?") is not one.
+
 Pure functions over the cleaned question text; nothing here is an instruction to anything.
 """
 
@@ -17,11 +23,16 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from . import chat_capability
+
 VISUAL, HISTORY, WHO, ALERTS = "visual", "history", "who", "alerts"
 # Asking to zoom or to scan names no place the system could ground: the reply points to the page's own controls, where
 # the viewer selects the region; no coordinates are ever guessed (scene.roi)
 ZOOM, SCAN = "zoom", "scan"
-INTENTS = (VISUAL, HISTORY, WHO, ALERTS, ZOOM, SCAN)
+# Beta.2 fix16: asked to act, or whether it can: Sentinel's own fixed answer (scene.chat_capability); no model, no
+# record and no frame
+CAPABILITY = "capability"
+INTENTS = (VISUAL, HISTORY, WHO, ALERTS, ZOOM, SCAN, CAPABILITY)
 RECORDED = (HISTORY, WHO, ALERTS)
 GUIDES = (ZOOM, SCAN)
 
@@ -40,6 +51,15 @@ _SINCE_START = re.compile(r"\bsince (?:the )?(?:start(?:up)?|boot|launch|it star
                           r"\bthis (?:run|session)\b")
 _TODAY = re.compile(r"\b(?:today|tonight|so far)\b")
 _PICTURE = re.compile(r"\b(?:picture|image|photo|frame|pic|snapshot|screenshot)\b")  # names the picture: about it
+# Beta.2 fix16: an alert that is IN the picture (on a screen, a sign, a phone) is a thing to look at, not the alert
+# history; a question that names a period, or what was recorded, sent or triggered, is still about the records
+_SHOWN = re.compile(r"\b(?:on|in|at) (?:the|a|an|that|this|his|her|my|their) (?:[\w'-]+ )?(?:screen|display|monitor|tv|"
+                    r"television|phone|laptop|tablet|sign|poster|label|banner|panel|picture|image|photo|frame)\b")
+# "can you tell me who is in the room?" asks who is in the room
+_ASKED_POLITELY = re.compile(r"^(?:(?:can|could|would|will) you (?:please |kindly |just )?)?(?:please |kindly |just )?"
+                             r"(?:tell|show|say|give|let) (?:me|us)(?: know)? ")
+_RECORD_WORDS = re.compile(r"\b(?:recorded|triggered|sent|delivered|notified|queued|raised|logged|history|"
+                           r"(?:were|was|have|has) there|how many|any new)\b")
 
 _ZOOM = re.compile(r"\bzoom(?:ed|ing)?\b|\benlarge\b|\bmagnif(?:y|ied)\b|\b(?:a )?closer look\b|\bclose[- ]up\b")
 _SCAN = re.compile(r"\b(?:full|whole|entire|complete) (?:room |area )?scan\b|\broom scan\b|"
@@ -50,9 +70,28 @@ _ALERTS = re.compile(r"\b(?:alerts?|incidents?|notifications?|notified|telegram)
 _WHO = re.compile(
     r"^(?:who(?:'s| is| was|s| are)?\b.*\b(?:room|here|there|home|present|in view|on camera|around)\b|"
     r"who(?:'s| is)? (?:it|that|there)\b|"
+    # beta.2 fix16: who somebody is, or their name, is never asked of the scene model: the system's own record of
+    # tracked people answers (it names nobody but by the operator's own label)
+    r"who(?:'s| is| are| was) (?:he|she|they|this(?: person| man| woman| guy)?|that (?:person|man|woman|guy)|"
+    r"the (?:person|man|woman|guy|visitor|intruder|stranger))\b|"
+    r"what(?:'s| is| are) (?:his|her|their|(?:the|this|that) (?:person|man|woman|guy|visitor|intruder|stranger)'s) "
+    r"names?\b|"
     r"(?:is|are) (?:there )?(?:anyone|anybody|someone|somebody|any people|people) "
     r"(?:here|home|present|in the room|in view|on camera|around)\b|"
     r"how many (?:people|persons) (?:are |is )?(?:there |here |present |in the room|in view|on camera))")
+# Beta.2 fix16 (three real trips through a doorway gave one case with four presences, of which the record can show
+# at least two visits and leaves two undecided). How many people or visits there WERE, in the past or over a period,
+# is asked of the records, which say what they hold and what they cannot tell. Before, such a question went to the
+# scene model with one current frame, whose answer is a number about that frame. A question about the picture, or in
+# the present tense with no period ("how many people are there?"), is read as before.
+_COUNT_PEOPLE = re.compile(
+    r"\bhow (?:many|often)\b[^?]*\b(?:people|persons?|visitors?|visits?|guests?|intruders?|strangers?|someone|"
+    r"somebody|anyone|anybody|entries|entrances|trips?|presences)\b|"
+    r"\b(?:number|count|total) of (?:people|persons|visitors|visits|guests|entries|entrances|trips|presences)\b")
+# (the past only: "have", "left" and a verb's plain form are also said of the picture now, "how many people have a
+# hat on?", "how many are on the left?", and "can be seen" is the present)
+_PAST = re.compile(r"\b(?:came|come|gone|entered|visited|passed|walked|went|arrived|been|were|was|did|showed up|"
+                   r"stopped by|dropped by|saw|counted|recorded|triggered)\b|(?<!be )\bseen\b")
 # the past, or "has been happening"; "what is happening?" asks about the picture now
 _HISTORY = re.compile(
     r"\bwhat(?:'s| has| have)? happened\b|\bwhat(?:'s| has| have| is) been happening\b|"
@@ -70,6 +109,13 @@ class Route:
     period_s: float | None = None
     since_start: bool = False
     period_stated: bool = False
+    # Beta.2 fix16, for CAPABILITY only: what chat was asked to do (scene.chat_capability.Asked), and what else the
+    # message asked that this answer does not cover ("picture", "records" or "controls"; None: nothing else)
+    asked: chat_capability.Asked | None = None
+    also: str | None = None
+    # Beta.2 fix16, for ALERTS only: the question asked how many people or visits there were. The answer then says
+    # what the records hold of presences in zones and that no count of people or visits is recorded.
+    counting: bool = False
 
 
 def period(text: str) -> tuple[float | None, bool]:
@@ -84,21 +130,39 @@ def period(text: str) -> tuple[float | None, bool]:
     return min(MAX_PERIOD_S, max(1.0, number * _UNITS[unit])), False
 
 
-def route(question: str) -> Route:
-    """The intent of one cleaned question. Alerts first (an alert question may also say "what happened"), then who,
-    then history; anything else is about the picture."""
+def route(question: str, previous: str | None = None) -> Route:
+    """The intent of one cleaned question. First whether it asks chat to act (beta.2 fix16; ``previous`` is the
+    operator's own question before it, for a follow-up such as "do it anyway"). Then alerts (an alert question may
+    also say "what happened"), then who, then history; anything else is about the picture."""
     text = " ".join(question.lower().replace("’", "'").split())
+    request = chat_capability.asked(text, previous)
+    if request is not None:
+        also = None
+        if request.rest:  # what the message asked besides: named in the answer as not covered, never sent on
+            other = _route_reading(request.rest).intent
+            also = "records" if other in RECORDED else "controls" if other in GUIDES else "picture"
+        return Route(CAPABILITY, asked=request, also=also)
+    return _route_reading(text)
+
+
+def _route_reading(text: str) -> Route:
+    """A question that asks chat to do nothing: about the records, or about the picture."""
     seconds, since_start = period(text)
     stated = seconds is not None or since_start
-    if _ALERTS.search(text):
-        return Route(ALERTS, None if since_start else seconds or DEFAULT_ALERTS_S, since_start, stated)
+    counting = bool(_COUNT_PEOPLE.search(text)) and (stated or bool(_PAST.search(text)))
+    if _ALERTS.search(text) and not (not stated and not _RECORD_WORDS.search(text)
+                                     and (_SHOWN.search(text) or _PICTURE.search(text))):
+        return Route(ALERTS, None if since_start else seconds or DEFAULT_ALERTS_S, since_start, stated,
+                     counting=counting)
     if _SCAN.search(text):
         return Route(SCAN)
     if _ZOOM.search(text):
         return Route(ZOOM)
     if _PICTURE.search(text):
         return Route(VISUAL)
-    if _WHO.search(text):
+    if counting:  # beta.2 fix16: the records' own figures, never a number read off one frame
+        return Route(ALERTS, None if since_start else seconds or DEFAULT_ALERTS_S, since_start, stated, counting=True)
+    if _WHO.search(_ASKED_POLITELY.sub("", text, count=1)):
         return Route(WHO)
     if _HISTORY.search(text):
         return Route(HISTORY, None if since_start else seconds or DEFAULT_HISTORY_S, since_start, stated)

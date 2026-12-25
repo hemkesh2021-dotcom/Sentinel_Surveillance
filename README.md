@@ -11,9 +11,9 @@
 
 **Sentinel v2: edge monitoring for one camera on an NVIDIA Jetson**
 *Person detection and tracking · zone rules · incidents and alerts · a local dashboard ·
-face recognition and scene analysis under validation*
+local visual chat (experimental until a setup is approved for the exact build) · experimental face recognition*
 
-![Version](https://img.shields.io/badge/version-2.0.0--beta.1-orange?style=for-the-badge)
+![Version](https://img.shields.io/badge/version-2.0.0--beta.2-orange?style=for-the-badge)
 ![Status](https://img.shields.io/badge/status-experimental_pre--release-red?style=for-the-badge)
 ![Python](https://img.shields.io/badge/Python-3.10+-3776AB?style=for-the-badge&logo=python&logoColor=white)
 ![Jetson](https://img.shields.io/badge/NVIDIA-Jetson_Orin_Nano-76B900?style=for-the-badge&logo=nvidia&logoColor=white)
@@ -67,33 +67,27 @@ the example status, incidents and answers illustrate the interface, not measured
 
 ---
 
-> **Current release: [Sentinel v2.0.0-beta.1](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/releases/tag/v2.0.0-beta.1)**,
-> published 16 November 2026, with revision 9 of the tester installation package.
-> **The beta name is a release designation, not a validation result.** Face recognition, identity retention and chat
-> retain their experimental validation status; the release is not production-accepted.
+> **Sentinel v2.0.0-beta.2 candidate** · Tester installer revision 10 · Application `2.0.0b2`
 >
-> Start with [Install on your own Jetson](#install-on-your-own-jetson-tester-package-experimental) or the
-> [Wiki](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/wiki).
-> One earlier installer revision completed a camera-free build rehearsal on the reference Jetson; the later changes
-> were checked offline. A complete launch from the package and another Jetson remain unverified.
-> [Status and limitations](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/wiki/Status-and-limitations)
-> separates implementation, operator observations and formal validation.
+> Start with [one camera on one Jetson](#install-on-your-own-jetson-tester-package-experimental).
+> Core monitoring works without face enrollment or a language model.
+> The beta name is a release designation, not a validation result. This candidate is for supervised testing.
 
-## New in beta.1
+## What to try in beta.2
 
-- **Tester installer:** pinned downloads, guarded device builds, your own enrollment and device-artifacts record,
-  manual launch, clean stop and uninstall.
-- **LFM3-VL-2B scene analysis and visual chat**, through the pinned llama.cpp build.
-- **Identity retention:** an established identity can be retained on the same continuous track life, with explicit
-  expiry and clearing conditions; raw matching thresholds are unchanged.
-- **A more useful Ask panel:** supported records questions, follow-ups, reanalysis, opt-in automatic refresh,
-  crop-based zoom and a scan of one held picture's visible regions. Its conversation scrolls within the panel.
-- **Settings:** browser-local appearance and operator-key-protected runtime controls in one dialog.
-- **r9 correction:** the Ask conversation keeps following the newest exchange while its list is resized.
+- **Draw a doorway.** Mark the floor where people cross, check the tracked foot point, save and restart.
+  Watch one entry, then reopen the incident from Earlier runs.
+- **Read a visit count.** Sentinel distinguishes confirmed visits from uncertain returns when someone leaves
+  the picture. A visit count does not identify how many different people entered.
+- **Ask about a frame or a recorded incident.** Visual chat can use one held frame for follow-ups, zoom and
+  room scans. The dashboard identifies the source. A question cannot move the camera or send an alert.
+- **Position a compatible camera.** Manual positioning runs separately from monitoring. Check the zone after moving.
+- **Try optional recognition.** The dashboard lists known faces first. Recognition and identity retention remain
+  experimental. A name can be cleared when people cross or tracking becomes uncertain.
 
-See the [beta release notes](docs/RELEASE_NOTES_v2.0.0-beta.1.md) for the exact changes and checks,
-[dashboard guide](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/wiki/Dashboard-and-controls) for use,
-and [version history](#earlier-releases) for the preserved alpha and v1 releases.
+Read the [beta.2 candidate notes](docs/RELEASE_NOTES_v2.0.0-beta.2.md) for the scope of visual chat,
+[installation guide](packaging/beta-install/QUICKSTART.md) for device requirements and
+[version history](#earlier-releases) for earlier releases.
 
 ## Overview
 
@@ -146,8 +140,10 @@ flowchart TB
     DASH <-->|SSH tunnel| BROWSER["Operator browser"]
 ```
 
-Solid arrows show the core data flow; dashed arrows show optional paths. Face recognition and visual chat retain
-their experimental admission status. The preview reuses captured frames; it does not open another camera connection.
+Solid arrows show the core data flow. The preview reuses captured frames.
+The [beta.2 candidate](docs/RELEASE_NOTES_v2.0.0-beta.2.md) fixes the zone editor layout. Setup B visual
+chat is supported by an owner-approved extension of the 24 December approval. The updated build was not
+retested live. Setup A is pending. Face recognition and track-once retention remain experimental.
 
 - **Two Ask paths:** visual questions use the shared local scene model, with scene monitoring taking priority and
   chat bounded and cancellable. Questions about recorded activity use current track state, bounded RAM history and
@@ -175,7 +171,7 @@ its configuration checks and its tests run on any machine.
 
 ## Feature status
 
-Updated for **v2.0.0-beta.1**, 17 November 2026. Implemented behavior, a successful observation and formal
+Updated for the **v2.0.0-beta.2** candidate. Implemented behavior, a successful observation and formal
 acceptance are different claims.
 
 | Feature | Implemented and checked | Availability and remaining limits |
@@ -184,17 +180,18 @@ acceptance are different claims.
 | Dashboard, live preview and incident details | Browser tests and reference-device observations; light/dark appearance and Settings | Preview is opt-in; snapshots and notifications are off in the tester profile |
 | Face recognition | YuNet / Facenet512, track association and single-person observations; satisfactory behavior reported by the maintainer on 11 November | Validation runs only; F2 has never passed, false-acceptance data and multiple-person testing are pending |
 | Identity retention | Separate established-identity ledger, bounded by track life, evidence and time; regression tests and operator feedback | Opt-in `--identity-retention`; proposed values, not validated wrong-identity retention rates |
-| Visual Ask, follow-ups, refresh, zoom and scan | Local LFM3 model path with scene priority, bounded held frames and cancellation; offline/browser checks and operator feedback | Chat remains not admitted; answer accuracy and combined formal validation are pending |
+| Visual Ask, follow-ups, refresh, zoom and scan | Local LFM3 model path with scene priority, bounded held frames and cancellation; offline/browser checks and operator feedback | Supported by a record of the exact build for one of two setups (A: 640 × 480 substream, no face recognition; B: main stream with face recognition, chat alone), or by the owner's one recorded extension of such a record. Setup B is supported by an owner-approved extension of the approval measured on an earlier build, and the updated build was not retested live. Setup A is pending. Answer accuracy is unverified. |
 | Ask from records | Supported questions use track state, bounded RAM history and read-only incident/delivery queries; coverage and gaps are stated | Shares chat availability; no model inference on this path and no arbitrary database queries |
 | Scene analysis | Capped LFM3 profile and guarded integration observations on the reference device | Requires the configured admitted profile or validation route; no general device/resource guarantee |
 | Runtime feature controls | Same-origin/page-token protections and operator key; pause/resume the run's existing lanes | Opt-in; controls do not load or admit new features |
-| Tester installer r9 | r5 completed a camera-free build rehearsal on one device; later changes and r9 archive checks were offline | Complete package launch, package enrollment, stock JetPack and another Jetson are unverified |
+| Tester installer r10 | Core monitoring is the default. Earlier builds ran on the reference device | Other Jetsons and stock JetPack remain unverified |
 
 The default face-vote rule is unchanged. With retention enabled, **Known · current match** and **Known · retained**
 are distinct: a numeric track ID alone never establishes continuity. The model cannot establish a person's identity;
 supported “who” questions report the system's recognition records.
 
-Face, scene and chat **have run together** in guarded reference-device observations. In the capped LFM3 integration
+During the 24 December Setup B trial on the earlier dashboard, 201 questions were answered and two real cases interrupted different
+requests from the three completed cue questions. The maintainer accepted these timing deviations. In an earlier capped LFM3 integration
 check, execution, recognition-execution and memory passed, but the overall reading did not pass because cancellation
 was not exercised. A separate cancellation check is separate evidence. The
 [Wiki status page](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/wiki/Status-and-limitations) and
@@ -204,63 +201,44 @@ was not exercised. A separate cancellation check is separate evidence. The
 
 ### Portable development (CI runs on every push)
 
-Python 3.10 or newer. No camera, GPU or model is needed. A pre-release tag is placed only on a commit whose CI passed
-(Dashboard checks; v2 portable checks on Python 3.10 and 3.12). On the commit the release's archive was built from,
-`5a1238a`, CI ran the whole suite under both versions: 4,224 passed, 78 skipped in each
-([Dashboard checks](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/actions/runs/43871694511),
-[v2 portable checks](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/actions/runs/43871694570)). Locally on
-the device, not CI: the full offline suite passed once under Python 3.10 at `1fac8d6` (3,931 passed, 7 skipped); the
-commits after it ran the test files they affect.
+Use Python 3.10 or newer. The portable suite needs no camera, GPU or model.
+Before a tag is published, check the dashboard job, the portable suites on Python 3.10 and 3.12
+and the required browser journey on the release commit.
+
+Once the tag is available, use the following commands. For an unpublished checkout, skip the first two lines.
 
 ```bash
-git clone --branch v2.0.0-beta.1 https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance.git
+git clone --branch v2.0.0-beta.2 https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance.git
 cd Sentinel_Surveillance
 python -m venv .venv && . .venv/bin/activate
 python -m pip install -e '.[dev]'
 python -m pytest                              # browser tests run when a Chromium-family browser is found
 sentinel config validate config/default.yaml  # checks a configuration file
-sentinel --version                            # sentinel 2.0.0b1
+sentinel --version                            # sentinel 2.0.0b2
 ```
 
 ### Install on your own Jetson (tester package, experimental)
 
-The pre-release carries one archive, revision 9 of the package, and its `.sha256` file
-([releases](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/releases)). It installs under your own
-account, without sudo, downloads the pinned Python packages and model files from their upstream sources, and builds
-llama.cpp and the detector engine on your device. Its guide is
-[`packaging/beta-install/QUICKSTART.md`](packaging/beta-install/QUICKSTART.md) (also inside the archive, with a
-`README.md`).
-
-| | |
-|---|---|
-| Archive | `sentinel-personal-beta-949da67-mod960fcc3-r9.tar.gz` |
-| Size, files | 722,378 B; 126 files |
-| SHA-256 | `3b5dde56d1926d6be5391bf8a49c313ca952f8693452c56ebf334bf3929f2d1c` |
-| Built from | commit `5a1238a10d764b54a184969734715298338bf43d`, by `packaging/build_archive.py` |
+Use the r10 archive and matching `.sha256` file from the same
+[GitHub prerelease](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/releases).
+If beta.2 is not listed, its public package is still pending. In a new folder containing just the two files, run
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod960fcc3-r9.tar.gz.sha256   # then extract it and read README.md and QUICKSTART.md
+sha256sum -c sentinel-personal-beta-*-r10.tar.gz.sha256
 ```
 
-Before you start:
+Continue only after the checksum succeeds. Extract the verified archive and read
+[`packaging/beta-install/QUICKSTART.md`](packaging/beta-install/QUICKSTART.md). The guide is also inside the archive.
+Record the archive name, its verified SHA-256 and the package commit shown in `VERSION`.
 
-- **What ran, and what did not.** Revision 5 of the package completed a camera-free build rehearsal on the reference
-  device (installation, environment, downloads, both builds, the record of the built files and its verification).
-  The packaging changes of revision 6 and the documents, licence files and version string of revisions 7 and 8
-  were checked offline only. Revision 9, this archive, differs from revision 8 in one file of the application, the
-  dashboard's script (the Ask panel's conversation while a window is resized), which was checked in a test browser
-  only. The archive itself was installed, checked and uninstalled in a scratch folder on the reference device,
-  without network, camera, model or build. **A complete launch from the package has never been made, and no other
-  Jetson has run it.**
-- **The default check and launch refuse on your device.** They admit only the reference device's own files. Your
-  files are used only through the opt-in `--device-artifacts` route, for experimental validation runs; it validates
-  nothing about your device's memory, speed or stability (resource validation is pending).
+- **Core monitoring** needs a camera and an engine built on your Jetson. Face enrollment is optional.
+- **Own-device builds** use the opt-in `--device-artifacts` route. This verifies the files named by your record.
+  It cannot grant supported chat or establish memory use, speed or stability on another device.
 - **Stock JetPack is unverified.** The reference device runs L4T R36.4.7 with an Ubuntu 24.04 userland. On stock
   JetPack 6 the installer goes on only with `--accept-unverified-platform`.
-- **You supply your own** camera, configuration, enrollment (photos of yourself, sealed with your passphrase) and
-  device artifacts. Nobody's gallery, credentials, models, engine or recordings are in the archive.
-- **Face data and the camera.** Only `identity.sh enroll` reads your photos, and only `start.sh`, after you type
-  START, opens the camera. The guide's section 12 lists every step.
+- **You supply your own camera and configuration.** The archive contains no gallery, credentials, weights, engine or recordings.
+- **Face data and camera controls.** Use `identity.sh enroll` for optional enrollment. Monitoring requires START.
+  Camera positioning is a separate operator action. Section 12 of the guide explains the steps.
 - **Licences.** The archive holds Sentinel's own files (MIT). What it downloads keeps its own licences, among them
   AGPL-3.0 and the LFM Open License v1.0:
   [`THIRD_PARTY_NOTICES.md`](packaging/beta-install/THIRD_PARTY_NOTICES.md).
@@ -269,7 +247,7 @@ Problems go to the [installation issue form](https://github.com/hemkesh2021-dotc
 
 ### Choose the right device guide
 
-For a new tester installation, use the [tagged installer guide](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/blob/v2.0.0-beta.1/packaging/beta-install/QUICKSTART.md).
+For a new tester installation, use the [installer guide for this checkout](packaging/beta-install/QUICKSTART.md).
 It covers prerequisites, memory preparation, guarded builds, enrollment, artifact checks, the SSH tunnel and clean stop.
 **The launch's final START prompt is the step that permits the camera to open.**
 

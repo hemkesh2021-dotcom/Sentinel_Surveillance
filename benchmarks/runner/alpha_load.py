@@ -18,6 +18,13 @@ up to ``--wait-s`` for the page on 127.0.0.1, then works until the page has not 
   the runtime sent the newest live frame instead of a stale one asked about (``frame_replaced``; scene.chat, session
   114): then the frame above is the frame sent, with its age when sent (``age_ms_when_sent``; its age when asked is
   null), and the frame asked about is kept apart (``asked_frame``: stream epoch, frame, ingest time, age when asked).
+  Since beta.2 fix17 also what only this tool knows about each question, on the same clock: the HTTP status of the
+  request that asked it (``post_status``: 202 is the page's acceptance, which ``http_status``, the status of the
+  last response, no longer shows once the question was followed), when that acceptance returned
+  (``accepted_mono_s``; null for a question the page did not accept) and when its final state was received
+  (``ended_mono_s``). A reading can then say which questions chat had accepted, and which had ended, before a
+  status capture, without assuming how long an answer takes. Nothing about what is asked, when, or how often
+  changes: no request is added, and the times are read where the tool already was.
   **Never the answer's text.** With
   ``--for-s`` it stops asking that long after its first accepted question (the page answers while the models load,
   when chat is not yet available) and exits; the operator may then ask their own on the page.
@@ -130,7 +137,12 @@ def _label(text: Any) -> str | None:
     return text[:200] if isinstance(text, str) else None
 
 
-def _record(asked_mono: float, kind: str, document: dict[str, Any], http_status: int) -> dict[str, Any]:
+def _record(asked_mono: float, kind: str, document: dict[str, Any], http_status: int, *,
+            post_status: int | None = None, accepted_mono: float | None = None,
+            ended_mono: float | None = None) -> dict[str, Any]:
+    """One question's record. ``post_status``, ``accepted_mono`` and ``ended_mono`` (beta.2 fix17): the status of the
+    request that asked it, when the page's acceptance of it returned (None: not accepted) and when its final state
+    was received; None where the caller does not know them (a record made without them says so with nulls)."""
     frame = document.get("frame") if isinstance(document.get("frame"), dict) else {}  # the frame sent
     asked_frame = document.get("asked_frame") if isinstance(document.get("asked_frame"), dict) else None
     answer = document.get("answer")
@@ -146,6 +158,9 @@ def _record(asked_mono: float, kind: str, document: dict[str, Any], http_status:
         "age_ms_when_answered": document.get("age_ms_when_answered"), "historical": document.get("historical"),
         "answer_ms": document.get("answer_ms"), "answer_chars": len(answer) if isinstance(answer, str) else None,
         "cut_short": document.get("cut_short"),
+        "post_status": post_status,
+        "accepted_mono_s": None if accepted_mono is None else round(accepted_mono, 3),
+        "ended_mono_s": None if ended_mono is None else round(ended_mono, 3),
     }
 
 
@@ -217,6 +232,7 @@ def chat(out: Path, port: int, every_s: float, wait_s: float, for_s: float | Non
                 try:
                     status, document = page.json("POST", "/chat", {"question": slot[2] if slot else QUESTIONS[kind],
                                                                    "history": []})
+                    posted, post_status = time.monotonic(), status  # the request's own response, and when it came
                     if status == 202 and first is None:
                         first = asked  # chat is available: --for-s counts from here
                     if status == 202 and a0 is None:
@@ -227,7 +243,9 @@ def chat(out: Path, port: int, every_s: float, wait_s: float, for_s: float | Non
                     while job and document.get("state") in ("sending", "waiting", "answering"):
                         time.sleep(0.5)
                         status, document = page.json("GET", f"/chat/{job}")
-                    record = _record(asked, GROUNDING_KIND if slot else kind, document, status)
+                    record = _record(asked, GROUNDING_KIND if slot else kind, document, status,
+                                     post_status=post_status, accepted_mono=posted if post_status == 202 else None,
+                                     ended_mono=time.monotonic())
                     if slot:
                         record["g"] = slot[0]
                         written(_grounding_record(slot, a0, asked, kind, document, status))

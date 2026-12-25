@@ -9,16 +9,25 @@ from pathlib import Path
 import pytest
 
 from sentinel.config import ConfigError, load_config, parse_config
-from sentinel.contracts import FrameRef, NormalizedBox, TrackObservation, TrackStatus
+from sentinel.contracts import FrameRef, NormalizedBox, PixelFormat, TrackObservation, TrackStatus
 from sentinel.media.clock import FakeClock
 from sentinel.media.frames import FrameStamper
 from sentinel.rules.geometry import Anchor, anchor_point, contains, polygon_problem
 from sentinel.rules.schedule import Schedule, load_timezone, parse_hhmm
-from sentinel.rules.zones import ZonePhase, ZoneRule
+from sentinel.rules.zones import OUTSIDE as MEASURED_OUTSIDE  # the label; OUTSIDE below is this file's box
+from sentinel.rules.zones import (END_CAUSES, EXPIRED, GAP, NEW_EPOCH, NO_VIDEO, NOT_CONFIRMED, OUT_BRIEF, OUT_BROKEN,
+                                  OUT_EDGE, OUT_NO_STEP, OUT_SHORT, OUT_UNSEEN, OUTSIDE_SCHEDULE, STALLED, UNDETECTED, ZonePhase,
+                                  ZonePresence,
+                                  ZoneRule, ZoneRules, end_cause, end_lapse)
+from sentinel.runtime import EdgeCore
 
 SQUARE = [(0.6, 0.6), (1.0, 0.6), (1.0, 1.0), (0.6, 1.0)]
 IN_ZONE = NormalizedBox(x1=0.65, y1=0.2, x2=0.85, y2=0.9)
 OUTSIDE = NormalizedBox(x1=0.05, y1=0.2, x2=0.25, y2=0.9)
+# A person at the zone's left edge (x = 0.6): a step apart, their boxes overlap as one person's do from frame to frame
+# (intersection over union 0.54). The foot point of the first is in the zone; the second's is clear of it (0.03 away).
+EDGE_IN = NormalizedBox(x1=0.53, y1=0.2, x2=0.73, y2=0.9)
+EDGE_OUT = NormalizedBox(x1=0.47, y1=0.2, x2=0.67, y2=0.9)
 
 
 def utc(*args: int) -> datetime:
@@ -167,6 +176,77 @@ def test_predictions_neither_build_nor_extend_a_presence(
     assert fresh.active_episodes == 0
 
 
+def test_left_the_zone_is_decided_from_what_was_measured_outside_it_and_not_from_one_step(
+    clock: FakeClock, stamper: FrameStamper, next_frame: Callable[..., FrameRef]
+) -> None:
+    """The independent review of 17 December 2026, finding 2 (replacing the rule of the review before it, which
+    looked at the one step that ends a presence and was wrong in both directions). A departure is what was measured
+    after the last detection in the zone: the track, followed without a break, clear of the zone on detections that
+    span at least half the gap tolerance. One detection proves none, least of all after a gap; a departure that was
+    measured stands when the frame on which the tolerance runs out has no detection; a prediction never makes one."""
+    def stay(rule: ZoneRule) -> list:
+        out = []
+        for _ in range(30):  # two seconds in the zone, at its edge
+            out += rule.evaluate([_detect(next_frame(), EDGE_IN)], stamper.current_stream, clock.mono())
+        return out
+
+    def ended(out: list) -> str:
+        assert [o.phase for o in out] == [ZonePhase.ENTERED, ZonePhase.ENDED]
+        return out[-1].reason
+
+    # one detection clear of the zone, then a track that is only predicted: no departure was measured
+    once = _rule(gap_tolerance_s=0.5)
+    out = stay(once)
+    outside = _detect(next_frame(dt=0.1), EDGE_OUT)
+    out += once.evaluate([outside], stamper.current_stream, clock.mono())
+    late = next_frame(dt=0.7)
+    out += once.evaluate([outside.predicted_on(late, box=EDGE_OUT)], stamper.current_stream, clock.mono())
+    assert end_cause(ended(out)) == OUT_UNSEEN, out[-1].reason
+
+    # (a) nothing for 0.7 s, longer than the tolerance, then one detection clear of the zone on the step that ends the
+    # presence: before, "left the zone"; it is one detection after a gap
+    gap = _rule(gap_tolerance_s=0.5)
+    out = stay(gap)
+    out += gap.evaluate([_detect(next_frame(dt=0.7), EDGE_OUT)], stamper.current_stream, clock.mono())
+    assert (end_cause(ended(out)), end_lapse(out[-1].reason)) == (OUT_BROKEN, GAP), out[-1].reason
+
+    # detected clear of the zone on every frame until the tolerance runs out: left, at the same step as before
+    steady = _rule(gap_tolerance_s=0.5)
+    out = stay(steady)
+    steps = 0
+    while len(out) < 2:
+        steps += 1
+        out += steady.evaluate([_detect(next_frame(), EDGE_OUT)], stamper.current_stream, clock.mono())
+    assert ended(out) == "presence in zone 'door' ended: left the zone" and steps == 8  # 8 frames: 0.53 s > 0.5 s
+
+    # (b) the same, but the eighth frame, on which the tolerance runs out, has only a prediction: before, "measured
+    # outside the zone, then not detected"; the departure was measured on the seven frames before it, and stands
+    missed = _rule(gap_tolerance_s=0.5)
+    out = stay(missed)
+    for _ in range(7):
+        seen = _detect(next_frame(), EDGE_OUT)
+        out += missed.evaluate([seen], stamper.current_stream, clock.mono())
+    assert len(out) == 1  # not ended yet: 0.47 s
+    out += missed.evaluate([seen.predicted_on(next_frame(), box=EDGE_OUT)], stamper.current_stream, clock.mono())
+    assert ended(out) == "presence in zone 'door' ended: left the zone"
+
+    # over the edge by less than the margin for the whole tolerance: outside the polygon, and no departure
+    on_edge = NormalizedBox(x1=0.497, y1=0.2, x2=0.697, y2=0.9)  # the foot point at x = 0.597: 0.003 outside the zone
+    near = _rule(gap_tolerance_s=0.5)
+    out = stay(near)
+    while len(out) < 2:
+        out += near.evaluate([_detect(next_frame(), on_edge)], stamper.current_stream, clock.mono())
+    assert end_cause(ended(out)) == OUT_EDGE, out[-1].reason
+
+    # clear of the zone only on the last two frames before the tolerance runs out: too briefly, and still detected
+    brief = _rule(gap_tolerance_s=0.5)
+    out = stay(brief)
+    for index in range(8):
+        out += brief.evaluate([_detect(next_frame(), on_edge if index < 6 else EDGE_OUT)], stamper.current_stream,
+                              clock.mono())
+    assert end_cause(ended(out)) == OUT_BRIEF, out[-1].reason
+
+
 def test_sparse_evaluation_still_splits_presences_at_a_gap(
     clock: FakeClock, stamper: FrameStamper, next_frame: Callable[..., FrameRef]
 ) -> None:
@@ -223,7 +303,171 @@ def test_late_evaluation_ends_a_presence_by_source_time(
     assert rule.evaluate([last], stamper.current_stream, clock.mono()) == []
     clock.advance(ns=1)
     [ended] = rule.evaluate([last], stamper.current_stream, clock.mono())
-    assert ended.phase is ZonePhase.ENDED and ended.reason.endswith("left the zone")
+    # its track is still current and was last detected in the zone: nothing was measured outside it (not "left")
+    assert ended.phase is ZonePhase.ENDED and end_cause(ended.reason) == UNDETECTED
+
+
+def test_a_step_that_runs_late_does_not_split_a_presence_its_frames_continue() -> None:
+    """Gaps are frame time (the module's rule: in-zone detections further apart than gap_tolerance start a new
+    presence; late evaluation moves nothing). Each step here runs 60 ms after its frame arrived, one frame interval
+    and a little more, as when inference is slower than the camera for a while. The person is in the zone, out of it
+    for 0.95 s, and back exactly 1.0 s after the last in-zone frame: one presence, entered on the return. The step for
+    the last out-of-zone frame runs 1.01 s after the last in-zone frame arrived, and used to end the presence there,
+    so the return started a new one and the entry came a second later (found on 2026-11-24, doorway investigation)."""
+    config = parse_config({"config_version": 1, "camera": {"id": "cam-1"},
+                           "zones": [{"zone_id": "door", "polygon": [list(p) for p in SQUARE],
+                                      "min_duration_s": 1.0, "gap_tolerance_s": 1.0}]})
+    clock = FakeClock()
+    stamper = FrameStamper("cam-1", clock)
+    stream = stamper.connect()
+    core = EdgeCore(config, clock, None)
+    interval_ns, late_ns = 50_000_000, 60_000_000  # 20 fps; every step 60 ms after its frame's ingest
+    arrivals = [(i * interval_ns, "frame", i) for i in range(60)]
+    steps = [(i * interval_ns + late_ns, "step", i) for i in range(60)]
+    frames: dict[int, FrameRef] = {}
+    entered: list[tuple[int, int]] = []
+    at = 0
+    for when, kind, index in sorted(arrivals + steps):
+        clock.advance(ns=when - at)
+        at = when
+        if kind == "frame":
+            frames[index] = stamper.stamp(native_width=640, native_height=480, pixel_format=PixelFormat.BGR)
+            continue
+        frame = frames.pop(index)
+        box = OUTSIDE if 11 <= index <= 29 else IN_ZONE
+        person = TrackObservation.detected(frame, track_id=7, box=box, confidence=0.9, status=TrackStatus.CONFIRMED)
+        entered += [(index, z.duration_ms) for z in core.on_frame(frame, [person], stream).zones
+                    if z.phase is ZonePhase.ENTERED]
+    assert entered == [(30, 1500)]  # one presence from frame 0, entered on the return (not at frame 50, after 1000 ms)
+
+
+def test_a_gap_is_frame_time_and_a_stall_ends_a_presence_by_track_expiry() -> None:
+    """With a gap tolerance (0.5 s) shorter than the track expiry (1.0 s): while frames arrive without the person, the
+    presence ends at the first frame more than 0.5 s after the last in-zone frame, as not detected for longer than the
+    gap tolerance (the track is still predicted: no detection placed the person outside the zone, so it is not "left
+    the zone"). While no frame arrives at all (a stall), frame time stands still, and the presence ends only when the
+    track expires, 1.0 s after its last detection, saying that the video stalled."""
+    config = parse_config({"config_version": 1, "camera": {"id": "cam-1"},
+                           "zones": [{"zone_id": "door", "polygon": [list(p) for p in SQUARE],
+                                      "min_duration_s": 1.0, "gap_tolerance_s": 0.5}]})
+    for stall in (False, True):
+        clock = FakeClock()
+        stamper = FrameStamper("cam-1", clock)
+        stream = stamper.connect()
+        core = EdgeCore(config, clock, None)
+        ended: list[tuple[int, str]] = []
+        for index in range(60):  # 20 fps; in the zone for frames 0-29 (1.5 s), then frames without the person
+            if stall and index >= 30:
+                clock.advance(ns=50_000_000)
+                ended += [(index, z.reason) for z in core.tick(stream).zones if z.phase is ZonePhase.ENDED]
+                continue
+            frame = stamper.stamp(native_width=640, native_height=480, pixel_format=PixelFormat.BGR)
+            clock.advance(ns=30_000_000)
+            persons = [] if index >= 30 else [
+                TrackObservation.detected(frame, track_id=7, box=IN_ZONE, confidence=0.9, status=TrackStatus.CONFIRMED)]
+            ended += [(index, z.reason) for z in core.on_frame(frame, persons, stream).zones
+                      if z.phase is ZonePhase.ENDED]
+            clock.advance(ns=20_000_000)
+        [(index, reason)] = ended
+        if stall:
+            assert index == 48 and reason.endswith("no frame arrived after its last detection (video stalled)")
+        else:
+            # frame 40 is 0.55 s after frame 29
+            assert index == 40 and reason.endswith("not detected for longer than the gap tolerance")
+
+
+def test_a_person_who_is_only_no_longer_detected_is_not_recorded_as_having_left(
+    clock: FakeClock, stamper: FrameStamper, next_frame: Callable[..., FrameRef]
+) -> None:
+    """Beta.2 incident analytics: the dashboard reads an ENDED observation's reason back as how a visit ended, so the
+    reason may say "left the zone" only when the person was measured outside it. A zone whose gap tolerance (0.5 s) is
+    shorter than the track expiry (1.0 s): the detector stops seeing a person who is inside the zone, and the tracker
+    goes on predicting them there. fbd6fbc ended that presence as "left the zone": a departure nobody measured."""
+    undetected, walked_out = _rule(min_duration_s=0.5, gap_tolerance_s=0.5), _rule(min_duration_s=0.5, gap_tolerance_s=0.5)
+    seen, out = None, []
+    for _ in range(12):  # 0.8 s in the zone, at its edge: both rules record the entry
+        seen = _detect(next_frame(), EDGE_IN)
+        out += [rule.evaluate([seen], stamper.current_stream, clock.mono()) for rule in (undetected, walked_out)]
+    assert [[o.phase for o in found] for found in out if found] == [[ZonePhase.ENTERED], [ZonePhase.ENTERED]]
+    ended_undetected, ended_out = [], []
+    for _ in range(9):  # 0.6 s: longer than the gap tolerance, shorter than the track expiry
+        frame = next_frame()
+        ended_undetected += undetected.evaluate([seen.predicted_on(frame, box=EDGE_IN)], stamper.current_stream, clock.mono())
+        ended_out += walked_out.evaluate([_detect(frame, EDGE_OUT)], stamper.current_stream, clock.mono())  # a step out
+    [left] = ended_out
+    assert left.phase is ZonePhase.ENDED and left.reason == "presence in zone 'door' ended: left the zone"
+    [lost] = ended_undetected
+    assert lost.phase is ZonePhase.ENDED and lost.duration_ms == left.duration_ms  # the same measured time in the zone
+    assert lost.reason == "presence in zone 'door' ended: not detected for longer than the gap tolerance"
+
+
+def test_a_stall_is_recorded_as_a_stall_and_a_person_no_longer_found_as_a_lost_track() -> None:
+    """Beta.2 incident analytics: how a visit ended is read back from its ENDED reason, and "video was lost" and "the
+    track was lost" call for different answers. A track that expires because no frame arrived after its last detection
+    (the video stalled; the capture has not yet reported a disconnect) says so. One that expires while frames arrive
+    without the person (the detector no longer finds them, or they left the picture) is a lost track. fbd6fbc recorded
+    both as "track expired (not detected for the track expiry period)"."""
+    config = parse_config({"config_version": 1, "camera": {"id": "cam-1"},
+                           "zones": [{"zone_id": "door", "polygon": [list(p) for p in SQUARE]}]})
+    reasons = {}
+    for case in ("stall", "not_found"):
+        clock = FakeClock()
+        stamper = FrameStamper("cam-1", clock)
+        stream = stamper.connect()
+        core = EdgeCore(config, clock, None)
+        ended: list[str] = []
+        for index in range(60):  # 20 fps; in the zone for frames 0-29 (1.5 s: entered)
+            clock.advance(ns=50_000_000)
+            if case == "stall" and index >= 30:
+                ended += [z.reason for z in core.tick(stream).zones if z.phase is ZonePhase.ENDED]
+                continue
+            frame = stamper.stamp(native_width=640, native_height=480, pixel_format=PixelFormat.BGR)
+            persons = [] if index >= 30 else [
+                TrackObservation.detected(frame, track_id=7, box=IN_ZONE, confidence=0.9, status=TrackStatus.CONFIRMED)]
+            ended += [z.reason for z in core.on_frame(frame, persons, stream).zones if z.phase is ZonePhase.ENDED]
+        [reasons[case]] = ended
+    assert reasons["not_found"] == "presence in zone 'door' ended: track expired (not detected for the track expiry period)"
+    assert reasons["stall"] == "presence in zone 'door' ended: no frame arrived after its last detection (video stalled)"
+    assert (end_cause(reasons["stall"]), end_cause(reasons["not_found"])) == (STALLED, EXPIRED)
+
+
+def test_end_cause_reads_back_every_reason_the_rule_writes_and_nothing_else() -> None:
+    """The dashboard states how a visit ended from this label alone, so each text the rule can end a presence with has
+    one, and a text it does not write (another build's, or an entry's reason) has none."""
+    assert set(END_CAUSES.values()) == {MEASURED_OUTSIDE, NOT_CONFIRMED, OUTSIDE_SCHEDULE, UNDETECTED, NO_VIDEO,
+                                        NEW_EPOCH, EXPIRED, STALLED, OUT_UNSEEN, OUT_BRIEF, OUT_EDGE, OUT_BROKEN,
+                                        OUT_NO_STEP, OUT_SHORT}  # OUT_SHORT: beta.2 fix14 (a shorter box)
+    for text, label in END_CAUSES.items():
+        assert end_cause(f"presence in zone 'door' ended: {text}") == label
+    assert end_cause("presence in zone 'a ended: b' ended: left the zone") == MEASURED_OUTSIDE  # the last one counts
+    assert end_cause("presence in zone 'door' ended: walked away") is None
+    assert end_cause("left the zone") is None  # not an ENDED reason
+    assert end_cause("confirmed track 7 in restricted zone 'door' for 1.1 s (threshold 1 s); identity not considered") is None
+
+
+def test_the_rules_list_the_presences_that_entered_and_have_not_ended(
+    clock: FakeClock, stamper: FrameStamper, next_frame: Callable[..., FrameRef]
+) -> None:
+    """What tells "still in the zone" from "its end was never recorded": only a presence that reached the threshold is
+    listed, with its measured span so far, until it ends; ``evaluated`` is the time the rules have decided up to."""
+    config = parse_config({"config_version": 1, "camera": {"id": "cam-1"}, "zones": [
+        {"zone_id": "door", "polygon": [list(p) for p in SQUARE], "min_duration_s": 0.5},
+        {"zone_id": "off", "polygon": [list(p) for p in SQUARE], "enabled": False}]})
+    rules = ZoneRules(config.zones)
+    assert rules.evaluated is None and rules.presences() == []
+    first = _detect(next_frame())
+    assert rules.evaluate([first], stamper.current_stream, clock.mono()) == []
+    assert rules.presences() == [] and rules.evaluated == clock.mono()  # counting, not entered: not listed
+    out, latest = [], first
+    for _ in range(12):
+        latest = _detect(next_frame())
+        out += rules.evaluate([latest], stamper.current_stream, clock.mono())
+    [entered] = out
+    assert rules.presences() == [ZonePresence("door", entered.episode_id, first.observed_mono_ns, latest.observed_mono_ns)]
+    for _ in range(20):  # measured outside the zone: the presence ends and is no longer listed
+        out += rules.evaluate([_detect(next_frame(), OUTSIDE)], stamper.current_stream, clock.mono())
+    assert [o.phase for o in out] == [ZonePhase.ENTERED, ZonePhase.ENDED] and rules.presences() == []
+    assert rules.evaluated == clock.mono()
 
 
 def test_config_validate_lists_zones(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

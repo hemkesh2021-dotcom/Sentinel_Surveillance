@@ -42,7 +42,7 @@ from sentinel.demo_runtime import (
     environment_notifiers,
 )
 from sentinel.incidents.service import IncidentService
-from sentinel.incidents.snapshots import SnapshotStore, SnapshotWriter
+from sentinel.incidents.snapshots import SnapshotPolicy, SnapshotStore, SnapshotWriter
 from sentinel.incidents.signals import IncidentSignal, SignalPhase
 from sentinel.jobs import OutcomeKind, WorkerOutcome
 from sentinel.live_state import Capability, Occupancy, SceneStatus
@@ -55,7 +55,7 @@ from sentinel.rules.zones import ZoneObservation
 from sentinel.scene.analyzer import RecentImages, ThreadedSceneAnalyzer
 from sentinel.scene.chat import CHAT_ADMISSION, PICTURE_KEEP_S, ChatAdmission, ChatQuestion
 from sentinel.scene.roi import PIN_KEEP_S
-from sentinel.status_page import read_incident, render_incident_html
+from sentinel.status_page import build_status, read_incident, read_store, render_incident_html
 from sentinel.storage.database import Database
 from sentinel.tracking.tracker import PersonTracker, RawTrack, TrackerError
 
@@ -191,10 +191,20 @@ class Harness:
                  flaky: dict[str, int] | None = None, live_preview: bool = False, picture_bytes: int = 0,
                  snapshots: bool = False, chat: bool = False, chat_run: Any = None,
                  chat_admission: ChatAdmission = CHAT_ADMISSION, chat_validation: bool = False,
-                 pressure: Any = lambda: 2_000_000_000, feature_controls: bool = False) -> None:
+                 pressure: Any = lambda: 2_000_000_000, feature_controls: bool = False, zone_overlay: bool = False,
+                 zone_render: Any = None, recording: Any = None, queue: bool = False) -> None:
         self.clock = FakeClock(utc=T0)
         self.config = config or make_config()
         self.db = Database.open(tmp_path / "sentinel.db")
+        # Beta.2 S9: the durable queue beside the database, as `sentinel run` opens it (off: bounded memory only, as
+        # every test here that does not ask for it); the volume's free space is a given reading, never this machine's
+        self.queue = None
+        if queue:
+            from sentinel.storage.spool import SPOOL_NAME, ObservationSpool, run_of
+
+            self.queue = ObservationSpool.open(
+                tmp_path / SPOOL_NAME, run=run_of(tmp_path), clock=self.clock,
+                statvfs=lambda path: SimpleNamespace(f_bavail=10**7, f_blocks=2 * 10**7, f_frsize=4096, f_flag=0))
         self.slot = LatestFrame()
         self.capture = FakeCapture(self.clock, self.slot)
         self.backend = FakeBackend()
@@ -219,7 +229,11 @@ class Harness:
             encode=lambda image, fmt, **kw: label_encode(image, fmt, picture_bytes=picture_bytes, **kw),
             snapshots=self.writer, chat=chat, chat_run=chat_run, chat_admission=chat_admission,
             chat_validation=chat_validation, pressure=pressure,  # never this machine's own memory
-            feature_controls=feature_controls,
+            feature_controls=feature_controls, zone_overlay=zone_overlay,
+            **({"zone_render": zone_render} if zone_render is not None else {}),
+            # R6: what `sentinel run` gives its runtime is write_health.monitor(database, clock); None: real outcomes only
+            **({"recording": recording(self.db, self.clock)} if recording is not None else {}),
+            **({"queue": self.queue} if self.queue is not None else {}),
         )
         self.capture.connect()
 
@@ -252,8 +266,11 @@ class Harness:
 
 
 def label_encode(image: Any, pixel_format: PixelFormat, *, max_width: int, max_height: int, quality: int,
-                 picture_bytes: int = 0) -> EncodedJpeg:
-    """A fake encoder: the JPEG's bytes name the image it was given (cv2 is never needed)."""
+                 picture_bytes: int = 0, annotate: Any = None) -> EncodedJpeg:
+    """A fake encoder: the JPEG's bytes name the image it was given (cv2 is never needed). With the zone diagnostic,
+    it hands the image to the drawing first, as the device encoder hands its scaled copy."""
+    if annotate is not None:
+        image = annotate(image)
     label = getattr(image, "label", "image").encode()
     return EncodedJpeg(b"\xff\xd8" + label.ljust(max(0, picture_bytes - 4), b"\0") + b"\xff\xd9", 640, 480)
 
@@ -267,6 +284,170 @@ def wait_for(predicate, timeout_s: float = 3.0) -> None:
 
 
 # ---------------------------------------------------------------- end to end
+
+
+# The beta.2 rehearsal's doorway (r10, Run B, 2026-11-23): a small zone near the bottom of the picture.
+DOORWAY = {"zone_id": "Doorway", "rule": "restricted",
+           "polygon": [[0.427, 0.913], [0.48, 0.9], [0.479, 0.955], [0.41, 0.967]], "min_duration_s": 1.0}
+
+
+def standing(x: float, y: float) -> list[RawTrack]:
+    """One person (tracker ID 1) whose box's bottom centre, the zone rule's point, is (x, y) of the 640 x 480 picture."""
+    return [RawTrack(1, x * 640 - 20, y * 480 - 240, x * 640 + 20, y * 480, 0.9)]
+
+
+class Drawn:
+    """The zone diagnostic's drawer, without cv2: keeps the plan of each picture it is asked to draw."""
+
+    def __init__(self) -> None:
+        self.plans: list[Any] = []
+
+    def __call__(self, image: Any, plan: Any) -> Any:
+        self.plans.append(plan)
+        return image
+
+
+def diagnosed(tmp_path: Path, on: bool = True) -> tuple[Harness, Drawn]:
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    drawn = Drawn()
+    harness = Harness(tmp_path, config=make_config(zones=[DOORWAY]), live_preview=True, zone_overlay=on,
+                      zone_render=drawn)
+    return harness, drawn
+
+
+def line_of(lines: Any, start: str) -> str:
+    [found] = [line for line in lines if line.startswith(start)]
+    return found
+
+
+def picture_plan(h: Harness, drawn: Drawn, frame: FrameRef) -> Any:
+    """The live view's picture now: of ``frame``, the newest frame the rules decided on, drawn from its decisions."""
+    view = h.runtime.preview.view(with_picture=True)
+    assert view["picture"] is not None, view
+    assert (view["picture"]["stream_epoch"], view["picture"]["frame_seq"]) == (frame.stream_epoch, frame.frame_seq)
+    plan = drawn.plans[-1]
+    assert plan.lines[0].endswith(f"frame {frame.stream_epoch}-{frame.frame_seq}  640x480")
+    return plan
+
+
+@pytest.mark.parametrize("feet", [0.98, 0.935])
+def test_the_zone_diagnostic_draws_each_frame_s_own_decisions_and_changes_no_outcome(tmp_path, feet: float) -> None:
+    """The doorway for 3 s, feet below the zone (y 0.98, as a box reaching the picture's bottom gives) or on its tiles
+    (0.935). Every live-view picture is of the newest frame the rules decided on and shows that frame's decision at the
+    rule's own point; the incidents are exactly a run's without the diagnostic: none, or one entry after 1.0 s."""
+    outcomes = {}
+    for on in (False, True):
+        h, drawn = diagnosed(tmp_path / f"overlay-{on}", on)
+        labels = []
+        for _ in range(43):  # 3 s at 14 frames a second
+            frame = h.frame(standing(0.45, feet), dt=0.07)
+            if on:
+                plan = picture_plan(h, drawn, frame)
+                assert plan.points[0][0] == (288, int(feet * 480))  # the rule's point, in this picture's pixels
+                labels.append(line_of(plan.lines, "#1 "))
+        outcomes[on] = h.rows("SELECT kind, zone_id, status FROM incidents")
+        preview = h.runtime.snapshot()["components"]["preview"]
+        if not on:
+            assert h.runtime.zone_overlay is None and "zone_overlay" not in preview
+            continue
+        counts = preview["zone_overlay"]["decisions"]
+        assert labels[0].endswith("not counted: track not confirmed (foot "
+                                  + ("out of Doorway)" if feet > 0.96 else "in Doorway)"))
+        if feet > 0.96:
+            assert all(line.endswith("OUT of Doorway") for line in labels[1:]) and counts == {"not_confirmed": 1,
+                                                                                            "outside": 42}
+        else:
+            entered = [line for line in labels if "ENTERED Doorway after 1.05 s" in line]
+            assert len(entered) == 1 and labels.index(entered[0]) == 16 and counts["entered"] == 1
+            assert "IN Doorway: dwell 0.70 of 1.00 s" in labels[11]
+    assert outcomes[True] == outcomes[False] == ([] if feet > 0.96 else [("zone.restricted_entry", "Doorway", "open")])
+
+
+def test_the_zone_diagnostic_shows_an_interruption_kept_or_reset(tmp_path) -> None:
+    """Unseen for 0.49 s during the dwell (under the 1.0 s gap tolerance): every picture meanwhile says the dwell is
+    kept (0.35 s: the first detection was tentative, not counted), and the entry comes once, across the interruption.
+    Unseen for 1.26 s: the picture when the track expires says the dwell was reset, and the return starts it again."""
+    h, drawn = diagnosed(tmp_path / "short")
+    for _ in range(7):
+        h.frame(standing(0.45, 0.935), dt=0.07)
+    for _ in range(7):
+        frame = h.frame([], dt=0.07)
+        assert "not detected on this frame: dwell 0.35 s kept" in line_of(picture_plan(h, drawn, frame).lines, "#1 ")
+    for _ in range(10):
+        h.frame(standing(0.45, 0.935), dt=0.07)
+    assert len(h.rows("SELECT incident_id FROM incidents")) == 1
+    h, drawn = diagnosed(tmp_path / "long")
+    for _ in range(7):
+        h.frame(standing(0.45, 0.935), dt=0.07)
+    texts = []
+    for _ in range(18):
+        frame = h.frame([], dt=0.07)
+        lines = picture_plan(h, drawn, frame).lines
+        texts += [line for line in lines if line.startswith("#")]  # this frame's own decisions
+    assert sum("dwell RESET in Doorway after 0.35 s: track expired" in text for text in texts) == 1
+    assert "dwell RESET in Doorway after 0.35 s: track expired" in line_of(lines, "recent (")  # and still listed
+    for _ in range(4):
+        frame = h.frame(standing(0.45, 0.935), dt=0.07)
+    assert "IN Doorway: dwell" in line_of(picture_plan(h, drawn, frame).lines, "#1 ")  # counted again
+    assert h.rows("SELECT incident_id FROM incidents") == []  # 0.35 s, then 0.14 s: no entry yet
+    assert h.runtime.snapshot()["components"]["preview"]["zone_overlay"]["decisions"]["reset"] == 1
+
+
+def test_the_live_view_takes_a_frame_only_once_its_zone_decisions_are_recorded(tmp_path) -> None:
+    """With the diagnostic, the live view's frames come from a holder the loop fills after a frame's decisions are
+    recorded: an encode made while the next frame is being inferred (as the encoder thread does) finds the previous
+    frame, decided, never one without decisions (zone_overlay_missing). Without the diagnostic the live view keeps
+    taking each frame before inference, as before."""
+    h, drawn = diagnosed(tmp_path / "on")
+    outcomes: list[str] = []
+    track = h.backend.track
+
+    def track_and_encode(image: Any) -> Any:
+        outcomes.append(h.runtime.preview.encode_newest())  # the encoder thread's step, during inference
+        return track(image)
+
+    h.backend.track = track_and_encode  # type: ignore[method-assign]
+    for _ in range(10):
+        h.frame(standing(0.45, 0.935), dt=0.07)
+    assert outcomes[0] == "no_frame" and set(outcomes[1:]) == {"encoded"}, outcomes
+    assert h.runtime.preview.summary()["problem"] is None and len(drawn.plans) == 9
+    assert h.runtime.preview._frames is h.runtime.zone_overlay.frames  # type: ignore[union-attr]
+    plain, _ = diagnosed(tmp_path / "off", on=False)
+    assert plain.runtime.preview._frames is plain.runtime._recent
+
+
+@pytest.mark.parametrize("diagnostic", [False, True])
+def test_the_zone_view_holds_each_processed_frame_s_people_with_the_point_the_rule_tested(tmp_path, diagnostic) -> None:
+    """Beta.2 S3: for the dashboard's own drawing, the runtime keeps, per frame the tracker processed, the people it
+    published and, for each, the point each zone's rule tests and whether it is in the zone: the rule's own numbers
+    (with the diagnostic on, its drawing of the same frame has the same point and the same verdict). A frame that was
+    not processed has none of its own. Nothing else of the run changes: the same incidents with or without a reader."""
+    h, drawn = diagnosed(tmp_path, on=diagnostic)
+    view = h.runtime.zone_view
+    assert [zone["zone_id"] for zone in view.saved()] == ["Doorway"] and view.marks() is None
+    seen = []
+    for index in range(22):  # 1.26 s on the doorway's tiles (an entry after 1.0 s), then the feet below it
+        feet = (0.45, 0.935) if index < 18 else (0.45, 0.98)
+        frame = h.frame(standing(*feet), dt=0.07)
+        marks = view.marks(frame)
+        assert marks["own"] is True and marks["frame"] == f"{frame.stream_epoch}-{frame.frame_seq}"
+        [person] = marks["people"]
+        [tested] = person["zones"]
+        assert tested["zone_id"] == "Doorway" and tested["point"] == person["foot"]
+        assert tested["point"][0] == pytest.approx(0.45) and tested["point"][1] == pytest.approx(feet[1])
+        assert tested["inside"] is (index < 18) and person["counted"] is (index > 0)  # tentative on its first frame
+        seen.append(tested["inside"])
+        if diagnostic:  # the diagnostic's picture of the same frame: the same point, in the picture's pixels
+            plan = picture_plan(h, drawn, frame)
+            assert plan.points[0][0] == (int(tested["point"][0] * 640), int(tested["point"][1] * 480))
+            assert ("OUT of Doorway" in line_of(plan.lines, "#1 ")) is (index >= 18)
+    assert seen == [True] * 18 + [False] * 4
+    assert h.rows("SELECT kind, zone_id, status FROM incidents") == [("zone.restricted_entry", "Doorway", "open")]
+    # a frame the tracker failed on is not a frame with people: a picture of it gets the last result, named as earlier
+    failed = h.frame(RuntimeError("inference failed"), dt=0.07)
+    marks = view.marks(failed)
+    assert marks["own"] is False and marks["frame"] == f"{frame.stream_epoch}-{frame.frame_seq}" and marks["lag_ms"] == 70
+    assert "zone_view" not in json.dumps(h.runtime.snapshot())  # the status document is as it was
 
 
 def test_a_person_in_a_zone_opens_one_incident_and_one_alert_is_delivered(tmp_path) -> None:
@@ -294,6 +475,137 @@ def test_nobody_on_fresh_video_reads_empty_and_creates_nothing(tmp_path) -> None
     assert h.live()["occupancy"] == Occupancy.EMPTY.value
     assert h.outbox_rows() == []
     assert h.runtime.snapshot()["degraded"] == []
+
+
+# ---------------------------------------------------------------- zone entries on the overview (beta.2 analytics)
+
+
+def overview_case(h: Harness, snapshot: dict[str, Any] | None = None) -> dict[str, Any]:
+    """The one case as the dashboard's overview states it: the runtime's status first, then the database (the status
+    page's own order)."""
+    snapshot = h.runtime.snapshot() if snapshot is None else snapshot
+    status = build_status(snapshot, read_store(h.db.path, presence=snapshot.get("zone_presence")), h.clock.utc_now())
+    assert "zone_presence" not in status  # the rules' presence facts are not part of the status document
+    [case] = status["incidents"]["recent"]
+    return case
+
+
+def test_the_overview_follows_an_entry_from_the_rule_firing_to_the_departure(tmp_path) -> None:
+    """A person stands in the doorway and walks out. The case is on the overview, at the zone's own severity, from the
+    step that recorded the entry, as "in the zone now" with its measured time so far; the time grows while they stay;
+    when they are measured outside it, the same entry says how long they were in the zone and that they left. One
+    entry throughout, and no call for review at any moment."""
+    h = Harness(tmp_path, config=make_config(zones=[{**DOORWAY, "severity": "critical"}]))
+    before_entry = h.runtime.snapshot()
+    states = []
+    for _ in range(20):  # 1.4 s at about 14 frames a second
+        h.frame(standing(0.45, 0.935), dt=0.07)
+        if h.rows("SELECT 1 FROM incidents"):
+            states.append(overview_case(h))
+    first = states[0]
+    assert (first["severity"], first["status"], first["zone_id"]) == ("critical", "open", "Doorway")
+    assert first["entries"]["episodes"] == 1 and first["entries"]["review"] is None
+    [entry] = first["entries"]["shown"]
+    assert (entry["state"], entry["cause"], entry["unseen_ms"]) == ("present", None, 0)  # measured on this frame
+    assert 1000 <= entry["dwell_ms"] < 1100
+    dwells = [state["entries"]["shown"][0]["dwell_ms"] for state in states]
+    assert dwells == sorted(dwells) and dwells[-1] - dwells[0] == 70 * (len(states) - 1)  # measured, frame by frame
+    assert all(state["entries"]["shown"][0]["state"] == "present" for state in states)
+    # a page that pairs an older status (from before the entry) with the database of now claims nothing more than
+    # that no departure is recorded yet: never "in the zone" from a guess, never an unknown departure
+    stale = overview_case(h, before_entry)["entries"]
+    assert (stale["shown"][0]["state"], stale["review"]) == ("no_end_yet", None)
+    stepping_out = []
+    # steps out of the doorway, away from the camera, and stands there: measured clear of the zone (0.06 of the
+    # picture from its edge) for longer than the gap tolerance, the box a step from where it was (a box that changed
+    # place across the picture between two frames, as this scene had it, is a jump and proves no departure)
+    for _ in range(20):
+        h.frame(standing(0.45, 0.85), dt=0.07)
+        stepping_out.append(overview_case(h)["entries"]["shown"][0])
+    held = [entry for entry in stepping_out if entry["state"] == "present"]  # kept for the gap tolerance, and it says
+    assert [entry["unseen_ms"] for entry in held] == [70 * n for n in range(1, len(held) + 1)] and len(held) == 14
+    assert {entry["dwell_ms"] for entry in held} == {dwells[-1]}  # no time in the zone is added while outside it
+    left = overview_case(h)
+    assert left["entries"]["episodes"] == 1 and left["entries"]["review"] is None
+    [entry] = left["entries"]["shown"]
+    assert (entry["state"], entry["cause"], entry["dwell_ms"]) == ("left", None, dwells[-1])
+    assert h.runtime.snapshot()["zone_presence"]["present"] == {}
+    assert h.rows("SELECT phase, reason FROM incident_evidence ORDER BY evidence_seq")[1] == (
+        "ended", "presence in zone 'Doorway' ended: left the zone")
+    assert len(h.outbox_rows()) == 1  # the existing policy: one alert for the case, none for its end
+
+
+def test_an_end_that_is_still_waiting_to_be_recorded_is_not_an_unknown_departure(tmp_path) -> None:
+    """The database refuses writes for a moment just as the person leaves: the rule no longer holds the presence and
+    its end is not stored yet. The overview keeps "no departure recorded yet" (the runtime says an observation is
+    waiting) and calls for no review; once the end is recorded it says the person left."""
+    h = Harness(tmp_path, config=make_config(zones=[DOORWAY]), flaky={"before": 0})
+    for _ in range(20):
+        h.frame(standing(0.45, 0.935), dt=0.07)
+    assert overview_case(h)["entries"]["shown"][0]["state"] == "present"
+    h.incidents.before = 1000  # every write fails from here
+    seen = []
+    for _ in range(20):
+        h.frame(standing(0.45, 0.85), dt=0.07)  # a step out of the doorway, as in the test above
+        seen.append(overview_case(h)["entries"])
+    waiting = h.runtime.snapshot()
+    assert waiting["zone_presence"]["present"] == {} and waiting["zone_presence"]["unrecorded"] == 1
+    assert waiting["components"]["incidents"]["pending_signals"] == 1
+    assert {entries["shown"][0]["state"] for entries in seen} == {"present", "no_end_yet"}
+    assert all(entries["review"] is None for entries in seen)
+    h.incidents.before = 0
+    h.idle(2.0)  # past the retry delay: the waiting end is recorded
+    assert overview_case(h)["entries"]["shown"][0]["state"] == "left"
+
+
+def test_a_video_stall_during_a_visit_leaves_the_departure_unknown_and_asks(tmp_path) -> None:
+    """Coverage is lost while a person is in the doorway: no frame arrives any more. Their track ends when it expires,
+    recorded as a stall, not as a detector that lost them. The entry stays with its measured time as a lower bound,
+    the overview says the departure was not observed because video was lost, and the open case asks whether they
+    left."""
+    h = Harness(tmp_path, config=make_config(zones=[DOORWAY]))
+    for _ in range(30):  # 2.1 s in the zone
+        h.frame(standing(0.45, 0.935), dt=0.07)
+    measured = overview_case(h)["entries"]["shown"][0]
+    assert measured["state"] == "present"
+    for _ in range(8):  # 2 s without a frame
+        h.idle(0.25)
+    case = overview_case(h)
+    [entry] = case["entries"]["shown"]
+    assert (entry["state"], entry["cause"], entry["dwell_ms"]) == ("departure_unknown", "video_lost", measured["dwell_ms"])
+    assert case["entries"]["review"] == {"question": "departure_unknown", "entries": 1, "cause": "video_lost",
+                                         "last_in_zone_utc": entry["last_in_zone_utc"]}
+    assert h.rows("SELECT reason FROM incident_evidence WHERE phase = 'ended'") == [
+        ("presence in zone 'Doorway' ended: no frame arrived after its last detection (video stalled)",)]
+    assert len(h.outbox_rows()) == 1  # nothing more is notified for the unknown departure
+
+
+def test_the_runtime_reports_what_its_video_covered_whether_or_not_anyone_was_there(tmp_path) -> None:
+    """Beta.2 doorway batch (zero-case blind spots): nobody is detected, frames stop for five seconds and return. The
+    runtime's own snapshot says since when it has watched, for how long its video was fresh, and the interruption
+    with its length and worst state; the status document's components are as they were (no new key)."""
+    h = Harness(tmp_path, config=make_config(zones=[DOORWAY]))
+    for _ in range(30):
+        h.frame([], dt=0.07)
+    first = h.runtime.snapshot()["coverage"]
+    assert first["gaps_total"] == 0 and first["lasting"] is None and first["state"] == "fresh"
+    assert first["startup_ms"] is not None and first["fresh_ms"] > 1900
+    for _ in range(20):  # 5 s without a frame: stale after 2 s
+        h.idle(0.25)
+    during = h.runtime.snapshot()["coverage"]
+    assert during["gaps_total"] == 1 and during["lasting"]["worst"] == "stale" and during["gaps"] == []
+    # measured from the last frame, not from the moment the state turned stale (the review of 17 December 2026,
+    # finding 4; this pinned 2.5 to 3.3 s, and 2.9 to 3.4 s below)
+    assert 4900 <= during["lasting"]["ms"] <= 5100 and during["stall_after_ms"] == 1000
+    for _ in range(10):
+        h.frame([], dt=0.07)
+    after = h.runtime.snapshot()["coverage"]
+    assert after["lasting"] is None and after["gaps_total"] == 1
+    [gap] = after["gaps"]
+    assert gap["worst"] == "stale" and 5000 <= gap["ms"] <= 5200 and after["gap_ms_total"] == gap["ms"]
+    assert after["watched_ms"] - (after["startup_ms"] + after["fresh_ms"] + after["gap_ms_total"]) in range(0, 3)
+    assert not h.rows("SELECT 1 FROM incidents")  # and no case: the figures are there all the same
+    assert "coverage" not in h.runtime.snapshot()["components"]
 
 
 # ---------------------------------------------------------------- reconnect and epochs
@@ -485,7 +797,8 @@ def test_a_retry_after_a_commit_whose_return_was_lost_is_a_duplicate(tmp_path) -
 def test_observations_beyond_the_bound_are_counted_as_lost_not_hidden(tmp_path) -> None:
     h = Harness(tmp_path, flaky={"before": 10**6})
     for _ in range(MAX_PENDING_SIGNALS + 5):
-        h.runtime._enqueue(object(), None)  # type: ignore[arg-type]
+        # beta.2 S9: a dropped signal is read for its own observation time only
+        h.runtime._enqueue(SimpleNamespace(observed_utc=T0), None)  # type: ignore[arg-type]
     snapshot_dropped = h.runtime.counters["signals_dropped"]
     assert snapshot_dropped == 5
     h.idle(0.0)
@@ -822,7 +1135,7 @@ def stored_incident(directory: Path) -> str:
         observation_id="ep-1.entered", episode_id="ep-1", camera_id="cam-1", kind="zone.restricted_entry",
         phase=SignalPhase.ENTERED, zone_id="yard", rule_revision="rev1", severity=Severity.WARNING,
         title="Person in restricted zone 'yard'", observed_utc=T0, boot_id="boot-1", observed_mono_ns=1,
-        reason="test", payload="{}")).incident_id
+        reason="test", payload="{}", notifiable=True)).incident_id
     db.close()
     return incident_id
 
@@ -1120,6 +1433,18 @@ def test_a_stalled_browser_never_slows_the_runtime_loop(tmp_path, monkeypatch) -
     assert max(durations) < 0.05 and h.runtime.snapshot()["frames"]["processed"] == 31
 
 
+def test_the_zone_diagnostic_needs_the_live_view(tmp_path, capsys, monkeypatch) -> None:
+    monkeypatch.setenv("SENTINEL_RTSP_URL", FAKE_URL)
+    config = tmp_path / "config.yaml"
+    config.write_text("config_version: 1\ncamera: {id: cam-1}\n")
+    assert main(["run", str(config), "--data-dir", str(tmp_path / "data"), "--engine", "x", "--zone-overlay"],
+                devices=fake_devices(ThreadedSource())) == 1
+    assert capsys.readouterr().err.strip() == ("run: --zone-overlay needs --live-preview (it draws into the live "
+                                               "view's pictures)")
+    with pytest.raises(ValueError, match="needs the live view"):
+        Harness(tmp_path, zone_overlay=True)
+
+
 def test_sentinel_run_serves_the_live_view_only_with_its_flag(tmp_path, capsys, monkeypatch) -> None:
     import http.client
     import re
@@ -1385,10 +1710,16 @@ def test_sentinel_run_offers_chat_only_with_its_flag_and_says_it_is_not_admitted
     out = capsys.readouterr()
     assert code == 0, out.err
     page, status, answer = seen
-    assert 'data-chat-state="unavailable"' in page and "operator-run resource and interference checks" in page
-    assert (status, answer) == (503, {"state": "unavailable", "reason": CHAT_ADMISSION.reason})
+    # Beta.2 fix19: --chat without --scene is neither of the two setups an approval can cover, and says so. (From
+    # the registration of Check 23 until fix19 this test failed: it still expected the reason of a build without any
+    # record, while the build carried one and named it in the reason.)
+    reason = ("not admitted: this run is neither of the two setups an approval can cover (its features are neither "
+              "setup's), so chat stays unavailable")
+    assert 'data-chat-state="unavailable"' in page and "neither of the two setups an approval can cover" in page
+    assert (status, answer) == (503, {"state": "unavailable", "reason": reason})
     lines = [json.loads(line) for line in out.out.splitlines()]
-    assert lines[0]["startup"]["chat"] == {"state": "unavailable", "reason": CHAT_ADMISSION.reason}
+    assert lines[0]["startup"]["chat"] == {"state": "unavailable", "reason": reason}
+    assert lines[0]["startup"]["chat_admission"]["difference"] == "features"
     assert "Is the door open?" not in out.out + out.err
 
 
@@ -1583,13 +1914,55 @@ def test_an_unusable_snapshot_directory_refuses_before_any_model_loads(tmp_path)
     Database.open(tmp_path / "sentinel.db").close()  # the database was released
 
 
+# The reference device's root volume, and its free space when a full suite's own temporary files had taken it under
+# the production reserve (Python 3.12 suite on fec146a, 26 November 2026: the store recorded the snapshot as missing,
+# reason free_space_reserve). The reserve is max(1 GB, 10 % of the volume) = 12,388,792,320 bytes there.
+DEVICE_VOLUME_BYTES = 123_887_923_200
+ROOMY_VOLUME = SimpleNamespace(total=DEVICE_VOLUME_BYTES, free=50_000_000_000)
+UNDER_THE_RESERVE = SimpleNamespace(total=DEVICE_VOLUME_BYTES, free=11_551_256_576)
+
+
+def snapshot_volume(monkeypatch: pytest.MonkeyPatch, usage: Any) -> dict[str, list[Any]]:
+    """Make the snapshot store that ``sentinel run`` builds read ``usage`` as its folder's volume, through the store's
+    own ``disk_usage`` argument; everything else, the run's policy and so the production reserve included, stays what
+    the run gives it. Without this, whether a run's snapshot is saved depends on how full the test volume happens to
+    be (a full session's temporary files took the reference device's under the reserve). Returns the policies the
+    stores were built with and the folders each disk reading was asked about."""
+    import sentinel.demo_runtime as demo_runtime
+
+    real = demo_runtime.SnapshotStore
+    seen: dict[str, list[Any]] = {"policies": [], "read": []}
+
+    def reading(path: Path) -> Any:
+        seen["read"].append(Path(path))
+        return usage
+
+    def store(*args: Any, **kwargs: Any) -> SnapshotStore:
+        assert "disk_usage" not in kwargs  # the run passes none: in production the store reads the real volume
+        built = real(*args, disk_usage=reading, **kwargs)
+        seen["policies"].append(built.policy)
+        return built
+
+    monkeypatch.setattr(demo_runtime, "SnapshotStore", store)
+    return seen
+
+
+def production_reserve(policies: list[SnapshotPolicy]) -> bool:
+    """The run built one store, with the default policy, whose reserve is the production one (1 GB or 10 %)."""
+    return (policies == [SnapshotPolicy()]
+            and (policies[0].reserve_min_bytes, policies[0].reserve_fraction) == (1_000_000_000, 0.10))
+
+
 def test_sentinel_run_saves_shows_and_keeps_the_snapshot_across_a_restart(tmp_path, capsys, monkeypatch) -> None:
+    """The success path, on a deterministic roomy volume reading (``snapshot_volume``); its control, under the
+    reserve, is the next test, and the store's own reserve test is in test_incident_snapshots.py."""
     import http.client
     import stat
 
     from sentinel.status_page import StatusServer
     from sentinel.storage.database import connect_reader
 
+    volume = snapshot_volume(monkeypatch, ROOMY_VOLUME)
     monkeypatch.setenv("SENTINEL_RTSP_URL", FAKE_URL)
     config = tmp_path / "config.yaml"
     config.write_text("config_version: 1\ncamera: {id: cam-1}\nzones:\n"
@@ -1638,6 +2011,7 @@ def test_sentinel_run_saves_shows_and_keeps_the_snapshot_across_a_restart(tmp_pa
                  "--status-port", str(port), "--snapshots"], devices=devices)
     out = capsys.readouterr()
     assert code == 0, out.err
+    assert production_reserve(volume["policies"]) and set(volume["read"]) == {data_dir / "snapshots"}
     incident_id = fetched["id"][2].decode()
     status, headers, page = fetched["page"]
     assert status == 200 and f'<img src="/incidents/{incident_id}/snapshot.jpg"' in page.decode()
@@ -1666,6 +2040,71 @@ def test_sentinel_run_saves_shows_and_keeps_the_snapshot_across_a_restart(tmp_pa
     finally:
         assert later.stop(2.0)
     assert fetched["after"][0] == 200 and fetched["after"][2] == fetched["jpg"][2]
+
+
+def test_sentinel_run_saves_no_snapshot_under_the_free_space_reserve_and_says_why(tmp_path, capsys, monkeypatch) -> None:
+    """The control of the success path, through the same ``sentinel run --snapshots``: with the production reserve
+    and the reference device's own volume reading when its full suite failed (11,551,256,576 bytes free of
+    123,887,923,200, under the 12,388,792,320 reserved), the incident is recorded, its snapshot is recorded as missing
+    by the fixed reason, no picture is written, and the status and the incident's page say why."""
+    import http.client
+
+    from sentinel.storage.database import connect_reader
+
+    volume = snapshot_volume(monkeypatch, UNDER_THE_RESERVE)
+    monkeypatch.setenv("SENTINEL_RTSP_URL", FAKE_URL)
+    config = tmp_path / "config.yaml"
+    config.write_text("config_version: 1\ncamera: {id: cam-1}\nzones:\n"
+                      "  - {zone_id: room, rule: restricted, polygon: [[0, 0], [1, 0], [1, 1], [0, 1]], "
+                      "min_duration_s: 0.2}\n")
+    data_dir = tmp_path / "data"
+    port = free_port()
+    seen: dict[str, Any] = {}
+
+    def fetch(path: str) -> bytes:
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+        conn.request("GET", path, headers={"Host": f"127.0.0.1:{port}"})
+        body = conn.getresponse().read()
+        conn.close()
+        return body
+
+    def recorded() -> list[tuple[str, str, str | None]]:
+        try:
+            reader = connect_reader(data_dir / "sentinel.db")
+        except sqlite3.Error:
+            return []
+        try:
+            rows = reader.execute("SELECT incident_id, state, reason FROM incident_snapshots").fetchall()
+        except sqlite3.Error:
+            rows = []
+        reader.close()
+        return [tuple(row) for row in rows]
+
+    def on_read(reads: int) -> None:
+        if 40 <= reads and "rows" not in seen:
+            rows = recorded()
+            # the store records the row, then its problem; the runtime publishes that in a later step's status
+            status = json.loads(fetch("/status.json")) if rows else None
+            if status is not None and status["components"]["snapshots"]["problem"] is not None:
+                seen.update(rows=rows, status=status, page=fetch(f"/incidents/{rows[0][0]}").decode())
+        if "rows" in seen or reads == 600:
+            os.kill(os.getpid(), signal.SIGTERM)
+
+    backend = FakeBackend()
+    backend.script.extend([PERSON] * 1000)
+    devices = fake_devices(ThreadedSource(1000, on_read=on_read), backend)
+    devices.encode = label_encode
+    code = main(["run", str(config), "--data-dir", str(data_dir), "--engine", str(tmp_path / "x.engine"),
+                 "--status-port", str(port), "--snapshots"], devices=devices)
+    out = capsys.readouterr()
+    assert code == 0, out.err
+    assert production_reserve(volume["policies"]) and set(volume["read"]) == {data_dir / "snapshots"}
+    [(incident_id, state, reason)] = seen["rows"]
+    assert (state, reason) == ("missing", "free_space_reserve")
+    assert list((data_dir / "snapshots").iterdir()) == []
+    assert seen["status"]["components"]["snapshots"]["problem"] == "free_space_reserve"
+    assert "saving it would have left less free space than the reserve" in seen["page"]
+    assert f"/incidents/{incident_id}/snapshot.jpg" not in seen["page"]
 
 
 # ---------------------------------------------------------------- D99: features turned off and on at runtime

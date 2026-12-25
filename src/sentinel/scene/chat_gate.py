@@ -12,6 +12,9 @@ MemTotal - MemAvailable, in bytes (kB x 1024), decimal thresholds.
 - **Open again:** after pressure has stayed below PRESSURE_READMIT_BYTES (4.5 GB) for READMIT_S (60 s) with no scene
   deadline missed meanwhile ("healthy queues").
 - **Fail closed:** a pressure that cannot be read closes chat until readings return and the re-admission holds.
+  Beta.2 fix16: so does a reading that is no number of bytes (not a whole number, negative, not finite, a truth
+  value). Before, such a value was compared as it came: one that is not a number raised on the runtime's loop, and
+  one that compares as low (a NaN, a negative) counted as calm, so chat would have stayed open on a broken reading.
 
 Only chat is governed here. The guide's further steps (unloading the VLM, reducing face sampling, stopping the other
 optional workers) are V2-29 proper and are not built: this gate never touches monitoring. Portable: the runtime feeds
@@ -87,7 +90,10 @@ class ChatGate:
         self.counters: Counter[str] = Counter()
 
     def observe(self, now_ns: int, pressure_bytes: int | None, deadline_misses: int) -> None:
-        """One sample: the whole-device pressure (None if unreadable) and the scene lane's total deadline misses."""
+        """One sample: the whole-device pressure (None if unreadable) and the scene lane's total deadline misses.
+        A reading that is not a whole, non-negative number of bytes is an unreadable one (fail closed)."""
+        if not isinstance(pressure_bytes, int) or isinstance(pressure_bytes, bool) or pressure_bytes < 0:
+            pressure_bytes = None
         with self._lock:
             self.counters["samples"] += 1
             self._pressure = pressure_bytes
@@ -101,6 +107,9 @@ class ChatGate:
             while self._misses and now_ns - self._misses[0] > self._window_ns:
                 self._misses.popleft()
             if pressure_bytes is None:
+                # beta.2 fix16: counted, so that a run can show that every sample was readable (a status capture
+                # alone shows only the latest one)
+                self.counters["unreadable"] += 1
                 self._above = 0
                 self._calm_since = None
                 self._close("memory pressure cannot be read, so chat waits until it can")

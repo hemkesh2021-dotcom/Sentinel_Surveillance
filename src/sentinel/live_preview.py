@@ -40,6 +40,9 @@ view (V2-18, over V2-05/V2-06's compressed relay), not that view.
   what is known about capture time; this build maps it to no clock). Ages are
   monotonic, from ingest to the moment the view was made or the picture sent.
 - **Saves nothing.** Pictures exist in memory and on the wire only.
+- **The zone diagnostic (opt-in, ``--zone-overlay``).** With ``annotate``, each picture is drawn with its own frame's
+  zone-rule decisions after scaling (``zone_overlay``), and the frames come from a holder the runtime fills only after
+  a frame's decisions exist. A picture whose frame has none is not made.
 
 Portable: the default encoder imports cv2 only when it runs (``media.jpeg``).
 """
@@ -190,6 +193,7 @@ class LivePreview:
         pressure: Callable[[], bool] | None = None,
         threaded: bool = True,
         wall: Callable[[], float] = time.monotonic,
+        annotate: Callable[[FrameRef], Callable[[Any], Any]] | None = None,
     ) -> None:
         if not 0 < max_encodes_per_s <= PREVIEW_MAX_ENCODES_PER_S:
             raise ValueError(f"max_encodes_per_s must be above 0 and at most {PREVIEW_MAX_ENCODES_PER_S:g}")
@@ -204,6 +208,7 @@ class LivePreview:
         self._max_bytes = max_jpeg_bytes
         self._pressure = pressure
         self._threaded = threaded  # False: no encoder thread (tests drive ``encode_newest`` themselves)
+        self._annotate = annotate  # the zone diagnostic: a frame's drawing of its own decisions (EncodeError: none)
         self._wall = wall  # viewer idleness only; frame ages use ``clock``
         self._started = clock.mono()
         self._lock = threading.Lock()  # pictures, counters, the budget, the problem, the encoder's state
@@ -447,8 +452,13 @@ class LivePreview:
                 if shape is not None and tuple(shape[:2]) != (frame.processed_height, frame.processed_width):
                     # the image is not the one this frame says consumers were handed (route B: the working copy)
                     raise EncodeError("image_size_mismatch")
-                encoded = self._encode(image, frame.pixel_format, max_width=PREVIEW_MAX_WIDTH,
-                                       max_height=PREVIEW_MAX_HEIGHT, quality=PREVIEW_JPEG_QUALITY)
+                if self._annotate is None:
+                    encoded = self._encode(image, frame.pixel_format, max_width=PREVIEW_MAX_WIDTH,
+                                           max_height=PREVIEW_MAX_HEIGHT, quality=PREVIEW_JPEG_QUALITY)
+                else:  # this frame's own zone decisions, drawn after scaling, in the picture's pixels
+                    encoded = self._encode(image, frame.pixel_format, max_width=PREVIEW_MAX_WIDTH,
+                                           max_height=PREVIEW_MAX_HEIGHT, quality=PREVIEW_JPEG_QUALITY,
+                                           annotate=self._annotate(frame))
             except EncodeError as exc:
                 problem = exc.label
             except Exception as exc:  # noqa: BLE001 - a failed picture must not end the page; the class name only

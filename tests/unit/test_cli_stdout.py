@@ -65,6 +65,7 @@ def test_run_stdout_is_json_lines_only_with_library_output_on_stderr(tmp_path: P
     lines = [json.loads(line) for line in payload.splitlines()]
     assert lines[0]["run"] == "starting" and lines[0]["startup"]["detector_problem"] is None
     assert lines[-1]["run"] == "stopped" and lines[-1]["shutdown"]["all_stopped"] is True
+    assert "chat_supported" not in lines[-1]  # beta.2 fix19: said only of a run whose chat a record admitted
     assert_library_output_on_stderr(done, "load", "track")
     assert_restored(checks) and checks["raised"] is None
 

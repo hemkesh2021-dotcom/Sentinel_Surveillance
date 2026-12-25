@@ -18,7 +18,7 @@ import pytest
 from sentinel.config import ConfigError, parse_config
 from sentinel.contracts import NormalizedBox, PixelFormat
 from sentinel.identity.association import FaceObservation, Ownership
-from sentinel.identity.continuity import NOT_CARRIED, Cause
+from sentinel.identity.continuity import NOT_CARRIED, NOT_CARRIED_AMBIGUOUS, Cause
 from sentinel.identity.matching import EnrolledIdentity, Enrollment
 from sentinel.identity.retention import (
     CHANGE_REASONS,
@@ -408,10 +408,13 @@ def test_ambiguous_ownership_on_a_face_result_ends_it_and_later_matches_must_be_
     assert person.association is None and person.association_ended.reason is EndReason.AMBIGUOUS_OWNERSHIP
     assert room.breaks == 0  # not a continuity break: ownership of this face result was ambiguous
     assert room.changes[-1] == ("current", "none", "ambiguous_ownership")
-    # the raw state still says known (votes not yet expired); the association stays gone until two new matches
-    assert room.person(1).identity is IdentityState.KNOWN
+    # beta.2: the raw votes go too (they were kept until their expiry, so the row went on saying known while a face
+    # could have been either person's); both stay gone until two new matches of faces that are this person's alone
+    assert (room.person(1).identity, room.person(1).identity_reason) == (IdentityState.UNRESOLVED,
+                                                                         NOT_CARRIED_AMBIGUOUS)
+    assert room.core.identity_counters["clears_ambiguous"] == 2  # both people's ownership was ambiguous
     room.frames(1.0, (1, SEAT), (2, other), face=MATCH, faces_at=HEAD)
-    assert room.person(1).association is None  # one new vote: [old, new] has an old confirming vote
+    assert room.person(1).association is None and room.person(1).identity is IdentityState.UNRESOLVED  # one new vote
     room.frames(1.0, (1, SEAT), (2, other), face=MATCH, faces_at=HEAD)
     assert room.person(1).association.state is AssociationState.CURRENT
     assert room.person(2).association is None and room.person(2).identity_id is None  # never given to the other person
@@ -494,11 +497,12 @@ def test_two_people_crossing_lose_their_associations_and_neither_inherits() -> N
     for step in range(1, 11):
         room.frames(0.1, (1, (250.0 + 15 * step, 100.0, 350.0 + 15 * step, 400.0)),
                     (2, (250.0 - 15 * step, 100.0, 350.0 - 15 * step, 400.0)))
-    assert room.changes[-1] == ("current", "none", "continuity_overlap")  # at the first frame the boxes overlap
+    # beta.2: at the first frame where the two numbers could have changed hands (it was the first that they overlapped)
+    assert room.changes[-1] == ("current", "none", "continuity_crossing")
     for track in (1, 2):
         person = room.person(track)
         assert person.association is None and person.identity_id is None
-    assert room.person(1).association_ended.reason is EndReason.CONTINUITY_OVERLAP
+    assert room.person(1).association_ended.reason is EndReason.CONTINUITY_CROSSING
     assert room.person(2).association_ended is None  # it never had one
     assert not any(r["track_id"] == 2 and r["to"] != "none" for r in room.records)
 
@@ -621,23 +625,42 @@ def test_the_records_and_counters_are_fixed_labels_and_numbers_only() -> None:
     assert counters["breaks_jump"] == 1
 
 
-def test_a_sustained_overlap_is_one_break_record_per_track_and_still_breaks_on_every_frame() -> None:
+def test_a_sustained_overlap_is_no_break_and_its_clearly_owned_faces_count() -> None:
+    """Beta.2, demo finding F1: this test pinned the defect. Overlap alone was a break on every frame, so a face result,
+    applied about a second after its frame, was always from before the latest break: it was never counted, however
+    clearly the face was owned, and nobody beside another person could be recognized."""
     near, beside = (100.0, 100.0, 300.0, 460.0), (160.0, 100.0, 360.0, 460.0)  # person boxes overlapping by 0.54
-    away = (450.0, 100.0, 630.0, 460.0)
     room = Room()
     for _ in range(150):
         room.frame((1, near), (2, beside))
-    assert sorted(room.break_causes) == [(1, "overlap"), (2, "overlap")]  # one record per track for the whole stretch
-    assert room.core.identity_counters["breaks_overlap"] == 300  # every frame still counts...
+    assert room.break_causes == [] and "breaks_crossing" not in room.core.identity_counters
     frame, persons = room.frame((1, near), (2, beside))
     room.frame((1, near), (2, beside))
+    own = NormalizedBox(x1=130.0 / 640, y1=110.0 / 480, x2=150.0 / 640, y2=150.0 / 480)  # in track 1's head region only
+    output = room.apply(frame, persons, MATCH, own)
+    assert {(p[0], p[1], p[4]) for p in output.face_result.persons} == {(1, "assigned", "match"), (2, "no_face", "no_face")}
+
+
+def test_a_sustained_crossing_is_one_break_record_per_track_and_still_breaks_on_every_frame() -> None:
+    """Part 28's record budget: two numbers that could change hands on every frame (two boxes that keep exchanging)
+    break both on every frame; only the first frame of each track's same-cause stretch is a record."""
+    first, second = (100.0, 100.0, 300.0, 460.0), (160.0, 100.0, 360.0, 460.0)
+    away = (450.0, 100.0, 630.0, 460.0)
+    room = Room()
+    room.frame((1, first), (2, second))
+    for n in range(150):
+        room.frame(*(((1, second), (2, first)) if n % 2 == 0 else ((1, first), (2, second))))
+    assert sorted(room.break_causes) == [(1, "crossing"), (2, "crossing")]  # one record per track for the whole stretch
+    assert room.core.identity_counters["breaks_crossing"] == 300  # every frame still counts...
+    frame, persons = room.frame((1, second), (2, first))
+    room.frame((1, first), (2, second))
     output = room.apply(frame, persons, ())
     assert {p[4] for p in output.face_result.persons} == {BEFORE_BREAK}  # ... and still breaks: a later frame did
-    room.frame((1, near), (2, away))  # track 2 leaves: a jump, another cause, so its own record
-    room.frames(0.5, (1, near), (2, away))
-    room.frame((1, near), (2, beside))  # and it comes back: a new stretch for both, a jump for track 2
-    room.frame((1, near), (2, beside))  # then track 2's overlap: its cause changed; track 1's continues, no new record
-    assert sorted(room.break_causes[2:]) == [(1, "overlap"), (2, "jump"), (2, "jump"), (2, "overlap")]
+    room.frame((1, first), (2, away))  # track 2 leaves: a jump, another cause, so its own record
+    room.frames(0.5, (1, first), (2, away))
+    room.frame((1, first), (2, second))  # and it comes back: a jump for track 2
+    room.frame((1, second), (2, first))  # then they exchange again: track 2's cause changed, track 1's stretch is new
+    assert sorted(room.break_causes[2:]) == [(1, "crossing"), (2, "crossing"), (2, "jump"), (2, "jump")]
 
 
 def test_a_row_after_an_end_says_there_is_no_current_vote_and_never_that_the_track_had_no_result() -> None:
@@ -784,3 +807,47 @@ def test_the_vocabularies_are_the_codes(runners) -> None:
     assert all(fe.TRANSITION_REASON.fit(reason)[0] for reason in retention.CHANGE_REASONS)
     assert all(f"association_ended_{reason.value}" in fe.FACE_COUNTERS.values for reason in retention.EndReason)
     assert {"associations_established", "association_evidence_late"} <= fe.FACE_COUNTERS.values
+
+
+def test_track_once_follows_measured_person_without_refresh_or_reused_id_inheritance():
+    from dataclasses import replace
+    room = known(Room(retention=replace(POLICY, track_once=True)))
+    room.frames(301, (1, SEAT))
+    assert room.person(1).association.identity_id == ENROLLED
+    assert room.person(1).association.state is AssociationState.RETAINED
+    # A single missing detection ends this association, even inside the tracker's lost buffer.
+    room.hold((1, SEAT))
+    room.frame()
+    frame, people = room.held.pop()
+    room.frame((1, SEAT))
+    room.apply(frame, people, MATCH)
+    assert room.person(1).association is None
+    assert room.person(1).identity_id is None
+    room.frames(2, (1, SEAT), face=OTHER_FACE)
+    assert room.person(1).association.identity_id == OTHER
+
+
+def test_track_once_cannot_bridge_a_capture_pause_or_revocation():
+    from dataclasses import replace
+    room = known(Room(retention=replace(POLICY, track_once=True)))
+    room.clock.advance(0.7)
+    room.frame((1, SEAT))
+    assert room.person(1).association is None
+    room.frames(2, (1, SEAT), face=MATCH)
+    assert room.person(1).association.identity_id == ENROLLED
+    room.core.set_enrollment(None)
+    room.frame((1, SEAT))
+    assert room.person(1).association is None
+    assert room.person(1).identity_id is None
+
+
+def test_track_once_stable_heavy_body_overlap_still_allows_exclusively_owned_faces():
+    from dataclasses import replace
+    room = Room(retention=replace(POLICY, track_once=True))
+    # Wide, overlapping person boxes, but the face stays exclusively in A's head region.
+    people = ((1, (10., 40., 580., 460.)), (2, (36., 40., 606., 460.)))
+    head = NormalizedBox(x1=11/640, x2=35/640, y1=0.12, y2=0.20)
+    room.frames(3, *people, face=MATCH, faces_at=head)
+    assert room.person(1).association.identity_id == ENROLLED
+    assert room.person(2).association is None
+    assert room.person(2).identity_id is None

@@ -22,3 +22,39 @@ jobs:
       - run: python -m pip install -e '.[dev]'
       - run: python -m pytest
       - run: sentinel config validate config/default.yaml
+  browser-journey:
+    # The designated v2 browser job. In the portable job above a browser test runs only where the runner image
+    # happens to carry a browser, and a test that is skipped there leaves the job green. This job installs its own
+    # browser, names it and prints its version, and REQUIRES the tests listed in
+    # tests/support/required_browser_tests.txt (the packaged dashboard journey): its last step fails when a listed
+    # test was skipped for any reason, deselected, renamed or not collected, and passes only when each one executed
+    # and passed (tests/support/required_tests.py). The same command replays it from the repository's root.
+    name: browser journey
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The package the journey installs is assembled from this checkout by the archive builder, which reads
+          # the branch's history.
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          # The interpreter version of the tester package's runtime environment.
+          python-version: '3.10'
+      - run: python -m pip install -e '.[dev]'
+      - name: Install Google Chrome (stable channel) and print its version
+        # Installed by this job whatever the image carries, and given to the tests by its path, so they look for
+        # no other browser. The channel is named, not pinned: the version that ran is the line printed here.
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/google-chrome-stable.deb" \
+            https://dl.google.com/linux/direct/google-chrome-stable_current_amd64.deb
+          sudo apt-get update
+          sudo apt-get install -y --allow-downgrades "$RUNNER_TEMP/google-chrome-stable.deb"
+          browser="$(command -v google-chrome-stable)"
+          echo "the browser of this job's tests: $browser"
+          "$browser" --version
+          echo "SENTINEL_TEST_BROWSER=$browser" >> "$GITHUB_ENV"
+      - name: The packaged dashboard journey in that browser (a skipped or missing required test fails this step)
+        run: python tests/support/required_tests.py tests/support/required_browser_tests.txt

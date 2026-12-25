@@ -29,11 +29,14 @@ began (a reason, a break) is shown for it. ``basis`` tells a fresh
 decision (its newest vote at most ``fresh_window_ns`` old) from a retained one.
 
 Continuity (D97; opt-in, ``continuity_retention_ns``; identity.continuity):
-a break in a track's continuity (a detection gap, a jump, an overlapping
-detection) drops its votes at once, and a face result for a frame from before
-the break is not counted for it; between breaks, votes live
-``continuity_retention_ns`` instead of ``vote_ttl_ns``. Without it (the
-default) every rule above is exactly as it was.
+a break in a track's continuity (a detection gap, a jump, a crossing of
+another detection) drops its votes at once, and a face result for a frame from
+before the break is not counted for it; between breaks, votes live
+``continuity_retention_ns`` instead of ``vote_ttl_ns``. Wherever a continuity
+monitor runs (that rule, and track retention), a face result that finds a
+track's face ownership ambiguous clears it the same way (``clear_ambiguous``,
+beta.2): what it had is no longer reliably that person's. Without a monitor
+(the default) every rule above is exactly as it was.
 """
 
 from __future__ import annotations
@@ -46,7 +49,7 @@ from enum import Enum
 from ..contracts import TrackKey, TrackObservation
 from ..media.clock import MonoInstant
 from .association import Association, FaceObservation, Ownership
-from .continuity import NOT_CARRIED, Cause
+from .continuity import NOT_CARRIED, NOT_CARRIED_AMBIGUOUS, Cause
 from .matching import Enrollment, best_match
 
 VOTES_KEPT = 5
@@ -118,7 +121,9 @@ class IdentityResolver:
         self._policy = policy
         self._votes: dict[TrackKey, deque[_Vote]] = {}
         self._last_note: dict[TrackKey, tuple[int, str]] = {}  # each track's latest note and its frame time
-        self._broken: dict[TrackKey, tuple[int, Cause]] = {}  # D97: each track's latest break (frame time, cause)
+        # D97: each track's latest break (frame time, the reason its row shows until new matches): a continuity break, or
+        # (beta.2) a face result that found its face ownership ambiguous
+        self._broken: dict[TrackKey, tuple[int, str]] = {}
         self._lives: dict[TrackKey, int] = {}  # each current track's life began at this frame time (retain_only)
         self.counters: Counter[str] = Counter()  # ownership and vote outcomes, numbers only
 
@@ -173,7 +178,7 @@ class IdentityResolver:
         votes = self._current_votes(key, now)
         broken = self._broken.get(key)
         if broken is not None and not votes:  # D97: dropped at a break and not earned again since
-            note = NOT_CARRIED[broken[1]]
+            note = broken[1]
         needed = self._policy.confirmations
         age = now.ns - votes[-1].at_ns if votes else None
         if len(votes) >= needed:
@@ -223,17 +228,40 @@ class IdentityResolver:
     def break_track(self, key: TrackKey, at_ns: int, cause: Cause) -> None:
         """D97: the track's continuity broke on the frame at ``at_ns``: its votes are dropped, and a face result for an
         earlier frame is not counted for it. Its identity must be earned again from new matches."""
-        self._votes.pop(key, None)
+        self._drop(key, at_ns, NOT_CARRIED[cause])
+        self.counters[f"breaks_{cause.value}"] += 1
+
+    def clear_ambiguous(self, key: TrackKey, at_ns: int) -> None:
+        """Beta.2, wherever a continuity monitor runs: a face result for the frame at ``at_ns`` found this track's face
+        ownership ambiguous (a face that could be its or another person's). What the track had is dropped exactly as at a
+        break: its votes, and any face result for an earlier frame; its identity must be earned again from faces assigned
+        to it alone. Ambiguity adds no vote, as always; this only stops an earlier one standing through it."""
+        self._drop(key, at_ns, NOT_CARRIED_AMBIGUOUS)
+        self.counters["clears_ambiguous"] += 1
+
+    def _drop(self, key: TrackKey, at_ns: int, reason: str) -> None:
+        """Everything the track had up to the frame at ``at_ns`` (a break is found on the newest frame, so that is all of
+        it; a vote from a later frame could only come from a result applied out of order, and stays)."""
+        votes = self._votes.pop(key, None)
+        later = [vote for vote in votes or () if vote.at_ns > at_ns]
+        if later:
+            self._votes[key] = deque(later, maxlen=VOTES_KEPT)
         self._last_note.pop(key, None)
         previous = self._broken.get(key)
-        self._broken[key] = (at_ns if previous is None else max(previous[0], at_ns), cause)
-        self.counters[f"breaks_{cause.value}"] += 1
+        self._broken[key] = (at_ns if previous is None else max(previous[0], at_ns), reason)
 
     def forget_all(self) -> None:
         """Drop every vote, note and break (face recognition turned off at runtime, D99): nothing earlier may be
         presented as current, and a later start begins unresolved."""
         for table in (self._votes, self._last_note, self._broken):
             table.clear()  # the tracks' lives stay: they are the tracker's facts, not face evidence
+
+    def set_enrollment(self, enrollment: Enrollment | None) -> None:
+        """Beta.2 E1: the gallery changed while the runtime runs (a revocation, a purge, another enrollment). Every vote,
+        note and break goes with the gallery it was decided against, and from here every face is decided against
+        ``enrollment`` alone: an identity it does not hold can never be voted for, so never shown, again."""
+        self._enrollment = enrollment
+        self.forget_all()
 
     def diagnostic_similarity(self, embedding: Sequence[float]) -> float | None:
         """D87: the best cosine similarity of an embedding to the enrollment, exactly as a vote computes it

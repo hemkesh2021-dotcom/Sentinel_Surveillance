@@ -42,6 +42,36 @@ beta_load_paths() {
   [ -d "$DATA_DIR" ] || beta_stop "the data directory recorded at installation is not there: $DATA_DIR"
 }
 
+# beta_features: after beta_load_paths and beta_local_env, where the Python environment exists. What a launch starts
+# is what the tester's configuration enables, as the runtime itself reads the file (`sentinel config validate`; nothing
+# is opened or loaded): core monitoring always, face recognition and visual chat each only with its adapter enabled.
+# Sets FEATURES ("core", "core,face", "core,chat" or "core,face,chat"). start.sh makes the same reading, and also
+# refuses an adapter that is in the file but is not as this package expects it.
+# beta.2 O2: whether the last thing the headless step (prepare-headless.sh) recorded in FILE about the desktop is a
+# stop it asked for and has not seen undone: done, or with no outcome recorded, or interrupted or reported as failed
+# while the desktop was not left running (state= says what it left). A stop that left it running is not the step's.
+headless_stop_ours() {
+  local line
+  line="$(grep -E '^desktop_(stopped_by_prepare_headless|stop_requested|stop_failed|stop_interrupted|restored|found_running) ' "$1" 2>/dev/null | tail -n 1)"
+  case "$line" in
+    "desktop_stopped_by_prepare_headless "*|"desktop_stop_requested "*) return 0 ;;
+    "desktop_stop_failed state="*|"desktop_stop_interrupted state="*)
+      case "$line" in *" state=active "*) return 1 ;; *) return 0 ;; esac ;;
+    *) return 1 ;;
+  esac
+}
+
+beta_features() {
+  local valid
+  [ -x "$RT_PY" ] || beta_stop "the Python environment is not there ($VENV). Run: bash $PKG/setup-env.sh"
+  [ -f "$CONFIG" ] || beta_stop "your configuration is not at $CONFIG. Run install.sh again from the extracted archive: it writes the file when it is missing"
+  valid="$(cd "$APP" && env PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=src "DEEPFACE_HOME=$DEEPFACE_HOME_DIR" "$RT_PY" -m sentinel.cli config validate "$CONFIG" 2>&1)" \
+    || { printf '%s\n' "$valid" >&2; beta_stop "the configuration did not validate ($CONFIG), or the zones saved beside it did not: the lines above name the file and what to do"; }
+  FEATURES=core
+  if grep -q '^  adapter legacy-deepface-facenet512-yunet: enabled ' <<<"$valid"; then FEATURES="$FEATURES,face"; fi
+  if grep -q '^  adapter llama-lfm2-vl-scene: enabled ' <<<"$valid"; then FEATURES="$FEATURES,chat"; fi
+}
+
 # beta_local_env PKG: after beta_load_paths, in every script that downloads, builds, imports a library or launches.
 # Every cache, settings and temporary location the installed libraries support is given a directory inside this
 # installation (<prefix>/cache/..., <prefix>/tmp; lib/beta.py local-env makes and checks them), exported for this

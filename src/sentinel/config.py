@@ -7,11 +7,17 @@ reference secrets by ID.
 
 from __future__ import annotations
 
+import contextlib
 import difflib
+import fcntl
 import hashlib
 import json
 import os
-from collections.abc import Mapping
+import re
+import stat
+import threading
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, Literal, get_args, get_origin
 
@@ -302,6 +308,32 @@ class ScheduleConfig(_Section):
         return Schedule.parse(self.timezone, [(w.start, w.end) for w in self.windows])
 
 
+class LineConfig(_Section):
+    """A zone's optional threshold line (beta.2 doorway batch; ``rules.line``): a finite segment across the way in,
+    with one side named inside. It raises no alert and changes nothing the zone's rule counts: a confirmed crossing
+    says how a presence began or ended. ``dead_band`` is a PROPOSED starting value."""
+
+    # The segment's two ends [x, y], fractions of the whole picture as a zone's corners are.
+    a: Annotated[list[Fraction], Field(min_length=2, max_length=2)]
+    b: Annotated[list[Fraction], Field(min_length=2, max_length=2)]
+    # Which side is inside, as one looks along the line from a to b on the picture. Swapping it reverses the direction.
+    inside: Literal["left", "right"] = "left"
+    # A point within this distance of the line (in fractions of the picture) is on neither side.
+    dead_band: Annotated[float, Field(ge=0.0, le=0.2, allow_inf_nan=False)] = 0.01
+
+    @model_validator(mode="after")
+    def _long_enough(self) -> LineConfig:
+        length = ((self.a[0] - self.b[0]) ** 2 + (self.a[1] - self.b[1]) ** 2) ** 0.5
+        if length < LINE_MIN_LENGTH:
+            raise ValueError(f"the threshold line's two ends are closer than {LINE_MIN_LENGTH:g} of the picture")
+        if length <= 2 * self.dead_band:
+            raise ValueError("the threshold line is not longer than twice its dead band")
+        return self
+
+
+LINE_MIN_LENGTH = 0.02
+
+
 class ZoneConfig(_Section):
     """A zone rule over current person tracks (guide ch. 9). Starting values; calibrate on labelled replays (V2-07)."""
 
@@ -319,6 +351,9 @@ class ZoneConfig(_Section):
     severity: Literal["info", "warning", "critical"] = "warning"
     schedule: ScheduleConfig | None = None  # None: always active
     enabled: bool = True
+    # Beta.2 doorway batch: an optional threshold line (None: none, as every zone before it). A zone without one is
+    # written, and named by its revision, exactly as before the field existed (``dumped``, ``revision``).
+    line: LineConfig | None = None
 
     @field_validator("polygon")
     @classmethod
@@ -346,8 +381,15 @@ class ZoneConfig(_Section):
 
     @property
     def revision(self) -> str:
-        """Changes whenever any setting of this zone changes; recorded with its observations."""
-        return hashlib.sha256(self.model_dump_json().encode()).hexdigest()[:12]
+        """Changes whenever any setting of this zone changes; recorded with its observations. A zone without a
+        threshold line has the revision it had before lines existed: the line is part of it only when there is one."""
+        text = self.model_dump_json() if self.line is not None else self.model_dump_json(exclude={"line"})
+        return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+    def dumped(self) -> dict[str, Any]:
+        """This zone as it is written to the saved zones file: every field, and ``line`` only when there is one, so
+        that a list without lines is the file an earlier build wrote and reads."""
+        return self.model_dump(mode="json") if self.line is not None else self.model_dump(mode="json", exclude={"line"})
 
 
 class IncidentsConfig(_Section):
@@ -369,7 +411,7 @@ class NotificationsConfig(_Section):
     min_severity: Literal["info", "warning", "critical"] = "warning"
     # Delivery (guide ch. 10). Proposed starting values; they do not change the policy revision.
     lease_s: Seconds = 60.0  # a worker that holds a row longer is presumed dead; the row is retried
-    request_timeout_s: Seconds = 10.0  # must stay well below lease_s
+    request_timeout_s: Seconds = Field(default=10.0, validate_default=True)  # must stay well below lease_s
     max_attempts: Annotated[int, Field(ge=1, le=50)] = 8
     max_age_s: Seconds = 6 * 3600.0  # older undelivered rows are dead-lettered
     backoff_base_s: Seconds = 5.0
@@ -474,7 +516,12 @@ class _UniqueKeyLoader(yaml.SafeLoader):
         return super().construct_mapping(node, deep=deep)
 
 
-def load_config(path: str | os.PathLike[str]) -> SentinelConfig:
+def load_config(path: str | os.PathLike[str], *, saved_zones: bool = False) -> SentinelConfig:
+    """The configuration in the file at ``path``. ``saved_zones`` (beta.2 S3; `sentinel run` and `sentinel config
+    validate`): when the dashboard's saved zones file lies beside it (``saved_zones_path``), that file's list is the
+    configuration's zones, in place of the file's own ``zones:`` list (see ``load_with_zones``)."""
+    if saved_zones:
+        return load_with_zones(path).config
     source = os.fspath(path)
     try:
         text = Path(path).read_text(encoding="utf-8")
@@ -545,3 +592,359 @@ def _suggestion(loc: tuple[Any, ...]) -> str:
 def _show(value: Any) -> str:
     """Short repr of an offending value with any URL credentials removed."""
     return redact_line(repr(value), limit=60)
+
+
+# ---------------------------------------------------------------- zones saved from the dashboard (beta.2 S3)
+#
+# The tester's configuration file is never written by a program. Zones drawn in the dashboard's editor are kept in a
+# file of their own beside it: for live.yaml, live.zones.json in the same folder. While that file exists, its list is
+# the list of zones a launch starts with, whole: the ``zones:`` list of the configuration file is then not used (and
+# `sentinel config validate`, the launcher and the dashboard say so). Deleting the file returns to the configuration
+# file's own list. The editor starts from the zones in force, so nothing is lost at the first save.
+#
+# The file holds every zone complete (a ZoneConfig's own fields), so a zone the tester did not touch keeps every value,
+# and with them its rule revision (the rule's identity in the incident records). It is written only by ``save_zones``:
+# one writer at a time, composed from the list in force as it is on disk then, validated by the same code that will
+# read it at the next launch (the file's own bytes are read back before they replace the old file), atomically, mode
+# 0600, in a folder that is the user's own. A run never changes the zones it started with: a save takes effect at the
+# next launch.
+
+SAVED_ZONES_SCHEMA = "sentinel-zones/1"
+SAVED_ZONES_MAX_BYTES = 262144  # sixteen zones of thirty-two corners are well under a tenth of it
+MAX_ZONES = 16
+ZONE_DECIMALS = 4  # a corner set from the page is kept to 1/10000 of the picture (finer than a pixel of it)
+_ZONE_ENTRY_KEYS = frozenset({"zone_id", "from", "polygon", "enabled", "line"})
+ZONE_NAME = r"[A-Za-z0-9][A-Za-z0-9._-]{0,31}"  # ZoneId, as one expression (the page's script has the same)
+SAVED_UTC = r"(?:19[7-9]|2[0-9][0-9])[0-9]-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])T(?:[01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]Z"
+ZONE_NAME_RULE = "a zone's name is 1 to 32 letters, digits, dots, hyphens or underscores, beginning with a letter or digit"
+_SAVE_LOCK = threading.Lock()
+
+
+class ZonesProblem(Exception):
+    """A list of zones that cannot be saved, or a saved one that cannot be read: ``reason`` says why, in words for
+    the tester (the validator's own, with nothing of the request but its numbers)."""
+
+    def __init__(self, reason: str, *, conflict: bool = False, device: bool = False) -> None:
+        super().__init__(reason)
+        self.reason = reason
+        self.conflict = conflict  # the list in force changed since the caller read it
+        self.device = device  # nothing is wrong with the list asked for: it could not be saved here, now
+
+
+@dataclass(frozen=True)
+class SavedZones:
+    """The dashboard's saved zones file, as read."""
+
+    path: Path
+    saved_utc: str
+    zones: tuple[ZoneConfig, ...]
+
+
+@dataclass(frozen=True)
+class LoadedZones:
+    """A configuration with the zones a launch would start with: ``saved`` is the saved file when there is one (its
+    list is then ``config.zones``); ``own`` is the configuration file's own list, used only without it."""
+
+    config: SentinelConfig
+    saved: SavedZones | None
+    own: tuple[ZoneConfig, ...]
+
+
+class _ZoneList(_Section):
+    zones: list[ZoneConfig] = Field(max_length=MAX_ZONES)
+
+    @field_validator("zones")
+    @classmethod
+    def _unique_zone_ids(cls, value: list[ZoneConfig]) -> list[ZoneConfig]:
+        return SentinelConfig._unique_zone_ids(value)
+
+
+def saved_zones_path(path: str | os.PathLike[str]) -> Path:
+    """Where the zones saved from the dashboard are kept for the configuration file ``path``: beside it, named after
+    it (live.yaml -> live.zones.json). The path is taken as given: a link is not followed to another folder."""
+    given = Path(path)
+    name = given.name
+    for suffix in (".yaml", ".yml"):
+        if name.lower().endswith(suffix) and len(name) > len(suffix):
+            name = name[: -len(suffix)]
+            break
+    return given.with_name(name + ".zones.json")
+
+
+def zones_digest(zones: Sequence[ZoneConfig]) -> str:
+    """Names one list of zones: every zone's name and rule revision, in order. Equal exactly for equal lists."""
+    text = "\n".join(f"{zone.zone_id} {zone.revision}" for zone in zones)
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def _no_duplicate_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"duplicate key {key!r}")
+        out[key] = value
+    return out
+
+
+def _validated_zones(items: object, source: str) -> tuple[ZoneConfig, ...]:
+    try:
+        return tuple(_ZoneList.model_validate({"zones": items}).zones)
+    except ValidationError as exc:
+        raise ConfigError(source, [_describe(error) for error in exc.errors()]) from None
+
+
+def parse_saved_zones(raw: bytes, path: Path) -> SavedZones:
+    """The saved zones file's content. ConfigError, naming that file, when it is not one this build reads."""
+    source = os.fspath(path)
+    remedy = f"delete {path.name} to return to the configuration file's own zones"
+    try:
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=_no_duplicate_keys)
+    except UnicodeDecodeError:
+        raise ConfigError(source, [f"the saved zones file is not valid UTF-8 ({remedy})"]) from None
+    except (ValueError, RecursionError) as exc:
+        detail = str(exc) if isinstance(exc, ValueError) else "nested too deeply"
+        raise ConfigError(source, [f"the saved zones file is not valid JSON: {detail[:120]} ({remedy})"]) from None
+    if not isinstance(data, dict) or data.get("schema") != SAVED_ZONES_SCHEMA:
+        raise ConfigError(source, [f"the saved zones file was not written by this revision (this build reads "
+                                   f"{SAVED_ZONES_SCHEMA}; {remedy})"])
+    if set(data) != {"schema", "saved_utc", "zones"} or not isinstance(data["saved_utc"], str):
+        raise ConfigError(source, [f"the saved zones file holds exactly schema, saved_utc and zones ({remedy})"])
+    if re.fullmatch(SAVED_UTC, data["saved_utc"]) is None:  # as save_zones writes it: it is printed and shown
+        raise ConfigError(source, [f"the saved zones file's saved_utc is not a time as it is written there, "
+                                   f"YYYY-MM-DDTHH:MM:SSZ ({remedy})"])
+    return SavedZones(path, data["saved_utc"], _validated_zones(data["zones"], source))
+
+
+def read_saved_zones(path: str | os.PathLike[str]) -> SavedZones | None:
+    """The zones saved from the dashboard for the configuration file ``path``, or None when there is no such file.
+    ConfigError, naming the saved file, when it is there and cannot be used. Only a regular file is read, and at most
+    SAVED_ZONES_MAX_BYTES of it."""
+    file = saved_zones_path(path)
+    source = os.fspath(file)
+    try:
+        fd = os.open(file, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise ConfigError(source, [f"the saved zones file cannot be read ({exc.strerror or type(exc).__name__})"]) from None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ConfigError(source, ["the saved zones file is not a regular file"])
+        chunks, size = [], 0
+        while size <= SAVED_ZONES_MAX_BYTES:
+            chunk = os.read(fd, SAVED_ZONES_MAX_BYTES + 1 - size)
+            if not chunk:
+                break
+            chunks.append(chunk)
+            size += len(chunk)
+    except OSError as exc:
+        raise ConfigError(source, [f"the saved zones file cannot be read ({exc.strerror or type(exc).__name__})"]) from None
+    finally:
+        os.close(fd)
+    if size > SAVED_ZONES_MAX_BYTES:
+        raise ConfigError(source, [f"the saved zones file is larger than {SAVED_ZONES_MAX_BYTES} bytes"])
+    return parse_saved_zones(b"".join(chunks), file)
+
+
+def load_with_zones(path: str | os.PathLike[str]) -> LoadedZones:
+    """The configuration at ``path`` with the zones a launch would start with. The configuration file is validated
+    whole first, its own zones included, so that deleting the saved file always leaves a valid configuration; then
+    the saved file, when there is one, whose list takes the place of the file's own."""
+    own = load_config(path)
+    saved = read_saved_zones(path)
+    if saved is None:
+        return LoadedZones(own, None, tuple(own.zones))
+    return LoadedZones(own.model_copy(update={"zones": list(saved.zones)}), saved, tuple(own.zones))
+
+
+def _corner(value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0.0 <= value <= 1.0:  # (NaN: not in it)
+        raise ZonesProblem("a corner is two numbers, each a fraction of the picture from 0 to 1")
+    return round(float(value), ZONE_DECIMALS) + 0.0  # (+ 0.0: never a negative zero)
+
+
+def _line_entry(given: object, kept: LineConfig | None) -> dict[str, Any] | None:
+    """The editor's threshold line for one zone: None (no line), or {"a": [x, y], "b": [x, y], "inside": "left" or
+    "right"}; its ends are kept to ZONE_DECIMALS decimals, and its dead band is the saved line's (the page does not
+    set it), or the default for a new one."""
+    if given is None:
+        return None
+    if (not isinstance(given, dict) or set(given) != {"a", "b", "inside"} or given["inside"] not in ("left", "right")
+            or not all(isinstance(given[end], list) and len(given[end]) == 2 for end in ("a", "b"))):
+        raise ZonesProblem("a threshold line is its two ends, each [x, y], and which side is inside (left or right)")
+    try:
+        ends = {end: [_corner(given[end][0]), _corner(given[end][1])] for end in ("a", "b")}
+    except ZonesProblem:
+        raise ZonesProblem("a threshold line's end is two numbers, each a fraction of the picture from 0 to 1") from None
+    if kept is not None and given["a"] == kept.a and given["b"] == kept.b:
+        ends = {"a": list(kept.a), "b": list(kept.b)}  # the saved ends themselves, sent back: untouched (never rounded)
+    return {**ends, "inside": given["inside"],
+            "dead_band": kept.dead_band if kept is not None else LineConfig.model_fields["dead_band"].default}
+
+
+def compose_zones(base: Sequence[ZoneConfig], entries: object) -> list[ZoneConfig]:
+    """The list of zones the dashboard's editor asks for, made from the list in force (``base``).
+
+    ``entries`` is the whole new list, in order; each entry is {"zone_id": the zone's name, "from": the name it has in
+    ``base`` (null: a new zone), and optionally "polygon" and "enabled"}. A zone taken from ``base`` keeps every
+    setting the entry does not give (its rule, tested point, times, severity, schedule, and its polygon and state when
+    they are left out): untouched, it is the same zone, with the same rule revision. Corners given are kept to
+    ZONE_DECIMALS decimals. A new zone is a restricted zone with the default settings. Every zone of ``base`` must be
+    named by exactly one entry: from the page a zone can be disabled, not removed. ZonesProblem says what is wrong,
+    in the zone validator's own words."""
+    if not isinstance(entries, list) or len(entries) > MAX_ZONES:
+        raise ZonesProblem(f"a list of at most {MAX_ZONES} zones is expected")
+    current = {zone.zone_id: zone for zone in base}
+    taken: set[str] = set()
+    names: set[str] = set()
+    composed: list[object] = []
+    for index, entry in enumerate(entries):
+        where = f"zone {index + 1}"
+        if (not isinstance(entry, dict) or not {"zone_id", "from"} <= set(entry) or not set(entry) <= _ZONE_ENTRY_KEYS
+                or not isinstance(entry["zone_id"], str)):
+            raise ZonesProblem(f"{where}: a name and where the zone comes from are expected, with at most its corners "
+                               "and whether it is enabled")
+        if re.fullmatch(ZONE_NAME, entry["zone_id"]) is None:  # (said here: the name itself is never echoed)
+            raise ZonesProblem(f"{where}: {ZONE_NAME_RULE}")
+        if entry["zone_id"] in names:
+            raise ZonesProblem(f"{where}: another zone already has this name")
+        names.add(entry["zone_id"])
+        origin = entry["from"]
+        if origin is not None and (not isinstance(origin, str) or origin not in current or origin in taken):
+            raise ZonesProblem(f"{where}: it must come from one zone of the list in force, and each of those once")
+        polygon = None
+        if "polygon" in entry:
+            given = entry["polygon"]
+            if not isinstance(given, list) or not all(isinstance(point, list) and len(point) == 2 for point in given):
+                raise ZonesProblem(f"{where}: its corners are a list of [x, y] pairs")
+            try:
+                polygon = [[_corner(point[0]), _corner(point[1])] for point in given]
+            except ZonesProblem as exc:
+                raise ZonesProblem(f"{where}: {exc.reason}") from None
+            if origin is not None and given == current[origin].polygon:
+                polygon = None  # the saved corners themselves, sent back: untouched (never rounded)
+        if "enabled" in entry and not isinstance(entry["enabled"], bool):
+            raise ZonesProblem(f"{where}: enabled is true or false")
+        line: dict[str, Any] = {}
+        if "line" in entry:  # beta.2 doorway batch: the threshold line, given whole, or null to take it away
+            try:
+                line = {"line": _line_entry(entry["line"], None if origin is None else current[origin].line)}
+            except ZonesProblem as exc:
+                raise ZonesProblem(f"{where}: {exc.reason}") from None
+        if origin is None:
+            if polygon is None:
+                raise ZonesProblem(f"{where}: a new zone needs its corners")
+            composed.append({"zone_id": entry["zone_id"], "rule": "restricted", "polygon": polygon,
+                             "enabled": entry.get("enabled", True), **({} if line.get("line") is None else line)})
+            continue
+        taken.add(origin)
+        kept = current[origin]
+        changed = {"zone_id": entry["zone_id"], **({} if polygon is None else {"polygon": polygon}),
+                   **({"enabled": entry["enabled"]} if "enabled" in entry else {}), **line}
+        dumped = kept.model_dump(mode="json")
+        if all(dumped[key] == value for key, value in changed.items()):
+            composed.append(kept)  # untouched: the very same zone
+        else:
+            composed.append({**dumped, **changed})
+    if taken != set(current):
+        raise ZonesProblem("a zone of the list in force is missing: from this page a zone can be disabled, not removed")
+    try:
+        return list(_validated_zones(composed, "zones"))
+    except ConfigError as exc:
+        problems = [problem.replace("zones.", "zone ", 1) for problem in exc.problems]
+        raise ZonesProblem("; ".join(_one_based(problem) for problem in problems)[:400]) from None
+
+
+def _one_based(problem: str) -> str:
+    """A zone validator's message as the tester counts, from 1, as the page labels zones and corners:
+    'zone 0.polygon: points 1 and 2 are the same' -> 'zone 1, polygon: corners 2 and 3 are the same'."""
+    head, sep, rest = problem.partition(":")
+    parts = head.split(".")
+    if len(parts) >= 1 and parts[0].startswith("zone ") and parts[0][5:].isdigit():
+        parts[0] = f"zone {int(parts[0][5:]) + 1}"
+        head = ", ".join(parts)
+    rest = re.sub(r"\bpoints (\d+) and (\d+) are the same",
+                  lambda m: f"corners {int(m[1]) + 1} and {int(m[2]) + 1} are the same", rest)
+    rest = re.sub(r"\bedges (\d+) and (\d+) cross",
+                  lambda m: f"the side after corner {int(m[1]) + 1} and the side after corner {int(m[2]) + 1} cross", rest)
+    return f"{head}{sep}{rest}"
+
+
+def zones_folder_problem(folder: Path) -> str | None:
+    """Why zones cannot be saved in ``folder``, or None: it must be a real directory of this user that no one else
+    can write to (the installed package's configuration folder is 0700)."""
+    try:
+        info = os.lstat(folder)
+    except OSError:
+        return "the configuration's folder cannot be read"
+    if not stat.S_ISDIR(info.st_mode):
+        return "the configuration's folder is not a directory of its own (a link is not written through)"
+    if info.st_uid != os.getuid():
+        return "the configuration's folder belongs to another user"
+    if info.st_mode & 0o022:
+        return "the configuration's folder can be written by other users"
+    return None
+
+
+def save_zones(path: str | os.PathLike[str], base: str, entries: object, *, saved_utc: str) -> dict[str, Any]:
+    """Saves the editor's list (``compose_zones``) as the zones of the next launch of the configuration at ``path``.
+
+    ``base`` is the digest (``zones_digest``) of the list in force that the caller edited; the list in force is read
+    again here, under the lock, and a list that changed meanwhile is refused (ZonesProblem with ``conflict``), as is
+    anything the reader would refuse at the next launch. Nothing is written when the list asked for is the list in
+    force. Returns {"state": "saved" | "unchanged", "zones": the list, "base": its digest}."""
+    file = saved_zones_path(path)
+    folder = file.parent
+    problem = zones_folder_problem(folder)
+    if problem is not None:
+        raise ZonesProblem(f"zones cannot be saved here: {problem}", device=True)
+    with _SAVE_LOCK:
+        try:
+            lock = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+        except OSError:
+            raise ZonesProblem("zones cannot be saved here: the configuration's folder cannot be opened",
+                               device=True) from None
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # one writer at a time, across runtimes too
+            try:
+                loaded = load_with_zones(path)
+            except ConfigError as exc:
+                raise ZonesProblem(f"the configuration does not load now: {'; '.join(exc.problems)[:300]}",
+                                   device=True) from None
+            current = loaded.config.zones
+            if zones_digest(current) != base:
+                raise ZonesProblem("the zones for the next launch were changed after this page read them",
+                                   conflict=True)
+            composed = compose_zones(current, entries)
+            digest = zones_digest(composed)
+            if digest == base:
+                return {"state": "unchanged", "zones": composed, "base": digest}
+            document = {"schema": SAVED_ZONES_SCHEMA, "saved_utc": saved_utc,
+                        "zones": [zone.dumped() for zone in composed]}
+            data = (json.dumps(document, indent=1, allow_nan=False) + "\n").encode("utf-8")
+            if zones_digest(parse_saved_zones(data, file).zones) != digest:  # the next launch's own reader
+                raise ZonesProblem("the zones could not be written as they would be read", device=True)
+            temporary = folder / f".{file.name}.{os.getpid()}.tmp"
+            try:
+                with contextlib.suppress(FileNotFoundError):
+                    if stat.S_ISREG(os.lstat(temporary).st_mode):
+                        os.unlink(temporary)  # left by an interrupted save of a process with this number
+                fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                try:
+                    view = memoryview(data)
+                    while view:
+                        view = view[os.write(fd, view):]
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                os.replace(temporary, file)
+            except OSError as exc:
+                with contextlib.suppress(OSError):
+                    os.unlink(temporary)
+                raise ZonesProblem(f"the zones could not be written ({type(exc).__name__}); nothing was changed",
+                                   device=True) from None
+            with contextlib.suppress(OSError):
+                os.fsync(lock)  # the folder: the new name lasts
+            return {"state": "saved", "zones": composed, "base": digest}
+        finally:
+            os.close(lock)  # (closing releases the lock)

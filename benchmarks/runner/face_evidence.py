@@ -62,11 +62,11 @@ class Spec:
 
 @dataclass(frozen=True)
 class Kind(Spec):
-    name: str  # int, number, bool, null
+    name: str  # int, number, bool, null, true
 
     def fit(self, value: Any) -> tuple[bool, list[str]]:
         ok = {"int": type(value) is int, "number": type(value) in (int, float), "bool": type(value) is bool,
-              "null": value is None}[self.name]
+              "null": value is None, "true": value is True}[self.name]
         return ok, []
 
 
@@ -126,6 +126,7 @@ class Either(Spec):
 
 
 INT, NUM, BOOL, NULL, TEXT = Kind("int"), Kind("number"), Kind("bool"), Kind("null"), Text()
+TRUE = Kind("true")  # a flag that is written only when it holds: present means true, and nothing else fits
 
 
 def vocab(*values: str) -> Vocab:
@@ -183,9 +184,10 @@ OWNERSHIP = ("assigned", "no_face", "no_person", "ambiguous",  # identity.associ
 VOTE_LABELS = ("match", "unknown", "margin", "low_quality", "incompatible", "no_enrollment",  # state._NOTE_LABELS
                "before_break",  # D97: state.BEFORE_BREAK (continuity runs only)
                "before_expiry")  # state.BEFORE_EXPIRY: a late result from the track's earlier life
-CONTINUITY_CAUSES = ("gap", "jump", "overlap")  # identity.continuity.Cause (D97)
+CONTINUITY_CAUSES = ("gap", "jump", "crossing")  # identity.continuity.Cause (D97; beta.2: crossing, was overlap)
 NOT_CARRIED = tuple(f"not carried over a break in tracking ({why})" for why in (  # identity.continuity.NOT_CARRIED
-    "a detection gap", "the box jumped", "another detection overlapped"))
+    "a detection gap", "the box jumped", "it crossed another detection"))
+NOT_CARRIED_AMBIGUOUS = "not carried after its face ownership became ambiguous"  # beta.2: continuity.NOT_CARRIED_AMBIGUOUS
 CONTINUITY_POLICY = ("max_gap_s", "overlap_iou", "min_step_iou", "retention_s")  # ContinuityPolicy.numbers (D97)
 # Track retention (session 116, part 28; PROPOSED, --identity-retention runs only): identity.retention, test-tied
 RETENTION_POLICY = ("max_since_match_s", "contradiction_votes", "contradiction_span_s", "min_face_width_fraction",
@@ -195,7 +197,7 @@ RETENTION_REPORTED = (*RETENTION_POLICY, *RETENTION_MONITOR)  # retention.report
 ASSOCIATION_STATES = ("none", "current", "retained")  # retention.RECORD_STATES
 ASSOCIATION_EVIDENCE = ("none", "match", "unknown", "different_identity", "too_small", "low_quality", "margin",
                         "incompatible", "no_face", "not_analysed")  # retention.Evidence
-ASSOCIATION_ENDS = ("continuity_gap", "continuity_jump", "continuity_overlap", "ambiguous_ownership",
+ASSOCIATION_ENDS = ("continuity_gap", "continuity_jump", "continuity_crossing", "ambiguous_ownership",
                     "track_not_current", "new_track_life", "stream_epoch_change", "video_not_live",
                     "recognition_disabled", "max_since_match", "sustained_contradiction",
                     "conflicting_identity")  # retention.EndReason
@@ -248,13 +250,23 @@ GUARD_STATUS = Either((vocab("duration_stop", "child_exited", "cleanup_failed", 
                              "ready_timeout", "operator_interrupt", "readiness_refused"), template(r"refused:(.+)")))
 STOP_BY = maybe(vocab("duration_elapsed", "guard_stop", "ready_timeout", "operator_interrupt", "readiness_refused"))
 READINESS = vocab("tracking_diagnostic", "landmark_diagnostic", "face_chat", "face_windows", "face_chat_windows",
-                  "face_windows_capture_raw", "face_windows_shadow")  # step5_guard.READINESS (80, 90, 103)
+                  "face_windows_capture_raw", "face_windows_shadow",  # step5_guard.READINESS (80, 90, 103)
+                  "core", "core_chat",  # beta.2: a launch without face recognition (and so without enrollment)
+                  "core_chat_supported",  # beta.2 fix16: the same with chat admitted by a qualification record
+                  "core_chat_qualification",  # beta.2 fix19: setup A's qualification run
+                  # beta.2 fix19: setup B's qualification run, and its run with chat admitted by its own record
+                  "face_chat_windows_qualification", "face_chat_windows_supported")
 CAPTURE_RESULT = Either((vocab("saved", "too_large", "not_json", "not_reached"), template(r"unavailable:(.+)")))
 LISTENER = {"port": INT, "family": vocab("tcp", "tcp6"), "scope": vocab("loopback", "any", "other")}
 
 PENDING_DURABILITY = template(
     r"rule observations waiting to be recorded are held in memory only \(at most (\d+)\); "
-    r"they are lost if the process stops abruptly: not a crash-safe spool")
+    r"they are lost if the process stops abruptly: not a crash-safe spool",
+    # beta.2 S9, a run with the durable queue (demo_runtime.QUEUE_DURABILITY)
+    r"rule observations are committed to a queue file beside the incident database before they are recorded, and "
+    r"what waits there is recorded at the next start after an abrupt stop; while that file cannot take them \(its "
+    r"limits, a full or read-only volume\), at most (\d+) wait in memory only and are lost if the "
+    r"process stops: no protection for an observation that is not yet committed, or on a volume that refuses writes")
 OCCUPANCY_REASON = template(r"no fresh video \((.+)\)", r"person detector (.+)",
                             fixed("detector has not processed a recent frame"),
                             r"(\d+) confirmed person\(s\) on fresh video", fixed("nobody detected on fresh video"))
@@ -266,10 +278,26 @@ DEGRADED = template(r"capture (\S+)(?: \((.+)\))?", r"video (\S+)", r"detector u
                     r"scene analysis unavailable \((.*)\)", r"face recognition unavailable \((.*)\)",
                     r"(\d+) rule observation\(s\) not yet recorded \((.*)\)",
                     r"(\d+) rule observation\(s\) lost: not recorded", r"(\S+) unavailable \((.*)\); its alerts stay "
-                    r"queued", r"delivery worker problem \((.*)\)", fixed("delivery worker stopped"))
+                    r"queued", r"delivery worker problem \((.*)\)", fixed("delivery worker stopped"),
+                    # beta.2 R6: storage.write_health.reasons (the cause is one of write_health.CAUSES)
+                    r"incident records cannot be written: (\d+) write attempt\(s\) failed over (\d+\.\d) s "
+                    r"\(([a-z_]+)\)",
+                    fixed("incident database volume mounted read-only"),
+                    r"incident database volume low on space: (\d+) bytes free \(warning below (\d+)\)",
+                    r"incident database volume low on inodes: (\d+) free \(warning below (\d+)\)",
+                    r"incident database volume: free space could not be read \((.+)\)",
+                    # status_page.build_status when its read of the database failed (status_page._unavailable)
+                    r"incident database unavailable \(database_unreadable:([A-Za-z0-9_]+)\)",
+                    # beta.2 S9, durable replay: demo_runtime.queue_reasons
+                    r"observation queue (unavailable|not taking new rows) \(([a-z_:]+)\): new rule observations "
+                    r"wait in memory only",
+                    r"(\d+) waiting rule observation\(s\) are in memory only: lost if the process stops",
+                    r"(\d+) queued rule observation\(s\) kept and not recorded \(not replayable\)",
+                    r"(\d+) earlier run\(s\) still hold waiting rule observations \((\d+) waiting, (\d+) kept\)")
 TRANSITION_REASON = template(*(fixed(t) for t in (
     *VOTE_NOTES, "no face visible", "face ownership ambiguous", *OWNERSHIP, NOT_ANALYSED_NOTE, "no face observed yet",
     "consistent faces matched nobody", "contradictory face evidence", "track no longer current", *NOT_CARRIED,
+    NOT_CARRIED_AMBIGUOUS,  # beta.2
     "face recognition disabled",  # D99: identities end when face recognition is turned off
     *ASSOCIATION_REASONS)),  # part 28: "association" records' reasons, in the same field
     r"(\d+) consistent matches")
@@ -278,10 +306,11 @@ TRACK_STATUS = vocab("tentative", "confirmed")  # contracts.TrackStatus
 IDENTITY_REASON = template(*(fixed(t) for t in (
     *VOTE_NOTES, "no face visible", "face ownership ambiguous", *OWNERSHIP, NOT_ANALYSED_NOTE, "no face observed yet",
     "consistent faces matched nobody", "contradictory face evidence", "no identities enrolled",
-    "face recognition disabled", "face recognition unavailable", *NOT_CARRIED)),
+    "face recognition disabled", "face recognition unavailable", *NOT_CARRIED, NOT_CARRIED_AMBIGUOUS)),
     r"(\d+) consistent matches")
 INCIDENT_TITLE = template(r"Person in restricted zone '(.*)'", r"Person dwelling in zone '(.*)'",
-                          fixed("Possible fire or smoke (scene model only, unconfirmed)"))
+                          fixed("Possible fire or smoke (scene model only, unconfirmed)"),
+                          fixed("Person detection could not report on arriving video"))  # beta.2 S11 (incidents.health)
 
 # D78: what --live-preview (D69, D75), --snapshots (D70) and --chat [--chat-validation] (D74, D77) add to a run's
 # evidence, field by field, so that a combined run is read as strictly as a face-only one. A run without those flags
@@ -306,6 +335,89 @@ PREVIEW_COUNTERS = vocab(  # LivePreview counters
     "reused", "encode_busy", "rate_limited", "encodes", "encode_failures", "served", "not_kept", "refused_not_current",
     "stream_requests", "stream_pictures_sent", "stream_no_newer_picture", "stream_not_live", "yielded",
     "encoder_starts", "paused", "stream_refused_paused")  # the last two D99
+ZONE_DECISIONS = vocab(  # rules.zones.DECISIONS: what a zone rule did with a track (the zone diagnostic)
+    "prediction", "not_new", "not_confirmed", "outside", "outside_schedule", "started", "counting", "entered",
+    "inside", "reset", "ended")
+# Beta.2 incident analytics: a zone rule's case as the status page states it (incidents.entries: STATES, CAUSES)
+ENTRY_STATES = vocab("left", "present", "no_end_yet", "schedule_ended", "departure_unknown")
+ENTRY_CAUSES = vocab("video_lost", "reconnected", "track_lost", "not_detected", "track_unconfirmed", "record_ends",
+                     "end_not_recorded", "end_unreadable", "left_unconfirmed", "left_briefly", "edge_only",
+                     "left_broken", "no_step", "short_box")  # short_box: beta.2 fix14 (a box that only got shorter)
+# why a track was not followed from one detection to the next (rules.zones.LAPSES; the review of 17 December 2026)
+ENTRY_LAPSES = vocab("gap", "jump", "overlap", "tentative")
+# Beta.2 doorway batch: how a presence began (rules.zones.BEGINS) and, when the video had only just begun to be
+# watched, which beginning (rules.zones.COVERAGE_*): fixed labels and numbers, never a reason text
+ENTRY_BEGINS = vocab("seen_entering", "briefly_outside", "near_edge", "not_followed", "first_seen_inside",
+                     "after_gap", "schedule_began", "line_in", "no_step_outside",
+                     "short_box_outside", "at_left_place")  # the last two: beta.2 fix14
+# Beta.2 fix14: which rule a presence's record was decided under (incidents.entries.POLICIES), and its stated version
+ENTRY_POLICIES = vocab("current", "one_margin", "other_rule")
+ENTRY_COVERAGE = vocab("startup", "reconnect", "resumed")
+ZONE_RULES = vocab("restricted", "dwell")  # rules.zones.ZONE_KINDS
+CASE_ENTRIES = {  # incidents.entries.case_entries: counts, times and fixed labels; never a reason text or a track
+    "rule": ZONE_RULES, "episodes": INT, "at_least": BOOL, "departure_unknown": INT,
+    "shown[].entered_utc": maybe(ISO), "shown[].began_utc": maybe(ISO), "shown[].last_in_zone_utc": maybe(ISO),
+    "shown[].dwell_ms": COUNT, "shown[].unseen_ms": COUNT, "shown[].state": ENTRY_STATES,
+    "shown[].cause": maybe(ENTRY_CAUSES),
+    "shown[].began": maybe(ENTRY_BEGINS), "shown[].began_ms": COUNT, "shown[].coverage": maybe(ENTRY_COVERAGE),
+    "shown[].line_out": BOOL, "shown[].began_lapse": ENTRY_LAPSES, "shown[].lapse": ENTRY_LAPSES,
+    "shown[].margin": BOOL, "shown[].policy": ENTRY_POLICIES, "shown[].rule": INT, "shown[].beside": BOOL,
+    # presences are not visits: what was observed (presences, crossings of the line), the minimum the record
+    # supports and how many presences it leaves undecided, and how many were seen entering and leaving
+    "presences": INT, "visits.at_least": INT, "visits.undecided": COUNT, "seen_entering": INT, "seen_leaving": INT,
+    "line_in": INT, "line_out": INT, "earlier_rule": INT, "one_margin": INT, "beside": INT,
+    "began_unrecorded": INT, "coverage_interrupted": INT,
+    "review": NULL, "review.question": vocab("departure_unknown"), "review.entries": INT,
+    "review.cause": ENTRY_CAUSES, "review.lapse": ENTRY_LAPSES, "review.last_in_zone_utc": maybe(ISO)}
+# Beta.2 S11: the detector's health (rules.detector_health.VIEW_STATES, DetectorHealth.view) and a health case's
+# period (incidents.health.STATES, case_health): numbers, times and fixed labels; problem is the tracker's label
+DETECTOR_HEALTH_STATES = vocab("reporting", "failing", "recovering")
+HEALTH_CASE_STATES = vocab("failing", "recovering", "ended", "run_stopped", "no_end_yet", "end_not_recorded",
+                           "unreadable")
+DETECTOR_HEALTH = {
+    "state": DETECTOR_HEALTH_STATES, "incident": BOOL, "since_utc": maybe(ISO), "last_failed_utc": maybe(ISO),
+    "unreported_ms": COUNT, "stretches": INT, "frames": INT, "reporting_ms": COUNT, "asked_utc": maybe(ISO),
+    "periods": INT, "brief.count": INT, "brief.frames": INT, "brief.last_utc": maybe(ISO),
+    **{f"policy.{k}": NUM for k in ("grace_s", "brief_s", "recovery_s")}}
+CASE_HEALTH = {
+    "state": HEALTH_CASE_STATES, "at_least": BOOL, "problem": maybe(TEXT),
+    **{k: maybe(ISO) for k in ("since_utc", "last_failed_utc", "opened_utc", "reported_since_utc", "ended_utc",
+                               "asked_utc")},
+    **{k: COUNT for k in ("unreported_ms", "stretches", "frames", "reporting_ms", "grace_ms", "recovery_ms")}}
+# Beta.2 R6: storage.write_health.RecordingHealth.view(), in the status's incidents component: numbers, times and
+# fixed labels (tests compare each vocabulary with its constants)
+WRITE_KINDS = vocab("observation", "annotation", "probe")  # write_health.KINDS
+WRITE_CAUSES = vocab("read_only", "full", "permission_denied", "io_error", "locked", "cannot_open", "corrupt",
+                     "database_error", "os_error", "other")  # write_health.CAUSES
+INTERRUPTION = {"cause": WRITE_CAUSES, "first": WRITE_KINDS, "attempts": INT, "last_failure_utc": maybe(ISO),
+                "last_commit_before_utc": maybe(ISO), "unverified_before_ms": INT, "lost": INT,
+                "annotations_lost": INT,
+                # beta.2 S9: the span of the lost observations' own times
+                "lost_first_observed_utc": maybe(ISO), "lost_last_observed_utc": maybe(ISO)}
+LOSS_GAP = {"began_utc": ISO, "resumed_utc": maybe(ISO), "lost": INT, "lost_first_observed_utc": maybe(ISO),
+            "lost_last_observed_utc": maybe(ISO)}  # beta.2 S9: write_health.loss_gap
+RECORDING_STATUS = {
+    "recording.state": vocab("unverified", "ok", "failing"), "recording.last_commit_utc": maybe(ISO),
+    "recording.last_commit_kind": maybe(WRITE_KINDS), "recording.probe": NULL,
+    **{f"recording.probe.{k}": NUM for k in ("idle_s", "failing_s")},
+    **{f"recording.probe.{k}": INT for k in ("runs", "failures")},
+    **{f"recording.probe.{k}": SECONDS for k in ("last_ms", "max_ms")},
+    "recording.failing": NULL, "recording.failing.since_utc": ISO, "recording.failing.for_ms": INT,
+    **{f"recording.failing.{k}": v for k, v in INTERRUPTION.items()},
+    "recording.interruptions": INT, "recording.last_interruption": NULL,
+    **{f"recording.last_interruption.{k}": v for k, v in INTERRUPTION.items()},
+    "recording.last_interruption.began_utc": ISO, "recording.last_interruption.resumed_utc": ISO,
+    "recording.last_interruption.interrupted_ms": INT, "recording.last_interruption.resumed_by": WRITE_KINDS,
+    "recording.last_interruption.recorded_late": INT,
+    **{f"recording.totals.{k}": INT for k in ("interrupted_ms", "recorded_late", "lost", "annotations_lost")},
+    **{f"recording.totals.{k}": maybe(ISO) for k in ("lost_first_observed_utc", "lost_last_observed_utc")},
+    **{f"recording.loss_gaps[].{k}": v for k, v in LOSS_GAP.items()}, "recording.loss_gaps_omitted": INT,
+    "volume": NULL, "volume.state": vocab("ok", "low", "read_only", "unknown"),  # write_health.VOLUME_STATES
+    "volume.low_on[]": vocab("space", "inodes"), "volume.read_only": maybe(BOOL), "volume.checked_utc": ISO,
+    **{f"volume.{k}": COUNT for k in ("free_bytes", "total_bytes", "free_inodes", "total_inodes")},
+    **{f"volume.{k}": INT for k in ("low_free_bytes", "low_free_inodes")},
+    "volume.problem": maybe(template(r"statvfs_failed:([A-Za-z0-9_]+)")),
+}
 SNAPSHOT_POLICY = {"retention_s": NUM, "quota_bytes": INT, "max_count": INT, "reserve_min_bytes": INT,
                    "reserve_fraction": NUM, "max_bytes": INT, "max_width": INT, "max_height": INT,
                    "jpeg_quality": INT, "prune_interval_s": NUM}  # incidents.snapshots.SnapshotPolicy
@@ -331,7 +443,78 @@ CHAT_REASON = Either((template(
     fixed("ask about the picture the camera is showing now"),
     fixed("ask about the picture the camera is showing now (validation run: chat is not admitted; its answers and "
           "their effect on monitoring are being checked)"),
-    fixed("monitoring comes first"), fixed("chat is turned off in Features")), GATE_REASON))  # the last D99
+    fixed("monitoring comes first"), fixed("chat is turned off in Features"),  # the last D99
+    # beta.2 fix16: the scene worker's thread has ended (scene.chat.WORKER_STOPPED)
+    fixed("the scene worker has stopped, so chat cannot answer in this run; monitoring continues, and restarting "
+          "Sentinel starts the worker again"),
+    # beta.2 fix16, fix19: a build that carries chat qualification records, and a run none admits
+    # (scene.chat_admission.decide and confirm): the setup's letter, a record's id and the reason, in fixed words
+    r"not admitted: chat qualification (chatqual-[a-z0-9][a-z0-9-]{2,60}) of setup ([AB]) does not cover this run "
+    r"\(([A-Za-z .,'-]{1,90})\), so chat stays unavailable",
+    r"not admitted: no approval of setup ([AB]) is recorded in this build \(its qualification is pending\), so chat "
+    r"stays unavailable",
+    r"not admitted: this run is neither of the two setups an approval can cover \(([A-Za-z .,'-]{1,90})\), so chat "
+    r"stays unavailable",
+    r"not admitted: this run is not exactly setup ([AB]) \(([A-Za-z .,'-]{1,90})\), so chat stays unavailable",
+    r"not admitted: chat qualification (chatqual-[a-z0-9][a-z0-9-]{2,60}) of setup ([AB]) covers that setup as loaded, "
+    r"and here ([A-Za-z .,'-]{1,90}), so chat stays unavailable",
+    # beta.2 fix19: admitted, and waiting because the run is for now another setup than the approved one (HOLD_REASON)
+    # (scene.chat_admission.HOLD_REASON, each word for word; a test keeps them equal)
+    fixed("picture questions wait: no picture of the camera has been read yet, so the approved setup is not shown "
+          "to be in effect"),
+    fixed("picture questions wait: the camera's picture is not the size this setup was approved with"),
+    fixed("picture questions wait: the detector is not running, so this is not the whole approved setup"),
+    fixed("picture questions are closed until Sentinel is started again: the gallery changed or could not be read "
+          "during this run, or its enrollment is not the single one this setup was approved with"),
+    fixed("picture questions wait: face recognition is turned off, so this is not the whole approved setup"),
+    fixed("picture questions are closed until Sentinel is started again: face recognition is not running, so this "
+          "is not the whole approved setup"),
+    fixed("picture questions wait: scene analysis is turned off, so this is not the whole approved setup"),
+    fixed("picture questions are closed until Sentinel is started again: the scene model is not running, so this "
+          "is not the whole approved setup")), GATE_REASON))
+# Beta.2 fix16, fix19: what decided chat in a run with chat (scene.chat_admission.ChatDecision.summary, the
+# validation run's statement and demo_runtime.chat_facts_record): fixed labels, numbers, checksums and the device's
+# own names. Since fix19 a run with face recognition states it too, with its face workload among the facts (the
+# stage, the identity rules and the retention rule as numbers: no identity, label or directory).
+CHAT_SETUPS = ("sub_core_chat", "main_face_chat")  # scene.chat_admission.CHAT_PROFILES
+CHAT_CRITERIA = ("chat-core-v2", "chat-face-v1")  # each setup's own reading
+CHAT_DIFFERENCES = (  # scene.chat_admission.DIFFERENCES and NO_RECORD
+    "no_qualification_record", "device_artifacts", "features", "stream_profile", "options", "notification_channels",
+    "face_validation", "face_retention", "face_pipeline", "settings", "no_record_for_setup", "model", "build",
+    "build_unreadable",
+    "platform", "record_invalid", "detector_not_loaded", "scene_not_loaded", "face_not_loaded",
+    "face_pipeline_not_loaded", "enrollment_count")
+CHAT_NOT_IN_EFFECT = ("no_picture", "frame_size", "detector_unavailable", "enrollment_changed", "face_off",
+                      "face_unavailable", "scene_off", "scene_unavailable")  # scene.chat_admission.NOT_IN_EFFECT
+CHAT_DECISION = {
+    "state": vocab("supported", "validation_only"), "criteria": maybe(vocab(*CHAT_CRITERIA)),
+    "profile": maybe(vocab(*CHAT_SETUPS)),
+    "qualification": form(r"chatqual-[a-z0-9][a-z0-9-]{2,60}"), "difference": vocab(*CHAT_DIFFERENCES),
+    # a validation run only: whether an approval of its setup is recorded in the build (it admits nothing there)
+    "approval": vocab("recorded", "pending", "not_covering")}  # scene.chat_admission.approval_of
+CHAT_IN_EFFECT = {  # the status only, for an admitted run: whether the approved setup is in effect now
+    "in_effect": BOOL, "not_in_effect": vocab(*CHAT_NOT_IN_EFFECT), "picture": NULL, "picture[]": INT}
+CHAT_FACE_EXTRAS = ("comparison", "full_scale", "continuity", "tracking_diagnostic", "landmark_diagnostic", "shadow",
+                    "capture", "capture_raw")  # demo_runtime.chat_face_facts
+CHAT_FACTS = {
+    "features[]": vocab("core", "face", "scene", "chat"), "stream_profile": vocab("sub", "main_single"),
+    "profile_id": maybe(form(r"[A-Za-z0-9._-]{1,80}")), "model_set": maybe(form(r"[a-z0-9._-]{1,40}")),
+    "device_artifacts": BOOL, "code_identity": maybe(HEX64),
+    "platform.device_model": maybe(form(r"[A-Za-z0-9 ._()/+-]{1,120}")),
+    "platform.l4t": maybe(form(r"[0-9.]{1,20}")), "platform.kernel": maybe(form(r"[A-Za-z0-9._+-]{1,80}")),
+    "options[]": vocab("feature_controls", "live_preview", "snapshots", "zone_overlay"), "notification_channels": INT,
+    "face": NULL, "face.validation_run": BOOL, "face.admission_id": maybe(form(r"[A-Za-z0-9._-]{1,80}")),
+    "face.detection": vocab("deepface", "full_scale", "head_windows"), "face.stage.kind": vocab("head_windows"),
+    **{f"face.stage.{k}": NUM for k in ("side", "margin", "max_windows", "head_fraction", "duplicate_iou", "context",
+                                        "explained_share")},
+    **{f"face.thresholds.{k}": NUM for k in ("match_threshold", "margin", "min_quality", "confirmations", "vote_ttl_s",
+                                             "face_interval_s", "min_face_inside")},
+    "face.retention": NULL, **{f"face.retention.{k}": NUM for k in (
+        "max_since_match_s", "contradiction_votes", "contradiction_span_s", "min_face_width_fraction", "conflict_votes",
+        "conflict_window_s", "max_gap_s", "overlap_iou", "min_step_iou")},
+    "face.track_once": BOOL, "face.extras[]": vocab(*CHAT_FACE_EXTRAS), "face.display_labels": INT,
+    # the names ("section.key") of bound configuration values that were changed: [] in a setup (names, no values)
+    "settings[]": form(r"[a-z_]{1,40}\.[a-z_]{1,60}")}
 CHAT_ADVISORY = template(fixed(
     "Answers come from the on-device scene model and describe one frame: they are advisory. Chat cannot acknowledge "
     "incidents, change rules, control the camera, run commands or identify anyone."))
@@ -339,6 +522,7 @@ CHAT_COUNTERS = vocab(  # ChatService counters
     "refused_unavailable", "refused_paused", "busy_pending", "busy_interval", "no_frame", "no_fresh_frame",
     "busy_scene", "accepted", "gave_up_waiting", "timeouts", "answered", "errors", "cancelled",
     "cancelled_operator_off",  # D99
+    "cancelled_hold",  # beta.2 fix19: a question that had not started when an admitted chat began to wait
     # session 114: answers sized to their window (chat_budget), and the frame checked again when it is sent
     "waits_for_gap", "limit_measured", "limit_fallback", "limit_unbounded", "gave_up_no_time",
     "no_fresh_frame_at_start", "frame_replaced", "shortened", "incomplete", "overran", "pace_reset", "timing_sampled",
@@ -348,11 +532,14 @@ CHAT_COUNTERS = vocab(  # ChatService counters
     # part 28: follow-ups, "Analyse again" on a held picture, automatic refresh
     "followups", "same_picture", "picture_expired", "auto_accepted", "busy_auto_interval",
     # part 28: pinned frames and regions (scene.roi)
-    "held", "hold_refused", "hold_busy", "hold_not_live", "regions", "region_refused")
+    "held", "hold_refused", "hold_busy", "hold_not_live", "regions", "region_refused",
+    # beta.2 fix16: questions about what chat can do, answered by the page's fixed text (scene.chat_capability)
+    "capability", "capability_busy")
 CHAT_TIMING_GROUPS = ("wait_ms", "run_ms", "max_tokens", "tokens")  # ChatService._timing (session 114)
 CHAT_TIMING_LIMITS = {"max_tokens": INT, "min_tokens": INT, "release_reserve_ms": NUM, "fallback_overhead_ms": NUM,
                       "fallback_ms_per_token": NUM}
-GATE_COUNTERS = vocab("samples", "closed", "reopened", "cancel_requests")  # ChatGate counters
+GATE_COUNTERS = vocab("samples", "closed", "reopened", "cancel_requests",  # ChatGate counters
+                      "unreadable")  # beta.2 fix16: samples whose pressure could not be read
 GATE_LIMITS = {"stop_new_bytes": INT, "stop_samples": INT, "cancel_bytes": INT, "readmit_bytes": INT,
                "readmit_s": NUM, "misses_window_s": NUM, "misses_to_stop": INT}
 # D99: --feature-controls adds the features block (DemoRuntime._features_view), the startup's switchable features and
@@ -361,8 +548,12 @@ FEATURES = ("face", "scene", "chat", "live_view", "snapshots")  # features.FEATU
 FEATURE_STATES = ("on", "off")
 FEATURE_ACTUAL = ("running", "starting", "stopping", "off", "busy", "unavailable", "error")
 FEATURE_WHY = ("running", "pending", "finishing", "turned_off", "not_started", "failed_at_start", "not_admitted",
-               "paused_by_gate", "worker_stopped", "server_not_ready", "writer_problem")
-FEATURE_VALIDATION = ("pending_validation", "validation_run", "not_admitted")
+               "paused_by_gate", "worker_stopped", "server_not_ready", "writer_problem",
+               "scene_worker_stopped",  # beta.2 fix16: the scene worker's thread ended (scene analysis and chat)
+               "setup_not_in_effect")  # beta.2 fix19: an admitted chat waits for its approved setup
+FEATURE_VALIDATION = ("pending_validation", "validation_run", "not_admitted",
+                      "qualified",  # beta.2 fix16: chat admitted by a qualification record of the run's setup
+                      "not_in_effect")  # beta.2 fix19: admitted, and a part of the approved setup is off or changed
 FEATURE_RESULTS = ("accepted", "replaced", "applied", "unchanged", "refused")  # features.OUTCOMES
 FEATURE_COUNTERS = vocab("accepted", "replaced", "applied", "unchanged", "refused", "records_dropped",
                          "refused_invalid", "refused_not_switchable", "refused_busy", "refused_not_this_page",
@@ -407,11 +598,24 @@ OPTIONAL_STARTUP = {  # assemble's startup fields for the live view, snapshots a
     **{f"snapshots.{k}": INT for k in ("removed_temporary", "removed_unrecorded", "unexpected_files", "pruned")},
     **{f"snapshots.policy.{k}": v for k, v in SNAPSHOT_POLICY.items()},
     "chat.state": CHAT_STATE, "chat.reason": CHAT_REASON,
+    # beta.2 fix16, fix19 (every run with chat): a validation run says that it is one, and of which setup
+    **{f"chat_admission.{k}": v for k, v in CHAT_DECISION.items() if k != "state"},
+    "chat_admission.state": vocab("supported", "validation_only", "validation_run"),
+    "chat_admission.boot_id": form(r"[A-Za-z0-9._:-]{1,64}"),
+    **{f"chat_admission.facts.{k}": v for k, v in CHAT_FACTS.items()},
     "feature_controls.*": BOOL,  # D99
+    # Beta.2: the zone diagnostic (--zone-overlay only; zone_overlay.ZoneOverlay.bounds): the live view's pictures
+    # were annotated with the zone rules' decisions, within these bounds (numbers only).
+    "zone_overlay.annotated_live_view": BOOL,
+    **{f"zone_overlay.{k}": INT for k in ("frames_kept", "max_decisions", "holds_kept", "hold_feet_kept", "zones")},
     # Session 116, part 41 (--device-artifacts runs only; device_artifacts.DeviceArtifacts.startup_entry): fixed
     # labels and checksums. The run is a validation run on the device's own files; nothing of it is a measurement.
-    "device_artifacts.schema": vocab("sentinel-device-artifacts/1"), "device_artifacts.record_sha256": HEX64,
-    "device_artifacts.created_utc": ISO, "device_artifacts.run": vocab("experimental_validation_run_only"),
+    # Beta.2: a record that names its features (schema 2, which the package writes now) says them here, and a run
+    # of the detector and tracker alone on a record says core_monitoring.
+    "device_artifacts.schema": vocab("sentinel-device-artifacts/1", "sentinel-device-artifacts/2"),
+    "device_artifacts.record_sha256": HEX64, "device_artifacts.record_features[]": vocab("core", "face", "chat"),
+    "device_artifacts.created_utc": ISO,
+    "device_artifacts.run": vocab("experimental_validation_run_only", "core_monitoring"),
     "device_artifacts.compared_with_the_record[]": vocab("detector_engine", "face_weights", "llama_build",
                                                          "scene_model_files"),
     "device_artifacts.resource_validation": vocab("pending"),
@@ -435,6 +639,23 @@ OPTIONAL_STATUS = {  # build_status's preview, and DemoRuntime's preview, snapsh
     "components.preview.encoder.nice": COUNT, "components.preview.encode_ms": NULL,
     "components.preview.encode_ms.last": INT, "components.preview.encode_ms.median": NUM,
     "components.preview.encode_ms.max": NUM, "components.preview.counters.*": INT,
+    # beta.2: the zone diagnostic (--zone-overlay only; zone_overlay.ZoneOverlay.summary): counts, by fixed label
+    **{f"components.preview.zone_overlay.{k}": INT for k in ("frames_recorded", "frames_kept",
+                                                              "pictures_without_decisions")},
+    "components.preview.zone_overlay.decisions.*": INT,
+    # and the last holds, newest first (zone_overlay.Hold.summary): where a tracked person stood still
+    **{f"components.preview.zone_overlay.holds[].{k}": INT for k in ("track_id", "stream_epoch", "first_frame_seq",
+                                                                      "last_frame_seq", "frames")},
+    **{f"components.preview.zone_overlay.holds[].{k}": ISO for k in ("start_utc", "end_utc")},
+    **{f"components.preview.zone_overlay.holds[].{k}": NUM for k in ("seconds", "foot_x", "foot_y", "spread")},
+    "components.preview.zone_overlay.holds[].ended_by": vocab("moved", "unseen", "epoch"),
+    "components.preview.zone_overlay.holds[].zones[].zone_id": TEXT,
+    "components.preview.zone_overlay.holds[].zones[].inside_frames": INT,
+    "components.preview.zone_overlay.holds[].zones[].dwell_ms": COUNT,
+    "components.preview.zone_overlay.holds[].zones[].outcome": vocab(
+        "entered", "reset", "ended", "counting", "not_confirmed", "outside_schedule", "outside"),
+    "components.preview.zone_overlay.holds[].zones[].why": maybe(vocab("gap", "expired", "no_video", "new_epoch",
+                                                                         "stalled")),
     "components.snapshots.state": vocab("not_started", "running", "stopped"), "components.snapshots.queued": INT,
     "components.snapshots.held_frames": INT, "components.snapshots.problem": maybe(TEXT),
     "components.snapshots.writer.*": INT, "components.snapshots.store.*": INT,
@@ -442,6 +663,9 @@ OPTIONAL_STATUS = {  # build_status's preview, and DemoRuntime's preview, snapsh
     "components.snapshots.pinned_frames": INT, "components.snapshots.not_queued": INT,
     "components.chat.state": CHAT_STATE, "components.chat.reason": CHAT_REASON, "components.chat.counters.*": INT,
     "components.chat.advisory": CHAT_ADVISORY, "components.chat.validation_run": BOOL,
+    **{f"components.chat.admission.{k}": v for k, v in CHAT_DECISION.items() if k != "state"},  # beta.2 fix16
+    "components.chat.admission.state": vocab("supported", "validation_only", "validation_run"),
+    **{f"components.chat.admission.{k}": v for k, v in CHAT_IN_EFFECT.items()},  # beta.2 fix19
     "components.chat.gate.open": BOOL, "components.chat.gate.reason": maybe(GATE_REASON),
     "components.chat.gate.pressure_bytes": COUNT, "components.chat.gate.peak_pressure_bytes": COUNT,
     "components.chat.gate.misses_in_window": INT, **{f"components.chat.gate.limits.{k}": v
@@ -462,6 +686,7 @@ OPTIONAL_STATUS = {  # build_status's preview, and DemoRuntime's preview, snapsh
 }
 OPTIONAL_STATUS_KEYS = {"features.items": vocab(*FEATURES), "features.counters": FEATURE_COUNTERS,
                         "components.preview.counters": PREVIEW_COUNTERS,
+                        "components.preview.zone_overlay.decisions": ZONE_DECISIONS,
                         "components.snapshots.writer": SNAPSHOT_WRITER_COUNTERS,
                         "components.snapshots.store": SNAPSHOT_STORE_COUNTERS,
                         "components.chat.counters": CHAT_COUNTERS, "components.chat.gate.counters": GATE_COUNTERS}
@@ -497,6 +722,9 @@ class JsonProfile:
     keys: dict[str, Spec] = field(default_factory=dict)
     lines: bool = False  # JSON lines: one object per line
     containers: frozenset[str] = frozenset()
+    # What no single field can say: a value that fits its field only together with another field of the same
+    # document. Each rule reads one whole document and yields (location, value) for what does not fit.
+    rules: tuple[Callable[[Any], Iterator[tuple[str, Any]]], ...] = ()
 
     def __post_init__(self) -> None:
         found = {p for path in [*self.fields, *self.keys] for p in _prefixes(path) if p}
@@ -558,6 +786,39 @@ THP_SCOPE = {f"{checkpoint}.{process}": COUNT for checkpoint in ("before_launch"
              for process in ("runtime", "scene_server")}
 SCENE_SERVER = {"": NULL, "state": SERVER, "problem": maybe(TEXT), "layers": maybe(LAYERS),
                 "vision_on_gpu": maybe(BOOL)}
+# Beta.2 S9, durable replay: the queue of waiting observations (storage.spool) and what a start recorded of earlier
+# runs' queues (incidents.recovery), in the starting line and in the status's incidents component: numbers and fixed
+# labels (a test compares each vocabulary with its constants)
+QUEUE_PROBLEMS = ("queue_full", "log_held_by_a_reader", "volume_at_reserve", "volume_read_only", "waiting_to_retry",
+                  "not_a_plain_file",
+                  "not_an_observation_queue", "written_by_another_format", "damaged", "belongs_to_another_run",
+                  "filled_for_another_database")
+QUEUE_PROBLEM = maybe(template(r"unavailable:([a-z_]+)", *(fixed(label) for label in QUEUE_PROBLEMS)))
+RECOVERY_STATES = ("recovered", "rows_kept", "incomplete", "busy", "store_missing", "store_unusable", "other_schema",
+                   "queue_unusable", "not_reached", "failed")
+RECOVERY_PROBLEM = maybe(template(
+    fixed("budget"), r"store_refused:([a-z_]+)", r"queue_failed:([a-z_]+)", r"error:([A-Za-z0-9_]+)",
+    r"schema_(\d+)", fixed("database_error"),
+    r"unavailable:([a-z_]+)", *(fixed(label) for label in QUEUE_PROBLEMS),
+    *(fixed(cause) for cause in ("read_only", "full", "permission_denied", "io_error", "locked", "cannot_open",
+                                 "corrupt", "os_error", "other"))))
+RECORDS_FOLDER = form(r"obs-\d{8}T\d{6}Z")  # the launcher's records folders (status_page.RUN_NAME)
+EARLIER_QUEUES = {
+    "": NULL, "problem": maybe(template(r"recovery_failed:([A-Za-z0-9_]+)")),
+    "runs_looked_at": INT, "older_runs_not_looked_at": INT, "runs_without_a_launch_record": INT, "budget_s": NUM,
+    **{k: INT for k in ("replayed", "duplicates", "held", "remaining")},
+    "runs[].run": RECORDS_FOLDER, "runs[].state": vocab(*RECOVERY_STATES), "runs[].problem": RECOVERY_PROBLEM,
+    **{f"runs[].{k}": INT for k in ("replayed", "duplicates", "held", "remaining")},
+}
+QUEUE_STATUS = {
+    "state": vocab("accepting", "refusing", "unavailable"), "problem": QUEUE_PROBLEM,
+    **{k: INT for k in ("waiting_durable", "waiting_memory_only", "found_at_start", "replayed", "held", "repeated",
+                        "conflicting", "queued_late", "refused")},
+    **{k: COUNT for k in ("data_bytes", "log_bytes", "data_limit_bytes", "log_limit_bytes")},
+    **nest("earlier_runs", EARLIER_QUEUES),
+}
+QUEUE_STARTUP = {"state": vocab("open", "unavailable"), "problem": QUEUE_PROBLEM, "found_at_start": INT,
+                 **nest("earlier_runs", EARLIER_QUEUES)}
 STARTUP = {  # the runtime's ``starting`` line (demo_runtime.assemble and cli)
     "memory_policy.thp": THP, "memory_policy.model_file_release": RELEASE,
     **nest("thp_scope", THP_SCOPE),
@@ -584,7 +845,11 @@ STARTUP = {  # the runtime's ``starting`` line (demo_runtime.assemble and cli)
     **LANDMARK_STARTUP,  # session 90, only in --face-landmark-diagnostic runs
     # part 28, only in --identity-retention runs: the top-level marker (assemble); the guard's summary does not keep it
     **{f"identity_retention.{k}": NUM for k in RETENTION_REPORTED},
+    # beta.2 owner trial, only in main-stream retention runs: the name follows the track and the marker's time bound
+    # is not in force (assemble writes it only then, as true)
+    "identity_track_once": TRUE,
     "status_page": maybe(LOOPBACK_URL),
+    **nest("observation_queue", QUEUE_STARTUP),  # beta.2 S9: the durable queue, and earlier runs' at this start
     **OPTIONAL_STARTUP,
 }
 STARTUP_KEYS = {"scene_memory_before": MEMFREE_KEYS, "detector_memory_before": MEMFREE_KEYS,
@@ -683,7 +948,15 @@ RUN = JsonProfile({
     "run": vocab("starting", "stopped"), **nest("startup", STARTUP),
     **STATUS_LINE, **IDENTITY_RECORDS, **FEATURE_RECORDS, **TRACKING_RECORDS,
     "shutdown.stopped.*": BOOL, "shutdown.all_stopped": BOOL, "shutdown.signals_not_recorded": INT,
+    # beta.2 S9: said apart only when something was not recorded
+    "shutdown.signals_pending_at_stop": INT, "shutdown.signals_dropped": INT,
+    **{f"shutdown.signal_loss_gaps[].{k}": v for k, v in LOSS_GAP.items()}, "shutdown.signal_loss_gaps_omitted": INT,
+    # beta.2 S9, durable replay (a run with the queue): what stays committed for the next start, and what is kept
+    "shutdown.signals_queued_at_stop": INT, "shutdown.signals_kept_not_replayed": INT,
     "database_closed": BOOL, **nest("status", STATUS_LINE),
+    # beta.2 fix19, the stop line of a run whose chat a record admitted: whether the approved setup was in effect
+    # at any time of the run, and what was not at its end
+    "chat_supported.in_effect_seen": BOOL, "chat_supported.last": maybe(vocab(*CHAT_NOT_IN_EFFECT)),
 }, keys={**{f"startup.{k}": v for k, v in STARTUP_KEYS.items()}, "shutdown.stopped": STOPPED_PARTS,
          **TRACKING_KEYS}, lines=True)
 
@@ -708,6 +981,12 @@ STARTING_SUMMARY = {  # step5_guard._starting_summary
     **{f"face.continuity.{k}": NUM for k in CONTINUITY_POLICY},  # D97: the guard keeps the startup's face entry
     **TRACKING_STARTUP,  # session 79: likewise
     **LANDMARK_STARTUP,  # session 90: likewise
+    # beta.2 fix19: the guard also keeps the retention marker and the runtime's own statement of chat's decision
+    "identity_retention": NULL, **{f"identity_retention.{k}": NUM for k in RETENTION_REPORTED},
+    "identity_track_once": maybe(BOOL),
+    "chat_admission": NULL, **{f"chat_admission.{k}": v for k, v in CHAT_DECISION.items() if k != "state"},
+    "chat_admission.state": vocab("supported", "validation_only", "validation_run"),
+    "chat_admission.boot_id": maybe(form(r"[A-Za-z0-9._:-]{1,64}")), "chat_admission.code_identity": maybe(HEX64),
 }
 STARTING_SUMMARY_KEYS = {"releases": RELEASE_COMPONENTS, "releases.*": RELEASE_ROLES, "notifier_problems": CHANNELS,
                          "scene_memory_before": MEMFREE_KEYS, "detector_memory_before": MEMFREE_KEYS,
@@ -750,12 +1029,15 @@ RESULT = JsonProfile({  # step5_guard.supervise
     "preflight_sample.*": maybe(NUM), "baseline.*": maybe(NUM),
     "stop.requested_by": STOP_BY, "stop.requested_at_s": SECONDS, "stop.exited_after_stop_s": SECONDS,
     "stop.forced": BOOL,
+    "stop.interrupt_after_request_s": SECONDS,  # beta.2 fix14: the operator's stop after another cause had stopped the run
     "child.launched_utc": maybe(ISO), "child.exited_utc": maybe(ISO), "child.returncode": COUNT,
     "child.ran_s": SECONDS, "child.ready_after_s": SECONDS, "child.ready_mono_s": SECONDS,
     "guard.samples": INT, "guard.largest_gap_s": SECONDS, "guard.peak_pressure_bytes": COUNT,
     "guard.min_mem_free_bytes": COUNT, "guard.min_mem_available_bytes": COUNT, **GUARD_TRIGGER,
     "guard.trigger_after_stop_request": BOOL,
+    "guard.trigger_after_launch_s": SECONDS,  # beta.2 fix14: when that condition was first read (only with a trigger)
     "captures[].name": vocab(*STATUS_NAMES), "captures[].at_s": NUM, "captures[].taken_after_launch_s": SECONDS,
+    "captures[].sha256": maybe(HEX64),  # beta.2 fix19: of the status file as the guard saved it (None: not saved)
     "captures[].status": CAPTURE_RESULT, "captures[].bytes": INT, "captures[].listeners": NULL,
     **{f"captures[].listeners[].{k}": v for k, v in LISTENER.items()},
     "cues[].name": vocab(*CUE_NAMES), "cues[].at_s": NUM, "cues[].printed_after_launch_s": SECONDS,
@@ -778,14 +1060,41 @@ FACE_COUNTERS = vocab(*(f"persons_{o}" for o in OWNERSHIP), *(f"faces_{o}" for o
                       *(f"results_{o}" for o in sorted(OUTCOMES.values)), "votes_match", "votes_unknown",
                       "no_vote_margin", "no_vote_low_quality", "no_vote_incompatible", "no_vote_no_enrollment",
                       "persons_before_break", *(f"breaks_{c}" for c in CONTINUITY_CAUSES),  # D97
+                      "clears_ambiguous",  # beta.2: IdentityResolver.clear_ambiguous (continuity and retention runs)
                       "persons_before_expiry",  # state.BEFORE_EXPIRY
                       "associations_established", "association_evidence_late",  # part 28: identity.retention's
                       *(f"association_ended_{r}" for r in ASSOCIATION_ENDS))
+def track_once_bound(document: Any) -> Iterator[tuple[str, Any]]:
+    """Beta.2 track-once: an association's ``max_since_match_ms`` is null exactly in a status whose face policy says
+    ``track_once`` (identity.retention: the name then follows uninterrupted measurements and has no time bound), and
+    a number of milliseconds in every other status, as before. A null bound without the flag, and a number beside
+    it, are not what any build writes. A value of another type is already refused by its field."""
+    def at(node: Any, *keys: str) -> Any:
+        for key in keys:
+            node = node.get(key) if isinstance(node, dict) else None
+        return node
+
+    track_once = at(document, "components", "face", "policy", "track_once") is True
+    faces = at(document, "live", "faces")
+    for row in faces if isinstance(faces, list) else ():
+        association = row.get("association") if isinstance(row, dict) else None
+        if not isinstance(association, dict) or "max_since_match_ms" not in association:
+            continue
+        bound = association["max_since_match_ms"]
+        if (bound is None or type(bound) is int) and (bound is None) != track_once:
+            yield "live.faces[].association.max_since_match_ms", bound
+
+
 STATUS = JsonProfile({  # demo_runtime.DemoRuntime.snapshot through status_page.build_status
     "generated_utc": ISO,
     "runtime.camera_id": TEXT, "runtime.state": RUNTIME, "runtime.updated_utc": ISO, "runtime.status_age_s": SECONDS,
     "runtime.shutdown": NULL, "runtime.shutdown.stopped.*": BOOL, "runtime.shutdown.all_stopped": BOOL,
     "runtime.shutdown.signals_not_recorded": INT,
+    # beta.2 S9: the breakdown, only when something was not recorded; and, with the queue, what stays committed
+    "runtime.shutdown.signals_pending_at_stop": INT, "runtime.shutdown.signals_dropped": INT,
+    **{f"runtime.shutdown.signal_loss_gaps[].{k}": v for k, v in LOSS_GAP.items()},
+    "runtime.shutdown.signal_loss_gaps_omitted": INT,
+    "runtime.shutdown.signals_queued_at_stop": INT, "runtime.shutdown.signals_kept_not_replayed": INT,
     "live": NULL, "live.sequence": INT, "live.video": VIDEO, "live.last_frame_age_ms": COUNT,
     "live.detector": CAPABILITY, "live.face_recognition": CAPABILITY, "live.scene_analysis": CAPABILITY,
     "live.occupancy": OCCUPANCY, "live.occupancy_reason": OCCUPANCY_REASON, "live.people": INT,
@@ -805,10 +1114,18 @@ STATUS = JsonProfile({  # demo_runtime.DemoRuntime.snapshot through status_page.
     "live.faces[].association.evidence": vocab(*ASSOCIATION_EVIDENCE),
     "live.faces[].association.evidence_age_ms": COUNT,
     **{f"live.faces[].association.{k}": INT for k in ("contradictions", "contradiction_limit", "conflicts",
-                                                      "conflict_limit", "max_since_match_ms")},
+                                                      "conflict_limit")},
+    # the bound: a number of milliseconds, or, in a track-once run only, null (no time bound: only uninterrupted
+    # measurements carry the name). Which of the two a document may hold is TRACK_ONCE_BOUND's, below.
+    "live.faces[].association.max_since_match_ms": maybe(INT),
     "live.faces[].association_ended": NULL, "live.faces[].association_ended.reason": vocab(*ASSOCIATION_ENDS),
     "live.faces[].association_ended.age_ms": INT,
     "live.faces_not_shown": INT,
+    # beta.2 F2: the tracks past the full rows, in the same order, with only what their badge needs (DemoRuntime)
+    "live.faces_more[].track_id": INT, "live.faces_more[].stream_epoch": INT,
+    "live.faces_more[].track_status": TRACK_STATUS, "live.faces_more[].state": vocab(*IDENTITY_STATES),
+    "live.faces_more[].basis": maybe(BASIS), "live.faces_more[].association": NULL,
+    "live.faces_more[].association.state": vocab("current", "retained"),
     "live.scene": SCENE_STATUS, "live.scene_reason": SCENE_REASON, "live.scene_report": NULL,
     "live.scene_report.persons_visible": INT, "live.scene_report.fire_or_smoke": BOOL,
     "live.scene_report.threat": THREAT, "live.scene_report.uncertainty": UNCERTAINTY,
@@ -827,12 +1144,15 @@ STATUS = JsonProfile({  # demo_runtime.DemoRuntime.snapshot through status_page.
     **{f"components.detector.tracking.{k}": INT for k in ("kept", "dropped", "truncated_lines", "bytes",
                                                            "max_line_bytes_seen", "limit", "byte_limit")},
     "components.detector.tracking.problems.*": INT,
+    **nest("components.detector.health", DETECTOR_HEALTH),  # beta.2 S11: only once a frame has failed in the run
     "components.scene.state": CAPABILITY, "components.scene.problem": maybe(TEXT),
     **nest("components.scene.server", SCENE_SERVER), "components.scene.lane.*": INT, "components.scene.worker.*": INT,
     "components.face.state": CAPABILITY, "components.face.problem": maybe(TEXT),
     "components.face.identities_enrolled": INT, "components.face.validation_run": BOOL,
     "components.face.policy.confirmations": INT, "components.face.policy.vote_ttl_s": NUM,  # D95
     "components.face.policy.fresh_window_s": NUM,
+    # beta.2 owner trial: the track-once rule (demo_runtime: written only when on, and then as true)
+    "components.face.policy.track_once": TRUE,
     **{f"components.face.policy.continuity.{k}": NUM for k in CONTINUITY_POLICY},  # D97
     **{f"components.face.policy.retention.{k}": NUM for k in RETENTION_REPORTED},  # part 28: --identity-retention runs
     "components.face.policy.retention.experimental": BOOL, "components.face.policy.retention.values": vocab("proposed"),
@@ -853,21 +1173,37 @@ STATUS = JsonProfile({  # demo_runtime.DemoRuntime.snapshot through status_page.
     "components.incidents.state": vocab("ok", "degraded"), "components.incidents.problem": maybe(TEXT),
     "components.incidents.annotation_problem": maybe(TEXT), "components.incidents.durability": PENDING_DURABILITY,
     **{f"components.incidents.{k}": INT for k in ("pending_limit", "pending_signals", "signals_dropped")},
+    **nest("components.incidents", RECORDING_STATUS),  # beta.2 R6: whether incident records can be written
+    **nest("components.incidents.queue", QUEUE_STATUS),  # beta.2 S9: the durable queue (a run that has one)
     "components.notifications.min_severity": SEVERITY, "components.notifications.channels.*.state": CAPABILITY,
     "components.notifications.channels.*.problem": maybe(TEXT), "components.notifications.worker.state": WORKER,
     "components.notifications.worker.passes": INT, "components.notifications.worker.problem": maybe(TEXT),
     "components.notifications.worker.counters.*": INT,
     "database.state": CAPABILITY, "database.problem": maybe(TEXT), "degraded[]": DEGRADED,
+    "incidents": NULL, "delivery": NULL,  # beta.2 R6: null when the page could not read the database
     "incidents.unresolved": INT, "incidents.recent[].incident_id": INCIDENT_ID, "incidents.recent[].kind": TEXT,
-    "incidents.recent[].zone_id": TEXT, "incidents.recent[].severity": SEVERITY,
+    # zone_id: null for an incident of no zone, such as the scene model's fire/smoke advisory (signal_from_hazard)
+    "incidents.recent[].zone_id": maybe(TEXT), "incidents.recent[].severity": SEVERITY,
     "incidents.recent[].status": INCIDENT_STATUS, "incidents.recent[].title": INCIDENT_TITLE,
     "incidents.recent[].first_observed_utc": ISO, "incidents.recent[].last_observed_utc": ISO,
     "incidents.recent[].annotations": INT,
+    # beta.2 incident analytics: a zone rule's case states its entries; over the loaded cases, distinct entries per
+    # zone and rule, and how many cases ask for review (absent from a page that lists no zone rule's case)
+    **{f"incidents.recent[].entries.{k}": v for k, v in CASE_ENTRIES.items()},
+    **nest("incidents.recent[].health", CASE_HEALTH),  # beta.2 S11: a detector-health case's period
+    "incidents.zones[].zone_id": maybe(TEXT), "incidents.zones[].rule": ZONE_RULES,
+    "incidents.zones[].episodes": INT, "incidents.zones[].at_least": BOOL, "incidents.zones[].cases": INT,
+    "incidents.zones[].review": INT, "incidents.review": INT,
+    "incidents.zones[].seen_entering": INT, "incidents.zones[].seen_leaving": INT,
+    "incidents.zones[].line_in": INT, "incidents.zones[].line_out": INT,
     "delivery.totals.*": INT, "delivery.recent[].outbox_id": INT, "delivery.recent[].incident_id": INCIDENT_ID,
     "delivery.recent[].channel": TEXT, "delivery.recent[].message_kind": TEXT, "delivery.recent[].state": TEXT,
     "delivery.recent[].attempts": INT, "delivery.recent[].in_flight": BOOL, "delivery.recent[].ambiguous": BOOL,
     "delivery.recent[].next_attempt_utc": maybe(ISO), "delivery.recent[].updated_utc": ISO,
     "delivery.recent[].last_error": maybe(TEXT),
+    # status_page._delivery_row: whether the provider confirmed delivery (D67), on every row; and, on a row that the
+    # schema-4 upgrade withdrew (beta.2 S1/T2), why (status_page.WITHDRAWN_REASONS)
+    "delivery.recent[].provider_confirmed": BOOL, "delivery.recent[].withdrawn": vocab("model_only"),
     **OPTIONAL_STATUS,
 }, keys={
     **OPTIONAL_STATUS_KEYS,
@@ -878,7 +1214,7 @@ STATUS = JsonProfile({  # demo_runtime.DemoRuntime.snapshot through status_page.
     "components.detector.tracking.problems": vocab(*TRACKING_PROBLEMS),  # session 79
     "components.scene.lane": vocab(  # scene.lane counters (JobPurpose: periodic, enrichment)
         "submitted_periodic", "submitted_enrichment", "enrichment_replaced", "result_for_unknown_job", "late_result",
-        "enrichment_skipped", "submit_failed", "cancel_failed", "timed_out_job_forgotten",
+        "enrichment_skipped", "enrichment_frame_gone", "submit_failed", "cancel_failed", "timed_out_job_forgotten",
         "deadline_missed",  # D77
         "enrichment_skipped_paused"),  # D99
     "components.scene.worker": vocab(  # scene.analyzer counters
@@ -887,6 +1223,7 @@ STATUS = JsonProfile({  # demo_runtime.DemoRuntime.snapshot through status_page.
         # chat's side requests (D74) and their preemption (D77)
         "side_accepted", "side_refused", "side_cancelled", "side_completed", "side_dropped_at_stop",
         "side_callback_failed", "side_preempted", "side_aborted", "jobs_waited_for_side",
+        "side_preempted_for_incident",  # incident jobs only, excluding periodic scans
         # D81: accepted behind a scene job, and the periodic job's grace
         "side_accepted_behind_scene", "side_grace_started", "side_finished_in_grace", "side_preempted_after_grace",
         # session 114: a side request waits for the next gap within its limit, or is given up (by its plan, at its
@@ -910,8 +1247,8 @@ STATUS = JsonProfile({  # demo_runtime.DemoRuntime.snapshot through status_page.
                                                   for d in COMPARISON_DISPOSITIONS)),
     "components.notifications.channels": CHANNELS,
     "components.notifications.worker.counters": vocab("sent", "retry", "dead", "late_outcome", "lease_expired"),
-    "delivery.totals": vocab("queued", "attempted", "delivered", "failed", "ambiguous"),
-})
+    "delivery.totals": vocab("queued", "attempted", "delivered", "failed", "withdrawn", "ambiguous"),
+}, rules=(track_once_bound,))
 
 F2_PROVENANCE = KeyValueProfile({
     "f2_launch_utc": ISO, "boot_id": UUID, "commit": HEX40, "pin_commit": HEX40, "run": RUN_NAME,
@@ -980,6 +1317,9 @@ CHAT_LOAD = JsonProfile({
     # (scene.chat, session 114), the frame sent's age when sent, and the frame asked about kept apart; numbers only
     "frame_replaced": BOOL, "age_ms_when_sent": COUNT, "asked_frame": NULL, "asked_frame.stream_epoch": COUNT,
     "asked_frame.frame_seq": COUNT, "asked_frame.ingest_utc": maybe(ISO), "asked_frame.age_ms_when_asked": COUNT,
+    # beta.2 fix17: the status of the request that asked the question, when its acceptance returned and when its
+    # final state was received (alpha_load's own clock readings; null where a record was made without them)
+    "post_status": COUNT, "accepted_mono_s": SECONDS, "ended_mono_s": SECONDS,
 }, lines=True)
 VIEWER = JsonProfile({
     **LOAD_EVENT, "second_mono_s": NUM, "pictures": INT, "bytes": INT, "max_age_ms_when_sent": COUNT,
@@ -1164,6 +1504,9 @@ def _read_json(profile: JsonProfile, text: str, reading: Reading) -> None:
             continue
         _strings(node, reading.decoded)
         _walk(profile, node, "", where, reading)
+        for rule in profile.rules:
+            for location, value in rule(node):
+                reading.bad(where(location), value)
 
 
 def _read_key_values(profile: KeyValueProfile, text: str, reading: Reading) -> None:

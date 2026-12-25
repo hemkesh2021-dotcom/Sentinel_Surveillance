@@ -14,7 +14,9 @@
 
    Camera pictures and saved evidence are never filtered, blended, recoloured, animated or interpolated: the live
    picture is only dimmed as a whole when it is not current (D71, D75), and nothing else touches it: no glow, edge,
-   outline or overlay is drawn on it; its recessed frame stays outside it.
+   outline or overlay is drawn on it; its recessed frame stays outside it. The one exception is asked for by the
+   viewer (beta.2 S3, the Zones button; off by default): the saved zones and the points their rules test, in a separate
+   layer above the picture, whose pixels stay untouched.
 
    Two animation kinds never share an element: the watchdog timers (.cur, .old, .pcur, .pold, .report, the picture)
    and the panels' one entrance (.panel, while html.enter). The controls' motion runs on their own decorations (.edge,
@@ -245,6 +247,146 @@ html[data-focus=live] .live .frame img, html[data-focus=live] .live .frame canva
   border: 1px solid var(--deep-clear, var(--line)); box-shadow: var(--deep-well, var(--recess)); }
 .frame img, .frame canvas { display: block; width: 100%; height: auto; max-height: 74vh; object-fit: contain;
   border-radius: 9px; background: #000; }
+/* Beta.2 S3: the zones over the picture, only while Zones is pressed. The script lays this layer over the picture's
+   own box (not its element's: a 4:3 picture in a wide panel has bars beside it), directly after the picture and so
+   under its captions, and draws in that box's pixels. The marks' colours are fixed, as the camera picture under them
+   is, and each stroked mark lies on a dark casing, so that it shows on a bright floor as on a dark one. Each state
+   also has its own shape and its words in the lines under the picture: a zone is an outline (dashed when disabled),
+   a person a thin box (dashed when not counted), the tested point a ring with a cross: a filled disc when it is in
+   a zone, a dashed ring when the detection is not counted. The layer and its words dim with the picture, on the
+   picture's own timer: marks of a picture that is no longer current never look current. */
+.zone-marks { position: absolute; pointer-events: none; overflow: visible; }
+.zone-case { fill: none; stroke: #000; stroke-opacity: .7; stroke-width: 4.5; stroke-linejoin: round; stroke-linecap: round; }
+.zone-shape { fill: rgb(255 230 0 / .12); stroke: #ffe600; stroke-width: 2; stroke-linejoin: round; }
+.zone-shape[data-enabled="0"] { fill: none; stroke-dasharray: 7 6; }
+.zone-label { font: 700 12px/1 system-ui, sans-serif; fill: #ffe600; stroke: #000; stroke-width: 3px; paint-order: stroke; }
+.zone-person { fill: none; stroke: #fff; stroke-width: 1.5; }
+.zone-person[data-counted="0"] { stroke-dasharray: 4 4; }
+.zone-ring { fill: none; stroke: #fff; stroke-width: 2.5; }
+.zone-cross { fill: none; stroke: #fff; stroke-width: 1.5; stroke-linecap: round; }
+.zone-foot[data-state=in] .zone-ring { fill: #00dc6e; stroke: #fff; }
+.zone-foot[data-state=out] .zone-ring { stroke: #ff5a4f; }
+.zone-foot[data-state=uncounted] .zone-ring { stroke-dasharray: 3 3; }
+.live .frame .zone-marks { opacity: .3; animation: pic var(--pic-window, CURRENTs) linear var(--pic-delay, 0s); }
+#live[data-pic="1"] .frame .zone-marks { animation-name: pic1; }
+.live .frame[data-state=failed] .zone-marks, .live .frame[data-state=retained] .zone-marks { animation: none !important;
+  opacity: .3; }
+.zone-readout { margin: 8px 2px 0; font-size: .86rem; line-height: 1.5; min-height: 3em; color: var(--ink);
+  overflow-wrap: anywhere; opacity: .55; animation: pic var(--pic-window, CURRENTs) linear var(--pic-delay, 0s); }
+#live[data-pic="1"] .zone-readout { animation-name: pic1; }
+.zone-readout[hidden] { display: none; }
+.zone-readout span { display: block; }
+.zone-source { color: var(--muted); }
+/* Beta.2 S3, the editor: the draft is drawn in the same layer (told apart from the run's zones by its own dashes,
+   its colour and "(draft)" in its name; the zone being edited has the thicker line), and the selected zone's corners
+   are buttons laid over the picture's own box, each with a 44 px area around its dot, for a finger as for a pointer.
+   While a zone is being drawn the whole box takes the pointer; otherwise only the corners do. */
+.zone-shape.zone-draft { fill: rgb(92 225 255 / .14); stroke: #5ce1ff; stroke-dasharray: 10 5; }
+.zone-shape.zone-draft.selected { stroke-width: 3.5; }
+.zone-shape.zone-draft[data-enabled="0"] { fill: none; stroke-dasharray: 3 6; }
+.zone-handles { position: absolute; pointer-events: none; }
+/* the selected zone's own shape takes the pointer (a drag moves the whole zone); its corners lie over it */
+.zone-grab { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+.zone-grab-shape { fill: rgb(92 225 255 / 0); stroke: none; pointer-events: fill; cursor: move; touch-action: none;
+  outline: none; }
+.zone-grab-shape:focus-visible { fill: rgb(92 225 255 / .22); }
+/* a picture held for drawing: at full strength (held on purpose, not an old frame), with its marks and their words */
+.live .frame[data-state=held] .pic, .live .frame[data-state=held] .zone-marks { animation: none !important; opacity: 1; }
+.frame[data-state=held] .pic-old { display: none; }
+#live[data-player=held] .zone-readout { animation: none !important; opacity: 1; }
+.zone-handles.drawing { pointer-events: auto; cursor: crosshair; touch-action: none; }
+.zone-handle { position: absolute; width: 44px; height: 44px; margin: -22px 0 0 -22px; padding: 0; border: 0;
+  background: none; pointer-events: auto; touch-action: none; cursor: grab; }
+.zone-handle::after { content: ""; position: absolute; left: 15px; top: 15px; width: 10px; height: 10px;
+  border-radius: 50%; background: #fff; border: 2px solid #000; }
+.zone-handle:focus-visible { outline: none; }
+.zone-handle:focus-visible::after { left: 12px; top: 12px; width: 16px; height: 16px; background: #5ce1ff; }
+.zone-editor { display: grid; gap: 10px; margin-top: 12px; padding: 14px 16px; border-radius: var(--radius-m);
+  background: var(--sunken); border: 1px solid var(--deep-clear, var(--line)); }
+.zone-editor[hidden] { display: none; }
+.zone-editor h3 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 1rem; }
+.zone-editor .note { margin: 0; }
+.zone-pick { display: grid; gap: 6px; margin: 0; padding: 8px 12px; border: 1px solid var(--line);
+  border-radius: var(--radius-s); }
+.zone-pick legend, .zone-corners-edit legend { padding: 0 6px; color: var(--muted); font-size: .86rem; }
+.zone-pick p { margin: 0; }
+.zone-pick-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 3px 0; }
+.zone-fields { display: grid; gap: 8px; }
+.zone-fields[hidden] { display: none; }
+.zone-fields .field input { width: 100%; padding: 8px 10px; border: 0; background: none; color: var(--ink); font: inherit; }
+.zone-enabled { display: flex; align-items: center; gap: 8px; }
+.zone-corners-edit { display: grid; gap: 6px; margin: 0; padding: 8px 12px; border: 1px solid var(--line);
+  border-radius: var(--radius-s); font-size: .86rem; }
+.zone-corner-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 2px 0; }
+.zone-corner-row label { display: flex; align-items: center; gap: 6px; }
+.zone-corner-row input { width: 6.4em; padding: 5px 8px; border: 1px solid var(--deep-clear, var(--border));
+  border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; }
+.zone-editor-note { margin: 0; min-height: 1.5em; font-weight: 650; overflow-wrap: anywhere; }
+/* beta.2 fix14: the device's verdict for the draft, beside the name field, and the way back to the picture */
+/* beta.2 fix15: the name, the device's answer for the draft and Show the picture are one block, brought into the
+   window whole while the name is typed (dashboard.js: keepNamingInView) */
+.zone-naming { display: grid; gap: 8px; }
+.zone-draft-check { align-items: center; }
+/* The draft includes the zone name, frame age and visibility notices. Reserve six lines so
+   a wrapping answer does not move the field. fitVerdict reduces this reserve in a short window. */
+.zone-draft-verdict { margin: 0; min-height: 9em; flex: 1 1 16rem; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  /* Keep the two readable lines and edge padding when the keyboard leaves little room. */
+  .zone-naming { row-gap: 4px; }
+  .zone-draft-check { row-gap: 8px; }
+}
+/* beta.2 doorway batch: fine adjustment in the camera's own pixels (a magnified corner of a fixed size, the arrow
+   buttons) and the recent measured foot points (dots on the picture, their counts in a box of a fixed height, so
+   that nothing under it moves while samples arrive). The dots and the magnifier's marks lie over the picture and keep
+   their own colours in both themes; everything else takes the theme's. */
+.zone-precise { display: grid; grid-template-columns: 176px minmax(0, 1fr); gap: 10px 14px; align-items: start; margin: 0;
+  padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius-s); }
+.zone-precise legend { padding: 0 6px; color: var(--muted); font-size: .86rem; }
+.zone-loupe { width: 176px; height: 176px; border-radius: 6px; background: #20242b; image-rendering: pixelated; }
+.zone-nudge { display: grid; gap: 8px; min-width: 0; }
+.zone-nudge .row { margin: 0; }
+.zone-nudge-what { margin: 0; min-height: 4.4em; font-size: .86rem; line-height: 1.45; overflow-wrap: anywhere; }
+.zone-nudge-keys { display: grid; grid-template-columns: repeat(3, minmax(44px, 5.5em)); gap: 6px;
+  grid-template-areas: ". up ." "left . right" ". down ."; }
+.zone-nudge-keys button { min-height: 44px; padding: 6px 8px; }
+#zone-nudge-up { grid-area: up; }
+#zone-nudge-left { grid-area: left; }
+#zone-nudge-right { grid-area: right; }
+#zone-nudge-down { grid-area: down; }
+.zone-coarse { display: flex; align-items: center; gap: 8px; font-size: .86rem; }
+.zone-samples { display: grid; gap: 6px; }
+.zone-samples-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 0; }
+.zone-samples-lines { height: 11.5em; overflow: auto; padding: 8px 12px; border: 1px solid var(--line);
+  border-radius: var(--radius-s); font-size: .86rem; line-height: 1.45; overflow-wrap: anywhere; }
+.zone-samples-lines p { margin: 0 0 4px; }
+.zone-sample { fill: #fff; fill-opacity: .6; stroke: #000; stroke-opacity: .75; stroke-width: 1; }
+.zone-sample[data-in="1"] { fill: #00dc6e; fill-opacity: .95; }
+.zone-sample[data-clipped="1"] { stroke: #ff5a4f; stroke-opacity: 1; stroke-width: 1.5; }
+.zone-handle[data-active="1"]::after { box-shadow: 0 0 0 2px #000, 0 0 0 4px #fff; }
+/* a zone's threshold line: drawn over the picture with the device's words on its two sides; in the editor, its two
+   ends are handles marked A and B */
+.zone-line { fill: none; stroke: #ff9d2e; stroke-width: 2.5; stroke-linecap: round; }
+.zone-line.zone-draft { stroke: #ffb866; stroke-dasharray: 8 4; }
+.zone-side { font: 700 12px/1 system-ui, sans-serif; fill: #ff9d2e; stroke: #000; stroke-width: 3px; paint-order: stroke; }
+.zone-side-inside { fill: #00dc6e; }
+.zone-line-handle::after { left: 11px; top: 11px; width: 18px; height: 18px; border-radius: 4px; background: #ff9d2e; }
+.zone-line-handle span { position: absolute; z-index: 1; left: 0; top: 0; width: 44px; height: 44px; display: grid;
+  place-items: center; font: 700 11px/1 system-ui, sans-serif; color: #000; pointer-events: none; }
+.zone-line-edit { display: grid; gap: 6px; margin: 0; padding: 8px 12px; border: 1px solid var(--line);
+  border-radius: var(--radius-s); }
+.zone-line-edit legend { padding: 0 6px; color: var(--muted); font-size: .86rem; }
+.zone-line-edit[hidden] { display: none; }
+.zone-line-said { font-size: .8rem; overflow-wrap: anywhere; }
+#zone-line-what { min-height: 2.9em; }
+@media (max-width: 560px) { .zone-precise { grid-template-columns: minmax(0, 1fr); } }
+.zones h3 { display: flex; align-items: center; gap: 8px; margin: 14px 0 6px; font-size: 1rem; }
+.zone-next { display: grid; gap: 3px; padding: 9px 12px; border-radius: var(--radius-s); border: 1px dashed var(--border); }
+.zone-lead { margin: 0 0 8px; font-weight: 650; }
+.zone-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 8px; }
+.zone { display: grid; gap: 3px; padding: 9px 12px; border-radius: var(--radius-s); border: 1px solid var(--line);
+  background: var(--sunken); }
+.zone-name { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.zone-corners { font-size: .8rem; overflow-wrap: anywhere; }
 .frame figcaption { position: absolute; left: 8px; right: 8px; top: 8px; display: flex; align-items: center; gap: 8px;
   padding: 9px 12px; border-radius: 9px 9px 0 0; background: var(--stale-bg); color: var(--stale-ink); font-weight: 700;
   font-size: .9rem; }
@@ -450,8 +592,10 @@ html.js .peek { position: relative; display: inline-flex; align-items: center; g
    Scrolling is left to chain to the page as usual: on a phone this list is as wide as the page, and a list that
    kept every swipe to itself would hold the page still whenever a finger landed on it. The scrollbar's thumb is
    the marker colour, which every palette keeps visible on every surface (the accent is a fill, and is not). */
-.chat-log { display: grid; align-content: start; gap: 10px; margin: 12px 0; padding: 8px 10px 8px 4px;
-  height: clamp(10rem, 32vh, 22rem); height: clamp(10rem, 32svh, 22rem); min-width: 0;
+.chat-log { display: grid; align-content: start; gap: 10px; margin: 12px 0;
+  padding: 8px 10px calc(8px + var(--log-fill, 0px)) 4px;
+  height: calc(clamp(10rem, 32vh, 22rem) - var(--log-trim, 0px));
+  height: calc(clamp(10rem, 32svh, 22rem) - var(--log-trim, 0px)); min-width: 0;
   overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable;
   scrollbar-width: thin; scrollbar-color: var(--marker) var(--sunken); list-style: none;
   border-block: 1px solid var(--line); }
@@ -460,6 +604,8 @@ html.js .peek { position: relative; display: inline-flex; align-items: center; g
   border: 1px solid var(--deep-clear, var(--line)); border-inline-start: 4px solid var(--marker); overflow-wrap: anywhere;
   box-shadow: var(--deep-well, none); }
 .exchange[data-state=answered] { border-inline-start-color: var(--border); }
+/* beta.2 fix16: an answer of Sentinel's own fixed text (what this chat can do) is told apart by its edge as by its words */
+.exchange[data-kind=capability] { border-inline-start-style: double; border-inline-start-width: 4px; }
 .exchange[data-state=busy], .exchange[data-state=no_fresh_frame], .exchange[data-state=timeout],
 .exchange[data-state=cancelled], .exchange[data-state=paused], .exchange[data-state=incomplete] {
   border-inline-start-color: var(--warn-ink); }

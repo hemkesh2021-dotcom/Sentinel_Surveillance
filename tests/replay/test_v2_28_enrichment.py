@@ -47,7 +47,7 @@ def zone_signal(incident_id: str, source: Evidence) -> IncidentSignal:
         boot_id=source.source.boot_id,
         observed_mono_ns=at_ms * 1_000_000,
         reason="synthetic zone entry",
-        payload="{}",
+        payload="{}", notifiable=True,
     )
 
 

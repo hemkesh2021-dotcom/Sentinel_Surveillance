@@ -82,6 +82,9 @@ class SceneLane:
         id_prefix: str | None = None,
     ) -> None:
         self._analyzer = analyzer
+        # Some adapters look up pixels only when submit() runs. Their recent-frame
+        # cache may turn over several times while a periodic job is in flight.
+        self._reserve = getattr(analyzer, "reserve_enrichment", None)
         self._clock = clock
         self._settings = settings
         self._prefix = id_prefix or f"scene-{uuid.uuid4().hex[:12]}"
@@ -112,6 +115,8 @@ class SceneLane:
             out.append(self._skipped(self._job(JobPurpose.ENRICHMENT, *self._enrichment),
                                      "skipped: scene analysis turned off"))
             self._enrichment = None
+            if self._reserve is not None:
+                self._reserve(None)
         if not paused:
             self._last_periodic_ns = None  # the next live frame is checked at once, from nothing
         return out
@@ -140,6 +145,8 @@ class SceneLane:
             reason = "skipped: replaced by a newer enrichment request"
             out.append(self._skipped(evicted, reason))
         self._enrichment = (frame, incident_id)
+        if self._reserve is not None:
+            self._reserve(frame.key)
         return out
 
     def complete(self, job_id: str, outcome: WorkerOutcome) -> Evidence | None:
@@ -193,12 +200,16 @@ class SceneLane:
         if self._in_flight is None and self._enrichment is not None:
             source, incident_id = self._enrichment
             self._enrichment = None
-            if now_ns >= source.ingest_mono_ns + self._settings.timeout_ns:
-                self.counters["enrichment_skipped"] += 1
-                job = self._job(JobPurpose.ENRICHMENT, source, incident_id)
-                out.append(self._skipped(job, "skipped: deadline passed while waiting"))
-            else:
-                out.extend(self._submit(self._job(JobPurpose.ENRICHMENT, source, incident_id)))
+            try:
+                if now_ns >= source.ingest_mono_ns + self._settings.timeout_ns:
+                    self.counters["enrichment_skipped"] += 1
+                    job = self._job(JobPurpose.ENRICHMENT, source, incident_id)
+                    out.append(self._skipped(job, "skipped: deadline passed while waiting"))
+                else:
+                    out.extend(self._submit(self._job(JobPurpose.ENRICHMENT, source, incident_id)))
+            finally:
+                if self._reserve is not None:
+                    self._reserve(None)
         if (
             self._in_flight is None
             and not self._paused

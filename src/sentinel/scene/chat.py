@@ -4,12 +4,16 @@ The operator may ask the on-device scene model a question about the picture the 
 only: an answer is text about one frame, never an action. Chat cannot acknowledge incidents, change rules, control
 the camera, run commands or establish an identity; nothing here holds a reference that could.
 
-- **Not admitted in this build.** The accepted resource profile measured scene analysis alone, with its one pinned
+- **Admitted only by a record.** The accepted resource profile measured scene analysis alone, with its one pinned
   request (SCENE_REQUEST_SHA256). A chat request is a different request on the same model, so concurrent scene and
   chat use is admitted only by a recorded ChatAdmission, after operator-run resource and interference checks.
-  CHAT_ADMISSION is not admitted: chat is unavailable, says why, and never reaches the model, except in a guarded
-  validation run (``sentinel run --chat-validation``, D77), which exists to make those checks; the page and the
-  status then say that chat is being validated, not admitted.
+  CHAT_ADMISSION, the default, is not admitted: chat is unavailable, says why, and never reaches the model, except
+  in a guarded validation run (``sentinel run --chat-validation``, D77), which exists to make those checks; the
+  page and the status then say that chat is being validated, not admitted. Beta.2 fix16: the record has a form of
+  its own (``scene.chat_admission``): a chat qualification names the build, the model, the device and the selected
+  features it measured, and ``decide`` gives a run an admitted ChatAdmission only when a record of the build covers
+  it exactly. Beta.2 fix19: a record is for one of the build's two setups, and a build whose registry holds only
+  earlier records (history) decides as a build with none: chat is not admitted, and says which setup is pending.
 - **A running question yields (D77, D81).** An incident's scene job that arrives while a question runs ends it at
   once (the scene worker's ``abort``: the question's request connection is closed and llama-server cancels the
   task); a periodic scene job lets it finish within the worker's grace (analyzer.SIDE_GRACE_S, PROPOSED), then ends
@@ -90,7 +94,7 @@ from .chat_budget import (
     plan_answer,
     server_timing,
 )
-from .chat_routing import resolve_followup
+from .chat_routing import VISUAL, resolve_followup, route
 from .chat_gate import ChatGate
 from .llama_server import IMAGE_SIZE, JPEG_QUALITY, MODEL_NAME, AbortHandle, TransportError, opencv_jpeg
 from .roi import MIN_ROI_PX, PIN_KEEP_S, PINS_KEPT, PinnedFrames, PreparedCrop, RoiError, roi_pixels, scan_tiles
@@ -172,6 +176,10 @@ OPERATOR_OFF = "chat is turned off in Features"  # D99
 VALIDATION_NOTE = ("validation run: chat is not admitted; its answers and their effect on monitoring are being "
                    "checked")
 CANCELLED = "cancelled"
+# Beta.2 fix16: the scene worker's thread has ended and nothing restarts it. Before, every question was then refused
+# as "the scene model is busy ... ask again shortly", for the rest of the run.
+WORKER_STOPPED = ("the scene worker has stopped, so chat cannot answer in this run; monitoring continues, and "
+                  "restarting Sentinel starts the worker again")
 
 
 class ChatRequestError(ValueError):
@@ -203,6 +211,10 @@ class ChatQuestion:
     auto: bool = False
     region: tuple[float, float, float, float] | None = None  # with ``picture``: a region of that pinned frame
     tile: str | None = None  # the region is this tile of a scan (scene.roi.scan_tiles)
+    # Beta.2 fix16: the operator's own question before this one, whatever answered it (the model, the records or
+    # Sentinel's fixed text). Only how this question is routed reads it (chat_routing.route: "do it anyway" after a
+    # request is that request again); it is never sent to the model and never an instruction.
+    previous: str | None = None
 
 
 @dataclass(frozen=True)
@@ -232,7 +244,8 @@ def parse_chat_request(body: bytes) -> ChatQuestion:
         document = json.loads(body.decode("utf-8"))
     except (UnicodeDecodeError, ValueError):
         raise ChatRequestError("request is not JSON") from None
-    if not isinstance(document, dict) or not set(document) <= {"question", "history", "again", "auto", "region"}:
+    if not isinstance(document, dict) or not set(document) <= {"question", "history", "again", "auto", "region",
+                                                               "previous"}:
         raise ChatRequestError("request has unexpected fields")
     question = document.get("question")
     if not isinstance(question, str):
@@ -251,6 +264,16 @@ def parse_chat_request(body: bytes) -> ChatQuestion:
                 or not all(isinstance(item[k], str) for k in ("question", "answer"))):
             raise ChatRequestError("history items need a question and an answer")
         turns.append((clean_text(item["question"], CHAT_MAX_TURN), clean_text(item["answer"], CHAT_MAX_TURN)))
+    # Beta.2 fix16: the context sent to the model is "the model's own statement about an earlier picture". An exchange
+    # whose question was answered from the records, or by Sentinel's fixed text about what chat can do, was never the
+    # model's, whatever a page or another client sends as its answer: it is left out here, by the question's own
+    # routing, so that nothing but the model's own earlier answers ever stands in that place.
+    turns = [turn for turn in turns if route(turn[0]).intent == VISUAL]
+    previous = document.get("previous")
+    if previous is not None:
+        if not isinstance(previous, str):
+            raise ChatRequestError("previous must be the question asked before, as text")
+        previous = clean_text(previous, CHAT_MAX_QUESTION) or None
     again, picture = document.get("again"), None
     if again is not None:  # part 28: the same question again, on the held picture or on the latest one
         if (not isinstance(again, dict) or not set(again) <= {"use", "picture"} or again.get("use") not in AGAIN_USES):
@@ -277,10 +300,13 @@ def parse_chat_request(body: bytes) -> ChatQuestion:
         if tile is not None and tile not in SCAN_TILE_NAMES:
             raise ChatRequestError("not a tile of the scan")
         return ChatQuestion(question, (), None, region["picture"], False,
-                            tuple(float(v) for v in region["box"]), tile)  # type: ignore[arg-type]
-    # a follow-up is read against the operator's own earlier question only, never against an earlier answer
-    read_as = resolve_followup(question, turns[-1][0])[0] if turns and again is None else None
-    return ChatQuestion(question, tuple(turns), read_as, picture, auto)
+                            tuple(float(v) for v in region["box"]), tile, previous)  # type: ignore[arg-type]
+    # a follow-up is read against the operator's own earlier question only, never against an earlier answer; and
+    # (beta.2 fix16) only when that question was the one just before: after a question the records or Sentinel's
+    # fixed text answered, "what about the window?" is not read against an older question about the picture
+    follows = previous is None or route(previous).intent == VISUAL
+    read_as = resolve_followup(question, turns[-1][0])[0] if turns and again is None and follows else None
+    return ChatQuestion(question, tuple(turns), read_as, picture, auto, previous=previous)
 
 
 def chat_request_body(jpeg: bytes, question: ChatQuestion, max_tokens: int = CHAT_MAX_TOKENS,
@@ -515,6 +541,9 @@ class ChatService:
         self._pictures = HeldPictures()  # part 28: what "Analyse again, same picture" asks about
         self._stopping = False  # the runtime is stopping: the picture stores are closed for good
         self._operator_off = False  # D99: turned off in Features; scene analysis is not touched
+        # Beta.2 fix19: why chat waits although it is admitted (the runtime's: the run is, for now, another setup
+        # than the approved one); None: it does not wait. Fixed text, set and cleared by the runtime's own loop.
+        self._hold: str | None = None
         self._offs = 0  # how many times it was turned off: every question accepted before the latest one is over
         self._pace = ChatPace()
         # (wait ms, run ms, answer limit, tokens) of the latest questions that started: numbers only
@@ -534,6 +563,11 @@ class ChatService:
         if self._scene is None or self._run is None:
             return {"state": "unavailable",
                     "reason": "the scene model is not running (start sentinel run with --scene)"}
+        if self.worker_lost:
+            return {"state": "unavailable", "reason": WORKER_STOPPED}
+        hold = self._hold  # read once: the runtime's loop sets and clears it while a request's thread reads it
+        if hold is not None:  # beta.2 fix19: admitted for a setup that is not in effect now
+            return {"state": "paused", "reason": hold}
         if self._gate is not None:
             open_, why = self._gate.allows_new()
             if not open_:
@@ -581,11 +615,52 @@ class ChatService:
         return self._operator_off
 
     @property
+    def worker_lost(self) -> bool:
+        """Beta.2 fix16: the scene worker's thread ended without being stopped (ThreadedSceneAnalyzer.lost)."""
+        lost = getattr(self._scene, "lost", None)
+        return bool(lost()) if callable(lost) else False
+
+    @property
     def usable(self) -> bool:
         """Whether questions can reach the model in this run at all (admitted, or a validation run, with the scene model
         running); the operator's switch and the pressure gate aside."""
         return self._enabled and (self._admission.admitted or self._validation) and self._scene is not None \
             and self._run is not None
+
+    def set_hold(self, reason: str | None) -> None:
+        """Beta.2 fix19: make chat wait (``reason``, fixed text) or let it go on (None). What waits is every
+        question that needs the model or a picture: none is accepted and no picture is held. (Answers from the
+        run's own records and about what chat can do need neither, and are given as in any pause: ``refusal``.)
+        A question that was accepted and has not started is over
+        when the wait begins: it would otherwise start during the wait, about whatever picture is newest then. A
+        question that is being answered finishes, about the picture it was asked about, and holds no picture; if
+        the frame it was asked about is no longer live when it is sent, it ends there (never another frame).
+        Only an admitted chat is ever held: the runtime calls this for the approved setup that is not in effect,
+        and for nothing else (scene.chat_admission.HOLDS)."""
+        new = reason if isinstance(reason, str) and reason else None
+        with self._lock:  # with _submit: a question is handed over before this, and ended below, or refused after
+            began = new is not None and self._hold is None
+            self._hold = new
+            pending = [job for job in self._jobs.values() if job.state == "waiting"] if began else []
+        if began:
+            self._end_for_hold(pending, new)  # type: ignore[arg-type]
+
+    def _end_for_hold(self, pending: list[_Job], reason: str) -> None:
+        """End the questions that were accepted and had not started when chat began to wait (``set_hold``): withdrawn
+        from the scene worker, which then never starts them. One the worker has already taken stops in ``_submit``'s
+        ``run`` before its picture or the model is touched."""
+        withdrawn = self._scene is not None and self._scene.cancel_side()
+        counted = []
+        now = self._clock.monotonic_ns()
+        for job in pending:
+            with job.lock:
+                if withdrawn and job.state == "waiting":
+                    job.state, job.reason, job.finished_ns = CANCELLED, reason, now
+                    counted.append("cancelled")
+        if withdrawn:
+            counted.append("cancelled_hold")
+        for name in counted:
+            self._count(name)
 
     def set_operator_off(self, off: bool) -> None:
         """D99: chat turned off (or on again) in Features. Off, new questions are refused and every accepted one is
@@ -845,14 +920,24 @@ class ChatService:
         def plan(window: SideWindow) -> SidePlan:
             return self._plan(job, window)
 
+        met: list[str] = []  # beta.2 fix19: the wait this question met as the worker took it, decided once
+
         def started() -> None:
+            hold = self._hold
+            if hold is not None:
+                met.append(hold)
             with job.lock:
-                if job.state == "waiting" and not self._turned_off_since(job):
+                if job.state == "waiting" and not self._turned_off_since(job) and not met:
                     job.state, job.started_ns = "answering", self._clock.monotonic_ns()
 
         def run() -> Any:
             if self._turned_off_since(job):  # turned off just as the worker took it: the model is not asked
                 raise ChatCancelled(OPERATOR_OFF)
+            hold = met[0] if met else self._hold
+            if hold is not None:  # beta.2 fix19: chat began to wait just as the worker took it: the same (also if
+                # the wait has ended again by now: a question that was not started is not asked of the model)
+                self._count("cancelled_hold")
+                raise ChatCancelled(hold)
             return work()
 
         def finished(result: Any) -> None:
@@ -862,6 +947,11 @@ class ChatService:
             if self._operator_off:  # turned off since ask() looked (D99): refused as every question is, not handed over
                 self.counters["refused_unavailable"] += 1
                 return 503, {"state": "off", "reason": OPERATOR_OFF}
+            hold = self._hold
+            if hold is not None:  # beta.2 fix19: began to wait since ask() looked: the same, under the lock the
+                # wait is set under, so that a wait ends exactly the questions it found waiting and no other
+                self.counters["refused_paused"] += 1
+                return 503, {"state": "paused", "reason": hold}
             job.offs = self._offs
             accepted = self._scene.submit_side(run, started=started, finished=finished, abort=job.abort.abort,
                                                plan=plan, wait_limit_s=CHAT_START_S)
@@ -902,8 +992,14 @@ class ChatService:
         """Give up a question that could not start by CHAT_START_S (if it is still waiting, it is withdrawn from the
         worker) or finish by CHAT_DEADLINE_S; a late answer is then dropped."""
         gave_up = None
+        lost = self.worker_lost  # beta.2 fix16: read before the question's lock is taken
         with job.lock:
-            if job.state == "waiting" and now - job.accepted_ns > CHAT_START_S * NS_PER_SECOND:
+            if lost and job.state in ("waiting", "answering"):
+                # nothing will start or finish it: it ends now, with the reason, never left pending or called busy
+                job.state, job.reason, job.finished_ns = "error", WORKER_STOPPED, now
+                job.sent = None
+                gave_up = "worker_stopped"
+            elif job.state == "waiting" and now - job.accepted_ns > CHAT_START_S * NS_PER_SECOND:
                 if self._scene.cancel_side():
                     job.state, job.reason = "busy", "the scene model stayed busy; monitoring comes first"
                     job.finished_ns = now
@@ -946,6 +1042,13 @@ class ChatService:
             return image, frame
         del image
         latest = self._latest()
+        # Beta.2 fix19: read after the newest frame was. The runtime makes an admitted chat wait BEFORE the frame
+        # that made it wait (a picture of another size) becomes the newest, so a frame read here that is not the
+        # approved setup's is always seen with the wait set: it is never sent in the asked frame's place.
+        hold = self._hold
+        if hold is not None:
+            self._count("cancelled_hold")
+            raise ChatCancelled(hold)
         if latest is None:
             raise ChatNotLive(NOT_LIVE)
         newest, image = latest
@@ -988,7 +1091,9 @@ class ChatService:
                     # held under the lock the switch takes: turned off before this, nothing is held; turned off
                     # after it, the store's closing drops what was held.
                     with self._lock:
-                        if not self._turned_off_since(job):
+                        # (beta.2 fix19: nor while chat waits for its approved setup: the answer is shown, about
+                        # the picture it was asked about, without "the same picture")
+                        if not self._turned_off_since(job) and self._hold is None:
                             job.picture = self._pictures.hold(facts, *sent)  # None while the stores are closed
                 if result.timing is None:
                     counted.append("timing_missing")
@@ -1098,6 +1203,23 @@ class ChatService:
         """Part 28: a question answered from records by the page (sentinel.chat_evidence), by its fixed intent (or
         ``busy``): a count only. It took no model slot, no frame and no place in the question interval."""
         self._count(f"recorded_{name}")
+
+    def note_capability(self, busy: bool = False) -> None:
+        """Beta.2 fix16: a question about what chat can do, answered by the page with Sentinel's fixed text
+        (scene.chat_capability), or refused for the moment (``busy``): a count only. No model slot, no frame, no
+        record and no place in the question interval."""
+        self._count("capability_busy" if busy else "capability")
+
+    def refusal(self) -> tuple[int, dict[str, Any]] | None:
+        """Beta.2 fix16: (503, why) while every question is refused (chat off, or unavailable), exactly as ``ask``
+        refuses one, counted the same way; None while questions are taken (available, or paused by the gate). For an
+        answer that needs no model: it is given only where a question would be taken at all."""
+        available = self.availability()
+        if available["state"] in ("available", "paused"):
+            return None
+        self._count("refused_unavailable")
+        return 503, {"state": available["state"] if available["state"] == "unavailable" else "off",
+                     "reason": available["reason"]}
 
     def _count(self, name: str) -> None:
         with self._lock:

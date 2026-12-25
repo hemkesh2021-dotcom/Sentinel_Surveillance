@@ -105,12 +105,22 @@ def test_the_server_environment_drops_llama_overrides_and_keeps_the_d27_preload(
     assert base["LLAMA_ARG_HOST"] == "0.0.0.0"  # the caller's mapping is not changed
 
 
+WILDCARD_IPV4 = re.compile(r"(?<![0-9])0\.0\.0\.0(?![0-9])")
+
+
+def test_address_check_distinguishes_a_listener_from_a_camera_network() -> None:
+    assert WILDCARD_IPV4.search('["--host", "0.0.0.0"]')
+    assert WILDCARD_IPV4.search("http://0.0.0.0:18090/")
+    assert WILDCARD_IPV4.search("::ffff:0.0.0.0")
+    assert not WILDCARD_IPV4.search('ip_network("10.0.0.0/8")')
+
+
 def test_no_launch_path_in_this_repository_binds_llama_server_beyond_loopback() -> None:
     sources = [*sorted((ROOT / "src").rglob("*.py")), *sorted((ROOT / "benchmarks").rglob("*.py"))]
     hosts = 0
     for path in sources:
         text = path.read_text(encoding="utf-8")
-        assert "0.0.0.0" not in text, path
+        assert not WILDCARD_IPV4.search(text), path
         for match in re.finditer(r'"--host",\s*([^,\]\s]+)', text):
             assert match.group(1) in ('"127.0.0.1"', "LOOPBACK_HOST"), (path, match.group(1))
             hosts += 1

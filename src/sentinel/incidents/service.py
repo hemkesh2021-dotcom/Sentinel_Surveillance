@@ -12,17 +12,42 @@ transaction:
 
 Only after it returns may the caller acknowledge the observation. If the
 process dies after COMMIT but before that, the retried observation is a
-duplicate and creates nothing new.
+duplicate and creates nothing new. A duplicate also says whether what is
+stored under that ID is this observation (``RecordResult.same``, beta.2 S9):
+the durable queue removes a replayed observation only when it is, and keeps
+one whose ID is stored with other content.
 
-Correlation: an ENTERED observation joins the latest unresolved incident with
-the same camera, rule kind and zone when that incident's latest observation is
-from the same boot and at most ``merge_window`` earlier on the monotonic clock
-(tracker ID switches and several people make several episodes of one
-condition). Otherwise it opens a new incident, linked to the previous one with
-that key. Joining never adds severities together: the incident keeps the
+Correlation: an ENTERED observation joins the latest incident with the same
+camera, rule kind and zone when that incident is unresolved, was opened under
+the same rule revision, and its latest observation is from the same boot and
+at most ``merge_window`` earlier on the monotonic clock (tracker ID switches
+and several people make several episodes of one condition). Otherwise it opens
+a new incident, linked to that latest one. An incident therefore holds
+evidence of one rule definition (beta.2 E22): the first entry after a zone is
+edited opens a linked successor, however soon it comes, and so does the first
+after the edit is reverted. Only the latest incident with the key (the one
+recorded last, whatever the wall clock says) is ever a candidate, whatever its
+status, so an earlier one is never taken up again, not even when the latest
+was resolved or dismissed. The stored
+correlation key is unchanged (camera, kind, zone): the link runs through
+every revision of a zone. Joining never adds severities together: the incident keeps the
 highest severity it has seen, and a rise is notified once per level. An ENDED
 observation is evidence on the incident its episode joined; it does not change
 the incident's status (acknowledged is not resolved, guide ch. 9).
+
+Notification (beta.2 S1/T2): only an observation that may notify
+(``IncidentSignal.notifiable``) queues outbox rows, and the decision is made
+here, where they are queued. The incident keeps ``notifiable_severity``, the
+highest severity such evidence has supported: its first notice is "opened",
+each rise above it is "escalated-<severity>", and both are subject to the
+channel policy's threshold. When an earlier build already queued an "opened"
+row of the incident and policy for evidence that may not notify (beta.1 did,
+for the scene model's advisories), the first notice is "opened-<severity>", a
+kind no earlier build wrote, so that it is not dropped as a repeat of that
+row. Evidence that may not notify (an advisory no detector confirmed) still
+creates, joins and raises the incident the device shows, and queues nothing:
+an incident that has only such evidence stays local (``notifiable_severity``
+NULL).
 
 Lifecycle (guide ch. 9): candidate -> open -> acknowledged -> resolved, and
 dismissed from any unresolved state. Rule observations open incidents
@@ -104,6 +129,10 @@ class RecordResult:
     incident_id: str | None
     revision: int | None
     outbox_ids: tuple[int, ...] = ()
+    # Beta.2 S9, for a DUPLICATE only: whether what is stored under this observation ID is this observation (its
+    # evidence row equals it; for an end whose episode never reached an incident, of which only the ID is stored:
+    # that it is such an end). None for every other outcome.
+    same: bool | None = None
 
 
 class AnnotationOutcome(str, Enum):
@@ -192,6 +221,7 @@ class Incident:
     linked_incident_id: str | None
     first_observed_utc: str
     last_observed_utc: str
+    notifiable_severity: Severity | None = None  # highest severity from evidence that may notify; None: local only
 
 
 def utc_text(value: datetime) -> str:
@@ -225,7 +255,7 @@ class IncidentService:
             ).fetchone()
             if seen is not None:
                 revision = None if seen[0] is None else self._load(c, seen[0]).revision
-                return RecordResult(RecordOutcome.DUPLICATE, seen[0], revision)
+                return RecordResult(RecordOutcome.DUPLICATE, seen[0], revision, same=self._same(c, signal, seen[0]))
             if signal.phase is SignalPhase.ENDED:
                 return self._note_end(c, signal, now)
             incident = self._correlated(c, signal)
@@ -233,42 +263,62 @@ class IncidentService:
                 return self._create(c, signal, now)
             return self._join(c, incident, signal, now)
 
+    @staticmethod
+    def _same(c: sqlite3.Connection, signal: IncidentSignal, incident_id: str | None) -> bool:
+        """Beta.2 S9: whether the observation stored under ``signal``'s ID is ``signal`` (read only)."""
+        if incident_id is None:  # stored as an end that reached no incident: its ID alone, and no evidence
+            return signal.phase is SignalPhase.ENDED
+        row = c.execute(
+            """SELECT kind, phase, severity, observed_utc, reason, payload FROM incident_evidence
+               WHERE episode_id = ? AND observation_id = ?""",
+            (signal.episode_id, signal.observation_id),
+        ).fetchone()
+        return row is not None and tuple(row) == (
+            signal.kind, signal.phase.value, signal.severity.value, utc_text(signal.observed_utc), signal.reason,
+            signal.payload)
+
     def _create(self, c: sqlite3.Connection, signal: IncidentSignal, now: datetime) -> RecordResult:
         incident_id = self._new_id(now)
-        previous = c.execute(
-            "SELECT incident_id FROM incidents WHERE correlation_key = ? ORDER BY created_utc DESC, rowid DESC LIMIT 1",
+        previous = c.execute(  # the latest with the key: recorded last (see _correlated), whatever the stamps say
+            "SELECT incident_id FROM incidents WHERE correlation_key = ? ORDER BY rowid DESC LIMIT 1",
             (signal.correlation_key,),
         ).fetchone()
         observed, stamp = utc_text(signal.observed_utc), utc_text(now)
         c.execute(
             """INSERT INTO incidents (incident_id, camera_id, kind, zone_id, correlation_key, rule_revision,
                    severity, status, revision, title, linked_incident_id, first_observed_utc, last_observed_utc,
-                   last_boot_id, last_mono_ns, created_utc, updated_utc)
-               VALUES (?, ?, ?, ?, ?, ?, ?, 'open', 1, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                   last_boot_id, last_mono_ns, created_utc, updated_utc, notifiable_severity)
+               VALUES (?, ?, ?, ?, ?, ?, ?, 'open', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 incident_id, signal.camera_id, signal.kind, signal.zone_id, signal.correlation_key,
                 signal.rule_revision, signal.severity.value, signal.title,
                 previous[0] if previous else None, observed, observed, signal.boot_id,
-                signal.observed_mono_ns, stamp, stamp,
+                signal.observed_mono_ns, stamp, stamp, signal.severity.value if signal.notifiable else None,
             ),
         )
         self._observation(c, signal, incident_id, RecordOutcome.CREATED, stamp)
         self._evidence(c, signal, incident_id)
         self._transition(c, incident_id, None, IncidentStatus.OPEN, 1, f"rule:{signal.observation_id}", signal.reason, stamp)
-        outbox = self._notify(c, incident_id, signal.severity, "opened", stamp)
+        outbox = self._notify(c, incident_id, signal.severity, ("opened",), stamp) if signal.notifiable else ()
         return RecordResult(RecordOutcome.CREATED, incident_id, 1, outbox)
 
     def _join(self, c: sqlite3.Connection, incident: sqlite3.Row, signal: IncidentSignal, now: datetime) -> RecordResult:
         old = Severity(incident["severity"])
         severity = signal.severity if SEVERITY_RANK[signal.severity] > SEVERITY_RANK[old] else old
+        # What the channels may hear follows the evidence that may notify, not what the device shows: a rise that
+        # only an unconfirmed advisory supports is not notified, and one a detector supports is, whichever came first.
+        notified = None if incident["notifiable_severity"] is None else Severity(incident["notifiable_severity"])
+        rises = signal.notifiable and (notified is None or SEVERITY_RANK[signal.severity] > SEVERITY_RANK[notified])
+        notifiable = signal.severity if rises else notified
         stamp = utc_text(now)
         newer = signal.observed_mono_ns >= incident["last_mono_ns"]
         cursor = c.execute(
-            """UPDATE incidents SET severity = ?, last_observed_utc = ?, last_mono_ns = ?, updated_utc = ?,
-                   revision = revision + 1
+            """UPDATE incidents SET severity = ?, notifiable_severity = ?, last_observed_utc = ?, last_mono_ns = ?,
+                   updated_utc = ?, revision = revision + 1
                WHERE incident_id = ? AND revision = ?""",
             (
                 severity.value,
+                None if notifiable is None else notifiable.value,
                 utc_text(signal.observed_utc) if newer else incident["last_observed_utc"],
                 signal.observed_mono_ns if newer else incident["last_mono_ns"],
                 stamp,
@@ -281,8 +331,19 @@ class IncidentService:
         self._observation(c, signal, incident["incident_id"], RecordOutcome.JOINED, stamp)
         self._evidence(c, signal, incident["incident_id"])
         outbox: tuple[int, ...] = ()
-        if severity is not old:
-            outbox = self._notify(c, incident["incident_id"], severity, f"escalated-{severity.value}", stamp)
+        if rises:
+            if notified is None:
+                # The incident's first notice: it was local until now. An earlier build may have queued an "opened"
+                # row of this incident and policy for evidence that may not notify (beta.1 did, for the scene
+                # model's advisories: sent then, or dead or withdrawn by the upgrade), and the outbox holds one row
+                # per incident, channel, policy and message kind. The first notice is not dropped as a repeat of
+                # that row: on such a channel it is "opened-<severity>", a kind no earlier build wrote, and it reads
+                # as an opening. "opened" is the only kind a released build wrote for an advisory: its candidates
+                # were always a warning (VLM_ONLY_MAX_SEVERITY), so an advisory never rose.
+                kinds: tuple[str, ...] = ("opened", f"opened-{signal.severity.value}")
+            else:
+                kinds = (f"escalated-{signal.severity.value}",)
+            outbox = self._notify(c, incident["incident_id"], signal.severity, kinds, stamp)
         return RecordResult(RecordOutcome.JOINED, incident["incident_id"], incident["revision"] + 1, outbox)
 
     def _note_end(self, c: sqlite3.Connection, signal: IncidentSignal, now: datetime) -> RecordResult:
@@ -308,13 +369,21 @@ class IncidentService:
     def _correlated(self, c: sqlite3.Connection, signal: IncidentSignal) -> sqlite3.Row | None:
         cursor = c.cursor()
         cursor.row_factory = sqlite3.Row
+        # The latest incident with the key, whatever its status: it alone is a candidate. If it is resolved or
+        # dismissed, a new incident opens; an older unresolved one is never joined in its place (E22: after an edit
+        # and a revert, the first definition's incident may still be open, with the reverted revision, and recent).
+        # Latest is the one recorded last (rowid: incidents are only ever inserted, in the order they open), not the
+        # one with the latest wall-clock stamp: the wall clock is for display and audit, and it can step back.
         row = cursor.execute(
-            f"""SELECT * FROM incidents WHERE correlation_key = ? AND status IN ({",".join("?" * len(UNRESOLVED))})
-                ORDER BY created_utc DESC, rowid DESC LIMIT 1""",
-            (signal.correlation_key, *UNRESOLVED),
+            "SELECT * FROM incidents WHERE correlation_key = ? ORDER BY rowid DESC LIMIT 1",
+            (signal.correlation_key,),
         ).fetchone()
-        if row is None or row["last_boot_id"] != signal.boot_id:
+        if row is None or row["status"] not in UNRESOLVED:
+            return None
+        if row["last_boot_id"] != signal.boot_id:
             return None  # monotonic times from another boot are not comparable: open a new incident
+        if row["rule_revision"] != signal.rule_revision:
+            return None  # E22: observed under another rule definition (the zone was edited): a linked successor
         if signal.observed_mono_ns - row["last_mono_ns"] > self._merge_window_ns:
             return None
         return row
@@ -357,20 +426,25 @@ class IncidentService:
         )
 
     def _notify(
-        self, c: sqlite3.Connection, incident_id: str, severity: Severity, message_kind: str, stamp: str
+        self, c: sqlite3.Connection, incident_id: str, severity: Severity, message_kinds: tuple[str, ...], stamp: str
     ) -> tuple[int, ...]:
+        """Queue at most one row per channel: under the first of ``message_kinds`` that the incident, channel and
+        policy have no row of yet. One that exists is kept as it is (UNIQUE; a repeat is not queued again)."""
         if not self._policy.notifies(severity):
             return ()
         ids = []
         for channel in self._policy.channels:
-            cursor = c.execute(
-                """INSERT OR IGNORE INTO outbox (incident_id, channel, policy_revision, message_kind, priority,
-                       status, next_attempt_utc, budget_start_utc, created_utc, updated_utc)
-                   VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)""",
-                (incident_id, channel, self._policy.revision, message_kind, PRIORITY[severity], stamp, stamp, stamp, stamp),
-            )
-            if cursor.rowcount == 1:
-                ids.append(cursor.lastrowid)
+            for message_kind in message_kinds:
+                cursor = c.execute(
+                    """INSERT OR IGNORE INTO outbox (incident_id, channel, policy_revision, message_kind, priority,
+                           status, next_attempt_utc, budget_start_utc, created_utc, updated_utc)
+                       VALUES (?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?)""",
+                    (incident_id, channel, self._policy.revision, message_kind, PRIORITY[severity],
+                     stamp, stamp, stamp, stamp),
+                )
+                if cursor.rowcount == 1:
+                    ids.append(cursor.lastrowid)
+                    break
         return tuple(ids)
 
     # ------------------------------------------------------------ enrichment
@@ -496,7 +570,8 @@ class IncidentService:
     def _load(c: sqlite3.Connection, incident_id: str) -> Incident:
         row = c.execute(
             """SELECT incident_id, camera_id, kind, zone_id, severity, status, revision, title, linked_incident_id,
-                      first_observed_utc, last_observed_utc FROM incidents WHERE incident_id = ?""",
+                      first_observed_utc, last_observed_utc, notifiable_severity
+               FROM incidents WHERE incident_id = ?""",
             (incident_id,),
         ).fetchone()
         if row is None:
@@ -505,4 +580,5 @@ class IncidentService:
             incident_id=row[0], camera_id=row[1], kind=row[2], zone_id=row[3], severity=Severity(row[4]),
             status=IncidentStatus(row[5]), revision=row[6], title=row[7], linked_incident_id=row[8],
             first_observed_utc=row[9], last_observed_utc=row[10],
+            notifiable_severity=None if row[11] is None else Severity(row[11]),
         )

@@ -216,6 +216,7 @@ class Capture:
     _embeddings: list[array] = field(default_factory=list, repr=False)  # never printed
     dropped_over_cap: int = 0
     finished: dict[str, Any] | None = None
+    abandoned: bool = False  # beta.2 E1: the original gallery changed during the run
 
     def __post_init__(self) -> None:
         check_consent_date(self.consent_date)  # ValueError unless YYYY-MM-DD, before anything is collected
@@ -228,9 +229,17 @@ class Capture:
     def kept(self) -> int:
         return len(self._times)
 
+    def abandon(self) -> None:
+        """Beta.2 E1: the original gallery changed during the run (a revocation, a purge). The faces collected so far
+        were of the person it enrolled: they are discarded at once and no further one is kept, so the end writes no
+        working gallery (``too_few_faces``, with none kept)."""
+        self.abandoned = True
+        self._times.clear()
+        self._embeddings.clear()
+
     def offer(self, frame_ns: int, embedding: Sequence[float], **_frame: Any) -> None:
         """One compared face of the only person (the frame's other numbers are a raw capture's, unused here)."""
-        if self.finished is not None:
+        if self.finished is not None or self.abandoned:
             return
         if len(self._times) >= CAPTURE_MAX:
             self.dropped_over_cap += 1
@@ -286,6 +295,19 @@ class Capture:
 
 RAW_FORMAT = "sentinel-mpe-raw-capture-1"
 RAW_FILE = "raw-capture.sealed"
+# E21: Sentinel's own place for raw captures, in the identity folder: `--face-capture-raw NAME` (a plain name) writes
+# <identity dir>/raw-captures/NAME, which the personal beta's `uninstall.sh --delete-data` lists, deletes and verifies;
+# a path names the operator's own place, as before, outside that inventory
+RAW_CAPTURES = "raw-captures"
+
+
+def raw_capture_directory(value: str, identity_dir: Path) -> Path:
+    """Where ``--face-capture-raw VALUE`` writes: a plain name, as typed (no ``/``, not ``.``, ``..`` or starting with
+    ``~``), is Sentinel's own place for it, ``identity_dir/raw-captures/VALUE``; anything else is the path given, with a
+    leading ``~`` expanded (``./x`` is a path in the current directory, as before)."""
+    if value and "/" not in value and value not in (".", "..") and not value.startswith("~"):
+        return identity_dir / RAW_CAPTURES / value
+    return Path(value).expanduser()
 RAW_REFUSALS = ("no_faces", "raw_capture_target_exists", "raw_capture_not_verified", "raw_capture_write_failed",
                 "raw_capture_left_on_disk")  # the last: refused, and a file this run made could not be removed
 
@@ -319,6 +341,7 @@ class RawCapture:
     dropped_over_cap: int = 0
     dropped_other_boot: int = 0
     finished: dict[str, Any] | None = None
+    abandoned: bool = False  # beta.2 E1: the original gallery changed during the run
 
     def __post_init__(self) -> None:
         check_consent_date(self.consent_date)
@@ -333,7 +356,7 @@ class RawCapture:
 
     def offer(self, frame_ns: int, embedding: Sequence[float], *, frame_seq: int | None = None,
               stream_epoch: int | None = None, track_id: int | None = None, boot_id: str | None = None) -> None:
-        if self.finished is not None:
+        if self.finished is not None or self.abandoned:
             return
         if self.boot_id is None:
             self.boot_id = boot_id
@@ -345,6 +368,12 @@ class RawCapture:
             return
         self._faces.append({"t": int(frame_ns), "seq": frame_seq, "epoch": stream_epoch, "track": track_id,
                             "e": array("d", embedding)})  # 600 faces of 512 doubles: about 2.5 MB, as Capture
+
+    def abandon(self) -> None:
+        """Beta.2 E1: the original gallery changed during the run (a revocation, a purge): the faces kept so far are
+        discarded at once and no further one is kept, so the end seals nothing (``no_faces``)."""
+        self.abandoned = True
+        self._faces.clear()
 
     def finish(self) -> dict[str, Any]:
         """Seal once and read back; the report is counts and fixed labels only. Never raises; the faces are discarded."""
@@ -368,6 +397,9 @@ class RawCapture:
                         "sealed_utc": self.utc_now().isoformat(timespec="seconds"), "faces": self._faces}
             plaintext = _raw_plaintext(document)
             associated = {"format": RAW_FORMAT, "faces": len(self._faces)}
+            if directory.parent.name == RAW_CAPTURES and not os.path.lexists(directory.parent):
+                directory.parent.mkdir(mode=PRIVATE_DIR_MODE)  # E21: Sentinel's own place, made private on first use
+                directory.parent.chmod(PRIVATE_DIR_MODE)
             directory.mkdir(mode=PRIVATE_DIR_MODE)
             created = True
             directory.chmod(PRIVATE_DIR_MODE)  # mkdir's mode is masked by the umask

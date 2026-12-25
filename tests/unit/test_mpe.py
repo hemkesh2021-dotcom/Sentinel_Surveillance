@@ -695,6 +695,28 @@ def test_a_raw_capture_refuses_an_existing_target_mixes_no_boots_and_reads_back_
     assert empty.finish()["refused"] == "no_faces" and not (tmp_path / "none").exists()
 
 
+def test_a_plain_raw_capture_name_writes_sentinels_own_private_place_in_the_identity_folder(tmp_path, sealer) -> None:
+    """E21: `--face-capture-raw NAME` writes <identity dir>/raw-captures/NAME (made private on first use), the place
+    the personal beta's uninstall --delete-data lists and deletes; a path stays the operator's own, as before."""
+    from sentinel.identity.experiment import RAW_CAPTURES, raw_capture_directory
+
+    identity = tmp_path / "identity"
+    identity.mkdir(mode=0o700)
+    assert raw_capture_directory("mpe-b", identity) == identity / RAW_CAPTURES / "mpe-b"
+    for given in (str(tmp_path / "elsewhere" / "raw"), "runs/raw", "./raw", "../raw", ".", ".."):
+        assert raw_capture_directory(given, identity) == Path(given), given  # a path, as before
+    assert raw_capture_directory("~/raw", identity) == Path.home() / "raw"
+    capture = RawCapture(IdentityStore(raw_capture_directory("mpe-b", identity), sealer), SECRET, GALLERY, CONSENT)
+    capture.offer(1, LENS, frame_seq=1, stream_epoch=1, track_id=1, boot_id="a")
+    assert capture.finish()["written"]
+    assert (identity / RAW_CAPTURES).stat().st_mode & 0o777 == 0o700
+    assert (identity / RAW_CAPTURES / "mpe-b").stat().st_mode & 0o777 == 0o700
+    assert sorted(p.name for p in (identity / RAW_CAPTURES / "mpe-b").iterdir()) == [RAW_FILE]
+    second = RawCapture(IdentityStore(identity / RAW_CAPTURES / "mpe-c", sealer), SECRET, GALLERY, CONSENT)
+    second.offer(1, LENS, frame_seq=1, stream_epoch=1, track_id=1, boot_id="a")
+    assert second.finish()["written"]  # the place exists now: a second capture beside the first
+
+
 # ---------------------------------------------------------------- the review's regressions
 
 

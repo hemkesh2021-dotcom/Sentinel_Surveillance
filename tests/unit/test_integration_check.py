@@ -125,7 +125,13 @@ def test_face_chat_readiness_needs_the_plain_face_run_the_ready_scene_server_and
     assert problem("face_chat", None) == "startup_missing"
     assert mods.guard.READINESS == mods.verdict.READINESS == ("tracking_diagnostic", "landmark_diagnostic", "face_chat",
                                                               "face_windows", "face_chat_windows",  # route B
-                                                              "face_windows_capture_raw", "face_windows_shadow")
+                                                              "face_windows_capture_raw", "face_windows_shadow",
+                                                              "core", "core_chat",  # beta.2: no face, no enrollment
+                                                              "core_chat_supported",  # beta.2 fix16: chat admitted
+                                                              "core_chat_qualification",  # beta.2 fix19: setup A's
+                                                              # beta.2 fix19: setup B's two
+                                                              "face_chat_windows_qualification",
+                                                              "face_chat_windows_supported")
     assert mods.evidence.READINESS.values == frozenset(mods.guard.READINESS)  # result.json's readiness fits the profile
 
 
