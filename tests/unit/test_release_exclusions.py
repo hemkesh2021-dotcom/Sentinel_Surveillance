@@ -65,15 +65,19 @@ def test_the_packaged_registry_is_the_source_s_and_no_synthetic_approval_is_pack
     # ... and saying so of them changes nothing the build says of itself: its own registry is read each time
     assert set(ca.registry()) == {CHECK_23, CHECK_24} and not set(synthetic) & set(ca.registry())
     statement, old = ca.support_statement().split("Kept as history")
-    assert "setup A (" in statement and "setup B (" in statement and statement.count(") is pending:") == 2
-    assert CHECK_23 in old and CHECK_24 in old
-    assert CHECK_23 not in statement and CHECK_24 not in statement
+    assert "setup A (" in statement and "setup B (" in statement and statement.count(") is pending:") == 1
+    # (25 December 2026) setup B's chat rests on the owner's extension of the record of 24 December, said as that
+    assert f"is supported for chat by the owner-approved extension chatext-obs-20261224t151503z-20261225 of {CHECK_24}" in statement
+    assert "is approved for chat by" not in statement and "was not retested live" in statement
+    assert CHECK_23 in old and CHECK_24 not in old and CHECK_23 not in statement
     (line,) = [entry for entry in members["VERSION"].decode().splitlines() if entry.startswith("chat_support=")]
-    assert line.startswith("chat_support=experimental validation run only: this build has no approved chat setup")
+    assert line.startswith("chat_support=supported by the owner's extension of a measured chat approval, said as an "
+                           "extension and never as an approval record of this build: ")
     current, history = line.split("Kept as history")
-    assert "setup A (" in current and "setup B (" in current and current.count("): pending") == 2
-    assert CHECK_23 in history and CHECK_24 in history
-    assert CHECK_23 not in current and CHECK_24 not in current
+    assert "setup A (" in current and "setup B (" in current and current.count("): pending") == 1
+    assert f"): supported by extension chatext-obs-20261224t151503z-20261225 of {CHECK_24}" in current
+    assert "THIS BUILD WAS NOT RETESTED LIVE" in current
+    assert CHECK_23 in history and CHECK_24 not in history and CHECK_23 not in current
     # Render this same registry against the earlier, matching identity as a positive control.
     then = build.chat_support_line(packaged.encode(), ca.registry()[CHECK_24].code_identity)
     prior, historical = then.split("Kept as history")

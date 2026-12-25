@@ -14,14 +14,26 @@ This is a supervised, single-camera beta for one Jetson. It has no production ac
   Super; one camera stream). It answers questions about one identified frame, recorded facts from the system's own
   records, same-frame follow-ups, a refreshed frame, a digitally zoomed region of a held picture and a scan of the
   visible room in four parts. It performs no action, names nobody, and no model-only claim leaves the device.
-- **Chat approval is specific to a runtime and a setup. Both are pending for this candidate.** Setup A uses
-  a 640 × 480 substream with face recognition off. Setup B uses the main stream with one enrollment, face
-  recognition and track-once retention. Both remain validation runs. Recognition and retention are experimental.
+- **Chat approval is specific to a runtime and a setup. Setup B is supported by an owner-approved extension.
+  Setup A is pending for this candidate.** Setup A uses a 640 × 480 substream with face recognition off.
+  Setup B uses the main stream with one enrollment, face recognition and track-once retention. Recognition
+  and retention are experimental, and Setup B cases stay in validation history.
+- **Setup B extension, 25 December 2026.** The owner extended the Setup B chat approval
+  `chatqual-obs-20261224t151503z` once to this candidate, as `chatext-obs-20261224t151503z-20261225`.
+  The candidate was not retested live. No walk, camera session or trial used it. The measured runtime
+  (`7c0fa5c`) and this candidate differ in five files. `web/dashboard.css` and `web/dashboard.js` carry the
+  zone editor and conversation scrolling changes below. `cli.py`, `scene/chat_admission.py` and
+  `status_page.py` carry the extension rule and its wording. `VERSION` lists every file with its SHA-256
+  before and after. At each launch Sentinel recomputes the measured identity from the installed files with
+  only those five earlier checksums restored. A mismatch in any file leaves chat as a validation run. The
+  extension does not pass to a later build, to Setup A, or to another device or model. The dashboard, the
+  launcher and `VERSION` say "Supported by extension". Every figure in the 24 December record describes the
+  earlier runtime.
 - **Conversation scrolling.** Once a long conversation reaches its end, a further swipe or wheel movement
   can scroll the dashboard. The change also corrects a small shift of the question field at fractional zoom.
 - **Zone editor.** The draft preview reserves room for wrapped text and reduces space between controls on
-  narrow displays. This changes the runtime identity. The earlier Setup B approval
-  `chatqual-obs-20261224t151503z` is kept as history. It covered the reference Jetson Orin Nano Super
+  narrow displays. This changes the runtime identity. The Setup B record
+  `chatqual-obs-20261224t151503z` covered the reference Jetson Orin Nano Super
   with L4T 36.4.7, kernel 5.15.148-tegra, the pinned detector and LFM3-VL-2B files and one 2304 × 1296 main stream.
 - **24 December trial and decision.** The owner ran the runtime from `7c0fa5c` for 30 minutes on one Jetson.
   Both readings agreed on all 47 checks and the independent audit passed. Chat answered 201 requests.

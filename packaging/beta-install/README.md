@@ -15,12 +15,18 @@ only the summary.
   optional zones you draw in the dashboard or specify in the configuration, incidents kept on the device and the live view.
   It needs the detector engine you build on your device, and no photos, gallery, passphrase or optional model.
   Face recognition and visual chat are optional, each by itself (`QUICKSTART.md`, section 7).
-- **Visual chat has two setups, both pending for this build.** Setup A uses the substream with faces off.
-  Setup B uses the main stream with recognition, track-once retention and one enrollment. The updated zone
-  editor changes the runtime. The earlier approvals from Check 23 (`chatqual-obs-20261223t153101z`) and
-  24 December (`chatqual-obs-20261224t151503z`) are kept as history. Both configurations use validation history.
-  Run `bash check.sh` before launch and expect `chat_support=validation_run`. Sentinel checks its own records
-  and nothing you set can stand for one. Chat answers are advisory. Chat cannot control the camera or send alerts.
+- **Visual chat has two setups. Setup B is supported by an owner-approved extension. Setup A is pending.**
+  Setup A uses the substream with faces off. Setup B uses the main stream with recognition, track-once
+  retention and one enrollment. Setup B chat was measured on 24 December 2026
+  (`chatqual-obs-20261224t151503z`) with an earlier runtime. On 25 December 2026 the owner extended that
+  approval once to this build (`chatext-obs-20261224t151503z-20261225`). This build was not retested live.
+  It differs from the measured runtime in five files, which `VERSION` lists with their checksums, and any
+  further runtime change ends the extension. Check 23 (`chatqual-obs-20261223t153101z`) covered an earlier
+  build and is kept as history. Both configurations use validation history.
+  Run `bash check.sh` before launch. Setup B on the reference device shows
+  `chat_support=supported_by_extension`. Other chat launches show `chat_support=validation_run`. Sentinel
+  checks its own records and files, and nothing you set can stand for one. Chat answers are advisory.
+  Chat cannot control the camera or send alerts.
 - **Experimental, and it validates nothing.** This limitation still applies to face recognition and
   identity retention. No feature has production acceptance.
 - **The default check and launch refuse on your device.** The default admission accepts only the exact files of

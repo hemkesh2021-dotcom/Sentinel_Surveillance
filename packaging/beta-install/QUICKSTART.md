@@ -14,15 +14,23 @@ An experimental tester pre-release (Sentinel v2.0.0-beta.2, application version 
 identity retention remain experimental. Visual chat requires a matching record, and nothing you set can stand for one. Snapshots and external notifications are off. Testing with more
 than one person is deferred.
 
-**Visual chat has two setups. Both are pending for this build.** Run `bash check.sh` before launch.
-The expected result is `chat_support=validation_run`. Core monitoring remains available without enrollment.
+**Visual chat has two setups. Setup B is supported by an owner-approved extension. Setup A is pending.**
+Run `bash check.sh` before launch. The Setup B configuration on the reference device shows
+`chat_support=supported_by_extension`. Every other chat launch shows `chat_support=validation_run`.
+Core monitoring remains available without enrollment.
 Setup A uses a 640 × 480 substream with faces off. Setup B uses a single main stream, face recognition,
 one enrollment, track-once retention, scene analysis and visual chat. Recognition and retention are experimental.
 
-The registry keeps two earlier records as history. Check 23 (`chatqual-obs-20261223t153101z`) measured
-the substream on `558ccc5`. The 24 December trial (`chatqual-obs-20261224t151503z`) measured Setup B
-on `7c0fa5c`. This candidate changes the zone editor stylesheet, which changes the runtime identity.
-Neither approval applies to this package. See section 9 for the decision on each launch.
+The 24 December trial (`chatqual-obs-20261224t151503z`) measured Setup B chat on the runtime at `7c0fa5c`.
+On 25 December 2026 the owner extended that approval once to this build, as
+`chatext-obs-20261224t151503z-20261225`. This build was not retested live. It differs from the measured
+runtime in five files. `web/dashboard.css` and `web/dashboard.js` changed the zone editor layout and
+scrolling at the end of a conversation. `cli.py`, `scene/chat_admission.py` and `status_page.py` hold the
+extension rule and its wording. `VERSION` lists each file with its SHA-256 before and after, and Sentinel
+compares them with the installed files at every launch. Any other runtime change ends the extension.
+Every figure in that record describes the earlier runtime. Check 23 (`chatqual-obs-20261223t153101z`)
+measured the substream on the earlier build `558ccc5` and is kept as history.
+See section 9 for the decision on each launch.
 
 **A new installation starts core monitoring:** person detection and tracking, optional zones drawn in the
 dashboard or set in the configuration, incidents kept on this device, and the live view. **Nobody is enrolled for it:**
@@ -176,7 +184,8 @@ builds of this revision have been installed and launched on the reference device
 and the build `mod56f7042`, installed and tested there on 17 December 2026 (two of its core-monitoring runs were
 stopped by the memory guard on one page swapped in each, and two launches were refused by the guard's own later
 reading: section 9). The 24 December trial used an earlier dashboard at `7c0fa5c`. This candidate has
-been checked offline only. Its zone editor reserves space for a longer draft preview and keeps the return
+been checked offline only, and its Setup B chat support is the owner's extension of that trial without a
+live retest. Its zone editor reserves space for a longer draft preview and keeps the return
 button in view on shorter phone screens.
 
 The steps for core monitoring, in order: prerequisites (2) → install (3) → environment and the detector weights
@@ -304,8 +313,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-mod1992af8-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-mod1992af8-r10.tar.gz && cd sentinel-personal-beta-949da67-mod1992af8-r10
+sha256sum -c sentinel-personal-beta-949da67-mod4d6bbc1-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod4d6bbc1-r10.tar.gz && cd sentinel-personal-beta-949da67-mod4d6bbc1-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```
@@ -855,13 +864,20 @@ be, in its `chat_support=` line, and the launcher says it again in the box befor
   run option such as the zone diagnostic, a changed timing or rule, the device-artifacts route), or that an
   approval of this build does not cover (another device, system software or model), names that first difference
   instead, whether or not any record exists. The Ask panel shows Experimental and monitoring history excludes
-  these cases. **Both setups are pending on this build.**
+  these cases. **Setup A is pending on this build.**
 - `chat_support=supported (Visual chat · Supported: qualification <id> ...)`: only from a build that carries a
   record of the launch's own setup which covers it exactly. Chat is then started without the validation flag,
   the Ask panel and the launcher say **Visual chat · Supported**, Settings → Features says so with the reason,
   and `launch.txt` names the setup and the record (`chat_mode=supported`, `chat_setup=<setup>`,
   `chat_qualification=<id>`). Answers stay advisory either way: one frame, described by the on-device scene
   model, which can be wrong.
+- `chat_support=supported_by_extension (Visual chat · Supported by extension: ...)`: Setup B on the reference
+  device with this build. The owner extended the approval measured on 24 December 2026 (`chatqual-obs-20261224t151503z`)
+  to this build as `chatext-obs-20261224t151503z-20261225`. This build was not retested live. Chat starts
+  without the validation flag. The Ask panel, Settings → Features, the box before START and `launch.txt`
+  (`chat_extension=<id>` beside `chat_qualification=<id>`) say **Supported by extension**, never the plain
+  Supported. Sentinel compares the five listed files with the installed ones at each launch, so any other
+  change to the runtime returns chat to a validation run.
 
 **The two setups.** A record is for exactly one of them, and a record of one never covers the other:
 

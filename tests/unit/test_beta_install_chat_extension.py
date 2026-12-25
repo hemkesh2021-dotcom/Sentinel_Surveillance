@@ -28,14 +28,19 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))  # importlib mode: the 
 
 from beta_install_fixture import said  # noqa: E402
 from test_beta_install_chat_supported import (  # noqa: E402
+    A,
     B,
     RID_B,
     SUPPORTED_B,
+    UNQUALIFIED,
     admission_check,
+    chat_ready,
+    decided_by_the_real_check,
     flat,
     in_effect,
     launched_full,
 )
+from test_beta_install_core import Blank, blank  # noqa: E402, F401 - blank is the fixture
 from test_beta_install_launch import Launch, launch  # noqa: E402, F401 - launch is the fixture
 
 from sentinel.scene.chat import ChatAdmission  # noqa: E402
@@ -158,3 +163,41 @@ def test_the_check_prints_the_extension_beside_the_record_only_when_the_decision
     assert check.finish([], None, True, ChatDecision(admitted, STATE_SUPPORTED, RID_B, None, B, (2304, 1296))) == 0
     out = capsys.readouterr().out
     assert f"chat_qualification={RID_B}\n" in out and "chat_extension" not in out
+
+
+def test_the_real_check_on_this_build_s_own_registry_says_setup_b_by_extension_and_setup_a_pending(
+        blank: Blank, tmp_path: Path, monkeypatch, capsys) -> None:  # noqa: F811
+    """The packaged path's own decision (lib/admission_check.chat_decision over the launch as start.sh starts it),
+    with the build's OWN registry and files, on the reference device's description of itself: the installation
+    with face recognition and visual chat is setup B and is supported by the owner's extension, printed beside the
+    record; the installation without face recognition is setup A and pending; the zone diagnostic is no setup."""
+    from sentinel.scene import chat_admission as ca
+    from sentinel.scene.chat_qualifications import CHAT_QUALIFICATIONS
+
+    source, extension = "chatqual-obs-20261224t151503z", "chatext-obs-20261224t151503z-20261225"
+    chat_ready(blank, UNQUALIFIED)
+    (tmp_path / "full").mkdir()
+    full = Launch(tmp_path / "full")
+    own = dict(CHAT_QUALIFICATIONS)  # the helper puts these back as the registry: the build's own, unchanged
+    check, decision = decided_by_the_real_check(monkeypatch, full.data / "config" / "live.yaml", face=True, records=own)
+    assert decision.supported and (decision.profile, decision.qualification_id, decision.extension) == (
+        B, source, extension), decision.summary()
+    assert check.finish([], None, True, decision) == 0
+    out = capsys.readouterr().out
+    assert f"chat_decision=supported\nchat_setup={B}\nchat_qualification={source}\nchat_extension={extension}\n" in out
+    assert "chat_admitted=True\nchat_validation_run_allowed=False\n" in out and "chat_difference=" not in out
+    assert (f"chat_reason=admitted: chat extension {extension} extends chat qualification {source} of setup B to this "
+            "build, for this model and device; this build was not retested live") in out
+    # the installation without face recognition: setup A, whose approval is pending
+    check, decision = decided_by_the_real_check(monkeypatch, blank.data / "config" / "live.yaml", face=False,
+                                                records=own)
+    assert not decision.supported and (decision.profile, decision.difference, decision.extension) == (
+        A, "no_record_for_setup", None)
+    assert check.finish([], None, True, decision) == 0
+    out = capsys.readouterr().out
+    assert "chat_decision=supported" not in out and "chat_extension=" not in out
+    # the zone diagnostic is not the setup that was measured: nothing is extended to it
+    check, decision = decided_by_the_real_check(monkeypatch, full.data / "config" / "live.yaml", face=True,
+                                                records=own, zone_overlay=True)
+    assert not decision.supported and decision.extension is None and decision.difference == "options"
+    assert ca.registry_extensions() and list(ca.registry_extensions()) == [extension]

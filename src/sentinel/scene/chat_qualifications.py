@@ -23,10 +23,16 @@ does not claim that a cued long question was interrupted. The 24 December trial 
 The dashboard has since changed. Both records name other builds than this one, and neither approves this build by
 itself. Recognition and retention remain experimental.
 
-``CHAT_EXTENSIONS`` holds the owner's one extension of a record to a later build, once it is recorded
+``CHAT_EXTENSIONS`` holds the owner's one extension of a record to a later build
 (``chat_admission.ChatExtension``; the rule it must meet is ``chat_admission.EXTENSION_RULE``, in a file of the
-runtime). An extension is not a record of a run, and it leaves its record as it is. None is recorded here: the
-mapping is empty, and both setups are pending for this build.
+runtime). On 25 December 2026 the owner extended the 24 December approval of setup B's chat, once, to one build:
+the entry names that build's identity and every file of the runtime that differs between the measured build and
+it, each with its SHA-256 before and after (the dashboard's two files, the status page and the command line as
+they word the extension, and the module that holds the rule). It is not a record of a run. The extended build was
+not retested live, every figure of the 24 December entry is of the build that entry names, and that entry is not
+edited. The extension holds for no other build: ``chat_admission.extension_problem`` compares each checksum with
+the files a build runs from, and a build that differs in any other file, or further in a listed one, is told that
+its approval is pending.
 
 An entry is added by a commit that changes this file alone among the runtime's files (with its test and the
 documents): this file is the one file of the package that ``chat_admission.code_identity`` leaves out, so the commit
@@ -139,4 +145,31 @@ CHAT_QUALIFICATIONS: Mapping[str, ChatQualification] = MappingProxyType({
 })
 
 CHAT_EXTENSIONS: Mapping[str, ChatExtension] = MappingProxyType({
+    "chatext-obs-20261224t151503z-20261225": ChatExtension(
+        extension_id="chatext-obs-20261224t151503z-20261225",
+        status=ExtensionStatus.APPROVED,
+        source="chatqual-obs-20261224t151503z",
+        profile="main_face_chat",
+        measured_identity="10617c81c9298817d5c843b6b4c9e27d15eeb2eedbc1d5a104f851986360fe8e",
+        extended_identity="9c34b3f0bc073218a4f780a80a9f9e0971a5f3e3d9c90ea89ef5335625d9ecda",
+        extended_commit="891707a9ba3c6a2cb90aa47e1aeb73e60ad040bc",
+        files=(
+            ("cli.py", "dc676f84f715803a9a98518eb1a8b3e4fd28f8b6d5a777cffd3d33310a1a94e2",
+             "9f1a3ccd5a61a132af56790626a1bbaba34ef15a282c7b79b81e346af8ef4f37"),
+            ("scene/chat_admission.py", "f3d3284bfb6d7cca096bf3563fc5e7894096a70f84e8edf2808d2aadac7d19a0",
+             "f497e5c26d121af641afa4f7bcc918b700fe2f4dc15f47f9395ae555176fc55f"),
+            ("status_page.py", "810d182856d83e9d18410de09272cd92e87eb1d8a22f30bdced5498b6156c1a4",
+             "53a5c624858e0057d4a83e152f13921c141c1bd3d572fa8629dcea54c6a36f2c"),
+            ("web/dashboard.css", "c7f1b845d590312062916df40c20813f1a0a87404f2bada06d64bf0c2c1ff137",
+             "7bc58fafbcdf90525648f9b528004d6d868ff71f920b7fd750dad0cf0a9d0b52"),
+            ("web/dashboard.js", "16abaf617c043f6b53d635a3c10de22e08760f5480c5773b781e6913a6103a75",
+             "e273d57b3bff90a5e35720799ae4d9eac91484e657181a92b73dae7bfa7be634"),
+        ),
+        approved_on="2026-12-25",
+        decision=("2026-12-25. The owner answered: Yes, extend the existing Setup B approval for these verified "
+                  "changes only. One extension, to this build alone."),
+        not_retested=("Nothing was measured on this build: no walk, no camera, no model session and no live trial "
+                      "used it. Every figure of the record of 24 December is of the build that record names. The "
+                      "changed files were checked by automated tests with synthetic stand-ins only."),
+    ),
 })

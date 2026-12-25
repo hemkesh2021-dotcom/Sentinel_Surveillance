@@ -1683,6 +1683,8 @@ PACKAGE_FILES_CHANGED["lib/admission_check.py"] += (
 PACKAGE_FILES_CHANGED["start.sh"] += (
     ". Also " + _EXTENSION + ". In this file: the launcher reads that line whole or not at all, and then says "
     "Supported by extension and that this build was not retested live wherever it would have said Supported")
+PACKAGE_FILES_CHANGED["QUICKSTART.md"] += ". Also the extension of 25 December 2026 and what it does not show"
+PACKAGE_FILES_CHANGED["README.md"] += ". Also the extension of 25 December 2026, said as an extension"
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]

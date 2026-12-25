@@ -24,6 +24,7 @@ PACKAGE = REPO / "packaging" / "beta-install"
 NOTES = REPO / "docs" / "RELEASE_NOTES_v2.0.0-beta.2.md"
 README = REPO / "README.md"
 RECORD_ID = re.compile(r"chatqual-[a-z0-9][a-z0-9-]{2,60}")
+EXTENSION_ID = re.compile(r"chatext-[a-z0-9][a-z0-9-]{2,70}")
 CHECK_23 = "chatqual-obs-20261223t153101z"
 # What would present a record as this build's own approval. None of it may stand beside a record that is history.
 CURRENT_CLAIMS = ("supported visual chat in beta.2", "chat is supported on this build", "chat is supported in this build",
@@ -51,6 +52,21 @@ def current_records() -> dict[str, list[str]]:
                 and ca.record_problem(record) is None):
             approved[record.profile].append(rid)
     return approved
+
+
+def extended_setups() -> dict[str, tuple[str, str]]:
+    """For each setup the owner's extension supports IN THIS BUILD (25 December 2026): the extension's id and the
+    record it extends, by the runtime's own check of the entry against this build's own files."""
+    identity, files = ca.code_identity(), ca.runtime_files()
+    extended: dict[str, tuple[str, str]] = {}
+    held = ca.registry_extensions()
+    for eid, entry in held.items():
+        record = ca.registry().get(entry.source)
+        if (len(held) == 1 and entry.extension_id == eid and record is not None
+                and record.qualification_id == entry.source and ca.record_problem(record) is None
+                and ca.extension_problem(entry, record, identity, files) is None):
+            extended[entry.profile] = (eid, entry.source)
+    return extended
 
 
 def entry_text(record: ca.ChatQualification, *, key: str | None = None, without: tuple[str, ...] = ()) -> str:
@@ -85,7 +101,9 @@ def test_every_document_says_of_chat_what_the_registry_says_of_this_build() -> N
     (line,) = [entry for entry in members["VERSION"].decode().splitlines() if entry.startswith("chat_support=")]
     written = " ".join((guide, readme, launcher, notes, top))
     approved = current_records()
-    history = sorted(set(ca.registry()) - {rid for ids in approved.values() for rid in ids})
+    extended = extended_setups()
+    history = sorted(set(ca.registry()) - {rid for ids in approved.values() for rid in ids}
+                     - {source for _, source in extended.values()})
     said = ca.support_statement()
     for profile in ca.CHAT_PROFILES.values():
         ids = approved[profile.key]
@@ -94,11 +112,37 @@ def test_every_document_says_of_chat_what_the_registry_says_of_this_build() -> N
                 for name, text in (("QUICKSTART.md", guide), ("README.md", readme), ("VERSION", line),
                                    ("the help", said), ("the release notes", notes)):
                     assert rid in text, (rid, name)
+        elif profile.key in extended:
+            # (25 December 2026) supported by the owner's extension: every document names the extension and the
+            # record it extends and says that this build was not retested live; none says pending or approved
+            eid, source = extended[profile.key]
+            for name, text in (("QUICKSTART.md", guide), ("README.md", readme), ("VERSION", line),
+                               ("the help", said), ("the release notes", notes)):
+                assert eid in text and source in text, (eid, name)
+                assert "not retested live" in text.lower(), name
+            assert re.search(rf"setup {profile.letter} \([^)]*\): supported by extension {eid} of {source}", line), line
+            assert re.search(rf"setup {profile.letter} \([^)]*\) is supported for chat by the owner-approved "
+                             rf"extension {eid} of {source}", said), said
+            for text in (line, said):
+                assert not re.search(rf"setup {profile.letter} \([^)]*\)(?:: pending| is pending| is approved)", text)
+            for name, text in (("QUICKSTART.md", guide), ("README.md", readme), ("the release notes", notes)):
+                assert f"Setup {profile.letter} is supported by an owner-approved extension" in text, name
+                assert f"Setup {profile.letter} is pending" not in text, name
         else:  # a pending setup is said as pending, by its letter, wherever the build speaks of itself
             assert f"setup {profile.letter} (" in line and f"setup {profile.letter} (" in said
             assert re.search(rf"setup {profile.letter} \([^)]*\): pending", line), line
             assert re.search(rf"setup {profile.letter} \([^)]*\) is pending", said), said
-    if not any(approved.values()):
+    if extended:
+        assert line.startswith("chat_support=supported by the owner's extension of a measured chat approval, said as "
+                               "an extension and never as an approval record of this build: ")
+        assert "THIS BUILD WAS NOT RETESTED LIVE" in line and "is approved for chat by" not in said
+        assert "Both are pending" not in guide + notes and "both pending" not in readme
+        for claim in CURRENT_CLAIMS:  # nor is the record presented as this build's own approval anywhere
+            assert claim not in written.lower() and claim not in line.lower(), claim
+        # where a guide gives the launcher's or the page's words for this build's chat, they are the extension's
+        assert "chat_support=supported_by_extension" in guide and "chat_support=supported_by_extension" in readme
+        assert "Supported by extension" in guide and "Supported by extension" in notes
+    if not any(approved.values()) and not extended:
         assert line.startswith("chat_support=experimental validation run only: this build has no approved chat setup")
         assert said.startswith("this build has no approved chat setup")
         assert "Both are pending for this build" in guide and "both pending for this build" in readme
@@ -115,6 +159,8 @@ def test_every_document_says_of_chat_what_the_registry_says_of_this_build() -> N
                 around = text[max(0, found.start() - 700):found.end() + 700]
                 assert "history" in around and ("earlier build" in around or "earlier" in around), (rid, name)
     assert set(RECORD_ID.findall(written)) <= set(ca.registry())  # no id that the registry does not hold
+    assert set(EXTENSION_ID.findall(written + line)) <= set(extended_ids := {eid for eid, _ in extended.values()}), (
+        extended_ids)  # nor an extension that does not hold in this build
 
 
 def test_check_23_s_record_is_history_in_this_build_and_is_said_with_its_exact_scope() -> None:
@@ -288,7 +334,13 @@ def test_the_built_package_carries_that_line_its_registry_and_its_own_runtime_id
     # the identity the package states is the one the packaged runtime computes of itself, and the source's
     assert build.packaged_identity(application) == ca.code_identity()
     assert identity.split("=", 1)[1].split(" ", 1)[0] == ca.code_identity()
-    assert line + "\n" == build.chat_support_line(packaged, ca.code_identity())
+    # (25 December 2026) the line is made on the files as packaged: the owner's extension holds only for them
+    assert line + "\n" == build.chat_support(packaged, ca.code_identity(), application)
+    if not extended_setups():
+        assert line + "\n" == build.chat_support_line(packaged, ca.code_identity())
+    else:  # without the files nothing is shown to be extended, and the line would say pending
+        assert build.chat_support_line(packaged, ca.code_identity()).startswith(
+            "chat_support=experimental validation run only")
     assert packaged == (REPO / build.CHAT_REGISTRY).read_bytes()
     assert version.index(line) < len(version) - 1  # the line of what this revision verified stays the last
     # the builder imports nothing of the runtime: its copies of the two setups and of the identity's rule are equal
@@ -312,7 +364,8 @@ def test_no_line_of_the_built_version_says_of_a_setup_what_its_chat_support_line
     (support,) = [line for line in version if line.startswith("chat_support=")]
     others = [line for line in version if line != support]
     approved = current_records()
-    if any(approved.values()):
+    extended = extended_setups()
+    if any(approved.values()) or extended:
         for stale in ("both setups are pending", "both pending for this build", "both are pending for this build",
                       "Neither setup has been measured"):
             assert not [line[:80] for line in others if stale in line], stale
@@ -323,6 +376,9 @@ def test_no_line_of_the_built_version_says_of_a_setup_what_its_chat_support_line
             pending = re.search(rf"setup {letter}(?:'s chat)?(?: is)? pending", line)
             if approved[key]:
                 assert all(rid in line for rid in approved[key]) and not pending, (letter, line[:80])
+            elif key in extended:  # by the owner's extension: named with its record, never pending, never unsaid
+                assert all(part in line for part in (*extended[key], "was not retested live")), (letter, line[:80])
+                assert not pending and f"setup {letter} chat approved by" not in line, (letter, line[:80])
             else:
                 assert pending and not any(rid in line for rid in sum(approved.values(), [])
                                            if re.search(rf"setup {letter}[^.;]*{rid}", line)), (letter, line[:80])
@@ -333,6 +389,8 @@ def test_no_line_of_the_built_version_says_of_a_setup_what_its_chat_support_line
         for key, letter, _, _ in build.CHAT_SETUPS:
             if approved[key]:
                 assert all(rid in line for rid in approved[key]), (letter, line[:80])
+            elif key in extended:
+                assert all(part in line for part in (*extended[key], "was not retested live")), (letter, line[:80])
             else:
                 assert f"setup {letter} has not been measured" in line, (letter, line[:80])
 

@@ -1,5 +1,58 @@
 # Sentinel v2 — implementation status
 
+## 25 December 2026 · One owner-approved extension of Setup B's chat approval
+
+Branch `codex/beta2-setup-b-extension`, based on `f019c28`. Slice: chat admission (the guide's chat and scene
+chapters), by the owner's decision of 25 December 2026.
+
+**Decision.** The owner extended the Setup B chat approval measured on 24 December 2026
+(`chatqual-obs-20261224t151503z`, runtime `10617c81…`, commit `7c0fa5c`) once, to this build, as
+`chatext-obs-20261224t151503z-20261225`. This build was not retested live. Setup A stays pending. Face
+recognition and track-once retention stay experimental, and Setup B cases stay in validation history.
+
+**Rule.** `scene/chat_admission.py` holds `EXTENSION_RULE`, so the rule is part of the runtime identity and a
+registry-only commit cannot widen it. It names the record, its setup, the day, the measured identity and five
+files. Four are fixed on both sides: `web/dashboard.css` and `web/dashboard.js` as measured and as published in
+`f019c28`, and `status_page.py` and `cli.py` as measured and as they word the extension. The fifth is the module
+itself. A file cannot state its own checksum, so that one later checksum is the registry entry's.
+
+`extension_problem` compares whole checksums only. The entry must be the rule's entry. The record must be sound,
+filed once and differ from the run in the build alone. Each listed file on disk must be the file the entry names.
+The identity recomputed from the files on disk, with only the five earlier checksums restored, must equal the
+measured identity. A registry with more than one extension applies none. Every other case gets the ordinary
+`build` refusal. The record is not edited and still approves only its own build.
+
+**Changed.** Runtime: `scene/chat_admission.py`, `status_page.py`, `cli.py`. Registry (outside the identity):
+`scene/chat_qualifications.py` gains `CHAT_EXTENSIONS` with one entry; the two records are byte-identical as text.
+Package: `start.sh`, `lib/admission_check.py`, `build_archive.py`, `QUICKSTART.md`, `README.md`. Documents: the
+beta.2 notes, the repository README and the beta guide's status row.
+
+**Not changed.** `demo_runtime.py`, `scene/chat.py`, the dashboard's two files, the guard, the criteria, the
+models, and every serving, inference, privacy, scheduling and question-handling path. No file was added to the
+runtime and nothing new is left out of the identity. No option, file or environment value takes part.
+
+**Wording.** A decision that rests on the extension states it (`extension` beside `qualification`). The page says
+"Visual chat · Supported by extension" and "Not retested live on this build." The launcher reads `chat_extension=`
+whole or not at all, prints `chat_support=supported_by_extension` and records `chat_extension=` in `launch.txt`.
+`VERSION` names the extension, the record, each changed file with both checksums and that the build was not
+retested live.
+
+**Limits, stated.** No live evidence exists for this build. The Features block's machine label stays
+`qualified`, because the file that writes it is unchanged; the page words it from the admission statement. Two
+internal comments in unchanged files still describe the rule before the extension. The rule module's own later
+checksum is the one value only the registry states. Any later change to a runtime file ends the extension, and
+the tests that read this build's own entry then fail until they are brought up to date.
+
+**Checks before this commit, on the Jetson, synthetic and offline.** Python 3.12 through the locked runner, one
+run at a time. On the working tree: the new extension tests with the admission, document and release tests,
+423 passed. Results on the final commit (both interpreters, required browser journeys, package checks, replays,
+verifier and both full suites) are recorded outside the repository with the release's testing summary.
+
+**Checks not run.** No camera, model, enrollment, walk or live trial. Hosted CI is run separately.
+
+**Next.** Run the serial checks on the final commit. If any runtime file must change again, recompute the two
+fixed checksums and the entry before any further check.
+
 ## 25 December 2026 · Correct the picture test and release scrolling at the end of Ask
 
 On `cb323ed`, the full hosted Python jobs for pushes and pull requests on 3.10 and 3.12 each reported
