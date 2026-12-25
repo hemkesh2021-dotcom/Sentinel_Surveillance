@@ -551,7 +551,15 @@ def test_the_guide_describes_this_package_and_keeps_the_three_memory_figures_apa
     assert ("This revision, 10 (beta.2): which observations may notify a channel, checked with "
             "synthetic incident databases") in flat and "no notification provider was called" in flat
     assert ("The two chat setups and the one decision between them (beta.2 fix19), checked with synthetic approval "
-            "records") in flat and "Neither setup has approval on this runtime." in flat
+            "records") in flat
+    # (25 December 2026) No record approves either setup on this runtime. Setup B's chat rests on the owner's
+    # extension of the earlier trial's approval, and the guide says so with the extension's id and that it was not
+    # retested live. The sentence that said neither setup has approval is gone: it would no longer be the whole truth.
+    assert "Neither setup has approval on this runtime." not in flat
+    assert ("No record approves either setup on this runtime. Setup B chat is supported by the owner's extension of "
+            "that trial's approval, `chatext-obs-20261224t151503z-20261225`, without a live retest. This candidate "
+            "has had no live launch.") in flat
+    assert ("Its Setup B chat support is the owner's extension of that trial, without a live retest.") in flat
     assert ("With face recognition enabled and no enrollment it stops at `there is no enrollment`: that is a refusal, "
             "not a pass") in flat
     assert "Core monitoring is checked without any enrollment, face weight, llama.cpp build or scene model" in flat

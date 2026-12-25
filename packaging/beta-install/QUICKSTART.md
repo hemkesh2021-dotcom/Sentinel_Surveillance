@@ -184,8 +184,8 @@ builds of this revision have been installed and launched on the reference device
 and the build `mod56f7042`, installed and tested there on 17 December 2026 (two of its core-monitoring runs were
 stopped by the memory guard on one page swapped in each, and two launches were refused by the guard's own later
 reading: section 9). The 24 December trial used an earlier dashboard at `7c0fa5c`. This candidate has
-been checked offline only, and its Setup B chat support is the owner's extension of that trial without a
-live retest. Its zone editor reserves space for a longer draft preview and keeps the return
+been checked offline only. Its Setup B chat support is the owner's extension of that trial, without a live
+retest. Its zone editor reserves space for a longer draft preview and keeps the return
 button in view on shorter phone screens.
 
 The steps for core monitoring, in order: prerequisites (2) → install (3) → environment and the detector weights
@@ -658,7 +658,10 @@ refusal, not a pass, whatever the lines above it say.
 With the route it also prints `artifact_verification=passed`, `resource_validation=pending` and a
 `BETA_CHECK_ROUTE=` line: your files equal your record, and nothing about your device's resources was validated.
 For a covered chat launch, the check prints `on_device_admission_evidence=chat_qualification_record` with
-the matching record. Every other check ends with `on_device_admission_evidence=pending`. The check itself
+the matching record. For Setup B under the owner's extension it prints
+`on_device_admission_evidence=chat_qualification_record_extended` with the record and the extension: a
+measured run of an earlier build, and nothing measured on this one.
+Every other check ends with `on_device_admission_evidence=pending`. The check itself
 runs no measurement of your device.
 Plain `bash check.sh` is the default admission: on a device other than the reference device it stops at "an
 admission decision is not as this package expects" (section 1).
@@ -858,7 +861,8 @@ memory guard's existing ones, and they are limits, not evidence.
 be, in its `chat_support=` line, and the launcher says it again in the box before START and in `launch.txt`:
 
 - `chat_support=validation_run` means an **experimental validation run** with `--chat --chat-validation`.
-  This applies to every launch that no record of this build covers, and to explicit qualification runs. A
+  This applies to every launch that neither a record of this build nor the owner's extension covers, and to
+  explicit qualification runs. A
   launch that is exactly its setup names the setup whose approval is pending for this build (also where the
   registry holds an earlier build's record of it: that is history). A launch that is not exactly its setup (a
   run option such as the zone diagnostic, a changed timing or rule, the device-artifacts route), or that an
@@ -896,9 +900,12 @@ model with its projector and llama.cpp build, the reference detector engine, one
 and kernel, one stream and the setup's features exactly; for setup B also the face pipeline, the retention rule
 and the face weights. Anything else (the other setup, the zone diagnostic, the device-artifacts route, a
 notification channel, another device or system software, a changed runtime file) is not covered: chat is then a
-validation run, and `check.sh` names the first difference. What loaded is confirmed after the models have loaded,
+validation run, and `check.sh` names the first difference. The one exception is the owner's extension above. It
+carries the 24 December record to this build and to no other, and only for the five files it lists.
+What loaded is confirmed after the models have loaded,
 and the dashboard says Supported only while the approved setup is in effect, as a claim of now (a page that is no
-longer current says "last reported as supported"). An approval is of the setup exactly, so while it is not in
+longer current says "last reported as supported"). Under the extension the words are "Supported by extension"
+and "was supported by extension". An approval is of the setup exactly, so while it is not in
 effect questions about the picture wait and the page says why: before a picture of the measured size has been
 read and the detector has answered for it; with another picture size; while scene analysis or, in setup B, face
 recognition is switched off. Three states last until Sentinel is started again, and the page says so: the scene
@@ -915,8 +922,8 @@ Before START "Supported" is the decision made before anything is loaded; the lau
 chat ran as supported only when the run became ready as the approved setup and the runtime's own last line says
 that setup was in effect at some time of the run (`chat_supported_confirmed=yes` in `launch.txt`; otherwise
 `not_in_effect`, `no`, `not_started` or `unknown`, each said in words). Nothing you type, set or place in the
-installation stands for a record,
-and a record of an earlier build is history: it is listed as that and approves nothing.
+installation stands for a record or for the extension,
+and a record of an earlier build is history: it is listed as that and approves nothing by itself.
 
 *How a record comes to exist (the maintainer's steps, not a tester's).* `bash start.sh --chat-qualification` runs
 the setup your configuration selects as a **validation run** for 30 minutes from readiness, under the strict swap
@@ -989,7 +996,8 @@ when the desktop is still stopped by this step.
 
 The models load first (1-2 minutes). By default, the launcher stops 60 minutes after readiness.
 For one open-ended monitoring session use `bash start.sh --until-stopped`. This option works for core
-monitoring, visual chat that a record of this build covers (either setup) and the owner's experimental
+monitoring, visual chat that a record of this build or the owner's extension covers (either setup) and the
+owner's experimental
 combination of face recognition and visual chat using the reference files. The combined option requires both
 models and keeps validation history separate. It retains the strict memory and swap checks, startup timeout
 and normal shutdown. Stop with Ctrl-C once or `bash stop.sh`. Closing a browser tab does not stop
@@ -1393,7 +1401,9 @@ on the reference Jetson with one enrollment. It answered 201 questions and repor
 The three questions selected for the walking cues finished normally. Two other questions were interrupted by
 cases, one after a delayed step and one during an uncued crossing. The maintainer accepted the timing deviations.
 This trial establishes neither repeatable timing on cue nor the accuracy of answers or recognition.
-Neither setup has approval on this runtime. This candidate has had no live launch.
+No record approves either setup on this runtime. Setup B chat is supported by the owner's extension of that
+trial's approval, `chatext-obs-20261224t151503z-20261225`, without a live retest.
+This candidate has had no live launch.
 
 Earlier builds of revision 10
 were launched on the reference device (a rehearsal on 23 November 2026; the build `mod56f7042`, installed and

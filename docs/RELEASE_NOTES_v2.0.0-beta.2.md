@@ -68,7 +68,8 @@ This is a supervised, single-camera beta for one Jetson. It has no production ac
 
 Use `bash start.sh --until-stopped` for a single monitoring run without a scheduled stop.
 The strict memory guard remains active. Ctrl-C in the launcher or `bash stop.sh` ends the run.
-Chat in this build requires validation. Qualification runs stay timed. Face recognition and identity
+Setup B chat is supported by extension in this build. Every other chat launch is a validation run.
+Qualification runs stay timed. Face recognition and identity
 retention remain experimental and the run uses validation history.
 
 ## What changed for chat in beta.2 fix19
@@ -85,7 +86,8 @@ retention remain experimental and the run uses validation history.
   the checksum list and the independent audit's result.
 - **What a run loaded is confirmed after loading, and the label follows what is in effect.** "Visual chat ·
   Supported" is shown only on the runtime's own statement, while the approved setup is in effect and chat is
-  available, and as a claim of now: a page that is no longer current says "last reported as supported". An
+  available, and as a claim of now: a page that is no longer current says "last reported as supported". Under
+  the extension the label is "Visual chat · Supported by extension", with "Not retested live on this build." An
   approval is of the setup exactly, so while it is not in effect questions about the picture wait and chat says
   why: before a picture of the measured size has been read and the detector has answered for it; with another
   picture size; with scene analysis or (setup B) face recognition switched off. When the scene model or face
@@ -109,7 +111,8 @@ retention remain experimental and the run uses validation history.
   question was running. A report holds no personal detail. The reader proposes PENDING only, and only from two
   identical readings and an independent audit that recounts every figure from the evidence.
 - **Evidence boundary.** Synthetic tests exercise both setups. The live trial covered Setup B chat at
-  `7c0fa5c`. This archive includes a newer dashboard and has had no live launch.
+  `7c0fa5c`. This archive includes a newer dashboard and has had no live launch. Its Setup B chat support is
+  the owner's extension of that trial.
 
 ## What changed for chat in beta.2 fix16
 
@@ -141,7 +144,8 @@ retention remain experimental and the run uses validation history.
 
 ## Still missing (nothing here is claimed)
 
-- **Chat on this runtime.** Both setups await qualification with the corrected dashboard.
+- **Chat on this runtime.** No live measurement exists for it. Setup B is supported by the owner's extension
+  without a live retest. Setup A awaits qualification.
 - Face recognition in setup B: accuracy, false matches, two people crossing, occlusion, lost or reused tracks and
   revocation (beta.3).
 - Real recovery from chat memory pressure and a repeatable interruption of a cued long question.
