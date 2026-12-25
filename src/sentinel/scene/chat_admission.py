@@ -68,6 +68,27 @@ validation run stays a validation run on any build.
 names no setup and none of what fix19 binds. It is kept in the registry exactly as it was approved, for the build it
 names, and admits nothing in this build; ``support_statement`` lists it as history and never as this build's.
 
+**One extension, by the owner's decision of 25 December 2026 (beta.2).** A record names one build, and nothing
+above lets its approval pass to another. The owner decided once that the approval of setup B's chat, measured on
+24 December 2026 (``chatqual-obs-20261224t151503z``), also holds for ONE later build: the one that differs from the
+measured build in the dashboard's two files and in the three files that hold and state this rule, and in nothing
+else. That build was NOT retested live. ``EXTENSION_RULE`` is the decision as this build's code knows it (so it is
+part of the build's identity, and a commit to the registry alone cannot widen it): the record, its setup, the
+measured build's identity, and each of the five files with its SHA-256 in the measured build; four of them (the
+dashboard's two, the status page and the command line) also with their SHA-256 in the extended build. The fifth is
+this module, which cannot state its own checksum: that one value is the entry's. The entry is data beside the
+records (``ChatExtension``, in ``scene.chat_qualifications``): it names the extended build's identity and every
+changed file's SHA-256 before and after. ``extension_problem`` checks all of it, by whole checksums, against the files this build actually runs
+from: each listed file is the file on disk, and this build's identity computed again with ONLY the listed files'
+earlier checksums put back is exactly the identity the record measured. So no other file differs and none was
+added or removed. A further change to any file of the runtime, a second extension, an entry for another record,
+setup, build or file, a record that is not sound, and a run that differs from the measured one in anything but the
+build are not covered: such a run is told ``build``, as before. The record is not edited and still names only
+the build it measured. A decision that rests on the extension states it (``ChatDecision.extension``), and every
+surface words it as the owner's extension, never as a measurement of this build. No option, file, environment
+value or argument of a run takes part: ``sentinel run`` reads the entry from the build's own registry and the
+files from the build's own folder.
+
 Portable: stdlib only; nothing here reads a model file or touches the camera.
 """
 
@@ -79,7 +100,7 @@ import math
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 from types import MappingProxyType
@@ -124,6 +145,7 @@ SUPPORTED, VALIDATION_ONLY = "supported", "validation_only"
 HEX64, HEX40 = re.compile(r"[0-9a-f]{64}"), re.compile(r"[0-9a-f]{40}")
 BOOT_ID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 RECORD_ID = re.compile(r"chatqual-[a-z0-9][a-z0-9-]{2,60}")
+EXTENSION_ID = re.compile(r"chatext-[a-z0-9][a-z0-9-]{2,70}")  # the owner's one extension of a record (below)
 RUN_DIR = re.compile(r"obs-\d{8}T\d{6}Z")  # the launcher's records folder of one launch
 REPORT_NAME = "chat-qualification.json"  # the reading's own report, whose SHA-256 every record carries
 SECOND_READING_NAME = "chat-qualification-second-reading.json"  # the same evidence read again: byte for byte the same
@@ -474,6 +496,82 @@ class ChatQualification:
     face_enrolled: int | None = None  # setup B: enrollments in effect, the same at the start and at every capture
 
 
+class ExtensionStatus(str, Enum):
+    APPROVED = "approved"  # the owner's decision, added by the maintainer's own commit
+    WITHDRAWN = "withdrawn"  # kept as the record of what was once decided; extends nothing
+
+
+@dataclass(frozen=True)
+class ChatExtension:
+    """The owner's ONE extension of a measured record to ONE later build (beta.2; decided on 25 December 2026).
+
+    Static data beside the records, added by a commit that changes the registry file alone among the runtime's
+    files. It is NOT a record of a run: nothing was measured on the build it names, and it says so
+    (``not_retested``). It leaves its record exactly as it is. ``extension_problem`` checks every value of it
+    again, against ``EXTENSION_RULE`` and against the files this build runs from, so an entry that is not exactly
+    the decision extends nothing, whatever its status says."""
+
+    extension_id: str
+    status: ExtensionStatus
+    source: str  # the measured record it extends, by its qualification_id: that entry is not touched
+    profile: str  # that record's setup (a CHAT_PROFILES key)
+    measured_identity: str  # that record's code_identity: the build that was measured
+    extended_identity: str  # code_identity() of the ONE build this extension is for
+    extended_commit: str  # the full commit whose runtime files have that identity (for the audit; not compared)
+    # every file of the runtime that differs between the two builds, in the order of the paths:
+    files: tuple[tuple[str, str, str], ...]  # (path, SHA-256 in the measured build, SHA-256 in the extended build)
+    approved_on: str  # the day of the owner's decision, as "2026-12-25"
+    decision: str  # the decision, by its day and in the owner's words
+    not_retested: str  # what the decision did not measure again: said wherever the extension is named
+
+
+@dataclass(frozen=True)
+class ExtensionRule:
+    """What this build's CODE knows of the one extension it may apply. It is in a file of the runtime, so it is part
+    of the build's identity: an entry in the registry that says anything else extends nothing."""
+
+    source: str  # the one measured record
+    profile: str  # its setup
+    approved_on: str  # the day of the owner's decision
+    measured_identity: str  # the build that record measured
+    fixed: tuple[tuple[str, str, str], ...]  # (path, SHA-256 as measured, SHA-256 as extended): both fixed here
+    own: tuple[tuple[str, str], ...]  # (path, SHA-256 as measured): the file that holds this rule, and no other
+
+    @property
+    def paths(self) -> tuple[str, ...]:
+        """The closed list: every file that may differ between the two builds, and each of them does."""
+        return tuple(sorted([path for path, _, _ in self.fixed] + [path for path, _ in self.own]))
+
+
+# The owner's decision of 25 December 2026, exactly. Four files are fixed on BOTH sides. The dashboard's two: as
+# the run of 24 December was measured with them (commit 7c0fa5c) and as published in f019c281 (the zone editor's
+# layout, and the end of a conversation releasing the page's scrolling). The status page and the command line: as
+# measured, and as they say the extension (the page's own words for it, and the help of --chat). The fifth is this
+# module, which holds the rule: a file cannot state its own checksum, so its checksum in the extended build is the
+# ONE value of the five that only the entry states, and the build's identity, which the entry must name, covers
+# it. So an entry can never extend the record to a build with another dashboard, page or command line, whatever
+# it says. Nothing here is a pattern.
+EXTENSION_RULE = ExtensionRule(
+    source="chatqual-obs-20261224t151503z",
+    profile=SETUP_B.key,
+    approved_on="2026-12-25",
+    measured_identity="10617c81c9298817d5c843b6b4c9e27d15eeb2eedbc1d5a104f851986360fe8e",
+    fixed=(
+        ("cli.py", "dc676f84f715803a9a98518eb1a8b3e4fd28f8b6d5a777cffd3d33310a1a94e2",
+         "9f1a3ccd5a61a132af56790626a1bbaba34ef15a282c7b79b81e346af8ef4f37"),
+        ("status_page.py", "810d182856d83e9d18410de09272cd92e87eb1d8a22f30bdced5498b6156c1a4",
+         "53a5c624858e0057d4a83e152f13921c141c1bd3d572fa8629dcea54c6a36f2c"),
+        ("web/dashboard.css", "c7f1b845d590312062916df40c20813f1a0a87404f2bada06d64bf0c2c1ff137",
+         "7bc58fafbcdf90525648f9b528004d6d868ff71f920b7fd750dad0cf0a9d0b52"),
+        ("web/dashboard.js", "16abaf617c043f6b53d635a3c10de22e08760f5480c5773b781e6913a6103a75",
+         "e273d57b3bff90a5e35720799ae4d9eac91484e657181a92b73dae7bfa7be634"),
+    ),
+    own=(
+        ("scene/chat_admission.py", "f3d3284bfb6d7cca096bf3563fc5e7894096a70f84e8edf2808d2aadac7d19a0"),
+    ),
+)
+
+
 @dataclass(frozen=True)
 class ChatDecision:
     """The one decision of a run: ``admission`` is what the chat service is given; ``state`` SUPPORTED or
@@ -485,6 +583,8 @@ class ChatDecision:
     difference: str | None = None  # a DIFFERENCES key, or NO_RECORD
     profile: str | None = None  # CHAT_PROFILES key: the setup this run is (and whose approval is pending when not admitted)
     frame: tuple[int, int] | None = None  # admitted: the decoded picture's size the record measured
+    # admitted by the owner's extension of that record to this build (its id): never a measurement of this build
+    extension: str | None = None
 
     @property
     def supported(self) -> bool:
@@ -500,6 +600,8 @@ class ChatDecision:
         out: dict[str, Any] = {"state": self.state, "criteria": self.criteria, "profile": self.profile}
         if self.qualification_id is not None:
             out["qualification"] = self.qualification_id
+        if self.extension is not None:
+            out["extension"] = self.extension
         if self.difference is not None:
             out["difference"] = self.difference
         return out
@@ -513,19 +615,27 @@ PACKAGE_ROOT = Path(__file__).resolve().parent.parent
 
 
 @functools.lru_cache(maxsize=8)
-def _identity_of(root: str) -> str:
+def _files_of(root: str) -> tuple[tuple[str, str], ...]:
     base = Path(root)
-    digest = hashlib.sha256()
     names = sorted(path.relative_to(base).as_posix() for path in base.rglob("*")
                    if path.suffix in IDENTITY_SUFFIXES and "__pycache__" not in path.parts and path.is_file())
     if not names:
         raise OSError("no file of the package was found")
-    for name in names:
-        if name == REGISTRY_FILE:
-            continue
-        digest.update(name.encode("utf-8") + b"\0" + hashlib.sha256((base / name).read_bytes()).hexdigest().encode()
-                      + b"\n")
+    return tuple((name, hashlib.sha256((base / name).read_bytes()).hexdigest()) for name in names
+                 if name != REGISTRY_FILE)
+
+
+def identity_of(files: tuple[tuple[str, str], ...]) -> str:
+    """The identity of a build whose runtime files are ``files``: each (path, SHA-256), in the order given."""
+    digest = hashlib.sha256()
+    for name, checksum in files:
+        digest.update(name.encode("utf-8") + b"\0" + checksum.encode() + b"\n")
     return digest.hexdigest()
+
+
+@functools.lru_cache(maxsize=8)
+def _identity_of(root: str) -> str:
+    return identity_of(_files_of(root))
 
 
 def code_identity(root: Path | None = None) -> str:
@@ -534,6 +644,12 @@ def code_identity(root: Path | None = None) -> str:
     Two installations of one build have one identity; any change to a file of the runtime gives another. OSError
     when the files cannot be read (``facts`` then records None, which matches no record)."""
     return _identity_of(str((root or PACKAGE_ROOT).resolve()))
+
+
+def runtime_files(root: Path | None = None) -> tuple[tuple[str, str], ...]:
+    """Every file ``code_identity`` covers, as (path, SHA-256), read from disk in the order of the paths: what
+    this build actually runs from. OSError when the files cannot be read."""
+    return _files_of(str((root or PACKAGE_ROOT).resolve()))
 
 
 def read_platform(root: Path = Path("/"), *, kernel: str | None = None) -> PlatformFacts:
@@ -565,6 +681,19 @@ def registry() -> Mapping[str, ChatQualification]:
     from .chat_qualifications import CHAT_QUALIFICATIONS
 
     return CHAT_QUALIFICATIONS
+
+
+def registry_extensions() -> Mapping[str, ChatExtension]:
+    """The extension this build carries beside its records (scene.chat_qualifications): one, or none."""
+    from .chat_qualifications import CHAT_EXTENSIONS
+
+    return CHAT_EXTENSIONS
+
+
+def extension_id_for(source: str, approved_on: str) -> str:
+    """The one id the extension of the record ``source`` decided on ``approved_on`` has: it cannot be filed twice."""
+    return ("chatext-" + re.sub(r"^chatqual-", "", str(source)) + "-"
+            + re.sub(r"[^0-9]+", "", str(approved_on)))
 
 
 def record_id_for(run_dir: str) -> str:
@@ -832,6 +961,114 @@ def difference(record: ChatQualification, facts: RunFacts) -> str | None:
     return None
 
 
+def extension_problem(extension: ChatExtension, record: ChatQualification | None, identity: str | None,
+                      files: tuple[tuple[str, str], ...] | None) -> str | None:
+    """None if ``extension`` is exactly the one extension this build's rule knows AND extends ``record`` to the
+    build ``identity`` whose runtime files are ``files``; else the first thing that is not so (it then extends
+    nothing). ``record``: the measured record it names, as the registry holds it; the caller has found it sound
+    (``record_problem``), filed once and under its own id. ``identity`` and ``files``: this build's, as read from
+    its own folder (``code_identity``, ``runtime_files``); None when they could not be read.
+
+    Every comparison is of whole values. The entry must be approved, name the rule's record, setup, measured
+    build and day, be filed under the one id that gives, and list exactly the rule's files with the rule's
+    checksums. The record must name the measured build. The build must be the one the entry names. And the files:
+    each listed file must be, on disk, the file the entry says the extended build has, and the build's identity
+    computed again with only the listed files' earlier checksums put back must be the measured build's. That last
+    line is what shows that no other file differs, and that none was added or removed."""
+    try:
+        return _extension_problem(extension, record, identity, files)
+    except (AttributeError, TypeError, ValueError):  # not written as an extension is: refused, never raised
+        return "the extension is not written as an extension is"
+
+
+def _extension_problem(extension: ChatExtension, record: ChatQualification | None, identity: str | None,
+                       files: tuple[tuple[str, str], ...] | None) -> str | None:
+    rule = EXTENSION_RULE
+    eid = extension.extension_id
+    if not isinstance(extension, ChatExtension) or not isinstance(eid, str) or not EXTENSION_ID.fullmatch(eid):
+        return "the extension has no usable id"
+    if extension.status is not ExtensionStatus.APPROVED:
+        return f"chat extension {eid} is {getattr(extension.status, 'value', 'of no known status')}, not approved"
+    if (extension.source, extension.profile, extension.approved_on, extension.measured_identity) != (
+            rule.source, rule.profile, rule.approved_on, rule.measured_identity):
+        return (f"chat extension {eid} is not the one this build's rule knows (another record, setup, measured "
+                "build or day of decision)")
+    if eid != extension_id_for(extension.source, extension.approved_on):
+        return f"chat extension {eid} is not filed under its own id"
+    if (not HEX64.fullmatch(extension.extended_identity or "")
+            or not HEX40.fullmatch(extension.extended_commit or "")
+            or extension.extended_identity == extension.measured_identity):
+        return f"chat extension {eid} lacks the build it is for or that build's full commit"
+    if (not all(isinstance(said, str) and said.strip() for said in (extension.decision, extension.not_retested))
+            or extension.approved_on not in extension.decision):
+        return f"chat extension {eid} lacks the owner's decision with its day, or what was not retested"
+    listed = tuple((path, before, after) for path, before, after in extension.files)
+    if tuple(path for path, _, _ in listed) != rule.paths:
+        return f"chat extension {eid} does not list exactly the files this build's rule names"
+    if any(not HEX64.fullmatch(before or "") or not HEX64.fullmatch(after or "") or before == after
+           for _, before, after in listed):
+        return f"chat extension {eid} lacks a listed file's checksum before or after the change"
+    both_sides = {path: (before, after) for path, before, after in rule.fixed}
+    measured = dict(rule.own)
+    for path, before, after in listed:
+        if (path in both_sides and (before, after) != both_sides[path]) or (
+                path in measured and before != measured[path]):
+            return f"chat extension {eid} states another checksum of {path} than this build's rule"
+    if (record is None or record.qualification_id != extension.source or record.profile != extension.profile
+            or record.code_identity != extension.measured_identity):
+        return f"chat extension {eid} does not extend its record as the registry holds it"
+    if identity is None or files is None:
+        return f"chat extension {eid}: this build's own files could not be read to compare them"
+    if identity != extension.extended_identity:
+        return f"chat extension {eid} names another build than this one"
+    files = tuple((path, checksum) for path, checksum in files)
+    actual = dict(files)
+    if len(actual) != len(files) or identity_of(files) != identity:
+        return f"chat extension {eid}: the files read are not the build that was identified"
+    for path, _, after in listed:
+        if actual.get(path) != after:
+            return f"chat extension {eid}: {path} is not the file the extension names for this build"
+    earlier = {path: before for path, before, _ in listed}
+    as_measured = tuple((path, earlier.get(path, checksum)) for path, checksum in files)
+    if identity_of(as_measured) != extension.measured_identity:
+        return f"chat extension {eid}: this build differs from the measured build in more than the listed files"
+    return None
+
+
+def _extension_for(extendable: list[str], records: Mapping[str, ChatQualification],
+                   extensions: Mapping[str, ChatExtension], identity: str | None,
+                   files: tuple[tuple[str, str], ...] | None) -> tuple[ChatExtension, ChatQualification] | None:
+    """(the extension, the record it extends) when the registry's ONE extension extends one of ``extendable`` to
+    this build; else None. ``extendable``: the ids of sound records of one setup, each filed once and under its own
+    id. A registry with more than one extension applies none: this build's rule knows one."""
+    try:
+        entries = list(extensions.items())
+    except (AttributeError, TypeError):
+        return None
+    if len(entries) != 1:
+        return None
+    key, extension = entries[0]
+    source = getattr(extension, "source", None)
+    if not isinstance(key, str) or getattr(extension, "extension_id", None) != key or source not in extendable:
+        return None
+    if files is None:
+        try:
+            files = runtime_files()
+        except OSError:
+            return None
+    record = records[source]
+    return (extension, record) if extension_problem(extension, record, identity, files) is None else None
+
+
+def extension_says(extension: ChatExtension) -> str:
+    """What is said wherever chat is supported by ``extension`` (ids, a day and file names; no value of a run):
+    that it is the owner's decision and no measurement of this build, and which files differ."""
+    names = ", ".join(path for path, _, _ in extension.files)
+    return (f"the owner's decision of {extension.approved_on} ({extension.extension_id}) extends chat qualification "
+            f"{extension.source}, which measured an earlier build of Sentinel, to this build; this build differs from "
+            f"the measured one in {len(extension.files)} files ({names}) and was not retested live")
+
+
 def _refused(reason: str, difference_: str, setup: ChatProfile | None, rid: str | None = None) -> ChatDecision:
     return ChatDecision(ChatAdmission(admitted=False, reason=reason, validation_allowed=True), VALIDATION_ONLY, rid,
                         difference_, None if setup is None else setup.key)
@@ -839,12 +1076,24 @@ def _refused(reason: str, difference_: str, setup: ChatProfile | None, rid: str 
 
 def decide(facts: RunFacts, records: Mapping[str, ChatQualification] | None = None,
            profiles: Mapping[str, ResourceProfile] = RESOURCE_PROFILES,
-           face_admissions: Mapping[str, FaceAdmission] = FACE_ADMISSIONS) -> ChatDecision:
+           face_admissions: Mapping[str, FaceAdmission] = FACE_ADMISSIONS, *,
+           extensions: Mapping[str, ChatExtension] | None = None,
+           files: tuple[tuple[str, str], ...] | None = None) -> ChatDecision:
     """The decision for one run, before anything is loaded (``confirm`` follows once the models have loaded).
 
     With no record in the build it is the decision every build before fix16 had (``CHAT_ADMISSION`` itself: not
     admitted; a validation run may ask). With records: admitted by the first record of the run's OWN setup that is
-    sound and covers the run exactly; otherwise not admitted, naming the setup whose approval is pending and why."""
+    sound and covers the run exactly; otherwise not admitted, naming the setup whose approval is pending and why.
+
+    Beta.2, the owner's decision of 25 December 2026: when no record covers the run and a sound record of its
+    setup differs from it in the BUILD ALONE, the one extension the registry holds may extend that record to this
+    build (``extension_problem``: every checksum, against the files this build runs from). The decision then
+    states the extension beside the record. ``extensions`` and ``files`` are for tests, as ``records`` is (None:
+    the build's own registry, and its own files as read from its folder); no run supplies either. The build's own
+    extension is read only together with the build's own records: a caller that supplies records supplies the
+    extension too, or there is none."""
+    if extensions is None:
+        extensions = registry_extensions() if records is None else {}
     records = registry() if records is None else records
     setup, why = setup_of(facts)
     if not records:
@@ -858,6 +1107,7 @@ def decide(facts: RunFacts, records: Mapping[str, ChatQualification] | None = No
     shared = repeated(records)
     sound: tuple[str, str] | None = None
     unsound: str | None = None
+    extendable: list[str] = []  # sound records of this setup that differ from the run in the build alone
     for rid in sorted(records):
         record = records[rid]
         if record.profile != setup.key:  # another setup's record, or an earlier one: never this run's
@@ -879,6 +1129,19 @@ def decide(facts: RunFacts, records: Mapping[str, ChatQualification] | None = No
         # what the registry holds
         if sound is None or (sound[1] in BUILD_DIFFERENCES and differs not in BUILD_DIFFERENCES):
             sound = (rid, differs)
+        if differs == "build" and difference(record, replace(facts, code_identity=record.code_identity)) is None:
+            extendable.append(rid)
+    extended = _extension_for(extendable, records, extensions, facts.code_identity, files)
+    if extended is not None:  # the owner's one extension of a measured record to this very build
+        extension, record = extended
+        rid = record.qualification_id
+        return ChatDecision(ChatAdmission(
+            admitted=True,
+            reason=(f"admitted: chat extension {extension.extension_id} extends chat qualification {rid} of setup "
+                    f"{setup.letter} to this build, for this model and device; this build was not retested live"),
+            evidence=(f"{extension.extension_id}: {extension.decision}; it extends {rid}: {record.criteria_id}, run "
+                      f"{record.run_dir} of commit {record.tested_commit[:12]}; {record.decision}"),
+            validation_allowed=False), SUPPORTED, rid, None, setup.key, record.stream_size, extension.extension_id)
     if sound is not None:  # a sound record of this setup, for another build, model or device
         rid, differs = sound
         return _refused(f"not admitted: chat qualification {rid} of setup {setup.letter} does not cover this run "
@@ -965,11 +1228,20 @@ def effect_problem(decision: ChatDecision, live: LiveFacts) -> str | None:
 def support_statement(records: Mapping[str, ChatQualification] | None = None,
                       profiles: Mapping[str, ResourceProfile] = RESOURCE_PROFILES, *,
                       identity: str | None = None,
-                      face_admissions: Mapping[str, FaceAdmission] = FACE_ADMISSIONS) -> str:
+                      face_admissions: Mapping[str, FaceAdmission] = FACE_ADMISSIONS,
+                      extensions: Mapping[str, ChatExtension] | None = None,
+                      files: tuple[tuple[str, str], ...] | None = None) -> str:
     """What THIS build can say about chat before any run is looked at (the package's version text and its guides
     are checked against it): for each of the two setups, the sound record of this very build that approves it, or
     that its approval is pending; then the records it only keeps as history. A record of another build is never
-    said to qualify this one. ``identity``: this build's (None: computed; unreadable files approve nothing)."""
+    said to qualify this one. ``identity``: this build's (None: computed; unreadable files approve nothing).
+
+    Beta.2, the owner's decision of 25 December 2026: a setup that no record of this build approves and that the
+    registry's one extension extends to this build (``extension_problem``, against this build's own files) is said
+    as exactly that: supported by the owner's extension of a record of another build, and not retested live.
+    (As in ``decide``: the build's own extension is read only together with the build's own records.)"""
+    if extensions is None:
+        extensions = registry_extensions() if records is None else {}
     records = registry() if records is None else records
     if identity is None:
         try:
@@ -978,13 +1250,25 @@ def support_statement(records: Mapping[str, ChatQualification] | None = None,
             identity = ""
     shared = repeated(records)
     parts, current = [], set()
+    applied: list[str] = []  # the extension, where it supports a setup in this build
     for setup in CHAT_PROFILES.values():
-        approved = [rid for rid in sorted(records)
+        of_setup = [rid for rid in sorted(records)
                     if records[rid].profile == setup.key and records[rid].qualification_id == rid
-                    and rid not in shared and records[rid].code_identity == identity
-                    and record_problem(records[rid], profiles, face_admissions) is None]
+                    and rid not in shared and record_problem(records[rid], profiles, face_admissions) is None]
+        approved = [rid for rid in of_setup if records[rid].code_identity == identity]
         current.update(approved)
-        if approved:
+        extended = None if approved else _extension_for(of_setup, records, extensions, identity or None, files)
+        if extended is not None:
+            extension, record = extended
+            current.add(record.qualification_id)
+            applied.append(extension.extension_id)
+            parts.append(f"setup {setup.letter} ({setup.says}) is supported for chat by the owner-approved extension "
+                         f"{extension.extension_id} of {record.qualification_id} ({record.platform.device_model}, L4T "
+                         f"{record.platform.l4t}, scene model set {record.model_set}): that record measured another "
+                         f"build of Sentinel (commit {record.tested_commit[:12]}), this build differs from it in the "
+                         f"{len(extension.files)} files the extension lists "
+                         f"({', '.join(path for path, _, _ in extension.files)}) and was not retested live")
+        elif approved:
             record = records[approved[0]]
             parts.append(f"setup {setup.letter} ({setup.says}) is approved for chat by {', '.join(approved)} "
                          f"({record.platform.device_model}, L4T {record.platform.l4t}, scene model set "
@@ -992,15 +1276,22 @@ def support_statement(records: Mapping[str, ChatQualification] | None = None,
         else:
             parts.append(f"setup {setup.letter} ({setup.says}) is pending: no record of this build approves it")
     history = [rid for rid in sorted(records) if rid not in current]
-    kept = ("" if not history else
-            f". Kept as history, admitting nothing in this build: {', '.join(history)} (earlier records, of another "
-            "build or criteria, or not sound)")
+    try:
+        unused = sorted(str(key) for key in extensions if key not in applied)
+    except TypeError:
+        unused = []
+    kept = ("" if not history and not unused else
+            f". Kept as history, admitting nothing in this build: {', '.join(history + unused)} (earlier records, of "
+            "another build or criteria, or not sound" + ("; an extension that is not this build's extends nothing"
+                                                         if unused else "") + ")")
     if not current:
         return ("this build has no approved chat setup: " + "; ".join(parts) + kept + ". Chat is not admitted, stays "
                 "unavailable and says why; only a guarded --chat-validation run may ask the model")
     return ("this build's chat approvals, each for exactly one setup: " + "; ".join(parts) + kept + ". On an approved "
             "setup --chat needs no --chat-validation; on any other run chat stays unavailable and says which setup "
-            "is pending or what differs")
+            "is pending or what differs" + (". A setup supported by extension is said as that wherever chat is said "
+                                            "to be supported: it is the owner's decision, and no measurement of "
+                                            "this build" if applied else ""))
 
 
 SETUPS_HELP = ("; ".join(f"setup {setup.letter}: {setup.says}" for setup in CHAT_PROFILES.values())

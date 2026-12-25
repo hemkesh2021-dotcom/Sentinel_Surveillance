@@ -76,10 +76,13 @@ no sessions, roles, API or media. It is reached over an SSH port forward.
   its page (both chat routes); OPTIONS stays refused, so no cross-origin
   preflight can pass. Chat is advisory (``sentinel.scene.chat``). It is
   admitted only by the runtime's own decision (``scene.chat_admission``:
-  a record of this build for the very setup the run is); the page says
+  a record of this build for the very setup the run is, or the owner's
+  one extension of such a record to this build); the page says
   "Visual chat · Supported" for that statement alone, while the approved
   setup is in effect, and never from a flag, the Features block or its
-  own state. Otherwise chat is unavailable and says which setup is
+  own state. Where the statement names the extension the page says
+  "Supported by extension" and that this build was not retested live,
+  never the plain word. Otherwise chat is unavailable and says which setup is
   pending, except in a guarded validation run (``--chat-validation``,
   D77), which says so.
 - **Bounded connections.** At most MAX_CONNECTIONS at once (more get 503 and
@@ -191,7 +194,8 @@ from .zone_overlay import frame_token, line_shown, marks_of_held
 from .zone_overlay import saved as saved_zones
 from .chat_evidence import guide_answer, recorded_answer
 from .scene.chat import ADVISORY, CHAT_MAX_BODY, CHAT_MAX_QUESTION, ChatRequestError, parse_chat_request
-from .scene.chat_admission import CHAT_PROFILES, NOT_IN_EFFECT, RECORD_ID, ChatProfile
+from .scene.chat_admission import CHAT_PROFILES, EXTENSION_ID, NOT_IN_EFFECT, RECORD_ID, ChatProfile
+from .scene.chat_admission import extension_says, registry_extensions
 from .scene.chat_capability import capability_answer
 from .scene.chat_routing import CAPABILITY, GUIDES, HISTORY, VISUAL, Route, route
 from .scene.roi import SCAN_DEADLINE_S
@@ -384,6 +388,12 @@ CHAT_EXPERIMENTAL = "Experimental"
 # record admitting THIS run's setup, while that setup is in effect and chat is available.
 CHAT_SUPPORTED = "Visual chat · Supported"
 CHAT_SUPPORTED_BEFORE = "Visual chat · last reported as supported"
+# Beta.2, the owner's decision of 25 December 2026: what the page says INSTEAD where the run's chat is supported by
+# the owner's extension of a record that measured an earlier build (the runtime's statement names the extension).
+# Never the plain "Supported": nothing was measured on this build.
+CHAT_EXTENDED = "Visual chat · Supported by extension"
+CHAT_EXTENDED_BEFORE = "Visual chat · was supported by extension"
+CHAT_EXTENDED_SAYS = "Not retested live on this build."
 CHAT_NOT_IN_EFFECT = "Visual chat · approved setup not in effect"
 CHAT_FACE_STAYS = ("Face recognition and identity retention stay experimental: the approval is of chat alone. It says "
                    "nothing of who is recognized, and a displayed name is never an access decision.")
@@ -1958,7 +1968,8 @@ FEATURE_RESTART = {
 }
 FEATURE_FLAGS = {  # added to sentinel run, besides what the run already uses
     "face": "--face --face-validation", "scene": "--scene", "chat": "--chat (with --scene; a flag admits nothing: "
-    "chat is supported only where a record of this build approves the run's setup, and --chat-validation makes a "
+    "chat is supported only where a record of this build, or the owner's one recorded extension of a record to "
+    "this build, approves the run's setup, and --chat-validation makes a "
     "validation run)", "live_view": "--live-preview", "snapshots": "--snapshots",
 }
 FEATURE_VALIDATION = {
@@ -1977,6 +1988,11 @@ FEATURE_VALIDATION = {
                      "started again). Ask says which.",
 }
 FEATURE_SUPPORTED_BEFORE = "Visual chat · last reported as supported (this page is not current)."
+# Beta.2, the owner's decision of 25 December 2026: the same row where the approval is the owner's extension
+FEATURE_EXTENDED = ("Visual chat · Supported by extension: the owner extended the approval that was measured on an "
+                    "earlier build to this build, for this model, device and setup. This build was not retested "
+                    "live. Answers stay advisory.")
+FEATURE_EXTENDED_BEFORE = "Visual chat · last reported as supported by extension (this page is not current)."
 # Beta.2 fix19: with face recognition and chat both on. Either the pair is setup B with its chat approved (then the
 # approval is of chat alone, and the page says what stays experimental), or it is the experimental pair.
 FEATURES_COMBINED = ("Face recognition and chat are both on. They have been checked separately only; together they "
@@ -1989,6 +2005,13 @@ FEATURES_SETUP_B = ("Face recognition and chat are both on, as setup B: visual c
 FEATURES_SETUP_B_BEFORE = ("Face recognition and chat were last reported as both on, as setup B with its chat "
                            "supported (this page is not current). Face recognition and identity retention are "
                            "experimental.")
+# Beta.2, the owner's decision of 25 December 2026: the pair where setup B's chat is supported by the extension
+FEATURES_SETUP_B_EXTENDED = ("Face recognition and chat are both on, as setup B: visual chat is supported beside face "
+                             "recognition by the owner's extension of a qualification record that measured an "
+                             "earlier build. This build was not retested live. " + CHAT_FACE_STAYS)
+FEATURES_SETUP_B_EXTENDED_BEFORE = ("Face recognition and chat were last reported as both on, as setup B with its "
+                                    "chat supported by extension (this page is not current). Face recognition and "
+                                    "identity retention are experimental.")
 FEATURES_NOTE = ("These controls change what the runtime does, for every viewer. Appearance changes only this "
                  "browser. Core monitoring (the camera, detection, tracking, rules, incidents and alerts) has no switch "
                  "here, and nothing is loaded, admitted or restarted from this page.")
@@ -2095,12 +2118,14 @@ def _features(status: Mapping[str, Any]) -> str:
             setup, in_effect = _chat_supported(_chat_decided(components))
             said = ("" if setup is None else "qualified" if in_effect and actual == "running"
                     else "not_in_effect" if not in_effect and actual not in ("off", "unavailable") else "")
-        validation = FEATURE_VALIDATION.get(said)
+        # (25 December 2026) by the owner's extension: its own words, never the plain "Supported"
+        extended = name == "chat" and said == "qualified" and _chat_extension(_chat_decided(components)) is not None
+        validation = FEATURE_EXTENDED if extended else FEATURE_VALIDATION.get(said)
         flag = (f"<p class=flag>{icon('check' if said == 'qualified' else 'flask')}{_e(validation)}</p>"
                 if validation else "")
         if said == "qualified":  # a current claim (D71): a page that is no longer current says what was last reported
-            flag = _claim(_Markup(flag), _Markup(f"<p class=flag>{icon('clock')}{_e(FEATURE_SUPPORTED_BEFORE)}</p>"),
-                          block=True)
+            before = FEATURE_EXTENDED_BEFORE if extended else FEATURE_SUPPORTED_BEFORE
+            flag = _claim(_Markup(flag), _Markup(f"<p class=flag>{icon('clock')}{_e(before)}</p>"), block=True)
         restart = _feature_restart(name) if enabled and item.get("why") == "not_started" else ""
         asked = (f"<p class=freq>Requested: <strong>{_e(requested or '–')}</strong> · now: "
                  f"<strong>{_e(word.lower())}</strong></p>") if enabled else ""
@@ -2115,8 +2140,11 @@ def _features(status: Mapping[str, Any]) -> str:
         experimental_pair = f"<div class='alertbox k-warn'>{icon('warn')}<p>{_e(FEATURES_COMBINED)}</p></div>"
         # the pair as setup B with its chat approved is a current claim too: not current, the page says what was
         # last reported (never, of a run that a record of this pair admitted, that the pair was not checked)
-        combined = (_claim(_Markup(f"<div class='alertbox k-off'>{icon('info')}<p>{_e(FEATURES_SETUP_B)}</p></div>"),
-                           _Markup(f"<div class='alertbox k-off'>{icon('clock')}<p>{_e(FEATURES_SETUP_B_BEFORE)}</p>"
+        pair, pair_before = ((FEATURES_SETUP_B_EXTENDED, FEATURES_SETUP_B_EXTENDED_BEFORE)
+                             if _chat_extension(_chat_decided(components)) is not None
+                             else (FEATURES_SETUP_B, FEATURES_SETUP_B_BEFORE))
+        combined = (_claim(_Markup(f"<div class='alertbox k-off'>{icon('info')}<p>{_e(pair)}</p></div>"),
+                           _Markup(f"<div class='alertbox k-off'>{icon('clock')}<p>{_e(pair_before)}</p>"
                                    "</div>"), block=True)
                     if _pair_approved(components) else experimental_pair)
     log = (block or {}).get("log") if enabled else None
@@ -2696,7 +2724,35 @@ def _chat_supported(decided: Mapping[str, Any] | None) -> tuple[ChatProfile | No
     if (setup is None or decided.get("criteria") != setup.criteria_id or not isinstance(record, str)
             or not RECORD_ID.fullmatch(record)):
         return None, False
+    if "extension" in decided and _chat_extension(decided) is None:
+        return None, False  # an extension that is named and is not one: nothing is supported by it
     return setup, decided.get("in_effect") is True
+
+
+def _chat_extension(decided: Mapping[str, Any] | None) -> str | None:
+    """Beta.2, the owner's decision of 25 December 2026: the id of the owner's extension the runtime's statement
+    rests on, or None (the statement is then of a record of this very build). With it the page says "Supported by
+    extension" and that this build was not retested live: never the plain "Supported"."""
+    extension = (decided or {}).get("extension")
+    return extension if isinstance(extension, str) and EXTENSION_ID.fullmatch(extension) else None
+
+
+def _chat_extended_about(setup: ChatProfile, record: str, extension: str) -> str:
+    """The information card where the run's chat is supported by the owner's extension (``record``: the measured
+    record's id, already markup). It never says that this build was measured: the record is of an earlier build.
+    The day of the decision and the files that differ are the registry entry's own words (``extension_says``),
+    when this build carries that entry."""
+    name = f"<code>{_e(extension)}</code>"
+    entry = registry_extensions().get(extension)
+    told = "" if entry is None or entry.extension_id != extension else extension_says(entry)
+    detail = f"<p class=note>{_e(told[:1].upper() + told[1:])}.</p>" if told else ""
+    return _claim(
+        _Markup(f"<p class=note>{_e('Supported by extension ')}{name}{_e(' of qualification ')}{record}"
+                f"{_e(f': that record measured setup {setup.letter} ({setup.says}) on an earlier build of Sentinel.')}"
+                f"{_e(' The owner extended its approval to this build, which was not retested live. Answers are')}"
+                f"{_e(' advisory and can be wrong.')}</p>"),
+        _Markup(f"<p class=note>{_e('Last reported as supported by extension ')}{name}{_e(' of qualification ')}"
+                f"{record}{_e(f' (setup {setup.letter}). This page is not current.')}</p>"), block=True) + detail
 
 
 def _chat_state(view: Mapping[str, Any] | None, video: object = None, experimental: bool = False,
@@ -2724,6 +2780,10 @@ def _chat_state(view: Mapping[str, Any] | None, video: object = None, experiment
     setup, in_effect = (None, False) if experimental else _chat_supported(decided)
     if setup is not None and state == "available" and in_effect:
         flag = _claim(_badge("ok", CHAT_SUPPORTED, glyph="check"), _badge("off", CHAT_SUPPORTED_BEFORE, glyph="clock"))
+        if _chat_extension(decided) is not None:  # (25 December 2026) by the owner's extension: never the plain word
+            flag = (_claim(_badge("ok", CHAT_EXTENDED, glyph="check"),
+                           _badge("off", CHAT_EXTENDED_BEFORE, glyph="clock"))
+                    + f"<span class=muted>{_e(CHAT_EXTENDED_SAYS)}</span>")
     elif setup is not None and not in_effect:
         told = NOT_IN_EFFECT.get(str((decided or {}).get("not_in_effect")), "the approved setup is not in effect")
         flag = f"<span class=flag>{icon('info')}{_e(CHAT_NOT_IN_EFFECT)}</span>"
@@ -2758,7 +2818,8 @@ def _chat_about(view: Mapping[str, Any] | None, decided: Mapping[str, Any] | Non
     setup, in_effect = (None, False) if experimental else _chat_supported(decided)
     if setup is not None and in_effect:  # a current claim (D71), like the row's badge: never said of what was
         record = f"<code>{_e((decided or {}).get('qualification'))}</code>"
-        about += _claim(
+        extension = _chat_extension(decided)
+        about += _chat_extended_about(setup, record, extension) if extension is not None else _claim(
             _Markup(f"<p class=note>{_e('Supported for this build, model and device by qualification ')}{record}"
                     f"{_e(f', which approves setup {setup.letter} ({setup.says}) and nothing else. Answers are advisory and can be wrong.')}"
                     "</p>"),

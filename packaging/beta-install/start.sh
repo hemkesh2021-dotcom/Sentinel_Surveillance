@@ -42,6 +42,12 @@
 # launch that is not its setup, or that an approval of this build does not cover, names what differs instead.
 # Nothing typed here, no option, no file of the installation and no earlier record can force support: an earlier
 # build's record is history.
+# One exception, by the owner's decision of 25 December 2026: the runtime may extend the record that measured setup
+# B on 24 December to ONE later build, the one that differs from the measured build in exactly the files its own
+# rule lists by checksum (scene.chat_admission.EXTENSION_RULE). The check then prints chat_extension= beside
+# chat_qualification=, and wherever this launcher would say "Visual chat · Supported" it says "Visual chat ·
+# Supported by extension" and that this build was not retested live. Nothing typed here can ask for it, and any
+# further change to a file of the runtime ends it.
 #   bash start.sh --chat-qualification   the guarded run a record is made from, for the setup the configuration
 #                           selects (A: the scene adapter alone; B: the face and the scene adapter): a VALIDATION
 #                           RUN (also on a build that carries a record), 30 minutes from readiness under the strict
@@ -372,7 +378,7 @@ if [ "$HAS_FACE" = 1 ]; then WANT_STREAM=main_single; STREAM_NAME=MAIN; else WAN
 # names no setup, supports nothing here); exactly one record, by its id; and no difference. And only on the
 # reference file identity, without the zone diagnostic. Anything else, an incomplete or contradictory answer among
 # it, is the validation run this launcher has always started. Nothing typed at this launcher takes part.
-CHAT_SUPPORTED=0; CHAT_QUALIFICATION=""
+CHAT_SUPPORTED=0; CHAT_QUALIFICATION=""; CHAT_EXTENSION=""
 if [ "$HAS_CHAT" = 1 ] && [ -n "$CHAT_SETUP" ] && [ -z "$DEVICE_RECORD" ] && [ "$ZONE_OVERLAY" != 1 ] \
    && grep -qxF 'chat_decision=supported' <<<"$ADMIT" && grep -qxF 'chat_admitted=True' <<<"$ADMIT" \
    && grep -qxF 'chat_validation_run_allowed=False' <<<"$ADMIT" \
@@ -382,7 +388,21 @@ if [ "$HAS_CHAT" = 1 ] && [ -n "$CHAT_SETUP" ] && [ -z "$DEVICE_RECORD" ] && [ "
    && ! grep -q '^chat_difference=' <<<"$ADMIT"; then
   CHAT_QUALIFICATION="$(sed -n 's/^chat_qualification=\(chatqual-[a-z0-9][a-z0-9-]\{2,60\}\)$/\1/p' <<<"$ADMIT" | head -n 1)"
   [ -z "$CHAT_QUALIFICATION" ] || CHAT_SUPPORTED=1
+  # (25 December 2026) The decision may rest on the owner's one extension of that record to this build: the check
+  # then says so in ONE line, with the extension's id. Said whole or not at all: a line that is not exactly an
+  # extension's id, or more than one such line, supports nothing here.
+  case "$(grep -c '^chat_extension=' <<<"$ADMIT")" in
+    0) ;;
+    1) CHAT_EXTENSION="$(sed -n 's/^chat_extension=\(chatext-[a-z0-9][a-z0-9-]\{2,70\}\)$/\1/p' <<<"$ADMIT" | head -n 1)"
+       [ -n "$CHAT_EXTENSION" ] || CHAT_SUPPORTED=0 ;;
+    *) CHAT_SUPPORTED=0 ;;
+  esac
+  [ "$CHAT_SUPPORTED" = 1 ] || CHAT_EXTENSION=""
 fi
+# Under what a supported chat runs, as every later line says it: a record of this very build, or the owner's
+# extension of a record that measured an earlier build (then never without saying that this build was not retested)
+CHAT_UNDER="qualification $CHAT_QUALIFICATION"
+[ -z "$CHAT_EXTENSION" ] || CHAT_UNDER="the owner's extension $CHAT_EXTENSION of qualification $CHAT_QUALIFICATION (that record measured an earlier build; this build was not retested live)"
 CHAT_DIFFERENCE="$(sed -n 's/^chat_difference=\([a-z_]\{1,40\}\)$/\1/p' <<<"$ADMIT" | head -n 1)"
 # the names of the configuration values that are not the measured ones, when that is the difference (names only)
 CHAT_SETTINGS="$(sed -n 's/^chat_settings=\([a-z_.,]\{1,400\}\)$/\1/p' <<<"$ADMIT" | head -n 1)"
@@ -847,7 +867,9 @@ if [ "$MODE" = check ]; then
   fi
   if [ "$HAS_CHAT" = 1 ]; then
     # beta.2 fix16: how a launch of this selection would run chat, from the decision above (never from an option)
-    if [ "$CHAT_MODE" = supported ]; then
+    if [ "$CHAT_MODE" = supported ] && [ -n "$CHAT_EXTENSION" ]; then
+      echo "chat_support=supported_by_extension (Visual chat · Supported by extension: the owner's extension $CHAT_EXTENSION extends qualification $CHAT_QUALIFICATION, which measured an earlier build, to this build, for this model, device and setup $CHAT_SETUP_LETTER ($CHAT_SETUP_SAYS). This build was NOT retested live; VERSION lists the files that differ: chat starts without the validation flag$([ "$HAS_FACE" = 1 ] && echo "; face recognition and identity retention stay experimental, and the run's cases stay in validation history" || echo ", as a monitoring run"); answers stay advisory)"
+    elif [ "$CHAT_MODE" = supported ]; then
       echo "chat_support=supported (Visual chat · Supported: qualification $CHAT_QUALIFICATION covers this build, model, device and setup $CHAT_SETUP_LETTER ($CHAT_SETUP_SAYS): chat starts without the validation flag$([ "$HAS_FACE" = 1 ] && echo "; face recognition and identity retention stay experimental, and the run's cases stay in validation history" || echo ", as a monitoring run"); answers stay advisory)"
     elif [ "$QUALIFY" = 1 ]; then
       echo "chat_support=validation_run (the chat qualification run of setup $CHAT_SETUP_LETTER, as asked: a validation run of $QUALIFY_S s under the strict swap rule; it qualifies nothing by itself)"
@@ -885,7 +907,9 @@ if [ "$MODE" = check ]; then
   fi
   # What no check here can supply: a measured run of this selection on this device. (Beta.2 fix16: but where the
   # runtime's own decision found a chat qualification record that covers this launch, that record is such a run.)
-  if [ "$CHAT_MODE" = supported ]; then
+  if [ "$CHAT_MODE" = supported ] && [ -n "$CHAT_EXTENSION" ]; then
+    echo "on_device_admission_evidence=chat_qualification_record_extended ($CHAT_QUALIFICATION: a measured run of an EARLIER build, on this model, device and setup $CHAT_SETUP_LETTER, extended to this build by the owner's decision $CHAT_EXTENSION; nothing was measured on this build; it covers chat in that setup and nothing else$([ "$HAS_FACE" != 1 ] || echo " (face recognition and identity retention: pending, experimental)"), and this check measured nothing)"
+  elif [ "$CHAT_MODE" = supported ]; then
     echo "on_device_admission_evidence=chat_qualification_record ($CHAT_QUALIFICATION: a measured run of this build, model, device and setup $CHAT_SETUP_LETTER; it covers chat in that setup and nothing else$([ "$HAS_FACE" != 1 ] || echo " (face recognition and identity retention: pending, experimental)"), and this check measured nothing)"
   else
     echo "on_device_admission_evidence=pending (no run of this selection has been measured on this device; the memory limits are the reference device's and are limits, not evidence)"
@@ -941,11 +965,25 @@ else
   echo "  Guard's swap rule     : SUPERVISED TRIAL, as you asked (below)."
 fi
 if [ "$CHAT_MODE" = supported ]; then
-  cat <<BOX
+  if [ -n "$CHAT_EXTENSION" ]; then
+    cat <<BOX
+  Chat                  : Visual chat · Supported by extension
+                          The owner extended the approval that
+                          qualification $CHAT_QUALIFICATION
+                          measured on an EARLIER build to this build
+                          (extension $CHAT_EXTENSION;
+                          setup $CHAT_SETUP_LETTER: $CHAT_SETUP_SAYS).
+                          THIS BUILD WAS NOT RETESTED LIVE.
+BOX
+  else
+    cat <<BOX
   Chat                  : Visual chat · Supported
                           for this build, model and device by
                           qualification $CHAT_QUALIFICATION
                           (setup $CHAT_SETUP_LETTER: $CHAT_SETUP_SAYS).
+BOX
+  fi
+  cat <<'BOX'
                           Decided before anything is loaded: the runtime
                           confirms it once the models have loaded, and
                           says so on the dashboard.
@@ -1218,7 +1256,15 @@ PREPARED_UTC="$(date -u +%FT%TZ)"
 
 echo
 echo "===================== THE NEXT STEP OPENS THE CAMERA ====================="
-if [ "$RUN_FACE$RUN_CHAT" = 11 ] && [ "$CHAT_MODE" = supported ]; then
+if [ "$RUN_FACE$RUN_CHAT" = 11 ] && [ "$CHAT_MODE" = supported ] && [ -n "$CHAT_EXTENSION" ]; then
+  echo "main-stream head-window recognition, experimental; your own enrollment; identity retention on a continuous track,"
+  echo "experimental (PROPOSED values); live view on; capped LFM3 scene analysis; Visual chat · Supported by extension for"
+  echo "this model and device (setup $CHAT_SETUP_LETTER: the owner's extension $CHAT_EXTENSION"
+  echo "of qualification $CHAT_QUALIFICATION, which measured an earlier build; THIS BUILD WAS NOT"
+  echo "RETESTED LIVE) with recorded-fact answers, follow-ups, refresh, zoom and scan; its answers are advisory. The approval"
+  echo "is of chat alone: face recognition and identity retention stay experimental, and this run's cases stay in"
+  echo "validation history. Feature controls; no snapshots; no notifications."
+elif [ "$RUN_FACE$RUN_CHAT" = 11 ] && [ "$CHAT_MODE" = supported ]; then
   echo "main-stream head-window recognition, experimental; your own enrollment; identity retention on a continuous track,"
   echo "experimental (PROPOSED values); live view on; capped LFM3 scene analysis; Visual chat · Supported for this build,"
   echo "model and device (setup $CHAT_SETUP_LETTER, qualification $CHAT_QUALIFICATION) with recorded-fact answers, follow-ups, refresh,"
@@ -1234,7 +1280,12 @@ else
   echo "core monitoring: person detection and tracking, your zones ($ZONES configured, $ZONES_ON enabled), incidents on this device, live"
   echo "view on, feature controls; no snapshots; no notifications."
   [ "$RUN_FACE" != 1 ] || echo "main-stream head-window recognition, experimental; your own enrollment; identity retention, experimental (PROPOSED values)."
-  if [ "$RUN_CHAT" = 1 ] && [ "$CHAT_MODE" = supported ]; then
+  if [ "$RUN_CHAT" = 1 ] && [ "$CHAT_MODE" = supported ] && [ -n "$CHAT_EXTENSION" ]; then
+    echo "capped LFM3 scene analysis; Visual chat · Supported by extension for this model and device (setup $CHAT_SETUP_LETTER:"
+    echo "the owner's extension $CHAT_EXTENSION of qualification $CHAT_QUALIFICATION,"
+    echo "which measured an earlier build; THIS BUILD WAS NOT RETESTED LIVE); its answers are advisory. A monitoring run:"
+    echo "its cases are listed by the next core monitoring launch."
+  elif [ "$RUN_CHAT" = 1 ] && [ "$CHAT_MODE" = supported ]; then
     echo "capped LFM3 scene analysis; Visual chat · Supported for this build, model and device (setup $CHAT_SETUP_LETTER,"
     echo "qualification $CHAT_QUALIFICATION); its answers are advisory. A monitoring run: its cases are listed by the next"
     echo "core monitoring launch."
@@ -1277,7 +1328,8 @@ if [ "$RUN_FACE$RUN_CHAT" != 11 ] || [ "$RUN_CHAT" != "$HAS_CHAT" ] || [ "$CHAT_
   { echo "features_configured=$FEATURES"; echo "features_launched=core$([ "$RUN_FACE" != 1 ] || echo ,face)$([ "$RUN_CHAT" != 1 ] || echo ,chat)"
     echo "guard_readiness_required=${READY[1]}"
     # beta.2 fix16: with chat admitted, the evidence is the build's own record, named; in every other launch, pending
-    if [ "$CHAT_MODE" = supported ]; then echo "on_device_admission_evidence=chat_qualification_record"
+    if [ "$CHAT_MODE" = supported ] && [ -n "$CHAT_EXTENSION" ]; then echo "on_device_admission_evidence=chat_qualification_record_extended"
+    elif [ "$CHAT_MODE" = supported ]; then echo "on_device_admission_evidence=chat_qualification_record"
     else echo "on_device_admission_evidence=pending"; fi; } >> "$OBS/launch.txt"
 fi
 # beta.2 fix16: how chat ran in this launch, said only where it is not the plain validation run this launcher has
@@ -1288,6 +1340,8 @@ if [ "$RUN_CHAT" = 1 ] && { [ "$CHAT_MODE" = supported ] || [ "$QUALIFY" = 1 ]; 
     # and the commit this package was built from, as its own VERSION says it: a reading of the run names it
     echo "package_commit=$(sed -n 's/^package_commit=\([0-9a-f]\{40\}\)$/\1/p' "$PKG/VERSION" 2>/dev/null | head -n 1)"
     [ "$CHAT_MODE" != supported ] || echo "chat_qualification=$CHAT_QUALIFICATION"
+    # (25 December 2026) and the owner's extension the admission rests on, when it does: no run of a measured build
+    [ "$CHAT_MODE" != supported ] || [ -z "$CHAT_EXTENSION" ] || echo "chat_extension=$CHAT_EXTENSION"
     [ "$QUALIFY" != 1 ] || { echo "chat_qualification_run=requested"; echo "chat_qualification_run_s=$QUALIFY_S"; }; } >> "$OBS/launch.txt"
 fi
 [ -z "$LIGHTER_CHOSEN" ] || { echo "lighter_profile=$LIGHTER_CHOSEN"; echo "lighter_profile_validated=$LIGHTER_VALIDATED"; } >> "$OBS/launch.txt"
@@ -1747,10 +1801,10 @@ if [ "$CHAT_MODE" = supported ]; then
   esac
 fi
 case "$CHAT_CONFIRMED" in
-  no) NOT_CONFIRMED_SAID="chat was STARTED as supported under qualification $CHAT_QUALIFICATION (setup $CHAT_SETUP_LETTER), and this run did not become ready as that approved setup (the guard's record: ${READY_SAID:-no readiness recorded}): the runtime confirms an approval only after the models have loaded. Nothing ran as supported." ;;
-  not_in_effect) NOT_CONFIRMED_SAID="chat was admitted under qualification $CHAT_QUALIFICATION (setup $CHAT_SETUP_LETTER), and by the runtime's own stop line the approved setup was never in effect in this run (the dashboard said which part was not: the camera's picture, the detector, the scene model$([ "$RUN_FACE" != 1 ] || printf '%s' ", face recognition or the enrollment")). Chat waited: nothing was answered as supported." ;;
+  no) NOT_CONFIRMED_SAID="chat was STARTED as supported under $CHAT_UNDER (setup $CHAT_SETUP_LETTER), and this run did not become ready as that approved setup (the guard's record: ${READY_SAID:-no readiness recorded}): the runtime confirms an approval only after the models have loaded. Nothing ran as supported." ;;
+  not_in_effect) NOT_CONFIRMED_SAID="chat was admitted under $CHAT_UNDER (setup $CHAT_SETUP_LETTER), and by the runtime's own stop line the approved setup was never in effect in this run (the dashboard said which part was not: the camera's picture, the detector, the scene model$([ "$RUN_FACE" != 1 ] || printf '%s' ", face recognition or the enrollment")). Chat waited: nothing was answered as supported." ;;
   not_started) NOT_CONFIRMED_SAID="visual chat did not run: the launch was refused before the runtime started (above)." ;;
-  *) NOT_CONFIRMED_SAID="chat was decided as supported under qualification $CHAT_QUALIFICATION (setup $CHAT_SETUP_LETTER) before START. This run left no record that says whether it then ran as that approved setup (no guard result, or no stop line of the runtime): nothing is said of it either way." ;;
+  *) NOT_CONFIRMED_SAID="chat was decided as supported under $CHAT_UNDER (setup $CHAT_SETUP_LETTER) before START. This run left no record that says whether it then ran as that approved setup (no guard result, or no stop line of the runtime): nothing is said of it either way." ;;
 esac
 if [ "$CHAT_MODE" = supported ] && [ "$CHAT_CONFIRMED" = not_started ]; then
   # (beta.2 fix19) refused before the runtime started: nothing ran, so nothing is said of a run's records
@@ -1759,7 +1813,7 @@ if [ "$CHAT_MODE" = supported ] && [ "$CHAT_CONFIRMED" = not_started ]; then
 elif [ "$RUN_FACE" = 1 ]; then
   echo "records: $OBS (per-face numbers from the run are in guard/run.jsonl; a validation run: its incidents are listed only by a later launch with face recognition or visual chat, never in core monitoring's history; no pictures; delete the folder when you no longer need it)"
   if [ "$CHAT_MODE" = supported ] && [ "$CHAT_CONFIRMED" = yes ]; then
-    echo "chat ran as supported under qualification $CHAT_QUALIFICATION (setup $CHAT_SETUP_LETTER). Face recognition and identity retention were experimental, so this was a validation run and its cases stay out of core monitoring's history."
+    echo "chat ran as supported under $CHAT_UNDER (setup $CHAT_SETUP_LETTER). Face recognition and identity retention were experimental, so this was a validation run and its cases stay out of core monitoring's history."
   elif [ "$CHAT_MODE" = supported ]; then
     echo "$NOT_CONFIRMED_SAID"
   fi
@@ -1768,7 +1822,7 @@ elif [ "$HISTORY" = validation ]; then
   echo "records: $OBS (the incidents of this run are in db/sentinel.db; a validation run: they are listed only by a later launch with face recognition or visual chat, never in core monitoring's history; no pictures; delete the folder when you no longer need it)"
   [ "$QUALIFY" != 1 ] || echo "$QUALIFY_SAID"
 elif [ "$CHAT_MODE" = supported ] && [ "$CHAT_CONFIRMED" = yes ]; then
-  echo "records: $OBS (the incidents of this run are in db/sentinel.db, and the next core monitoring launch's dashboard lists them under Earlier runs: chat ran as supported under qualification $CHAT_QUALIFICATION, so this was a monitoring run; no pictures; delete the folder when you no longer need it)"
+  echo "records: $OBS (the incidents of this run are in db/sentinel.db, and the next core monitoring launch's dashboard lists them under Earlier runs: chat ran as supported under $CHAT_UNDER, so this was a monitoring run; no pictures; delete the folder when you no longer need it)"
 elif [ "$CHAT_MODE" = supported ]; then
   echo "records: $OBS (whatever this run recorded is in db/sentinel.db, and the next core monitoring launch's dashboard lists it under Earlier runs; no pictures; delete the folder when you no longer need it)"
   echo "$NOT_CONFIRMED_SAID"

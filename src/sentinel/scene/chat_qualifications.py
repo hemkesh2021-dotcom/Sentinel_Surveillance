@@ -20,7 +20,13 @@ Check 23 (``chatqual-obs-20261223t153101z``) is such an entry in this build. It 
 the build before the two setups existed (identity ``3cfc98a4...``, package 558ccc5) and under the earlier criteria
 (``chat-core-v1``). Its recorded approval accepts a real, unscripted doorway interruption, for that build only; it
 does not claim that a cued long question was interrupted. The 24 December trial covered setup B chat on the earlier runtime at 7c0fa5c.
-The dashboard has since changed. Both records are historical here. Recognition and retention remain experimental.
+The dashboard has since changed. Both records name other builds than this one, and neither approves this build by
+itself. Recognition and retention remain experimental.
+
+``CHAT_EXTENSIONS`` holds the owner's one extension of a record to a later build, once it is recorded
+(``chat_admission.ChatExtension``; the rule it must meet is ``chat_admission.EXTENSION_RULE``, in a file of the
+runtime). An extension is not a record of a run, and it leaves its record as it is. None is recorded here: the
+mapping is empty, and both setups are pending for this build.
 
 An entry is added by a commit that changes this file alone among the runtime's files (with its test and the
 documents): this file is the one file of the package that ``chat_admission.code_identity`` leaves out, so the commit
@@ -33,7 +39,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from types import MappingProxyType
 
-from .chat_admission import ChatQualification, PlatformFacts, QualificationStatus
+from .chat_admission import ChatExtension, ChatQualification, ExtensionStatus, PlatformFacts, QualificationStatus
 
 CHAT_QUALIFICATIONS: Mapping[str, ChatQualification] = MappingProxyType({
     "chatqual-obs-20261223t153101z": ChatQualification(
@@ -130,4 +136,7 @@ CHAT_QUALIFICATIONS: Mapping[str, ChatQualification] = MappingProxyType({
               "recognition accuracy or chat support without recognition."),
         limitations=("advisory answers about one frame: their accuracy is not established by this record; chat's response to memory pressure (no new question, a running one cancelled, re-admission) is shown with scripted readings and never by pressing the device; it covers setup B exactly: chat beside core monitoring, scene analysis and face recognition on one camera main stream, with the head-window face pipeline, track-once identity retention and one enrollment, this model, this llama.cpp build, this device and this build of Sentinel, and nothing else; it approves chat only: face recognition and identity retention stay experimental, and nothing in it is evidence of recognition accuracy, false matches, crossings, occlusion, lost or reused tracks or revocation",),
     ),
+})
+
+CHAT_EXTENSIONS: Mapping[str, ChatExtension] = MappingProxyType({
 })

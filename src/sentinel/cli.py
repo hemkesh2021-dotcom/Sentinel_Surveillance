@@ -534,7 +534,9 @@ def main(
         "admitted scene model on its own worker, monitoring first. It needs --scene and a chat admission, which only "
         "a qualification record of this very build gives, for the exact setup it measured (beta.2 fix16, fix19; no "
         "option, file, environment value or earlier record stands for one). An approval is for one of two setups, "
-        "never for the other: " + CHAT_SETUPS_HELP + ". Needs the status page",
+        "never for the other: " + CHAT_SETUPS_HELP + ". One exception, by the owner's decision of 25 December "
+        "2026: the one recorded extension of such a record to this build, which is said as an extension wherever "
+        "chat is said to be supported because the extended build was not retested live. Needs the status page",
     )
     run.add_argument(
         "--chat-validation", action="store_true",

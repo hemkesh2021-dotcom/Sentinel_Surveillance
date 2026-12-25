@@ -36,6 +36,9 @@ PLAIN = "ask about the picture the camera is showing now"
 SCENE_REPORT = ('{"persons_visible": 0, "fire_or_smoke": false, "threat": "low", "observations": ["an empty room"], '
                 '"uncertainty": "low", "summary": "An empty room."}')  # SYNTHETIC: what a started run's scene lane gets
 SCENE_PROFILE = "synthetic-lfm3-cache-off"
+# ``records=BUILD_REGISTRY``: the run decides as ``sentinel run`` does, from the build's own registry (which a test
+# has replaced with stand-ins), and not from records handed to ``assemble``
+BUILD_REGISTRY: Any = object()
 
 
 def frame_read(runtime: Any, size: tuple[int, int], *, detector_problem: str | None = None) -> None:
@@ -195,7 +198,8 @@ class World:
         self.calls = []
         assembly = assemble(self.config() if config is None else config, self.options(name, **options),
                             self.devices(), FakeClock(), profiles=self.profiles, face_admissions=self.face_admissions,
-                            chat_qualifications={} if records is None else records, chat_platform=platform)
+                            chat_qualifications=(None if records is BUILD_REGISTRY else {} if records is None
+                                                 else records), chat_platform=platform)
         self.made.append(assembly)
         face = assembly.runtime._face
         if face is not None:  # as the runtime's own start does: the status then says the worker is running

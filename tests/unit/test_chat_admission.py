@@ -813,7 +813,8 @@ def test_24_december_approves_only_chat_on_the_earlier_measured_dashboard() -> N
 
 def test_the_registry_file_is_data_only() -> None:
     """The one file outside the build's identity must not be able to decide anything: a docstring, its imports and
-    one mapping of string keys to ChatQualification(...) calls with literal arguments, each key once."""
+    one mapping of string keys to ChatQualification(...) calls with literal arguments, each key once. (25 December
+    2026: and a second mapping, of the owner's one extension, held to the same form: ``extension_mapping_is_data``.)"""
     source = Path(sentinel.__file__).resolve().parent / ca.REGISTRY_FILE
     tree = ast.parse(source.read_text(encoding="utf-8"))
     body = list(tree.body)
@@ -821,8 +822,10 @@ def test_the_registry_file_is_data_only() -> None:
     imports = [node for node in body[1:] if isinstance(node, ast.ImportFrom)]
     assert [(node.module, node.level, sorted(alias.name for alias in node.names)) for node in imports] == [
         ("__future__", 0, ["annotations"]), ("collections.abc", 0, ["Mapping"]), ("types", 0, ["MappingProxyType"]),
-        ("chat_admission", 1, ["ChatQualification", "PlatformFacts", "QualificationStatus"])]
-    (assignment,) = [node for node in body[1:] if not isinstance(node, ast.ImportFrom)]
+        ("chat_admission", 1, ["ChatExtension", "ChatQualification", "ExtensionStatus", "PlatformFacts",
+                               "QualificationStatus"])]
+    assignment, extensions = [node for node in body[1:] if not isinstance(node, ast.ImportFrom)]
+    extension_mapping_is_data(extensions)
     assert isinstance(assignment, ast.AnnAssign) and assignment.target.id == "CHAT_QUALIFICATIONS"
     call = assignment.value
     assert isinstance(call, ast.Call) and call.func.id == "MappingProxyType" and len(call.args) == 1
@@ -847,6 +850,36 @@ def test_the_registry_file_is_data_only() -> None:
                 assert node.id in allowed, node.id  # no function, no module, no value computed from the build
             if isinstance(node, ast.Attribute):
                 assert isinstance(node.value, ast.Name) and node.value.id == "QualificationStatus"
+
+
+def extension_mapping_is_data(assignment: ast.AST) -> None:
+    """The registry's second mapping (the owner's decision of 25 December 2026): CHAT_EXTENSIONS, string keys to
+    ChatExtension(...) calls whose every argument is given by name as a literal (texts, and tuples of texts), with
+    the status as ExtensionStatus.<NAME>. No name, call or expression that could compute anything from the build."""
+    from sentinel.scene.chat_qualifications import CHAT_EXTENSIONS
+
+    assert isinstance(assignment, ast.AnnAssign) and assignment.target.id == "CHAT_EXTENSIONS"
+    call = assignment.value
+    assert isinstance(call, ast.Call) and call.func.id == "MappingProxyType" and len(call.args) == 1
+    entries = call.args[0]
+    assert isinstance(entries, ast.Dict)
+    keys = [key.value for key in entries.keys]
+    assert keys == list(CHAT_EXTENSIONS) and len(set(keys)) == len(keys) and len(keys) <= 1  # the rule knows one
+    fields = {field.name for field in dataclasses.fields(ca.ChatExtension)}
+    for key, value in zip(keys, entries.values):
+        assert ca.EXTENSION_ID.fullmatch(key) and not ca.RECORD_ID.fullmatch(key)
+        assert isinstance(value, ast.Call) and value.func.id == "ChatExtension" and not value.args
+        assert {k.arg for k in value.keywords} == fields  # nothing of an extension is left to a default
+        assert next(k.value.value for k in value.keywords if k.arg == "extension_id") == key
+        for keyword in value.keywords:
+            if keyword.arg == "status":
+                status = keyword.value
+                assert isinstance(status, ast.Attribute) and isinstance(status.value, ast.Name)
+                assert status.value.id == "ExtensionStatus"
+                continue
+            for node in ast.walk(keyword.value):
+                assert isinstance(node, (ast.Constant, ast.Tuple, ast.Load)), (keyword.arg, ast.dump(node))
+                assert not isinstance(node, ast.Constant) or isinstance(node.value, str), keyword.arg
 
 
 # ---------------------------------------------------------------- the build identity

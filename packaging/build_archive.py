@@ -1430,7 +1430,9 @@ PACKAGE_FILES_CHANGED["README.md"] += (
 _CHAT_STATUS = "{chat_status}"
 _SETUPS = (
     "two chat setups, each approved only by a record of its own that names this very build (beta.2 fix19; the "
-    "owner's decision of 23 December 2026). Setup A: one 640 x 480 substream, core monitoring with visual chat, "
+    "owner's decision of 23 December 2026), or by the one extension of such a record that the owner decided on "
+    "25 December 2026, which holds for one later build alone and is said as an extension. Setup A: one 640 x 480 "
+    "substream, core monitoring with visual chat, "
     "face recognition off. Setup B: one main stream, core monitoring with face recognition and visual chat, on the "
     "head-window face pipeline with track-once identity retention and one enrollment; its record covers chat "
     "alone, and face recognition and identity retention stay experimental. Before, a launch with face recognition "
@@ -1656,6 +1658,31 @@ for _asset in ("dashboard.js", "dashboard.css"):
                                          if _asset == "dashboard.js" else ""),
         _coverage + ". Synthetic keyboard, touch and wheel input in test browsers. No real phone was used")
 PACKAGE_FILES_CHANGED["QUICKSTART.md"] += ". Describe scrolling at the end of the conversation."
+# Beta.2, the owner's decision of 25 December 2026: one extension of the record of 24 December to one later build.
+_EXTENSION = (
+    "the owner's decision of 25 December 2026: the approval of setup B's chat that the record of 24 December "
+    "measured may be extended, once, to one later build, the one that differs from the measured build in exactly "
+    "five files of the runtime named by checksum (the dashboard's two files as published in f019c281, the status "
+    "page and the command line as they say the extension, and the module that holds this rule). The runtime compares every checksum with its installed files at "
+    "each launch, the record is not edited, any further change to a file of the runtime ends the extension, and a "
+    "chat that rests on it is said as supported by extension and not retested live, never as measured on this "
+    "build. Checked with synthetic entries, files and stand-ins only")
+for _path, _part in (
+        ("src/sentinel/scene/chat_admission.py", "the rule (EXTENSION_RULE), the entry's form, the comparison of "
+         "every checksum with the build's own files, and the decision's statement of the extension"),
+        ("src/sentinel/scene/chat_qualifications.py", "the entry is data beside the records (CHAT_EXTENSIONS); "
+         "the two records are as they were"),
+        ("src/sentinel/status_page.py", "the page's own words for it: Supported by extension, and that this build "
+         "was not retested live"),
+        ("src/sentinel/cli.py", "the help of --chat names the extension beside a record")):
+    _old_reason, _old_tests = CHANGED_SINCE_ACCEPTED[_path]
+    CHANGED_SINCE_ACCEPTED[_path] = (_old_reason + ". Also " + _EXTENSION + ". In this file: " + _part, _old_tests)
+PACKAGE_FILES_CHANGED["lib/admission_check.py"] += (
+    ". Also " + _EXTENSION + ". In this file: the line chat_extension= beside chat_qualification= when the "
+    "runtime's decision rests on the extension")
+PACKAGE_FILES_CHANGED["start.sh"] += (
+    ". Also " + _EXTENSION + ". In this file: the launcher reads that line whole or not at all, and then says "
+    "Supported by extension and that this build was not retested live wherever it would have said Supported")
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]
@@ -1727,6 +1754,167 @@ CHAT_REGISTRY_NAME = "CHAT_QUALIFICATIONS"  # the one mapping the runtime reads 
 # what a record's evidence is, by name (scene.chat_admission.EVIDENCE_NAMES, kept equal by a test)
 CHAT_EVIDENCE = ("SHA256SUMS", "chat-qualification-audit.json", "chat-qualification-second-reading.json",
                  "chat-qualification.json")
+
+
+# Beta.2, the owner's decision of 25 December 2026. The ONE extension of a measured record to a later build, as the
+# runtime's own rule knows it (scene.chat_admission.EXTENSION_RULE; kept equal by a test, since this builder imports
+# nothing of the runtime). VERSION says that a setup is supported by extension only when the files AS PACKAGED meet
+# every part of the rule, which is what the runtime checks again at each launch on the installed files.
+CHAT_EXTENSIONS_NAME = "CHAT_EXTENSIONS"
+CHAT_EXTENSION_ID = re.compile(r"chatext-[a-z0-9][a-z0-9-]{2,70}")
+CHAT_EXTENSION_RULE = {
+    "source": "chatqual-obs-20261224t151503z", "setup": "main_face_chat", "approved_on": "2026-12-25",
+    "measured_identity": "10617c81c9298817d5c843b6b4c9e27d15eeb2eedbc1d5a104f851986360fe8e",
+    "fixed": (
+        ("cli.py", "dc676f84f715803a9a98518eb1a8b3e4fd28f8b6d5a777cffd3d33310a1a94e2",
+         "9f1a3ccd5a61a132af56790626a1bbaba34ef15a282c7b79b81e346af8ef4f37"),
+        ("status_page.py", "810d182856d83e9d18410de09272cd92e87eb1d8a22f30bdced5498b6156c1a4",
+         "53a5c624858e0057d4a83e152f13921c141c1bd3d572fa8629dcea54c6a36f2c"),
+        ("web/dashboard.css", "c7f1b845d590312062916df40c20813f1a0a87404f2bada06d64bf0c2c1ff137",
+         "7bc58fafbcdf90525648f9b528004d6d868ff71f920b7fd750dad0cf0a9d0b52"),
+        ("web/dashboard.js", "16abaf617c043f6b53d635a3c10de22e08760f5480c5773b781e6913a6103a75",
+         "e273d57b3bff90a5e35720799ae4d9eac91484e657181a92b73dae7bfa7be634")),
+    "own": (
+        ("scene/chat_admission.py", "f3d3284bfb6d7cca096bf3563fc5e7894096a70f84e8edf2808d2aadac7d19a0"),),
+}
+_SHA256, _COMMIT = re.compile(r"[0-9a-f]{64}"), re.compile(r"[0-9a-f]{40}")
+
+
+def packaged_files(files: dict[str, bytes]) -> list[tuple[str, str]]:
+    """(path under the package's runtime, SHA-256) of every file the runtime's identity covers, in path order."""
+    return [(path[len(IDENTITY_ROOT):], hashlib.sha256(files[path]).hexdigest())
+            for path in sorted(path for path in files
+                               if path.startswith(IDENTITY_ROOT) and path.endswith(IDENTITY_SUFFIXES))
+            if path != CHAT_REGISTRY]
+
+
+def chat_extensions(registry: bytes) -> list[dict[str, object]]:
+    """Each entry of the packaged registry's CHAT_EXTENSIONS as its text states it (nothing of it is imported or
+    run). A registry without that mapping holds no extension. Read as strictly as ``chat_records`` reads a record,
+    for the same reason: the build STOPS on a mapping bound twice or not written out in full, a key that is not an
+    extension's id or is written twice, an entry that is not a plain ``ChatExtension(...)`` call, and a field read
+    here that is given as anything but a literal."""
+    if not registry.strip():
+        return []
+    try:
+        tree = ast.parse(registry.decode("utf-8"))
+    except (SyntaxError, UnicodeDecodeError, ValueError):
+        raise SystemExit(f"STOP: {CHAT_REGISTRY} does not parse: the package would carry a registry the runtime "
+                         "cannot read") from None
+    values = []
+    for node in tree.body:
+        targets = (node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign)
+                   else [])
+        if any(isinstance(target, ast.Name) and target.id == CHAT_EXTENSIONS_NAME for target in targets):
+            values.append(node.value)  # type: ignore[union-attr]
+    if not values:
+        return []
+    if len(values) != 1:
+        raise SystemExit(f"STOP: {CHAT_REGISTRY} binds {CHAT_EXTENSIONS_NAME} {len(values)} times, not once")
+    mapping = values[0]
+    if isinstance(mapping, ast.Call) and len(mapping.args) == 1 and not mapping.keywords:
+        mapping = mapping.args[0]  # MappingProxyType({...})
+    if not isinstance(mapping, ast.Dict):
+        raise SystemExit(f"STOP: {CHAT_EXTENSIONS_NAME} in {CHAT_REGISTRY} is not one mapping written out in full")
+    entries: list[dict[str, object]] = []
+    for key, value in zip(mapping.keys, mapping.values):
+        if not (isinstance(key, ast.Constant) and isinstance(key.value, str)
+                and CHAT_EXTENSION_ID.fullmatch(key.value)):
+            raise SystemExit(f"STOP: a key of {CHAT_EXTENSIONS_NAME} in {CHAT_REGISTRY} is not an extension's id")
+        eid = key.value
+        if any(entry["key"] == eid for entry in entries):
+            raise SystemExit(f"STOP: {CHAT_REGISTRY} writes the extension {eid} twice")
+        if not (isinstance(value, ast.Call) and isinstance(value.func, ast.Name) and value.func.id == "ChatExtension"
+                and not value.args and all(keyword.arg is not None for keyword in value.keywords)):
+            raise SystemExit(f"STOP: the entry {eid} of {CHAT_REGISTRY} is not a plain ChatExtension(...) with every "
+                             "field given by name")
+        said = {keyword.arg: keyword.value for keyword in value.keywords}
+
+        def text(name: str) -> str:
+            try:
+                stated = ast.literal_eval(said[name]) if name in said else ""
+            except (ValueError, TypeError, SyntaxError):
+                stated = None
+            if not isinstance(stated, str):
+                raise SystemExit(f"STOP: the entry {eid} of {CHAT_REGISTRY} gives {name} as something else than a "
+                                 "text written out")
+            return stated
+
+        status = said.get("status")
+        if status is not None and not (isinstance(status, ast.Attribute) and isinstance(status.value, ast.Name)
+                                       and status.value.id == "ExtensionStatus"):
+            raise SystemExit(f"STOP: the entry {eid} of {CHAT_REGISTRY} gives its status as something else than "
+                             "ExtensionStatus.<NAME>")
+        try:
+            listed = [(str(name), str(before), str(after))
+                      for name, before, after in (ast.literal_eval(said["files"]) if "files" in said else ())]
+        except (ValueError, TypeError, SyntaxError):
+            raise SystemExit(f"STOP: the entry {eid} of {CHAT_REGISTRY} gives its files as something else than "
+                             "triples written out") from None
+        entries.append({"key": eid, "id": text("extension_id"), "status": status.attr if status is not None else "",
+                        "source": text("source"), "setup": text("profile"), "measured": text("measured_identity"),
+                        "extended": text("extended_identity"), "commit": text("extended_commit"), "files": listed,
+                        "approved_on": text("approved_on"), "decision": text("decision"),
+                        "not_retested": text("not_retested")})
+    return entries
+
+
+def chat_extended(registry: bytes, identity: str,
+                  files: dict[str, bytes] | None) -> tuple[str, dict[str, object]] | None:
+    """(the setup, the extension's entry) when the packaged registry's ONE extension extends a sound record of
+    that setup to the build AS PACKAGED; else None. The runtime's own rule
+    (scene.chat_admission.extension_problem), made here on the packaged files: the entry is the one the rule
+    knows, with the rule's files and checksums; its record is approved, complete and names the measured build;
+    this package's runtime identity is the one the entry names; each listed file is, as packaged, the file the
+    entry names; and the identity computed again with only the listed files' earlier checksums put back is the
+    measured build's. ``files``: the application's files by path (None: unknown, so nothing is extended)."""
+    entries = chat_extensions(registry)
+    if files is None or len(entries) != 1:
+        return None  # none, or more than the one the rule knows
+    entry, rule = entries[0], CHAT_EXTENSION_RULE
+    filed = ("chatext-" + re.sub(r"^chatqual-", "", str(rule["source"])) + "-"
+             + re.sub(r"[^0-9]+", "", str(rule["approved_on"])))
+    stated = (entry["source"], entry["setup"], entry["approved_on"], entry["measured"])
+    if not (entry["key"] == entry["id"] == filed and entry["status"] == "APPROVED"
+            and stated == (rule["source"], rule["setup"], rule["approved_on"], rule["measured_identity"])
+            and _SHA256.fullmatch(str(entry["extended"])) and _COMMIT.fullmatch(str(entry["commit"]))
+            and entry["extended"] != entry["measured"] and str(entry["decision"]).strip()
+            and str(entry["not_retested"]).strip() and str(rule["approved_on"]) in str(entry["decision"])):
+        return None
+    listed: list[tuple[str, str, str]] = entry["files"]  # type: ignore[assignment]
+    both_sides = {name: (before, after) for name, before, after in rule["fixed"]}  # type: ignore[misc]
+    measured = dict(rule["own"])  # type: ignore[call-overload]
+    if [name for name, _, _ in listed] != sorted([*both_sides, *measured]):
+        return None
+    for name, before, after in listed:
+        if not (_SHA256.fullmatch(before) and _SHA256.fullmatch(after)) or before == after:
+            return None
+        if (name in both_sides and (before, after) != both_sides[name]) or (
+                name in measured and before != measured[name]):
+            return None
+    criteria = {setup: wanted for setup, _, _, wanted in CHAT_SETUPS}
+    sources = [record for record in chat_records(registry) if record["key"] == entry["source"]]
+    if len(sources) != 1:
+        return None
+    record = sources[0]
+    if not (record["status"] == "QUALIFIED" and record["setup"] == entry["setup"]
+            and record["criteria"] == criteria.get(str(entry["setup"])) and record["passed"] is True
+            and record["identity"] == entry["measured"] and record["id"] == record["key"]
+            and record["decided"] is True and record["evidence"] == sorted(CHAT_EVIDENCE)):
+        return None
+    if identity != entry["extended"] or packaged_identity(files) != identity:
+        return None
+    packaged = packaged_files(files)
+    actual = dict(packaged)
+    if any(actual.get(name) != after for name, _, after in listed):
+        return None
+    earlier = {name: before for name, before, _ in listed}
+    digest = hashlib.sha256()
+    for name, checksum in packaged:
+        digest.update(name.encode("utf-8") + b"\0" + earlier.get(name, checksum).encode() + b"\n")
+    if digest.hexdigest() != entry["measured"]:
+        return None  # another file differs, or one was added or removed
+    return str(entry["setup"]), entry
 
 
 def packaged_identity(files: dict[str, bytes]) -> str:
@@ -1832,22 +2020,69 @@ def chat_approvals(registry: bytes, identity: str) -> tuple[dict[str, list[str]]
     return current, history
 
 
-def chat_file_status(current: dict[str, list[str]]) -> str:
-    """Keep VERSION's per-file notes in sync with the applicability of the approval records."""
+def chat_file_status(current: dict[str, list[str]], extended: tuple[str, dict[str, object]] | None = None) -> str:
+    """Keep VERSION's per-file notes in sync with the applicability of the approval records. ``extended``: the
+    setup the owner's extension supports in this build and its entry (``chat_extended``), said as exactly that."""
     parts = []
     for setup, letter, _, _ in CHAT_SETUPS:
         if current[setup]:
             parts.append(f"setup {letter} chat approved by {', '.join(current[setup])}")
+        elif extended is not None and extended[0] == setup:
+            parts.append(f"setup {letter} chat is supported by the owner-approved extension {extended[1]['key']} of "
+                         f"{extended[1]['source']} (that record measured an earlier build; this build was not "
+                         "retested live)")
         else:
             parts.append(f"setup {letter} is pending (setup {letter} has not been measured on this build)")
     return "On this build, " + " and ".join(parts)
 
 
 def chat_support_line(registry: bytes, identity: str) -> str:
-    """Describe the qualifying entries for this package, and identify older records separately."""
+    """Describe the qualifying entries for this package, and identify older records separately. Without the
+    package's files nothing can be shown to be extended: an extension is then listed and applied to nothing."""
+    return chat_support(registry, identity, None)
+
+
+def chat_support(registry: bytes, identity: str, files: dict[str, bytes] | None) -> str:
+    """VERSION's chat_support line. ``files``: the application's files as packaged. With them, a setup that no
+    record of this build approves and that the owner's one extension extends to this build (``chat_extended``) is
+    said as supported by extension, with the record it extends, each changed file's checksums and that this build
+    was not retested live."""
     current, history = chat_approvals(registry, identity)
+    extended = chat_extended(registry, identity, files)
+    if extended is not None and current[extended[0]]:
+        extended = None  # a record of this very build approves the setup: nothing rests on the extension
+    unused = [] if extended is not None else [str(entry["key"]) for entry in chat_extensions(registry)]
+    if extended is not None:
+        entry = extended[1]
+        history = [rid for rid in history if rid != entry["source"]]
+        kept = (f". Kept as history, covering nothing in this build: {', '.join(history)} (each a record of another "
+                "build or of the earlier criteria, or one that is not an approval: pending, withdrawn or incomplete)"
+                if history else "")
+        said = "; ".join(
+            f"setup {letter} ({what}): " + (", ".join(current[setup]) if current[setup] else
+                                           f"supported by extension {entry['key']} of {entry['source']}"
+                                           if setup == extended[0] else "pending")
+            for setup, letter, what, _ in CHAT_SETUPS)
+        listed: list[tuple[str, str, str]] = entry["files"]  # type: ignore[assignment]
+        changed = "; ".join(f"{name} {before} -> {after}" for name, before, after in listed)
+        return ("chat_support=supported by the owner's extension of a measured chat approval, said as an extension "
+                "and never as an approval record of this build: " + said + f". By the owner's decision of "
+                f"{entry['approved_on']} the approval that {entry['source']} measured on an earlier build (runtime "
+                f"identity {entry['measured']}) is extended, once, to this build (runtime identity {identity}; the "
+                f"runtime of commit {entry['commit']}). The two builds differ in exactly {len(listed)} files of the "
+                f"runtime, each named here with its SHA-256 before and after: {changed}. THIS BUILD WAS NOT RETESTED "
+                "LIVE: no walk, camera or live trial used it, and every figure of that record is of the earlier "
+                "build. Visual chat starts without the validation label only in a launch of the extended setup that "
+                "the record covers in everything but the build (its scene model and llama.cpp build, the device and "
+                "its system software), as the runtime decides at each launch, where it checks the whole record and "
+                "compares every listed checksum with the installed files, and check.sh says beforehand as "
+                "chat_support=supported_by_extension; every other launch of chat is an experimental validation run. "
+                "A further change to any file of the runtime ends the extension. In setup B face recognition and "
+                "identity retention stay experimental. Answers are advisory" + kept + "\n")
+    history = sorted([*history, *unused])
     kept = (f". Kept as history, covering nothing in this build: {', '.join(history)} (each a record of another build "
-            "or of the earlier criteria, or one that is not an approval: pending, withdrawn or incomplete)"
+            "or of the earlier criteria, or one that is not an approval: pending, withdrawn or incomplete"
+            + ("; an extension that is not shown to be this build's extends nothing" if unused else "") + ")"
             if history else "")
     said = "; ".join(f"setup {letter} ({what}): " + (", ".join(current[setup]) if current[setup] else "pending")
                      for setup, letter, what, _ in CHAT_SETUPS)
@@ -1912,7 +2147,7 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
     identity = packaged_identity(application_files)
     registry = application_files.get(CHAT_REGISTRY, b"")
     current, _ = chat_approvals(registry, identity)
-    status = chat_file_status(current)
+    status = chat_file_status(current, chat_extended(registry, identity, application_files))
     mark = modification_mark({path: packaged for path, (_, packaged) in sums.items()})
     name = (f"sentinel-personal-beta-{ACCEPTED[:7]}" + (f"-mod{mark[:7]}" if changed else "") + f"-r{revision}"
             + ("-worktree" if worktree else ""))
@@ -1985,7 +2220,7 @@ def package_members(revision: int, *, worktree: bool = False) -> tuple[str, dict
                "fix14: until then this line read 'NEVER LAUNCHED on any device' beside that account.)\n"
                f"runtime_identity={identity} (the SHA-256 over the packaged runtime's "
                "own files, which a chat approval record names: scene.chat_admission.code_identity)\n"
-               f"{chat_support_line(registry, identity)}"
+               f"{chat_support(registry, identity, application_files)}"
                "route_verified=with revision 5, once, on the reference device's own real builds: the record, its "
                "verification and the route's decisions for that record (2026-11-15; no camera, no model loaded). "
                "check.sh stopped there at the missing enrollment, as it must: the complete check and a launch through "

@@ -28,7 +28,10 @@ Visual chat (beta.2 fix16, fix19): its decision is the runtime's own, for the la
 selection, the live view and the feature controls on, the zone diagnostic only with --zone-overlay, and face
 recognition as a validation run with identity retention (the only way the launcher starts it). The lines say which
 of the build's two setups the launch is (chat_setup=), whether a record of THAT setup admits it
-(chat_decision=supported with chat_qualification=) or what differs (chat_difference=). Nothing here loads a model:
+(chat_decision=supported with chat_qualification=) or what differs (chat_difference=). Where the decision rests on
+the owner's one extension of that record to this build (25 December 2026; scene.chat_admission.EXTENSION_RULE), the
+line chat_extension= follows chat_qualification=, and the launcher then says "Supported by extension" and that this
+build was not retested live. Nothing here loads a model:
 the runtime confirms what it loaded when it starts, and takes an admission back that its loaded parts do not meet.
 """
 
@@ -249,6 +252,8 @@ def finish(failed: list[str], record: object, chat: bool, decision: ChatDecision
                 print(f"chat_setup={decision.profile}")
             if decision.qualification_id is not None:
                 print(f"chat_qualification={decision.qualification_id}")
+            if decision.extension is not None:  # by the owner's extension of that record: said, never implied
+                print(f"chat_extension={decision.extension}")
             if decision.difference is not None:
                 print(f"chat_difference={decision.difference}")
         for line in launch:  # which setup the launch is, exactly (chat_launch_lines)
