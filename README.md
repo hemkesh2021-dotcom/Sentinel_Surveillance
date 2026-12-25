@@ -33,15 +33,13 @@ It uses synthetic scenes and scripted answers; it demonstrates the interface, no
 For a real device, continue with the [beta installer](#install-on-your-own-jetson-tester-package-experimental)
 and [Wiki](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/wiki).
 
-## Beta 2 dashboard tour
+## Beta 2 dashboard
 
-Draw a doorway zone, save it and restart Sentinel. Watch Track 32 enter the zone and stay long enough
-to open a case. Then ask about the picture and review the snapshot that opened the case.
+![Sentinel Beta 2 dashboard tracking a simulated figure through the doorway, answering a question, showing the incident snapshot and editing the zone.](docs/media/dashboard-tour.gif)
 
-![Sentinel Beta 2 walkthrough. Track 32 spends 4.9 seconds in the doorway. A one-second rule opens a case, and the operator checks the opening frame.](docs/media/dashboard-tour.gif)
+[Open the 67-second GIF at full size](docs/media/dashboard-tour.gif) · [Try the doorway simulation](https://hemkesh2021-dotcom.github.io/sentinel-site/#doorway)
 
-This 54-second tour combines Beta 2 dashboard captures with a synthetic doorway replay. The chat reply
-is scripted. No live camera or model was used. [Try the doorway simulation](https://hemkesh2021-dotcom.github.io/sentinel-site/#doorway).
+Recorded in the Beta 2 dashboard with a simulated camera feed and a scripted chat reply.
 
 <details>
 <summary>View the earlier Beta 1 dashboard in light and dark mode</summary>
