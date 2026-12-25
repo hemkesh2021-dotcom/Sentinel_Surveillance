@@ -592,8 +592,10 @@ html.js .peek { position: relative; display: inline-flex; align-items: center; g
    Scrolling is left to chain to the page as usual: on a phone this list is as wide as the page, and a list that
    kept every swipe to itself would hold the page still whenever a finger landed on it. The scrollbar's thumb is
    the marker colour, which every palette keeps visible on every surface (the accent is a fill, and is not). */
-.chat-log { display: grid; align-content: start; gap: 10px; margin: 12px 0; padding: 8px 10px 8px 4px;
-  height: clamp(10rem, 32vh, 22rem); height: clamp(10rem, 32svh, 22rem); min-width: 0;
+.chat-log { display: grid; align-content: start; gap: 10px; margin: 12px 0;
+  padding: 8px 10px calc(8px + var(--log-fill, 0px)) 4px;
+  height: calc(clamp(10rem, 32vh, 22rem) - var(--log-trim, 0px));
+  height: calc(clamp(10rem, 32svh, 22rem) - var(--log-trim, 0px)); min-width: 0;
   overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable;
   scrollbar-width: thin; scrollbar-color: var(--marker) var(--sunken); list-style: none;
   border-block: 1px solid var(--line); }

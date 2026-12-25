@@ -17,6 +17,8 @@ This is a supervised, single-camera beta for one Jetson. It has no production ac
 - **Chat approval is specific to a runtime and a setup. Both are pending for this candidate.** Setup A uses
   a 640 × 480 substream with face recognition off. Setup B uses the main stream with one enrollment, face
   recognition and track-once retention. Both remain validation runs. Recognition and retention are experimental.
+- **Conversation scrolling.** Once a long conversation reaches its end, a further swipe or wheel movement
+  can scroll the dashboard. The change also corrects a small shift of the question field at fractional zoom.
 - **Zone editor.** The draft preview reserves room for wrapped text and reduces space between controls on
   narrow displays. This changes the runtime identity. The earlier Setup B approval
   `chatqual-obs-20261224t151503z` is kept as history. It covered the reference Jetson Orin Nano Super
@@ -121,8 +123,8 @@ retention remain experimental and the run uses validation history.
   without scroll anchoring): the picture's change to PAUSED when it leaves the window made its label 50 px higher,
   and turning the live view off removed 354 px, and the box under them moved by as much. Checked in WebKitGTK and
   Chromium on the reference device. Separate synthetic checks on Mac Chrome and Safari preserved the draft
-  when the preview disappeared. On Safari 27.3 a growing track list moved the question field by 1.47 CSS px
-  at the tested zoom, above the one-pixel target. Phone testing remains open. A reader outside the field is not
+  when the preview disappeared. On Safari 27.3 a growing track list previously moved the field by 1.47 CSS px.
+  With the correction the measured shift was 0.6 CSS px at the tested zoom. Real phone testing remains open. A reader outside the field is not
   covered: their page still moves by as much there.
 
 ## Still missing (nothing here is claimed)

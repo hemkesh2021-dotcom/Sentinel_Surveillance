@@ -57,7 +57,8 @@ package itself that changed since revision 9. Everything else under `app/` equal
   filters count this run's list only; and (beta.2 S3) while **Zones** is pressed it draws the zones and the point each
   rule tests over the live picture, with the rules of that layer and of the zones list in the stylesheet
   (`app/src/sentinel/web/dashboard.css`), which differs from the accepted build for the first time (section 7).
-  Nothing else of the page's script or stylesheet is changed.
+  At the end of a long conversation in Ask, a further swipe or wheel movement should scroll the page.
+  A small correction also keeps the question field in place at fractional zoom while the list of tracks changes.
 - Which observations may notify a channel (revision 10; six files): `app/src/sentinel/incidents/signals.py`,
   `app/src/sentinel/incidents/service.py`, `app/src/sentinel/storage/database.py`,
   `app/src/sentinel/alerts/outbox.py`, `app/src/sentinel/status_page.py` and `app/src/sentinel/chat_evidence.py`.
@@ -303,8 +304,8 @@ Download the archive and its `.sha256` file from the release page
 the checksum file, extract it anywhere, then, as your own user (never with sudo):
 
 ```bash
-sha256sum -c sentinel-personal-beta-949da67-modb1c9059-r10.tar.gz.sha256
-tar -xzf sentinel-personal-beta-949da67-modb1c9059-r10.tar.gz && cd sentinel-personal-beta-949da67-modb1c9059-r10
+sha256sum -c sentinel-personal-beta-949da67-mod1992af8-r10.tar.gz.sha256
+tar -xzf sentinel-personal-beta-949da67-mod1992af8-r10.tar.gz && cd sentinel-personal-beta-949da67-mod1992af8-r10
 bash preflight.sh        # reads facts only; changes nothing
 bash install.sh          # defaults: ~/sentinel-beta (the installation) and ~/sentinel-beta-data (your data)
 ```

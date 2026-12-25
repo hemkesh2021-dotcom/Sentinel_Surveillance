@@ -305,7 +305,15 @@
         }
       }
       const moved = box.getBoundingClientRect().top - first.top;
-      if (Math.abs(moved) >= 0.5) window.scrollBy({top: moved, left: 0, behavior: "instant"});
+      if (Math.abs(moved) >= 0.5) {
+        window.scrollBy({top: moved, left: 0, behavior: "instant"});
+        // At fractional zoom, WebKit can round the first scroll by more than a CSS pixel.
+        // Correct that rounding once in this update, leaving larger layout changes alone.
+        const drift = box.getBoundingClientRect().top - first.top;
+        if (Math.abs(drift) > 1 && Math.abs(drift) < 2) {
+          window.scrollBy({top: Math.sign(drift) * 2, left: 0, behavior: "instant"});
+        }
+      }
     };
   }
 
@@ -3016,7 +3024,43 @@
       owed = log.scrollTop;
       return true;
     };
+    // The list's box and its contents are each kept a whole number of CSS pixels. The list's height is a share of
+    // the window (32svh) and its lines are 22.5 px high, so either can end on a fraction of a pixel; where the list
+    // then lies on the page decides how each is rounded, and Chromium's compositor can count a scroll range one
+    // pixel longer or shorter than the page's own. At the list's end every swipe and every turn of the wheel is
+    // then taken by the list, which cannot move, and never reaches the page. The box is trimmed and the contents
+    // are filled, each by less than a pixel (the two custom properties of .chat-log), in a frame of its own: never
+    // inside the resize observation that asked for it.
+    const wholePixels = () => {
+      if (!log.clientHeight || !log.firstElementChild) return;
+      const style = getComputedStyle(log);
+      const trim = parseFloat(style.getPropertyValue("--log-trim")) || 0;
+      const fill = parseFloat(style.getPropertyValue("--log-fill")) || 0;
+      const part = (value) => { const over = value - Math.floor(value + 0.002); return over < 0.002 ? 0 : over; };
+      // each as the stylesheet alone gives it: without the trim and the fill that are in effect now
+      const box = log.getBoundingClientRect().height + trim
+        - parseFloat(style.borderTopWidth) - parseFloat(style.borderBottomWidth);
+      const contents = log.lastElementChild.getBoundingClientRect().bottom
+        - log.firstElementChild.getBoundingClientRect().top
+        + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) - fill;
+      // Only a list whose contents overflow it has a scroll range to keep whole. One whose contents fit is left as
+      // it is: trimming its box and filling its contents would make a range of a pixel where there was none.
+      const over = contents - box > 0.002;
+      const trimmed = over ? part(box) : 0, filled = over && part(contents) ? 1 - part(contents) : 0;
+      if (Math.abs(trimmed - trim) < 0.002 && Math.abs(filled - fill) < 0.002) return;
+      const atEnd = extent() - log.scrollTop <= 1;
+      log.style.setProperty("--log-trim", `${trimmed}px`);
+      log.style.setProperty("--log-fill", `${filled}px`);
+      if (atEnd) put(extent());  // a reader at the list's very end stays there
+    };
+    let wholeDue = false;
+    const keepWhole = () => {
+      if (wholeDue) return;
+      wholeDue = true;
+      requestAnimationFrame(() => { wholeDue = false; wholePixels(); });
+    };
     const follow = () => {
+      keepWhole();
       if (!log.clientHeight) return;
       const exchange = followed();
       let moved = false;
@@ -3066,6 +3110,7 @@
     // "Earlier results" opened or closed moves what is below it with no scroll and no observed change: the
     // reader's place is judged anew, as after a scroll (opened above the newest exchange, they are reading there)
     log.addEventListener("toggle", settle, true);
+    log.addEventListener("toggle", keepWhole, true);  // (a card's height changes with it, and nothing else tells)
     new MutationObserver(follow).observe(log, {childList: true, subtree: true, characterData: true});
     if (typeof ResizeObserver !== "undefined") new ResizeObserver(follow).observe(log);
     const appendExchange = (exchange) => {

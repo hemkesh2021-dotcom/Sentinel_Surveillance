@@ -1642,11 +1642,20 @@ CHANGED_SINCE_ACCEPTED["src/sentinel/web/dashboard.js"] = (
     "by as much as it moved the box; a page that is scrolling is left alone, and so is a reader who is not writing",
     _old_tests + ". Beta.2 fix16: the real dashboard in WebKitGTK and in headless Chromium at a phone's width (the "
     "picture pauses after the box was brought into the window; the live view is turned off while a question is "
-    "written), and the earlier scenario at both widths in both. Not in Safari, and no phone was used")
+    "written), and the earlier scenario at both widths in both. Separate checks used desktop Safari with synthetic data")
 PACKAGE_FILES_CHANGED["QUICKSTART.md"] += (
     ". Also beta.2 fix16: what chat does not count (presences, the fewest visits and what is undecided, never a "
     "number of people), and what chat says when it cannot answer (pressure, an unreadable reading, a stopped scene "
     "worker)")
+for _asset in ("dashboard.js", "dashboard.css"):
+    _path = f"src/sentinel/web/{_asset}"
+    _why, _coverage = CHANGED_SINCE_ACCEPTED[_path]
+    CHANGED_SINCE_ACCEPTED[_path] = (
+        _why + ". Keep the scrollable conversation range on whole CSS pixels so a swipe or wheel at the "
+        "end can scroll the dashboard" + (". Correct a fractional zoom offset while typing"
+                                         if _asset == "dashboard.js" else ""),
+        _coverage + ". Synthetic keyboard, touch and wheel input in test browsers. No real phone was used")
+PACKAGE_FILES_CHANGED["QUICKSTART.md"] += ". Describe scrolling at the end of the conversation."
 DEFAULT_REVISION = 10
 EXECUTABLE = (".sh",)
 REPO = Path(__file__).resolve().parents[1]

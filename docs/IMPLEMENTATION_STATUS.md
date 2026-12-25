@@ -1,5 +1,33 @@
 # Sentinel v2 — implementation status
 
+## 25 December 2026 · Correct the picture test and release scrolling at the end of Ask
+
+On `cb323ed`, the full hosted Python jobs for pushes and pull requests on 3.10 and 3.12 each reported
+6,919 passed, 158 skipped and two failures. Both dedicated browser jobs passed all 22 required journeys.
+The two failures were outside that selection. Both reproduced with DejaVu Sans in isolated Chromium tests.
+
+**Picture alignment.** In the 800 × 450 view the screenshot sample fell below the bottom edge. At
+520 × 420 the whole player could be out of sight. The fixture now scrolls to the picture before sampling,
+then restores the page position. It also samples the green point on the side clear of a later track's
+outline. The geometry, positive and negative pixel checks remain. The two test commits at `b01305f` ran
+the module three times per interpreter with two sets of font metrics, 72 passes. All five deliberately
+spoiled layouts were detected.
+
+**Swipe and wheel.** A fractional scroll range could trap every gesture at the end of a conversation.
+The dashboard rounds the list's height and the content extent to whole CSS pixels only when the list
+overflows. It leaves short conversations alone. Two new wheel cases failed before the fix. In an isolated
+Chromium comparison, 22 of 64 configurations stuck before the change and none after it. A separate small
+scroll correction keeps a draft in place when WebKit rounds a page adjustment at fractional zoom.
+
+**Combined changes before packaging.** On the Mac the two new wheel cases, the original swipe test, the
+alignment test and four Chromium question-position cases passed. Twelve further touch and wheel checks
+passed at scale factors 1, 1.25, 1.5, 2.3, 2.625 and 3. Safari 27.3 passed 31 synthetic checks at the tested
+zoom. A focused package and admission run had 423 passes and 265 Linux-specific skips. These are desktop
+tests with emulated viewport sizes. The previous Jetson full-suite results were for `cb323ed` only.
+
+The changed dashboard requires a new runtime identity. Keep both earlier visual chat records as history.
+Both setups remain pending. No live camera, enrollment or model session was part of this correction.
+
 ## 24 December 2026 · Zone editor layout candidate
 
 Both hosted browser jobs at `3348b9c` failed six zone editor cases, including three required journeys.

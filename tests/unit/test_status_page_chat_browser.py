@@ -1098,6 +1098,36 @@ def test_on_a_phone_a_swipe_inside_the_conversation_scrolls_it_and_at_its_end_mo
         page.close()
 
 
+@pytest.mark.parametrize("height", [780, 896])
+def test_at_the_conversation_s_end_a_turn_of_the_wheel_moves_the_page(
+        browser: Browser, served: dict[str, Any], height: int) -> None:
+    """The list's height is a share of the window's, and its lines are 22.5 px high: in some windows its box or its
+    contents end on a fraction of a pixel. Chromium's compositor then counted a scroll range one pixel longer than
+    the page's own, and at the list's end the list took every turn of the wheel and every swipe, moved nothing and
+    passed nothing on. In a 1280 px window of these two heights it did so with a narrow default font (Noto Sans) and
+    with a wide one (DejaVu Sans) alike."""
+    served["chat"]["service"] = Scripted(long_reply(), long_reply())
+    page = opened(browser, f"{served['url']}/", width=1280, height=height)
+    middle = ("(() => { const r = document.getElementById('chat-log').getBoundingClientRect();"
+              " return [Math.round((r.left + r.right) / 2), Math.round((r.top + r.bottom) / 2)]; })()")
+    try:
+        for n in (1, 2):
+            ask_scripted(page, n)
+        page.evaluate("document.getElementById('chat-log').scrollIntoView({block: 'center', behavior: 'instant'})")
+        page.evaluate(TO_END)
+        assert wait_until(lambda: scroll(page)["bottom"] <= 1, 3.0)
+        frames(page)
+        before = scroll(page)
+        assert before["page"] - height > before["y"] + 200, before  # the page itself has that much left to go
+        x, y = page.evaluate(middle)
+        page.call("Input.dispatchMouseEvent", {"type": "mouseMoved", "x": x, "y": y})
+        page.call("Input.dispatchMouseEvent", {"type": "mouseWheel", "x": x, "y": y, "deltaX": 0, "deltaY": 200})
+        assert wait_until(lambda: scroll(page)["y"] > before["y"] + 50, 3.0), (before["y"], scroll(page)["y"])
+        assert scroll(page)["bottom"] <= 1  # and the list is still at its end
+    finally:
+        page.close()
+
+
 # ---------------------------------------------------------------- part 35: the panel's information key
 
 AVAILABLE = "ask about the picture the camera is showing now"  # the runtime's own reason (ChatService.availability)
