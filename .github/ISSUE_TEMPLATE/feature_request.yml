@@ -29,7 +29,9 @@ body:
         - VLM reasoning / chat
         - Dashboard / UI
         - Alerting / notifications
-        - Camera support
+        - Doorway zones / visit counts
+        - Camera support / manual positioning
+        - Incident history / recovery
         - Performance / memory
         - Security hardening
         - Documentation

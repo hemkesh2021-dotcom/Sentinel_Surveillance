@@ -1,6 +1,6 @@
 # Maintainer personal beta: historical private-launcher guide
 
-> **For the public v2.0.0-beta.1 tester package, use
+> **For the public v2.0.0-beta.2 tester package, use
 > [packaging/beta-install/QUICKSTART.md](../packaging/beta-install/QUICKSTART.md).**
 > This page preserves the maintainer's private setup as documented on 11 November 2026. Its fixed paths and
 > launcher are not supplied to testers, and its statements about missing installation support describe that older

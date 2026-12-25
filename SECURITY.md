@@ -6,11 +6,12 @@ Sentinel is a self-hosted surveillance system. It processes live camera feeds, s
 
 | Version | Security reporting |
 | ------- | ------------------ |
-| v2.0.0-beta.1 and current `master` | Reports accepted; experimental beta, not production-accepted |
+| v2.0.0-beta.2 and current `master` | Reports accepted. Beta 2 is a supervised prerelease. |
+| v2.0.0-beta.1 | Reports accepted. Include the affected installer revision. |
 | Earlier v2 alphas | Reproduce against the current beta where possible; historical tags remain available |
 | v1.x | Security fixes only, best effort |
 
-The [beta release](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/releases/tag/v2.0.0-beta.1)
+The [Beta 2 release](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/releases/tag/v2.0.0-beta.2)
 and [current limitations](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/wiki/Status-and-limitations)
 describe feature validation separately from this reporting policy.
 
@@ -45,10 +46,10 @@ This is a student-maintained project with no bug bounty. Response times are best
 
 In scope:
 
-- v2 dashboard/status server: loopback access, request validation, chat and operator-key-protected feature controls
+- v2 dashboard, loopback access, request validation, chat, feature controls and saved zone changes
 - Sealed enrollment storage, file permissions, consent/revocation and artifact verification
-- RTSP input, live preview and optional incident snapshots
-- SQLite incidents and delivery outbox; Telegram credentials and notification handling
+- RTSP input, ONVIF positioning, live preview and optional incident snapshots
+- SQLite incidents, pending observations, upgrade backups, alert delivery and notification credentials
 - Installer downloads, checksums, local file handling and process cleanup
 - Configuration and secrets handling
 - Legacy v1 Flask dashboard and pickle-loading paths, identified explicitly as v1
@@ -59,11 +60,11 @@ exploitable. Physical-access-only issues and social engineering remain outside t
 
 ## Current security boundaries
 
-**v2.0.0-beta.1** uses a loopback-only dashboard (`127.0.0.1:18090`) reached through an SSH tunnel.
+**v2.0.0-beta.2** uses a loopback-only dashboard (`127.0.0.1:18090`) reached through an SSH tunnel.
 It does not provide general user login, roles or HTTPS itself. Do not publish the status port to the LAN or Internet.
-The operator key authorizes runtime feature changes; it is not authentication for reading the dashboard.
-Chat and feature requests enforce their page token and same-origin checks, and feature changes additionally require
-the run's operator key.
+Anyone who can reach the dashboard can read it. The operator key authorizes feature changes and saving
+zones for the next launch. Keep it private. Chat and feature requests also check the page token and origin.
+Manual camera positioning runs separately and uses its own temporary session key.
 
 The v2 gallery is **sealed with a passphrase**, using authenticated encryption; it is not a pickle file.
 Its identity directory and files use owner-only permissions. Incidents, run records and optional snapshots are

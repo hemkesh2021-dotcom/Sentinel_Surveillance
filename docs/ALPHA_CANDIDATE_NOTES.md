@@ -1,7 +1,7 @@
 # Sentinel v2 — EXPERIMENTAL ALPHA (v2.0.0-alpha.1 and the v2.0.0-alpha.2 candidate): notes
 
-> **Historical alpha notes; current beta published 16 November 2026.** See
-> [v2.0.0-beta.1 release notes](RELEASE_NOTES_v2.0.0-beta.1.md) and the
+> **Historical alpha notes.** See the
+> [v2.0.0-beta.2 release notes](RELEASE_NOTES_v2.0.0-beta.2.md) and the
 > [current Wiki](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/wiki).
 > The alpha-specific text below remains as recorded on 21 October; its branch and "not merged" statements describe
 > that time. The obsolete candidate branches have since been removed, with their commits retained in `master`.

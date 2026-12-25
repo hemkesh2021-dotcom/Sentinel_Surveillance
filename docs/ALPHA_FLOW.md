@@ -1,8 +1,8 @@
 # Alpha flow: inspect, stop, acknowledge, restart, inspect
 
-> **Current beta note:** the stopped-runtime incident acknowledgment flow below still applies in beta.1.
-> The dashboard now also has advisory Ask and operator-key feature controls; those cannot acknowledge incidents.
-> Use the [tester guide](../packaging/beta-install/QUICKSTART.md) for installation and guarded launch.
+> **Beta 2** still requires the runtime to be stopped before acknowledging an incident.
+> The dashboard and Ask cannot acknowledge incidents. See the [dashboard guide](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/wiki/Dashboard-and-controls)
+> and [installer instructions](../packaging/beta-install/QUICKSTART.md) for the current release.
 
 This is the Review 1 alpha's incident flow on the device (D67, D68 in
 `docs/IMPLEMENTATION_STATUS.md`). It covers the guide's journey steps "inspect

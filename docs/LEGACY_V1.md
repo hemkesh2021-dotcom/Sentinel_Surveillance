@@ -2,7 +2,7 @@
 
 > **Historical v1 documentation.** The prototype uses the root-level scripts
 > `surveillance4_1.py`, `dashboard.py`, `build_face_db.py` and `start_sentinel.sh`.
-> Their implementation is separate from v2. For **v2.0.0-beta.1**, now released from `master`, use the
+> Their implementation is separate from v2. For **v2.0.0-beta.2**, use the
 > [current README](../README.md), [Wiki](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/wiki)
 > and [tester installer](../packaging/beta-install/QUICKSTART.md).
 >
