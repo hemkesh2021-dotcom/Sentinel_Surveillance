@@ -466,15 +466,48 @@ def test_the_real_check_decides_each_setup_by_its_own_record_of_this_build_and_b
             "chat_launch_not_a_setup=options"]
     # The earlier main-stream record stays in the registry, but its dashboard differs.
     monkeypatch.undo()
+    from sentinel.scene import chat_qualifications
     from sentinel.scene.chat_qualifications import CHAT_QUALIFICATIONS as real
 
     rid = "chatqual-obs-20261224t151503z"
+    extension = "chatext-obs-20261224t151503z-20261225"
     assert list(real) == ["chatqual-obs-20261223t153101z", rid]
     _, a = decided(A, dict(real))
     assert not a.supported and a.profile == A and a.qualification_id is None
-    assert a.difference == "no_record_for_setup"
-    _, b = decided(B, dict(real))
+    assert a.difference == "no_record_for_setup" and a.extension is None
+    # By itself that record names the build that was measured, and this build is another one: with NO extension in
+    # the registry (an explicitly empty CHAT_EXTENSIONS) the launch is refused as it always was, by the record's id.
+    monkeypatch.setattr(chat_qualifications, "CHAT_EXTENSIONS", {})
+    check, b = decided(B, dict(real))
     assert not b.supported and b.profile == B and b.qualification_id == rid and b.difference == "build"
+    assert b.extension is None and check.finish([], None, True, b) == 0
+    out = capsys.readouterr().out
+    assert "chat_admitted=False\nchat_validation_run_allowed=True\n" in out
+    assert f"chat_decision=validation_only\nchat_setup={B}\nchat_qualification={rid}\nchat_difference=build\n" in out
+    assert "chat_extension=" not in out and "chat_decision=supported" not in out
+    # (25 December 2026) With the registry as this build carries it, the owner's ONE extension of that record
+    # covers this build: the real check says supported, by that record and by exactly that extension.
+    monkeypatch.undo()
+    assert list(chat_qualifications.CHAT_EXTENSIONS) == [extension]
+    check, b = decided(B, dict(real))
+    assert b.supported and (b.profile, b.qualification_id, b.extension, b.difference) == (B, rid, extension, None)
+    assert check.finish([], None, True, b) == 0
+    out = capsys.readouterr().out
+    assert "chat_admitted=True\nchat_validation_run_allowed=False\n" in out
+    assert f"chat_decision=supported\nchat_setup={B}\nchat_qualification={rid}\nchat_extension={extension}\n" in out
+    assert "chat_difference=" not in out and out.count("chat_extension=") == 1
+    # and still for nothing else: setup A, the zone diagnostic and any other extension than that one
+    _, a = decided(A, dict(real))
+    assert not a.supported and a.difference == "no_record_for_setup" and a.extension is None
+    _, b = decided(B, dict(real), zone_overlay=True)
+    assert not b.supported and b.difference == "options" and b.extension is None
+    entry = chat_qualifications.CHAT_EXTENSIONS[extension]
+    for held in ({extension: dataclasses.replace(entry, extended_identity="ab" * 32)},
+                 {extension: dataclasses.replace(entry, status=ca.ExtensionStatus.WITHDRAWN)},
+                 {extension: entry, extension + "-2": entry}):
+        monkeypatch.setattr(chat_qualifications, "CHAT_EXTENSIONS", held)
+        _, b = decided(B, dict(real))
+        assert not b.supported and b.difference == "build" and b.extension is None, list(held)
 
 
 def chat_ready(launch: Blank, admission: str) -> None:
