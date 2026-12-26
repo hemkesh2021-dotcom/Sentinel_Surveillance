@@ -268,6 +268,9 @@ scripts are legacy documentation/code, not the v2 tester installation path.
 
 ## Repository layout
 
+Start with the [code map and test guide for contributors and coding agents](AGENTS.md).
+It traces a frame from the RTSP camera through detection and tracking to the incident dashboard.
+
 | Path | What it is |
 |---|---|
 | `src/sentinel/`, `tests/`, `config/`, `pyproject.toml` | Sentinel v2 |
