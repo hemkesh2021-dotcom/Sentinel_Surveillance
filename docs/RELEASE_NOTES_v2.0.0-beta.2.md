@@ -1,8 +1,10 @@
-# Sentinel v2.0.0-beta.2 candidate
+# Sentinel v2.0.0-beta.2
 
-This candidate uses application version `2.0.0b2` and tester package revision 10.
+The [published prerelease](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/releases/tag/v2.0.0-beta.2)
+uses application version `2.0.0b2` and tester package revision 10, built from
+[`890e65e`](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/commit/890e65e8bd6eea99456c62503ceec67b0058498d).
+See the [Wiki](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/wiki) for setup and the dashboard.
 [Implementation status](IMPLEMENTATION_STATUS.md) records the changes and checks for each build.
-The maintainer will decide whether to publish after reviewing the results listed under “Still missing”.
 
 This is a supervised, single-camera beta for one Jetson. It has no production acceptance.
 
@@ -15,13 +17,13 @@ This is a supervised, single-camera beta for one Jetson. It has no production ac
   records, same-frame follow-ups, a refreshed frame, a digitally zoomed region of a held picture and a scan of the
   visible room in four parts. It performs no action, names nobody, and no model-only claim leaves the device.
 - **Chat approval is specific to a runtime and a setup. Setup B is supported by an owner-approved extension.
-  Setup A is pending for this candidate.** Setup A uses a 640 × 480 substream with face recognition off.
+  Setup A is pending for this release.** Setup A uses a 640 × 480 substream with face recognition off.
   Setup B uses the main stream with one enrollment, face recognition and track-once retention. Recognition
   and retention are experimental, and Setup B cases stay in validation history.
 - **Setup B extension, 25 December 2026.** The owner extended the Setup B chat approval
-  `chatqual-obs-20261224t151503z` once to this candidate, as `chatext-obs-20261224t151503z-20261225`.
-  The candidate was not retested live. No walk, camera session or trial used it. The measured runtime
-  (`7c0fa5c`) and this candidate differ in five files. `web/dashboard.css` and `web/dashboard.js` carry the
+  `chatqual-obs-20261224t151503z` once to this release, as `chatext-obs-20261224t151503z-20261225`.
+  The release was not retested live. No walk, camera session or trial used it. The measured runtime
+  (`7c0fa5c`) and this release differ in five files. `web/dashboard.css` and `web/dashboard.js` carry the
   zone editor and conversation scrolling changes below. `cli.py`, `scene/chat_admission.py` and
   `status_page.py` carry the extension rule and its wording. `VERSION` lists every file with its SHA-256
   before and after. At each launch Sentinel recomputes the measured identity from the installed files with

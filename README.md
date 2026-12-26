@@ -33,15 +33,16 @@ It uses synthetic scenes and scripted answers; it demonstrates the interface, no
 For a real device, continue with the [beta installer](#install-on-your-own-jetson-tester-package-experimental)
 and [Wiki](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/wiki).
 
-## Dashboard preview
+## Beta 2 dashboard
 
-![Sentinel dashboard tour showing the local interface, Ask panel, and appearance settings](docs/media/dashboard-tour.gif)
+![Sentinel Beta 2 dashboard tracking a simulated figure through the doorway, answering a question, showing the incident snapshot and editing the zone.](docs/media/dashboard-tour.gif)
 
-Recorded from the beta.1 dashboard with synthetic demonstration data. No camera or model was running;
-the example status, incidents and answers illustrate the interface, not measured recognition or model performance.
+[Open the 67-second GIF at full size](docs/media/dashboard-tour.gif) · [Try the doorway simulation](https://hemkesh2021-dotcom.github.io/sentinel-site/#doorway)
+
+Recorded in the Beta 2 dashboard with a simulated camera feed and a scripted chat reply.
 
 <details>
-<summary>View still screenshots in light and dark mode</summary>
+<summary>View the earlier Beta 1 dashboard in light and dark mode</summary>
 
 ### Light mode
 

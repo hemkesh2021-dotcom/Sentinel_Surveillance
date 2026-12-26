@@ -50,6 +50,10 @@ body:
         - Scene analysis / visual Ask (LFM3-VL-2B / llama.cpp)
         - Ask from records / history
         - Dashboard / Settings / scrolling Ask
+        - Doorway zones / visit counts
+        - Manual positioning (ONVIF PTZ)
+        - Incident history / recovery
+        - Memory guard / launch readiness
         - Telegram alerting
         - RTSP / camera input
         - Setup / installation
@@ -71,7 +75,7 @@ body:
     id: jetpack
     attributes:
       label: JetPack / L4T version
-      placeholder: "JetPack 6.2 (L4T 36.4.3)"
+      placeholder: "JetPack 6.2.1 packages / L4T R36.4.7 / Ubuntu 24.04"
 
   - type: input
     id: camera

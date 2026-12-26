@@ -1,13 +1,13 @@
 # Contributing to Sentinel
 
-Sentinel v2.0.0-beta.1 is the current experimental beta. Development and documentation live on **`master`**.
-The [Wiki](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/wiki) and
-[beta release notes](docs/RELEASE_NOTES_v2.0.0-beta.1.md) describe the current scope.
-This is a small student-maintained project.
+The current prerelease is [Sentinel Beta 2](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/releases/tag/v2.0.0-beta.2)
+(`2.0.0b2`, installer r10). Start with the [Wiki](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/wiki)
+for the architecture, device setup and dashboard. Use the [release notes](docs/RELEASE_NOTES_v2.0.0-beta.2.md)
+to check the limits of the current build. Base contributions on **`master`**.
 
 ## Before you start
 
-- Search existing issues. Discuss a large change before implementing it.
+- Search existing issues. [Discuss a large change](https://github.com/hemkesh2021-dotcom/Sentinel_Surveillance/discussions) before implementing it.
 - Use the installation issue form for the tester package, the bug form for runtime/UI defects, and private
   vulnerability reporting for security issues.
 - Keep device observations separate from portable tests. Only one reference Jetson has been used for the recorded
@@ -42,7 +42,8 @@ must identify the affected archive revision; never replace a published asset sil
 
 ## Useful contributions
 
-- Reproducible runtime, dashboard or installer bug reports
+- Reproducible runtime, dashboard or installer bug reports, including the tag and package commit
+- Synthetic doorway cases with labelled entries, exits and gaps in coverage
 - Documentation corrections and clearer setup/recovery steps
 - Camera/platform compatibility observations with exact versions
 - Focused regression tests for confirmed failures

@@ -19,8 +19,11 @@
 - [ ] VLM / llama.cpp integration
 - [ ] Ask from records / history
 - [ ] Dashboard
+- [ ] Zone editor / visit counting
+- [ ] Incident history / recovery
+- [ ] Memory guard / startup
 - [ ] Alerting
-- [ ] Camera / RTSP input
+- [ ] Camera / RTSP input / manual positioning
 - [ ] Setup / docs
 
 ## Testing
